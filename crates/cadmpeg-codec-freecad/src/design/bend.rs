@@ -6,7 +6,8 @@ use cadmpeg_ir::geometry::analytic::CylinderSurface;
 use cadmpeg_ir::geometry::SolvedSurfaceGeometry;
 use cadmpeg_ir::math::{Point3, Vector3};
 
-use super::bend_wall::{StoredShapes, EPS_PERPENDICULAR, EPS_VERTEX_MM};
+use super::bend_wall::StoredShapes;
+use crate::native::{COINCIDENT_MM as EPS_VERTEX_MM, PERPENDICULAR_TOLERANCE as EPS_PERPENDICULAR};
 
 const EPS_TURN: f64 = 1.0e-7;
 

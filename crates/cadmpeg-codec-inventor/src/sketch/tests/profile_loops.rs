@@ -243,3 +243,68 @@ fn placement_axes_keeps_main_angle_limit_with_shared_parallel_helper() {
         );
     }
 }
+
+#[test]
+fn placement_axes_rejects_scaled_transform() {
+    use crate::compact_matrix::CompactMatrix;
+    use crate::feature::tests::{reference, test_header};
+    use crate::pmdc::PmDcReferenceList;
+    use crate::record_identity::{Located, RecordTypeId};
+    use crate::sketch::{
+        placement_axes, PmDcDirectionPayload, PmDcSketchPayload, PmDcTransformPayload,
+    };
+    use cadmpeg_ir::native::bytes::NativeBytes;
+    use cadmpeg_ir::scalar::FiniteReal;
+    use std::collections::HashMap;
+    let sketch = Located::new(
+        PmDcSketchPayload {
+            save_version_major: 22,
+            header: test_header(),
+            state: 0,
+            count_value: 0,
+            entities: PmDcReferenceList::new(8, None, Vec::new()).expect("empty entity list"),
+            transform: reference(1),
+            direction: reference(2),
+            values: [0; 2],
+            auxiliary: None,
+        },
+        RecordTypeId::from_bytes(crate::sketch::SKETCH_TYPE),
+        cadmpeg_ir::identity_key!("segment"),
+        0,
+    );
+    let scaled = [
+        [2.0, 0.0, 0.0, 0.0],
+        [0.0, 2.0, 0.0, 0.0],
+        [0.0, 0.0, 2.0, 0.0],
+        [0.0, 0.0, 0.0, 1.0],
+    ];
+    let transform = Located::new(
+        PmDcTransformPayload {
+            save_version_major: 22,
+            header: test_header(),
+            prefix_present: false,
+            matrix: CompactMatrix::try_from_rows(0, 0, scaled).expect("scaled matrix"),
+        },
+        RecordTypeId::from_bytes(NativeBytes::new([0; 16]).into_inner()),
+        cadmpeg_ir::identity_key!("segment"),
+        0,
+    );
+    let direction = Located::new(
+        PmDcDirectionPayload {
+            save_version_major: 22,
+            header: test_header(),
+            entity_flags: 0,
+            parameter: FiniteReal::ZERO,
+            extension: None,
+            direction: [FiniteReal::ZERO, FiniteReal::ZERO, FiniteReal::ONE],
+        },
+        RecordTypeId::from_bytes(NativeBytes::new([0; 16]).into_inner()),
+        cadmpeg_ir::identity_key!("segment"),
+        1,
+    );
+    let mut transforms = HashMap::new();
+    transforms.insert(("segment", 0), Some(&transform));
+    let mut directions = HashMap::new();
+    directions.insert(("segment", 1), Some(&direction));
+    assert!(placement_axes(&sketch, &transforms, &directions).is_none());
+}

@@ -248,34 +248,25 @@ fn grounded_joint(id: cadmpeg_ir::ids::OccurrenceId) -> cadmpeg_ir::design::feat
 }
 
 #[test]
-fn the_usd_demand_keeps_joint_output_without_history_or_native_records() {
+fn the_usd_demand_keeps_the_output_without_native_records() {
     use cadmpeg_core::decode::{DecodeDepth, NativeDemand, Product};
     use cadmpeg_ir::codec::write::EncoderBackend;
 
     let demand = crate::UsdCodec::DEMAND;
     assert_eq!(demand.depth(), DecodeDepth::Design);
     assert_eq!(demand.native(), NativeDemand::None);
-    assert!(!demand.wants(Product::ModelingHistory));
-    assert!(!demand.wants(Product::StoredStates));
+    assert!(demand.wants(Product::ModelingHistory));
+    assert!(demand.wants(Product::StoredStates));
 
     let source = decode(include_str!("../../tests/golden/fixtures/physics_arm.usda"));
     let (full, _) = encode(source.ir());
     assert!(full.contains("PhysicsRevoluteJoint"));
     let mut partial = source.ir().clone();
     partial.native = cadmpeg_ir::native::Native::default();
-    partial.omitted_mut().insert(Product::ModelingHistory);
-    partial.omitted_mut().insert(Product::StoredStates);
     let (written, report) = encode(&partial);
     assert_eq!(written, full);
-    assert_eq!(
-        report
-            .losses
-            .iter()
-            .filter(|loss| loss.code.local_code() == "product.omitted"
-                && loss.severity == cadmpeg_ir::report::Severity::Warning)
-            .count(),
-        2
-    );
+    let mut losses = report.losses.iter();
+    assert!(losses.all(|loss| loss.code.local_code() != "product.omitted"));
 }
 
 #[test]
@@ -503,13 +494,13 @@ fn rounded_coordinates_are_reported() {
 }
 
 #[test]
-fn a_solid_with_no_tessellation_is_written_as_a_brep_array_and_a_mesh() {
+fn a_solid_with_no_tessellation_is_written_as_a_brep_and_a_mesh() {
     let ir = cadmpeg_ir::examples::unit_cube().unwrap();
     let (text, report) = encode(&ir);
-    assert!(text.contains("def BrepArray \"Brep\""), "{text}");
+    assert!(text.contains("def PrelimBrep \"Brep\""), "{text}");
     assert!(text.contains("def Mesh"), "{text}");
     assert!(
-        text.contains("customData = { string brepArray = \"Brep\" }"),
+        text.contains("rel cadmpeg:brepMesh:source = </unit_cube/Brep>"),
         "{text}"
     );
     assert!(!has_loss(&report, UsdLossCode::ExportTopologyTessellated));
@@ -1153,6 +1144,102 @@ fn spooled_plan_matches_in_memory_for_normal_past_range_and_physx_layers() {
     };
     rel_ir.model.solver_settings.push(rel_settings);
     check(&rel_ir, false);
+
+    let mut tracked_shared = decode(&format!(
+        "#usda 1.0\n\
+         class \"Proto\"\n{{\n\
+             def Mesh \"Part\"\n{{\n        {MESH}\n    }}\n\
+         }}\n\
+         def Xform \"Root\"\n{{\n\
+             def \"I1\" (\n        instanceable = true\n        references = </Proto>\n    )\n{{\n    }}\n\
+             def \"I2\" (\n        instanceable = true\n        references = </Proto>\n    )\n{{\n    }}\n\
+         }}\n"
+    ))
+    .ir()
+    .clone();
+    let root_occ = tracked_shared
+        .model
+        .occurrences
+        .iter()
+        .find(|occ| occ.name.as_deref() == Some("Root"))
+        .expect("Root occurrence");
+    let root_def = root_occ.prototype.clone();
+    let i1 = tracked_shared
+        .model
+        .occurrences
+        .iter()
+        .find(|occ| occ.name.as_deref() == Some("I1"))
+        .expect("I1 occurrence");
+    let i1_id = i1.id.clone();
+    let proto_def = i1.prototype.clone();
+    bind_color(
+        &mut tracked_shared,
+        AppearanceTarget::Definition(proto_def),
+        "Mat",
+        cadmpeg_ir::topology::Color::new(0.2, 0.4, 0.6, 1.0),
+    );
+    let mut scope = cadmpeg_ir::design::scope::DesignScope::new(root_def);
+    scope.occurrences.insert(
+        i1_id,
+        cadmpeg_ir::design::scope::OccurrenceDesign {
+            grounded: Some(true),
+            ..Default::default()
+        },
+    );
+    tracked_shared.design.scopes.push(scope);
+    check(&tracked_shared, false);
+    let (tracked_text, _) = encode(&tracked_shared);
+    assert!(
+        !tracked_text.contains("over \"Root\""),
+        "unexpected duplicate over spec for Root:\n{tracked_text}"
+    );
+    let proto_pos = tracked_text
+        .find("class \"Prototypes\"")
+        .unwrap_or_else(|| panic!("expected Prototypes class before Root:\n{tracked_text}"));
+    let root_pos = tracked_text
+        .find("def Xform \"Root\"")
+        .unwrap_or_else(|| panic!("expected Root prim:\n{tracked_text}"));
+    assert!(
+        proto_pos < root_pos,
+        "expected class \"Prototypes\" before def Xform \"Root\":\n{tracked_text}"
+    );
+    assert!(
+        tracked_text.contains("defaultPrim = \"Root\""),
+        "expected explicit defaultPrim = \"Root\":\n{tracked_text}"
+    );
+    assert!(
+        tracked_text.contains("rel material:binding = </Root/Looks/Mat>"),
+        "expected prototype material binding to point into /Root/Looks:\n{tracked_text}"
+    );
+    let round = decode(&tracked_text);
+    assert!(
+        round
+            .ir()
+            .design
+            .scopes
+            .iter()
+            .any(|s| s.occurrences.values().any(|o| o.grounded == Some(true))),
+        "expected grounded design state after USDA round-trip:\n{tracked_text}"
+    );
+
+    let usdc_plan = crate::UsdCodec
+        .plan(
+            EncodeInput::new(&tracked_shared, None)
+                .with_target(TargetRequest::Explicit("usdc-0.8.0")),
+        )
+        .expect("usdc plan for tracked single-root scene with shared prototypes");
+    let mut usdc_bytes = Vec::new();
+    usdc_plan.write_to(&mut usdc_bytes).expect("usdc write");
+    let usdc_decoded = crate::test_support::decode_bytes(&usdc_bytes);
+    assert!(
+        usdc_decoded
+            .ir()
+            .design
+            .scopes
+            .iter()
+            .any(|s| s.occurrences.values().any(|o| o.grounded == Some(true))),
+        "expected grounded design state after USDC round-trip"
+    );
 }
 
 #[test]

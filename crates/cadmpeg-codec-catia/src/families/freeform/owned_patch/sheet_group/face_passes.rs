@@ -2,6 +2,8 @@
 //! The passes that fit the listed faces of one group, each on what the passes
 //! before it found.
 
+#![cfg_attr(not(test), deny(clippy::arithmetic_side_effects))]
+
 use std::collections::{btree_map::Entry, BTreeMap};
 
 use cadmpeg_core::CodecError;
@@ -116,6 +118,19 @@ where
         let endpoints = std::mem::take(&mut self.endpoints);
         endpoints.resolve(&mut self.patches);
         self.refit_rolling_on_neighbors(refusal);
+        for key in self.pending {
+            if self
+                .decoded
+                .get(&key)
+                .is_some_and(DecodedFace::take_alternate_lines_bounded)
+            {
+                refusal.push_sheet_patch_search_bounded(
+                    "alternate line choice",
+                    super::super::trimmed_face::MAX_ALTERNATE_LINES,
+                    "choices",
+                );
+            }
+        }
         Ok(self.patches)
     }
 
@@ -347,11 +362,11 @@ fn edges_of_apart_neighbors<'p>(
     apart.then_some(peers)
 }
 
-/// The first of `points`, when every other one agrees with it.
-pub(super) fn agreed_point(mut points: impl Iterator<Item = Point3>) -> Option<Point3> {
+/// The first of `points`, when every other one lies within `limit` of it.
+pub(super) fn one_point(mut points: impl Iterator<Item = Point3>, limit: f64) -> Option<Point3> {
     let first = points.next()?;
     points
-        .all(|point| point.distance(first) <= ANCHOR_AGREEMENT_MM)
+        .all(|point| point.distance(first) <= limit)
         .then_some(first)
 }
 

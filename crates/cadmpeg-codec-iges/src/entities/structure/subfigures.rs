@@ -3,6 +3,8 @@
 //! with connect points the definitions of Type 320 and the instances of Type
 //! 420.
 
+#![cfg_attr(not(test), deny(clippy::arithmetic_side_effects))]
+
 use std::collections::{BTreeMap, BTreeSet};
 
 use cadmpeg_core::decode::DecodeContext;
@@ -15,6 +17,9 @@ use cadmpeg_ir::unknown::part::Cause;
 use cadmpeg_ir::CadIr;
 
 use super::super::geometry::SourceSequences;
+use super::super::properties::{
+    attached_properties, attached_property, PropertyRead, PropertyValue,
+};
 use super::super::{
     entity_record, pointer, push_attributed_loss, push_entity_loss, push_entity_loss_needing,
     retained_note,
@@ -27,7 +32,7 @@ use super::{
 use crate::directory::{stated_target, DirectoryEntry};
 use crate::global::{GlobalTable, ProjectedGlobal};
 use crate::loss::IgesLossCode;
-use crate::parameter::ParameterRecord;
+use crate::parameter::{ParameterRecord, TrailingPointerAnalysis};
 
 #[derive(Clone, Copy, PartialEq, Eq)]
 enum Subfigure {
@@ -69,10 +74,11 @@ impl Subfigure {
 
 pub(super) struct Sources<'a> {
     pub(super) directory: &'a [DirectoryEntry],
-    pub(super) entries: &'a BTreeMap<u32, &'a DirectoryEntry>,
+    pub(super) entries: &'a crate::directory::SeqIndex<&'a DirectoryEntry>,
     pub(super) records: &'a BTreeMap<u32, &'a ParameterRecord>,
     pub(super) global: &'a ProjectedGlobal,
     pub(super) sequences: &'a SourceSequences,
+    pub(super) trailing_pointer_analysis: &'a BTreeMap<u32, TrailingPointerAnalysis>,
 }
 
 struct Definition {
@@ -111,6 +117,31 @@ impl<'a> Sources<'a> {
             .filter(move |entry| entry.entity_type == entity_type && entry.form == 0)
     }
 
+    /// The name that the Type 406 Form 15 properties of an instance state.
+    fn instance_name(&self, entry: &DirectoryEntry, losses: &mut Vec<LossNote>) -> Option<String> {
+        match attached_property(
+            attached_properties(self.trailing_pointer_analysis, entry.sequence),
+            15,
+            self.entries,
+            self.records,
+        ) {
+            PropertyRead::Conflicting => {
+                push_attributed_loss(
+                    losses,
+                    entry,
+                    IgesLossCode::OccurrenceNameAmbiguous,
+                    format_args!("instance has conflicting valid Type 406 Form 15 names"),
+                );
+                None
+            }
+            PropertyRead::Value {
+                value: PropertyValue::Name(name),
+                ..
+            } => Some(String::from_utf8_lossy(name).into_owned()),
+            _ => None,
+        }
+    }
+
     fn network_fields(
         &self,
         kind: Subfigure,
@@ -124,18 +155,28 @@ impl<'a> Sources<'a> {
                 connect_points: Some(Vec::new()),
             };
         }
-        let display_valid = record.integer_or(start + 2, 0).is_some_and(|value| {
+        let (Some(i1), Some(i2), Some(i3)) = (
+            start.checked_add(1_usize),
+            start.checked_add(2_usize),
+            start.checked_add(3_usize),
+        ) else {
+            return NetworkFields {
+                valid: false,
+                connect_points: None,
+            };
+        };
+        let display_valid = record.integer_or(i2, 0).is_some_and(|value| {
             value == 0
                 || stated_target(value, self.entries)
                     .is_some_and(|target| target.entity_type == 312)
         });
         NetworkFields {
             valid: flag.is_some_and(|value| matches!(value, 0..=2))
-                && record.string_or_empty(start + 1).is_some()
+                && record.string_or_empty(i1).is_some()
                 && display_valid,
             connect_points: network_connect_points(
                 record,
-                start + 3,
+                i3,
                 self.entries,
                 self.global.global_table(),
             ),
@@ -162,7 +203,9 @@ impl<'a> Sources<'a> {
                 Subfigure::Network => "network definition header or member list is invalid",
             }));
         };
-        let start = 4 + count;
+        let Some(start) = count.checked_add(4_usize) else {
+            return Ok(Err("network definition header or member list is invalid"));
+        };
         let network = self.network_fields(kind, record, start, record.integer(start));
         let Some(connect_points) = network.connect_points else {
             return Ok(Err("network definition connect-point count is invalid"));
@@ -282,7 +325,7 @@ pub(super) fn project(
                     pointer(record, 1).filter(|target| {
                         definition.is_none()
                             && entries
-                                .get(target)
+                                .get(*target)
                                 .is_none_or(|target| target.entity_type == kind.definition_type())
                             && network.connect_points.is_some()
                             && !placement_damaged
@@ -311,8 +354,17 @@ pub(super) fn project(
         }
     }
 
+    let looped = cadmpeg_core::graph::keyed_cycles(definitions.iter().map(|(sequence, row)| {
+        let instances = row
+            .members
+            .iter()
+            .filter_map(|member| instances.get(member));
+        (*sequence, instances.map(|instance| instance.definition))
+    }))
+    .unordered()
+    .collect::<BTreeSet<_>>();
     let member = |owner: u32, member: u32, depth: usize, kind: Subfigure| {
-        let Some(member_entry) = entries.get(&member) else {
+        let Some(member_entry) = entries.get(member) else {
             return Member::Needed(member);
         };
         let instance_types = Subfigure::ALL.map(Subfigure::instance_type);
@@ -327,7 +379,7 @@ pub(super) fn project(
                 if kind == Subfigure::Plain
                     && child.fields_valid
                     && matches!(instance.fields, InstanceFields::Valid(_))
-                    && !definition_reaches_cycle(owner, &definitions, &instances)
+                    && !looped.contains(&owner)
                 {
                     Member::NoncanonicalDepth {
                         member,
@@ -353,24 +405,22 @@ pub(super) fn project(
                 .iter()
                 .map(|member_seq| member(*sequence, *member_seq, definition.depth, kind))
                 .collect::<Vec<_>>();
-            settle_definition(
-                losses,
-                decoded,
-                entries[sequence],
-                definition,
-                &members,
-                kind,
-            );
+            if let Some(entry) = entries.get(*sequence).copied() {
+                settle_definition(losses, decoded, entry, definition, &members, kind);
+            }
         }
     }
     let (projected_instances, root_occurrences) = if ctx.container_only() {
         (BTreeSet::new(), Vec::new())
     } else {
-        project_neutral_subfigures(ir, sources, &definitions, &instances, decoded, ctx)?
+        let acyclic = decoded.difference(&looped).copied().collect();
+        project_neutral_subfigures(ir, sources, &definitions, &instances, &acyclic, losses, ctx)?
     };
     for kind in Subfigure::ALL {
         for (sequence, instance) in instances.iter().filter(|(_, row)| row.kind == kind) {
-            let entry = entries[sequence];
+            let Some(entry) = entries.get(*sequence).copied() else {
+                continue;
+            };
             let connected = definitions
                 .get(&instance.definition)
                 .is_some_and(|definition| {
@@ -440,17 +490,17 @@ fn project_neutral_subfigures(
     sources: &Sources<'_>,
     definitions: &BTreeMap<u32, Definition>,
     instances: &BTreeMap<u32, Instance>,
-    decoded: &BTreeSet<u32>,
+    acyclic: &BTreeSet<u32>,
+    losses: &mut Vec<LossNote>,
     ctx: &DecodeContext<'_>,
 ) -> Result<(BTreeSet<u32>, Vec<OccurrenceId>), CodecError> {
     let entries = sources.entries;
     let sequences = sources.sequences;
     let plain_decoded = |sequence: u32| {
-        decoded.contains(&sequence)
+        acyclic.contains(&sequence)
             && definitions
                 .get(&sequence)
                 .is_some_and(|def| def.kind == Subfigure::Plain)
-            && !definition_reaches_cycle(sequence, definitions, instances)
     };
 
     // Map each decoded plain definition's direct body and face member sequences.
@@ -461,7 +511,7 @@ fn project_neutral_subfigures(
             continue;
         }
         for &member in &def.members {
-            match entries.get(&member).map(|entry| entry.entity_type) {
+            match entries.get(member).map(|entry| entry.entity_type) {
                 Some(186) => {
                     body_claims.entry(member).or_default().insert(def_seq);
                 }
@@ -528,7 +578,7 @@ fn project_neutral_subfigures(
     for (&def_seq, def) in definitions {
         for &member in &def.members {
             if entries
-                .get(&member)
+                .get(member)
                 .is_some_and(|entry| entry.entity_type == 408)
             {
                 instance_parents.entry(member).or_default().push(def_seq);
@@ -647,8 +697,11 @@ fn project_neutral_subfigures(
             crate::ids::product_definition(&crate::ids::Stem::directory(instance.definition)),
             Some(instance_transforms[&inst_seq]),
         );
-        if !entries[&inst_seq].status.is_visible() {
-            occurrence.visible = Some(false);
+        if let Some(entry) = entries.get(inst_seq) {
+            if !entry.status.is_visible() {
+                occurrence.visible = Some(false);
+            }
+            occurrence.name = sources.instance_name(entry, losses);
         }
         occurrence.native_ref = Some(entity_record(inst_seq));
         ir.model.occurrences.push(occurrence);
@@ -660,17 +713,18 @@ fn project_neutral_subfigures(
 fn network_connect_points(
     record: &ParameterRecord,
     count_index: usize,
-    entries: &BTreeMap<u32, &DirectoryEntry>,
+    entries: &crate::directory::SeqIndex<&DirectoryEntry>,
     global_table: GlobalTable,
 ) -> Option<Vec<Option<u32>>> {
     let count = record.count(count_index)?;
-    let first_pointer_index = count_index + 1;
+    let first_pointer_index = count_index.checked_add(1_usize)?;
+    let end = first_pointer_index.checked_add(count)?;
     let mut points = Vec::new();
-    for index in 0..count {
+    for field in first_pointer_index..end {
         let value = if matches!(global_table, GlobalTable::V4_0) {
-            record.integer(first_pointer_index + index)
+            record.integer(field)
         } else {
-            record.integer_or(first_pointer_index + index, 0)
+            record.integer_or(field, 0)
         };
         let value = value?;
         let point = if value == 0 {
@@ -715,44 +769,6 @@ enum Member {
     },
     TooDeep(u32),
     Needed(u32),
-}
-
-fn definition_reaches_cycle(
-    start: u32,
-    definitions: &BTreeMap<u32, Definition>,
-    instances: &BTreeMap<u32, Instance>,
-) -> bool {
-    fn dfs(
-        current: u32,
-        definitions: &BTreeMap<u32, Definition>,
-        instances: &BTreeMap<u32, Instance>,
-        visiting: &mut BTreeSet<u32>,
-        visited: &mut BTreeSet<u32>,
-    ) -> bool {
-        if !visiting.insert(current) {
-            return true;
-        }
-        if let Some(definition) = definitions.get(&current) {
-            for &member in &definition.members {
-                if let Some(instance) = instances.get(&member) {
-                    let next = instance.definition;
-                    if visiting.contains(&next)
-                        || (!visited.contains(&next)
-                            && dfs(next, definitions, instances, visiting, visited))
-                    {
-                        return true;
-                    }
-                }
-            }
-        }
-        visiting.remove(&current);
-        visited.insert(current);
-        false
-    }
-
-    let mut visiting = BTreeSet::new();
-    let mut visited = BTreeSet::new();
-    dfs(start, definitions, instances, &mut visiting, &mut visited)
 }
 
 /// Decodes the Type 308 or Type 320 definition `entry` whose members are
@@ -855,7 +871,11 @@ pub(crate) fn definition_member_pointers(
     record: &ParameterRecord,
     count: usize,
 ) -> impl Iterator<Item = Option<u32>> + '_ {
-    (0..count).map(|index| pointer(record, 4 + index))
+    (0..count).map(|index| {
+        index
+            .checked_add(4_usize)
+            .and_then(|field| pointer(record, field))
+    })
 }
 
 fn definition_members(record: &ParameterRecord, count: usize) -> Option<Vec<u32>> {

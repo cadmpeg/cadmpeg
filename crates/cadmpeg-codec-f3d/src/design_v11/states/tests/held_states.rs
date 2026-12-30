@@ -287,6 +287,20 @@ fn the_item_before_a_component_remove_at_the_end_of_the_timeline_has_an_evaluati
 }
 
 fn between_two_bodies(item: &str, read: bool) -> (Design, Vec<LossNote>) {
+    between_with_tail(item, read.then(|| tail(None, None)))
+}
+
+fn tail(state: Option<i64>, previous: Option<i64>) -> Tail<'static> {
+    Tail {
+        state,
+        previous,
+        flags: None,
+        history: None,
+        linked: &[],
+    }
+}
+
+fn between_with_tail(item: &str, stored: Option<Tail<'_>>) -> (Design, Vec<LossNote>) {
     let smbh = crate::test_support::history_stream::DesignScale {
         states: 2,
         bodies: 2,
@@ -298,19 +312,12 @@ fn between_two_bodies(item: &str, read: bool) -> (Design, Vec<LossNote>) {
     let geometry = decoded.ir().geometry.clone();
     let mut design = design(&["a", item, "c"], "c", geometry.bodies.clone());
     design.ir.geometry = geometry;
-    let tail = |state, previous| Tail {
-        state,
-        previous,
-        flags: None,
-        history: None,
-        linked: &[],
-    };
     let mut tails = Tails::from([
         ((STREAM, 10), tail(Some(2), None)),
         ((STREAM, 12), tail(Some(3), Some(2))),
     ]);
-    if read {
-        tails.insert((STREAM, 11), tail(None, None));
+    if let Some(stored) = stored {
+        tails.insert((STREAM, 11), stored);
     }
     let losses = project_blob(&mut design, &tails, &smbh, &[]);
     (design, losses)
@@ -335,7 +342,12 @@ fn removed_bodies(design: &Design, name: &str) -> Option<usize> {
 
 #[test]
 fn a_remove_and_an_unlinked_derive_context_hold_the_bodies_of_the_stored_history() {
-    for (item, read) in [("unplace", false), ("derive", true), ("source", true)] {
+    for (item, read) in [
+        ("unplace", false),
+        ("derive", true),
+        ("source", true),
+        ("source-empty", true),
+    ] {
         let (design, losses) = between_two_bodies(item, read);
         assert_eq!(
             [item, "a"].map(|name| removed_bodies(&design, name)),
@@ -351,8 +363,66 @@ fn a_remove_and_an_unlinked_derive_context_hold_the_bodies_of_the_stored_history
 }
 
 #[test]
+fn an_active_item_without_a_state_id_or_a_current_result_holds_the_stored_history() {
+    let flags = |suppressed: bool, no_result: bool, rolled_back: bool| DesignScopeTailFlags {
+        suppression: [suppressed, false],
+        unevaluated: no_result,
+        wide_state: None,
+        state_offset: 0,
+        no_result,
+        rolled_back,
+        no_result_offset: 0,
+        envelope_offset: None,
+    };
+    let read = |name: &str, stored: Tail<'static>| {
+        let item = feature_id(name);
+        let named = |losses: &[LossNote], code: F3dLossCode| {
+            losses
+                .iter()
+                .any(|loss| loss.code == code.kind() && loss.message.contains(item.as_str()))
+        };
+        let (design, losses) = between_with_tail(name, Some(stored));
+        assert!(losses
+            .iter()
+            .all(|loss| loss.code != F3dLossCode::HistoryStatePosesAssumed.kind()));
+        (
+            removed_bodies(&design, name),
+            named(&losses, F3dLossCode::HistoryStateHeld),
+            named(&losses, F3dLossCode::HistoryStateUnread),
+        )
+    };
+    let uncomputed = Tail {
+        flags: Some(flags(false, true, false)),
+        ..tail(None, None)
+    };
+    assert_eq!(read("b", uncomputed), (Some(1), true, false));
+    assert_eq!(read("form", uncomputed), (None, false, true));
+    for other in [
+        tail(None, None),
+        Tail {
+            previous: Some(2),
+            ..uncomputed
+        },
+        Tail {
+            flags: Some(flags(false, false, false)),
+            ..uncomputed
+        },
+        Tail {
+            flags: Some(flags(true, true, false)),
+            ..uncomputed
+        },
+        Tail {
+            flags: Some(flags(false, true, true)),
+            ..uncomputed
+        },
+    ] {
+        assert_eq!(read("b", other), (None, false, true));
+    }
+}
+
+#[test]
 fn a_derive_context_that_is_not_known_to_link_no_scope_has_no_evaluation() {
-    for item in ["derive", "source"] {
+    for item in ["derive", "source", "source-empty"] {
         let (design, losses) = between_two_bodies(item, false);
         assert_eq!(removed_bodies(&design, item), None);
         let derive = feature_id(item);

@@ -10,7 +10,9 @@ use cadmpeg_core::decode::{DecodeArena, DecodeContext};
 use cadmpeg_core::CodecError;
 use cadmpeg_ir::eval::decode;
 
+use super::section_order::{DirectedUses, UseSources};
 use super::{EmittedProjectionHost, ProjectedBrep, ProjectedSink};
+use crate::xt::carrier::blend::swap_blend_supports;
 use crate::xt::emitted::blend_fit::FacePoints;
 use crate::xt::emitted::blend_surface::ProjectedSpine;
 use crate::xt::emitted::replay_solves::{
@@ -2002,7 +2004,8 @@ pub fn stored_spine_charts(brep: &ProjectedBrep) -> StoredSpineCharts {
 /// by sections between two solved supports, else by a rolling-ball fit whose
 /// supports are solved surfaces or other such blends. A cache is kept when
 /// its largest vertex miss is at most a quarter of the radius, and its fit
-/// tolerance covers that miss; each kept cache records a blend approximation
+/// tolerance covers that miss. Where the pcurves on the blend state that the
+/// section runs the other way, the cache and the supports are turned round; each kept cache records a blend approximation
 /// in `brep`. The pcurves on a blend that an intersection charts in its own
 /// parameters move to the parameters of its cache
 /// ([`transfer_charted_blend_pcurves`]). `solves` shares the solves with the
@@ -2057,6 +2060,15 @@ pub fn complete_blend_surface_caches(
         surfaces: &brep.surfaces,
         procedural_positions: &positions,
     });
+    let directed = DirectedUses::new(UseSources {
+        faces: &brep.faces,
+        loops: &brep.loops,
+        coedges: &brep.coedges,
+        edges: &brep.edges,
+        vertices: &brep.vertices,
+        points: &brep.points,
+        pcurves: &brep.pcurves,
+    });
     for level in levels {
         let caches = solve_blend_faces(
             ctx,
@@ -2073,7 +2085,8 @@ pub fn complete_blend_surface_caches(
         )?;
         for (members, surface, construction, cache, fit_tolerance) in caches {
             let id = &brep.surfaces[surface].id;
-            if charted.contains(id) {
+            let turned = directed.turned(ctx, id, &cache, fit_tolerance)?;
+            if charted.contains(id) || turned.is_some() {
                 recharted.insert(id.clone());
             }
             cached.insert(id.clone());
@@ -2081,6 +2094,9 @@ pub fn complete_blend_surface_caches(
                 .get(&construction)
                 .and_then(|&slot| brep.procedural_surfaces.get_mut(slot))
             {
+                if turned.is_some() {
+                    swap_blend_supports(procedural);
+                }
                 procedural
                     .set_cache_fit_tolerance(Some(fit_tolerance))
                     .map_err(CodecError::malformed)?;
@@ -2088,7 +2104,7 @@ pub fn complete_blend_surface_caches(
             if let SurfaceGeometry::Procedural { cache: slot, .. } =
                 &mut brep.surfaces[surface].geometry
             {
-                *slot = Some(cache);
+                *slot = Some(turned.unwrap_or(cache));
             }
             solved.extend(
                 members
@@ -4950,6 +4966,43 @@ pub struct BoundaryCompletion {
     pub derived: DerivedBoundary,
     /// The approximations of the derived carriers.
     pub approximations: Vec<super::ApproximationEvent>,
+}
+
+impl BoundaryCompletion {
+    /// Formats the diagnostic messages for refined charts, blend cache issues
+    /// and drops, fitted surface-parameter curves, and derived refusals.
+    #[must_use]
+    pub fn messages(self) -> Vec<String> {
+        let mut messages = Vec::new();
+        if self.refined > 0 {
+            messages.push(format!(
+                "{} surface-intersection chart(s) carry a cubic cache refined onto the intersection of their supports",
+                self.refined
+            ));
+        }
+        messages.extend(self.blends.issues.iter().map(ToString::to_string));
+        if self.blends.dropped.support > 0 {
+            messages.push(format!(
+                "{} intersection support pcurve(s) on a newly cached blend do not move to the cache parameters and are removed",
+                self.blends.dropped.support
+            ));
+        }
+        if self.blends.dropped.coedges > 0 {
+            messages.push(format!(
+                "{} coedge(s) of a face on a newly cached blend give up a pcurve that does not move to the cache parameters by inversion of the edge curve",
+                self.blends.dropped.coedges
+            ));
+        }
+        if self.fitted > 0 {
+            messages.push(format!(
+                "{} surface-parameter curve(s) carry a fitted cubic cache within {} mm",
+                self.fitted,
+                crate::xt::emitted::fit::FIT_TOLERANCE_MM
+            ));
+        }
+        messages.extend(self.derived.refusals);
+        messages
+    }
 }
 
 /// Completes the solved caches of a decoded transmit and derives its

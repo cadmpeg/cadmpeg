@@ -3,6 +3,7 @@
 //!
 //! Empty needles are never a match. That matches the codec helpers this
 //! module replaces and avoids `memchr`'s empty-needle-at-zero behavior.
+#![cfg_attr(not(test), deny(clippy::arithmetic_side_effects))]
 
 /// Assemble a 16-bit little-endian integer from an exact byte array.
 pub const fn assemble_u16_le(bytes: [u8; 2]) -> u16 {
@@ -80,7 +81,7 @@ pub fn find_byte(haystack: &[u8], byte: u8) -> Option<usize> {
 /// First offset of `byte` in `haystack[start..end]`, returned as an absolute offset.
 pub fn find_byte_in(haystack: &[u8], byte: u8, start: usize, end: usize) -> Option<usize> {
     let window = haystack.get(start..end)?;
-    memchr::memchr(byte, window).map(|relative| start + relative)
+    memchr::memchr(byte, window).and_then(|relative| start.checked_add(relative))
 }
 
 /// First offset of `needle` in `haystack`, or `None` when `needle` is empty.
@@ -102,7 +103,7 @@ pub fn rfind(haystack: &[u8], needle: &[u8]) -> Option<usize> {
 /// Last offset of `needle` in `haystack[start..end]`, returned as an absolute offset.
 pub fn rfind_in(haystack: &[u8], needle: &[u8], start: usize, end: usize) -> Option<usize> {
     let window = haystack.get(start..end)?;
-    rfind(window, needle).map(|relative| start + relative)
+    rfind(window, needle).and_then(|relative| start.checked_add(relative))
 }
 
 /// Slice equality in a `const` context.
@@ -115,7 +116,10 @@ pub const fn bytes_eq(left: &[u8], right: &[u8]) -> bool {
         if left[index] != right[index] {
             return false;
         }
-        index += 1;
+        match index.checked_add(1) {
+            Some(next) => index = next,
+            None => return false,
+        }
     }
     true
 }
@@ -123,13 +127,13 @@ pub const fn bytes_eq(left: &[u8], right: &[u8]) -> bool {
 /// First offset of `needle` at or after `from`, or `None` when `needle` is empty.
 pub fn find_from(haystack: &[u8], needle: &[u8], from: usize) -> Option<usize> {
     let tail = haystack.get(from..)?;
-    find(tail, needle).map(|relative| from + relative)
+    find(tail, needle).and_then(|relative| from.checked_add(relative))
 }
 
 /// First offset of `needle` in `haystack[start..end]`, returned as an absolute offset.
 pub fn find_in(haystack: &[u8], needle: &[u8], start: usize, end: usize) -> Option<usize> {
     let window = haystack.get(start..end)?;
-    find(window, needle).map(|relative| start + relative)
+    find(window, needle).and_then(|relative| start.checked_add(relative))
 }
 
 /// Whether `needle` occurs in `haystack`. Empty needles are absent.

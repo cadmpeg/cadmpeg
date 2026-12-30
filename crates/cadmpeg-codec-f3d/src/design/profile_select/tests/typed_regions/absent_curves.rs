@@ -9,7 +9,7 @@ use crate::design::profile_select::{
     bind_extrude_profile_selections, EntitySelectionPathResolution, ExtrudeBindInputs,
     SketchCurveSelectionResolution,
 };
-use crate::design::profiles::{PlanarProfileRef, ProfileRef};
+use crate::design::profiles::{PlanarProfileRef, ProfileRef, SketchProfileBoundaryUse};
 use crate::design::scope_members::Operands;
 use crate::loss::F3dLossCode;
 use cadmpeg_core::json;
@@ -20,7 +20,11 @@ use cadmpeg_f3d_native::records::feature::scope::{
 };
 use cadmpeg_f3d_native::records::topology::construction::DesignConstructionOperandRole;
 use cadmpeg_f3d_native::records::topology::extrude_selection::DesignExtrudeSelectionGroupWire;
+use cadmpeg_ir::scalar::Angle;
 use std::collections::BTreeSet;
+use std::f64::consts::{PI, TAU};
+
+mod later_curves;
 
 const BOTTOM: u64 = 103;
 const RIGHT: u64 = 106;
@@ -31,6 +35,7 @@ const SECOND: u64 = 118;
 const TWIN: u64 = 91;
 
 type Segment = (u64, (f64, f64), (f64, f64));
+type Arc = (u64, (f64, f64), f64, [f64; 2]);
 type Stored = (u64, bool, [u32; 2]);
 
 fn secondary(primary: u64) -> u64 {
@@ -83,6 +88,7 @@ enum Form {
 struct Case<'a> {
     form: Form,
     segments: &'a [Segment],
+    arcs: &'a [Arc],
     loops: &'a [(bool, &'a [Stored])],
     second: &'a [Stored],
     further: bool,
@@ -100,6 +106,7 @@ impl Default for Case<'_> {
         Self {
             form: Form::Nested,
             segments: &RECTANGLE,
+            arcs: &[],
             loops: &LEFT_REGION,
             second: &[],
             further: false,
@@ -240,6 +247,20 @@ fn bind_with_work(work: &ProfileGeometryWork, case: Case<'_>) -> Bound {
             entity
         })
         .collect::<Vec<_>>();
+    for (record, (id, center, radius, [start, end])) in (51..).zip(case.arcs) {
+        curves.push(stream_sketch_curve(record, *id, secondary(*id)));
+        entities.push(SketchEntity::new(
+            neutral_sketch_curve_id(&sketch_id, *id, secondary(*id)),
+            sketch_id.clone(),
+            SketchGeometry::arc(
+                Point2::new(center.0, center.1),
+                Length::new(*radius).unwrap(),
+                Angle::new(*start).unwrap(),
+                Angle::new(*end).unwrap(),
+            )
+            .unwrap(),
+        ));
+    }
     if case.twin {
         curves.push(stream_sketch_curve(60, LEFT, TWIN));
         entities.push(SketchEntity::new(
@@ -412,6 +433,7 @@ fn bind_with_work(work: &ProfileGeometryWork, case: Case<'_>) -> Bound {
         .chain(case.parts.iter().copied().flatten())
         .map(|(id, ..)| *id)
         .filter(|id| !case.segments.iter().any(|(held, ..)| held == id))
+        .filter(|id| !case.arcs.iter().any(|(held, ..)| held == id))
         .collect::<BTreeSet<_>>();
     if !identities.is_empty() {
         extrusion.absent_curves = Some(AbsentProfileCurves {
@@ -636,17 +658,12 @@ fn a_capped_reading_leaves_no_unique_reading() {
 
 #[test]
 fn a_lost_curve_without_one_tracked_reading_keeps_the_native_profile() {
-    let mut two = RECTANGLE.to_vec();
-    two.push((SECOND, (15.0, 0.0), (15.0, 10.0)));
-    let mut ambiguous = grown();
-    ambiguous.push(track(SECOND, BOTTOM, TOP));
     let mut unreplaced = grown();
     unreplaced.pop();
     let untracked = grown().split_off(1);
     let mut open = RECTANGLE;
     open[1].2 = (20.0, 5.0);
-    let cases: [(&[Segment], Vec<TrackedCurve>); 5] = [
-        (&two, ambiguous),
+    let cases: [(&[Segment], Vec<TrackedCurve>); 4] = [
         (&RECTANGLE, unreplaced),
         (&RECTANGLE, untracked),
         (&RECTANGLE, Vec::new()),
@@ -800,6 +817,47 @@ fn a_lost_curve_that_two_parts_do_not_share_keeps_the_native_profile() {
     }
 }
 
+/// A curve of the lower half of the right part ends at the lost curve, so the
+/// rings of the right half count two pieces of it.
+#[test]
+fn a_lost_curve_that_one_part_lists_in_pieces_leaves_the_outline() {
+    let whole = |ordinals: &[[u32; 2]]| {
+        let lower = [
+            (BOTTOM, false, [2, 2]),
+            (RIGHT, false, [1, 2]),
+            (SECOND, false, [1, 1]),
+            (DIVIDER, true, ordinals[0]),
+        ];
+        let mut upper = vec![
+            (RIGHT, false, [2, 2]),
+            (TOP, false, [1, 2]),
+            (SECOND, true, [1, 1]),
+        ];
+        upper.extend(ordinals[1..].iter().map(|piece| (DIVIDER, true, *piece)));
+        move |form| {
+            bind(Case {
+                form,
+                loops: &[(true, &OUTLINE)],
+                parts: &[&LEFT_PART, &lower, &upper],
+                tracked: Vec::new(),
+                profile: &[],
+                ..Case::default()
+            })
+        }
+    };
+    for form in [Form::Nested, Form::CurveSelection] {
+        whole(&[[1, 2], [2, 2]])(form).assert_outline(Some("{115, 118}"));
+        for open in [
+            &[[1, 2]][..],
+            &[[1, 2], [1, 2]],
+            &[[1, 3], [3, 3]],
+            &[[1, 2], [2, 3]],
+        ] {
+            whole(open)(form).assert_native();
+        }
+    }
+}
+
 const CUT: u64 = 121;
 const BACK: u64 = 124;
 
@@ -849,6 +907,157 @@ fn two_held_curves_along_a_cut_lie_on_one_another() {
         ] {
             bind_cut(form, &[cut, apart], &both).assert_native();
         }
+    }
+}
+
+const HOLE: [u64; 4] = [141, 144, 147, 153];
+const FAR_HOLE: [u64; 4] = [171, 174, 177, 183];
+
+fn square(ids: [u64; 4], (u, v): (f64, f64), side: f64) -> [Segment; 4] {
+    let corners = [(u, v), (u + side, v), (u + side, v + side), (u, v + side)];
+    [0, 1, 2, 3].map(|at| (ids[at], corners[at], corners[(at + 1) % 4]))
+}
+
+/// The left of two parts has a square hole. The ring of this part lists its
+/// outline, the hole and `line` as one exterior ring.
+fn bind_line_beside_a_hole(form: Form, line: Segment, pieces: &[Stored]) -> Bound {
+    bind_line_beside_holes(form, line, pieces, None)
+}
+
+/// As [`bind_line_beside_a_hole`], with a second hole at `far`, which the ring of
+/// the other part names.
+fn bind_line_beside_holes(
+    form: Form,
+    line: Segment,
+    pieces: &[Stored],
+    far: Option<(f64, f64)>,
+) -> Bound {
+    let far_square = far.map(|corner| square(FAR_HOLE, corner, 1.0));
+    let divider: Segment = (DIVIDER, (10.0, 0.0), (10.0, 10.0));
+    let segments = RECTANGLE
+        .into_iter()
+        .chain([divider, line])
+        .chain(square(HOLE, (4.0, 4.0), 2.0))
+        .chain(far_square.into_iter().flatten())
+        .collect::<Vec<_>>();
+    let ring = |id| (id, true, [1, 1]);
+    let far_sides = FAR_HOLE.map(ring);
+    let far_ring: &[Stored] = if far.is_some() { &far_sides } else { &[] };
+    let left = pieces
+        .iter()
+        .copied()
+        .chain([(DIVIDER, false, [1, 1]), (LEFT, false, [1, 1])])
+        .chain(HOLE[1..].iter().copied().map(ring))
+        .collect::<Vec<_>>();
+    let right = [&right_part((DIVIDER, true, [1, 1]))[..], far_ring].concat();
+    let hole = HOLE.map(ring);
+    let mut loops: Vec<(bool, &[Stored])> = vec![(true, &OUTLINE[..]), (false, &hole[..])];
+    loops.extend(far.map(|_| (false, far_ring)));
+    bind(Case {
+        form,
+        segments: &segments,
+        loops: &loops,
+        parts: &[&left, &right],
+        tracked: Vec::new(),
+        profile: &[],
+        ..Case::default()
+    })
+}
+
+/// The line runs from the inside of the hole to the bottom of the outline. The
+/// ring of the part lists its piece between the two once.
+#[test]
+fn a_line_from_a_hole_to_the_outline_of_its_part_bounds_no_area() {
+    let line: Segment = (CUT, (5.0, 5.0), (5.0, 0.0));
+    let pieces = |bridge: [u32; 2]| {
+        [
+            (BOTTOM, false, [1, 3]),
+            (BOTTOM, false, [2, 3]),
+            (TOP, false, [2, 2]),
+            (HOLE[0], true, [1, 2]),
+            (HOLE[0], true, [2, 2]),
+            (CUT, false, bridge),
+        ]
+    };
+    for form in [Form::Nested, Form::CurveSelection] {
+        let bound = bind_line_beside_a_hole(form, line, &pieces([2, 2]));
+        let ProfileRef::Planar(PlanarProfileRef::SketchRegions { regions, .. }) = &bound.profile
+        else {
+            panic!("no regions: {:?}", bound.losses);
+        };
+        let [SketchProfileRegion::Trimmed {
+            outer_boundary,
+            hole_boundaries,
+        }] = regions.as_slice()
+        else {
+            panic!("not one trimmed region");
+        };
+        let names = |uses: &[SketchProfileBoundaryUse]| {
+            uses.iter()
+                .map(|use_| use_.entity.clone())
+                .collect::<BTreeSet<_>>()
+        };
+        let curves = |ids: &[u64]| {
+            ids.iter()
+                .map(|id| neutral_sketch_curve_id(&bound.sketch, *id, secondary(*id)))
+                .collect::<BTreeSet<_>>()
+        };
+        assert_eq!(
+            names(outer_boundary.as_slice()),
+            curves(&[BOTTOM, RIGHT, TOP, LEFT])
+        );
+        let [hole] = hole_boundaries.as_slice() else {
+            panic!("not one hole");
+        };
+        assert_eq!(names(hole.as_slice()), curves(&HOLE));
+        assert!(bound.inferred);
+        let assumed = F3dLossCode::FeatureProfilePartsOutlineAssumed.kind();
+        assert!(bound.losses.iter().any(|loss| loss.code == assumed));
+
+        // The piece inside the hole joins nothing.
+        bind_line_beside_a_hole(form, line, &pieces([1, 2])).assert_native();
+    }
+}
+
+#[test]
+fn a_line_from_a_hole_across_another_hole_keeps_the_native_profile() {
+    let line: Segment = (CUT, (5.0, 5.0), (5.0, 0.0));
+    let pieces = [
+        (BOTTOM, false, [1, 3]),
+        (BOTTOM, false, [2, 3]),
+        (TOP, false, [2, 2]),
+        (HOLE[0], true, [1, 2]),
+        (HOLE[0], true, [2, 2]),
+        (CUT, false, [2, 2]),
+    ];
+    for form in [Form::Nested, Form::CurveSelection] {
+        let beside = bind_line_beside_holes(form, line, &pieces, Some((8.0, 1.5)));
+        let ProfileRef::Planar(PlanarProfileRef::SketchRegions { regions, .. }) = &beside.profile
+        else {
+            panic!("no regions: {:?}", beside.losses);
+        };
+        assert_eq!(regions.len(), 1);
+        for across in [(4.5, 1.5), (4.5, 2.5), (4.5, 0.5), (5.0, 2.5)] {
+            bind_line_beside_holes(form, line, &pieces, Some(across)).assert_native();
+        }
+    }
+}
+
+/// A line that the ring lists once and that does not end at the hole can divide
+/// the part.
+#[test]
+fn a_line_beside_a_hole_keeps_the_native_profile() {
+    let pieces = [
+        (BOTTOM, false, [1, 3]),
+        (BOTTOM, false, [2, 3]),
+        (TOP, false, [2, 3]),
+        (TOP, false, [3, 3]),
+        (HOLE[0], true, [1, 1]),
+        (CUT, false, [1, 1]),
+    ];
+    let line: Segment = (CUT, (2.0, 10.0), (2.0, 0.0));
+    for form in [Form::Nested, Form::CurveSelection] {
+        bind_line_beside_a_hole(form, line, &pieces).assert_native();
     }
 }
 
@@ -946,7 +1155,8 @@ fn a_tracked_curve_that_another_stored_ring_names_does_not_replace_a_lost_curve(
     assert_eq!(curves, expected);
     bound.assert_assumed("{305}", "{304}");
 
-    // Without the right wedge, `X` is as good a reading as `Y2`.
+    // Without the right wedge, the table alone does not part `X` from `Y2`.
+    // `Y2` alone was drawn after `Y`.
     let bound = bind(Case {
         segments: &segments,
         loops: &loops,
@@ -954,7 +1164,7 @@ fn a_tracked_curve_that_another_stored_ring_names_does_not_replace_a_lost_curve(
         profile: &[P, Q, X, Y2],
         ..Case::default()
     });
-    bound.assert_native();
+    bound.assert_assumed("later curves {305}", "{304}");
 }
 
 #[test]
@@ -1005,4 +1215,108 @@ fn parts_that_leave_out_a_curve_of_their_region_keep_the_native_profile() {
     let bound = of_first(&first(LEFT));
     assert_eq!(bound.outline(), bound.curves(&WHOLE));
     of_first(&first(SECOND)).assert_native();
+}
+
+/// A loop of a line at height 0, a line at height -4, and two arcs of radius 5
+/// between them, which cross the lower line at x 8 and x 12. The curves end
+/// there, or they run on to a joint past the other crossing.
+fn bind_between_arcs(run_past: bool) -> Bound {
+    let dip = (4.0_f64 / 5.0).asin();
+    let stored: [Stored; 4] = [
+        (TOP, true, [1, 1]),
+        (LEFT, false, [1, 1]),
+        (BOTTOM, run_past, [1, 1]),
+        (RIGHT, false, [1, 1]),
+    ];
+    let ([near, far], left_end, right_start) = if run_past {
+        ([6.0, 14.0], TAU - dip, PI + dip)
+    } else {
+        ([8.0, 12.0], PI + dip, TAU - dip)
+    };
+    bind(Case {
+        segments: &[
+            (TOP, (6.0, 0.0), (14.0, 0.0)),
+            (BOTTOM, (near, -4.0), (far, -4.0)),
+        ],
+        arcs: &[
+            (LEFT, (11.0, 0.0), 5.0, [PI, left_end]),
+            (RIGHT, (9.0, 0.0), 5.0, [right_start, TAU]),
+        ],
+        loops: &[(true, &stored)],
+        tracked: Vec::new(),
+        profile: &[TOP, LEFT, BOTTOM, RIGHT],
+        ..Case::default()
+    })
+}
+
+#[test]
+fn a_whole_loop_ends_where_its_curves_cross() {
+    let bound = bind_between_arcs(true);
+    let ProfileRef::Planar(PlanarProfileRef::SketchRegions { regions, .. }) = &bound.profile else {
+        panic!("no regions: {:?}", bound.losses);
+    };
+    let [SketchProfileRegion::Trimmed {
+        outer_boundary,
+        hole_boundaries,
+    }] = regions.as_slice()
+    else {
+        panic!("not one trimmed region");
+    };
+    assert!(hole_boundaries.is_empty());
+    let sweep = |id: u64| {
+        let entity = neutral_sketch_curve_id(&bound.sketch, id, secondary(id));
+        let mut parts = outer_boundary.iter().filter(|use_| use_.entity == entity);
+        let part = parts.next().unwrap();
+        assert!(parts.next().is_none(), "one piece of {id}");
+        let [from, to] = part.parameter_range.endpoints();
+        [from.min(to), from.max(to)]
+    };
+    assert_eq!(outer_boundary.len(), 4);
+    let dip = (4.0_f64 / 5.0).asin();
+    for (id, expected) in [(LEFT, [PI, PI + dip]), (RIGHT, [TAU - dip, TAU])] {
+        for (actual, expected) in sweep(id).into_iter().zip(expected) {
+            assert!(
+                (actual - expected).abs() < 1.0e-9,
+                "{id}: {actual} {expected}"
+            );
+        }
+    }
+    assert!(bound.inferred);
+    let codes = bound.losses.iter().map(|loss| loss.code.clone());
+    assert_eq!(
+        codes.collect::<Vec<_>>(),
+        [F3dLossCode::FeatureProfileChangedCurveAssumed.kind()]
+    );
+}
+
+#[test]
+fn a_whole_loop_whose_curves_meet_at_their_ends_stays_whole() {
+    let bound = bind_between_arcs(false);
+    bound.assert_settled();
+}
+
+/// Two crossing sides divide the loop into two areas, and neither has all of
+/// its curves.
+#[test]
+fn a_crossing_loop_without_one_area_of_all_its_curves_stays_whole() {
+    let segments: [Segment; 4] = [
+        (BOTTOM, (0.0, 0.0), (20.0, 10.0)),
+        (RIGHT, (20.0, 10.0), (20.0, 0.0)),
+        (TOP, (20.0, 0.0), (0.0, 10.0)),
+        (SECOND, (0.0, 10.0), (0.0, 0.0)),
+    ];
+    let stored = segments.map(|(id, ..)| (id, false, [1, 1]));
+    let bound = bind(Case {
+        segments: &segments,
+        loops: &[(true, &stored)],
+        tracked: Vec::new(),
+        profile: &[BOTTOM, RIGHT, TOP, SECOND],
+        ..Case::default()
+    });
+    bound.assert_settled();
+    assert!(matches!(
+        &bound.profile,
+        ProfileRef::Planar(PlanarProfileRef::SketchRegions { regions, .. })
+            if matches!(regions.as_slice(), [SketchProfileRegion::Loops { .. }])
+    ));
 }

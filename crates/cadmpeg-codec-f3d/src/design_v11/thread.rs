@@ -65,7 +65,7 @@ pub(super) fn thread(
     if length.is_none() {
         source.unstated("the length");
     }
-    let mut native_options = options(stored);
+    let mut native_options = options(stored, true);
     if matches!(length, Some(ThreadLength::Blind(_))) {
         native_options.extend(measured_end(stored, source));
     }
@@ -113,11 +113,8 @@ pub(super) fn of_hole(hole: &mut Hole, source: &mut Source<'_>) {
     }
     hole.standard = None;
     hole.thread = Some(thread);
-    if stored.external() == Some(false) {
-        hole.native_options.extend(flank_angle(stored));
-    } else {
-        hole.native_options.extend(options(stored));
-    }
+    hole.native_options
+        .extend(options(stored, stored.external() != Some(false)));
 }
 
 /// The hand of a thread: the one it stores, else that of the helical faces of
@@ -373,27 +370,23 @@ fn measured_end(
     ))
 }
 
-fn options(stored: &DesignThreadConstruction) -> NativeOptions {
-    let mut options = flank_angle(stored);
-    options.extend(stored.external().into_iter().map(|external| {
+fn options(stored: &DesignThreadConstruction, include_external: bool) -> NativeOptions {
+    let angle = Angle::new(stored.angle.degrees().to_radians()).map(|angle| {
         (
-            cadmpeg_ir::codec_name!("f3d:external"),
-            NativeOption::Bool(Dimension::Literal(external)),
+            cadmpeg_ir::codec_name!("f3d:flank_angle"),
+            NativeOption::Angle(Dimension::Literal(angle)),
         )
-    }));
-    options
-}
-
-fn flank_angle(stored: &DesignThreadConstruction) -> NativeOptions {
-    Angle::new(stored.angle.degrees().to_radians())
-        .into_iter()
-        .map(|angle| {
+    });
+    let external = include_external
+        .then(|| stored.external())
+        .flatten()
+        .map(|external| {
             (
-                cadmpeg_ir::codec_name!("f3d:flank_angle"),
-                NativeOption::Angle(Dimension::Literal(angle)),
+                cadmpeg_ir::codec_name!("f3d:external"),
+                NativeOption::Bool(Dimension::Literal(external)),
             )
-        })
-        .collect()
+        });
+    angle.into_iter().chain(external).collect()
 }
 
 fn spec(

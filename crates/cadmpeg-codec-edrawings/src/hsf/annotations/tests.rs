@@ -1622,7 +1622,7 @@ fn projects_dim_annot_strokes_into_presentation_curves_and_layer() {
 }
 
 #[test]
-fn keeps_dim_annot_strokes_unclaimed_without_layer_or_with_marker() {
+fn keeps_dim_annot_strokes_unclaimed_without_layer_or_with_ellipse() {
     let mut s = Stream::new();
     s.header(2).camera("").user_option("length=3,angle=0");
     s.open("config0")
@@ -1649,13 +1649,13 @@ fn keeps_dim_annot_strokes_unclaimed_without_layer_or_with_marker() {
     s.separator();
     // 0: line without layer ancestor — left unclaimed
     side_line(&mut s, 0, [0.0, 0.0, 0.0], [0.01, 0.0, 0.0]);
-    // 1: reopened object mixing a line and an unsupported marker — left unclaimed
+    // 1: reopened object mixing a line and an unsupported ellipse — left unclaimed
     s.raw(b"s");
     s.raw(&1_u32.to_le_bytes());
     s.raw(b"l");
     push_f32s(&mut s, &[0.0, 0.0, 0.0, 0.01, 0.0, 0.0]);
-    s.raw(b"X");
-    push_f32s(&mut s, &[0.0, 0.0, 0.0]);
+    s.raw(b"E");
+    push_f32s(&mut s, &[0.0, 0.0, 0.0, 0.01, 0.0, 0.0, 0.0, 0.01, 0.0]);
     s.close();
     s.separator().trailer_and_end();
 
@@ -1954,5 +1954,6 @@ fn dim_annot_non_uniform_circle_stays_unclaimed() {
     assert_eq!(tree.annotation_object_count(&claimed.objects), 1);
 }
 
+mod perimeter_curves;
 mod styles_and_strokes;
 mod views;

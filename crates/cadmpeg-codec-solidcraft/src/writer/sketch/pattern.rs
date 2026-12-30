@@ -3,8 +3,8 @@
 
 use super::super::expr::{parts_copies, pitch_total, turn_degrees};
 use super::{
-    configured_value, indexed_point, point_id, push_named, refuse, scalar, unit_direction, weld,
-    welded, Construct, EntityIndices, SketchEntityMap, POINT_AGREEMENT_MM,
+    indexed_point, point_id, push_named, refuse, scalar, unit_direction, weld, welded, Construct,
+    EntityIndices, SketchEntityMap, POINT_AGREEMENT_MM,
 };
 use crate::history::{rounded_turn, COUNT_EXTENT};
 use cadmpeg_core::{json, CodecError};
@@ -14,7 +14,6 @@ use cadmpeg_ir::design::ops::shared::{RunSides, Spacing};
 use cadmpeg_ir::design::ops::sketch::{
     Operand, Planar, SketchPattern, SketchPatternDirection, SketchPatternLayout,
 };
-use cadmpeg_ir::design::parameter::ParameterValue;
 use cadmpeg_ir::design::selection::PrincipalEntity;
 use cadmpeg_ir::scalar::{Angle, Length};
 use serde_json::Value;
@@ -27,11 +26,11 @@ fn count(ctx: &Construct<'_>, dim: &Dimension<u32>) -> Result<(u32, Option<Strin
     let (n, expr) = match dim {
         Dimension::Literal(n) => (*n, None),
         Dimension::Parameter(id) => {
-            let Some(ParameterValue::Integer(n)) = configured_value(ctx.source, id) else {
+            let Some(n) = ctx.source.ir.dimension_value(dim).ok().flatten() else {
                 return Err(bad());
             };
             (
-                u32::try_from(n).map_err(|_| bad())?,
+                n,
                 Some(ctx.lineage.parameters.get(id).ok_or_else(bad)?.clone()),
             )
         }
@@ -43,7 +42,7 @@ fn count(ctx: &Construct<'_>, dim: &Dimension<u32>) -> Result<(u32, Option<Strin
     Ok((n, expr))
 }
 
-fn dimension<T: Copy>(
+fn dimension<T: Copy + serde::de::DeserializeOwned>(
     ctx: &Construct<'_>,
     dim: &Dimension<T>,
     get: fn(T) -> f64,

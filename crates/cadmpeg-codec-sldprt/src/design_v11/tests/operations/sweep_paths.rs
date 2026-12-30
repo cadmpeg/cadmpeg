@@ -145,6 +145,7 @@ fn a_loft_guide_takes_the_curves_of_its_contour() {
         sections: Ok(vec![Ok(sketch.clone()), Ok(sketch)]),
         guides: Ok(vec![None, None, None]),
         short_form: false,
+        guide_short_form: false,
     };
     objects.lofts.insert(loft, operands);
     let (timeline, _, _) =
@@ -228,5 +229,50 @@ fn a_walked_path_without_a_chain_takes_the_whole_spatial_sketch() {
             _ => None,
         };
         assert_eq!(target, whole.then_some(PickTarget::FeatureResult(sketch)));
+    }
+}
+
+/// The listed sections replace the stored ones, and the stored guides keep the form that they
+/// were read in.
+#[test]
+fn a_loft_of_listed_sections_reports_the_assumed_form_of_its_guides_alone() {
+    use crate::carchive::reader::WalkedEntity;
+    use crate::carchive::references::ReferenceList;
+
+    let (ir, read, native, _) = with_chained_sketch("moBlend_c");
+    let lane = &native.feature_input_lanes[0];
+    let name = lane.names.iter().find(|name| name.value == "Last");
+    let at = usize::try_from(name.unwrap().offset).unwrap();
+    let (sketch, loft) = (record_id(&native, "Sketch1"), record_id(&native, "Last"));
+    for guide_short_form in [true, false] {
+        let mut exact = crate::resolved_features::profiles::ExactProfiles::default();
+        let sections = vec![Some(WalkedEntity::Curve(8)); 2];
+        let list = ReferenceList {
+            at,
+            items: Some(sections),
+        };
+        walk_of(&mut exact, &lane.id).reference_lists = vec![list];
+        let mut objects =
+            super::super::objects(&native.feature_histories, &native.feature_input_lanes);
+        objects.witnessed.exact_profiles = &exact;
+        let operands = LoftOperands {
+            sections: Ok(vec![Ok(sketch.clone()), Err("unread".to_owned())]),
+            guides: Ok(vec![None]),
+            short_form: true,
+            guide_short_form,
+        };
+        objects.lofts.insert(loft.clone(), operands);
+        let (timeline, _, typed) =
+            super::super::typed_timeline_with_read(&ir, &native, None, objects, &read);
+        let feature = timeline_feature(&timeline, "Last");
+        let Operation::Loft(loft) = &feature.definition.operation else {
+            panic!("loft")
+        };
+        assert_eq!(super::sketch_sections(loft), 2);
+        let form = super::super::noted(
+            &typed.operations,
+            crate::loss::SldprtLossCode::FeatureComponentSourceFormAssumed,
+        );
+        assert_eq!(form.is_some(), guide_short_form);
     }
 }

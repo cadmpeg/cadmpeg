@@ -545,3 +545,103 @@ fn a_physical_material_that_no_library_states_charges_a_loss() {
     assert_eq!(charges.len(), 1);
     assert!(charges[0].message.contains("PrismMaterial-018"));
 }
+
+/// A second body can have a material assignment with the token of the override,
+/// which gives an appearance with the identifiers of the token and no look.
+#[test]
+fn an_override_with_an_undecoded_token_replaces_no_decoded_appearance() {
+    use crate::test_support::appearance_fixture::{
+        f3d_with_appearance_record_and_assets, BODY_VISUAL, EARLIER_BODY_PRESENTATION,
+    };
+    use crate::test_support::protein_fixture::GENERATED_COLOR;
+    use cadmpeg_f3d_native::records::bodies::DesignBodyBindingWire;
+
+    const UNDECODED: &str = "00000000-2222-3333-4444-555555555555";
+    const OWN_UNDECODED: &str = "22222222-2222-3333-4444-555555555555";
+    for (own_token, other_body, shown, snapshot, losses) in [
+        (Some(BODY_VISUAL), true, BODY_VISUAL, false, 1),
+        (Some(BODY_VISUAL), true, BODY_VISUAL, true, 1),
+        (Some(OWN_UNDECODED), true, UNDECODED, false, 1),
+        // The record of the body itself is left out here.
+        (Some(OWN_UNDECODED), false, OWN_UNDECODED, true, 2),
+        (None, true, UNDECODED, false, 1),
+        (None, true, UNDECODED, true, 1),
+    ] {
+        let assets = [(BODY_VISUAL, GENERATED_COLOR)];
+        let f3d = f3d_with_appearance_record_and_assets(
+            &synthetic_geometry_smbh(),
+            EARLIER_BODY_PRESENTATION,
+            UNDECODED,
+            &assets,
+        );
+        let result = crate::test_support::native_fixture::decode_full(&f3d);
+        let mut native = f3d_native(result.ir());
+        for binding in &mut native.design_body_bindings {
+            if snapshot {
+                let mut wire = DesignBodyBindingWire::from(binding.clone());
+                wire.blob_name = wire.blob_name.replace(".smbh", ".smb");
+                *binding = wire.try_into().unwrap();
+            }
+            assert_eq!(binding.of_snapshot_map(), snapshot);
+        }
+        crate::test_support::zip_fixture::with_scan(&f3d, |scan| {
+            let ctx = cadmpeg_core::decode::test_support::service_decode_context();
+            let mut assets = crate::materials::decode_assets(&ctx, scan).unwrap();
+            let assets_decoded = assets.appearances.len();
+            for stream in &mut assets.bulkstreams {
+                let set = &mut stream.body_appearances.set;
+                set.retain(|(_, token)| other_body || &**token != BODY_VISUAL);
+            }
+            let own = assets.design_assignments();
+            let mut other = own[0].clone();
+            other.id.push_str("-other");
+            other.asm_body_key += 1;
+            other.visual_guid = UNDECODED.to_owned().try_into().unwrap();
+            other.visual_preset = None;
+            let assignments = own
+                .into_iter()
+                .filter_map(|mut own| {
+                    own.visual_guid = own_token?.to_owned().try_into().unwrap();
+                    own.visual_preset = None;
+                    Some(own)
+                })
+                .chain(other_body.then_some(other))
+                .collect::<Vec<_>>();
+            let materials = crate::materials::bind_with_body_bindings(
+                &ctx,
+                assets,
+                &[],
+                &assignments,
+                &native.design_body_bindings,
+            )
+            .unwrap();
+            let [binding] = materials.bindings.as_slice() else {
+                panic!("one binding: {:#?}", materials.bindings)
+            };
+            let bound = materials
+                .appearances
+                .iter()
+                .find(|appearance| appearance.id == binding.appearance)
+                .unwrap();
+            assert_eq!(bound.visual_guid.as_deref(), Some(shown));
+            assert_eq!(materials.decoded_appearances(), assets_decoded);
+            let cadmpeg_ir::appearance::AppearanceTarget::Body(body) = &binding.target.entity
+            else {
+                panic!("a body")
+            };
+            assert_eq!(
+                materials.occurrence_appearances.yields(body),
+                snapshot,
+                "{own_token:?}"
+            );
+            let unread = F3dLossCode::BodyAppearanceUnread.kind();
+            let unread = materials.losses.iter().filter(|loss| loss.code == unread);
+            assert_eq!(
+                unread.count(),
+                losses,
+                "{own_token:?} {:#?}",
+                materials.losses
+            );
+        });
+    }
+}

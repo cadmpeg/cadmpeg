@@ -1,29 +1,23 @@
 // SPDX-License-Identifier: Apache-2.0
 //! Local geometry from source-selected outer `DataBloc` fields.
 
+#![cfg_attr(not(test), deny(clippy::arithmetic_side_effects))]
+
 use cadmpeg_core::decode::{index_from_u32, View};
 use cadmpeg_ir::math::{Point2, Point3, Vector3};
 use cadmpeg_ir::scalar::IncreasingParameterInterval;
 
-use crate::checked::{is_unit_pair, ExactDeviation, ExactHypotUnitVector3, UnitFrame3};
+use crate::checked::{is_unit_pair, ExactDeviation};
 use crate::native::entity_record::{CatiaEntityRecord, CatiaEntityRecordBody};
-use crate::wire::tokens::{ordinal_entry, tag_entry};
+use crate::wire::tokens::{ordinal_entry, read_entity_identity, tag_entry};
 
 pub(super) fn chart(
     entity: &CatiaEntityRecord,
     data_bloc_index: u32,
 ) -> Option<(Point3, Vector3, Vector3)> {
     let values = selected_values::<9>(entity, data_bloc_index, 0x07e0, 10)?;
-    let horizontal = ExactHypotUnitVector3::new([values[0], values[1], values[2]])?;
-    let vertical = ExactHypotUnitVector3::new([values[3], values[4], values[5]])?;
-    let normal = Vector3::from(horizontal.get()).cross(Vector3::from(vertical.get()));
-    let normal = ExactHypotUnitVector3::new([normal.x, normal.y, normal.z])?;
-    UnitFrame3::right_handed(normal, horizontal, vertical)?;
-    Some((
-        Point3::new(values[6], values[7], values[8]),
-        Vector3::from(horizontal.get()),
-        Vector3::from(vertical.get()),
-    ))
+    let (origin, horizontal, vertical, _normal) = crate::sketch::frame::chart_frame(&values)?;
+    Some((origin, horizontal, vertical))
 }
 
 pub(super) fn point(entity: &CatiaEntityRecord, data_bloc_index: u32) -> Option<Point2> {
@@ -50,7 +44,7 @@ pub(super) fn integer(entity: &CatiaEntityRecord, schema_index: u32) -> Option<i
         value_header(payload, 0x1cc0)?;
         let value = match payload.u8()? {
             0x80 => payload.i32_le()?,
-            code @ 0x81..=0xd0 => i32::from(code - 0x81),
+            code @ 0x81..=0xd0 => i32::from(code.checked_sub(0x81)?),
             _ => return None,
         };
         (payload.u8()? == 0xfe).then_some(value)
@@ -121,7 +115,7 @@ fn selected<T>(
                 if let Some([size, 0x84]) = inline.array::<2>() {
                     if (0xe8..=0xef).contains(&size) {
                         inline
-                            .skip(usize::from(size - 0xe7))
+                            .skip(usize::from(size.checked_sub(0xe7).ok_or(MalformedField)?))
                             .ok_or(MalformedField)?;
                         payload = inline;
                         field_start = false;
@@ -162,29 +156,19 @@ fn selected<T>(
 }
 
 fn compact_counter(payload: &mut View<'_>) -> Option<()> {
-    match payload.u8()? {
-        0x80 => payload.skip(4)?,
-        0x81..=0xd0 => {}
-        0xd1..=0xe4 => payload.skip(1)?,
-        _ => return None,
-    }
-    Some(())
+    read_entity_identity(payload, false).map(|_| ())
 }
 
 fn packet<const N: usize>(payload: &mut View<'_>, value_type: u16, layout: u8) -> Option<[f64; N]> {
     value_header(payload, value_type)?;
-    if payload.u8()? != 0x80 + layout || payload.u8()? != 0x81 {
+    if payload.u8()? != 0x80_u8.checked_add(layout)? || payload.u8()? != 0x81 {
         return None;
     }
     let mut values = [0.0; N];
     for value in &mut values {
-        *value = match payload.u8()? {
-            0xe6 => payload.f64_le()?,
-            0xe7 => 1.0,
-            0xe8 => 0.0,
-            0xe9 => -1.0,
-            _ => return None,
-        };
+        let (parsed, end) = crate::native::properties::real(payload.unread(), 0)?;
+        payload.skip(end)?;
+        *value = parsed;
         if !value.is_finite() {
             return None;
         }

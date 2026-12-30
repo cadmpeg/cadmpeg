@@ -1,5 +1,6 @@
 // SPDX-License-Identifier: Apache-2.0
 //! The value grammars of view-provider properties.
+#![cfg_attr(not(test), deny(clippy::arithmetic_side_effects))]
 
 use cadmpeg_core::CodecError;
 
@@ -176,17 +177,11 @@ pub(super) fn validate_gui_property(
             })?;
         }
         "PropertyVector" => {
-            for attribute in ["valueX", "valueY", "valueZ"] {
-                let value = scalar(attribute)?.parse::<f64>().map_err(|_| {
-                    CodecError::malformed(format_args!(
-                        "GUI property {property_name} has an invalid vector"
-                    ))
-                })?;
-                if !value.is_finite() {
-                    return Err(CodecError::malformed(format_args!(
-                        "GUI property {property_name} has a non-finite vector"
-                    )));
-                }
+            let mut values = [scalar("valueX")?, scalar("valueY")?, scalar("valueZ")?].into_iter();
+            if crate::facts::vector_components(|_| values.next()).is_none() {
+                return Err(CodecError::malformed(format_args!(
+                    "GUI property {property_name} has an invalid or non-finite vector"
+                )));
             }
         }
         "PropertyMaterial" => validate_gui_material(root, property_name)?,
@@ -280,68 +275,69 @@ fn validate_gui_string_list(
     .map(drop)
 }
 
-fn validate_gui_integer_list(
-    root: roxmltree::Node<'_, '_>,
+fn validate_gui_flat_sequence<'a, K: PartialOrd>(
+    root: roxmltree::Node<'a, '_>,
     property_name: &str,
-    require_sorted_unique: bool,
+    tag: &str,
+    item_tag: &str,
+    noun: &str,
+    sorted_unique: bool,
+    mut read_key: impl FnMut(roxmltree::Node<'a, '_>) -> Result<K, CodecError>,
 ) -> Result<(), CodecError> {
-    let tag = if require_sorted_unique {
-        "IntegerSet"
-    } else {
-        "IntegerList"
-    };
-    let values = flat_gui_records(root, property_name, tag, "value", |value| {
-        !value.has_tag_name("I")
+    let records = flat_gui_records(root, property_name, tag, noun, |value| {
+        !value.has_tag_name(item_tag)
     })?;
     let mut previous = None;
-    for value in values {
-        let number = value
-            .attribute("v")
-            .ok_or_else(|| {
-                CodecError::malformed(format_args!(
-                    "GUI property {property_name} {tag} value has no v attribute"
-                ))
-            })?
-            .parse::<i64>()
-            .map_err(|_| {
-                CodecError::malformed(format_args!(
-                    "GUI property {property_name} {tag} value is not an integer"
-                ))
-            })?;
-        if require_sorted_unique && previous.is_some_and(|previous| number <= previous) {
+    for value in records {
+        let key = read_key(value)?;
+        if sorted_unique && previous.as_ref().is_some_and(|prev| key <= *prev) {
             return Err(CodecError::malformed(format_args!(
-                "GUI property {property_name} IntegerSet is not sorted and unique"
+                "GUI property {property_name} {tag} is not sorted and unique"
             )));
         }
-        previous = Some(number);
+        previous = Some(key);
     }
     Ok(())
 }
 
+fn validate_gui_integer_list(
+    root: roxmltree::Node<'_, '_>,
+    property_name: &str,
+    sorted_unique: bool,
+) -> Result<(), CodecError> {
+    let tag = if sorted_unique {
+        "IntegerSet"
+    } else {
+        "IntegerList"
+    };
+    validate_gui_flat_sequence(root, property_name, tag, "I", "value", sorted_unique, |v| {
+        let raw = v.attribute("v").ok_or_else(|| {
+            CodecError::malformed(format_args!(
+                "GUI property {property_name} {tag} value has no v attribute"
+            ))
+        })?;
+        raw.parse::<i64>().map_err(|_| {
+            CodecError::malformed(format_args!(
+                "GUI property {property_name} {tag} value is not an integer"
+            ))
+        })
+    })
+}
+
 fn validate_gui_map(root: roxmltree::Node<'_, '_>, property_name: &str) -> Result<(), CodecError> {
-    let items = flat_gui_records(root, property_name, "Map", "item tag", |value| {
-        !value.has_tag_name("Item")
-    })?;
-    let mut previous_key = None;
-    for value in items {
-        let key = value.attribute("key").ok_or_else(|| {
+    validate_gui_flat_sequence(root, property_name, "Map", "Item", "item tag", true, |v| {
+        let key = v.attribute("key").ok_or_else(|| {
             CodecError::malformed(format_args!(
                 "GUI property {property_name} Map item has no key"
             ))
         })?;
-        if value.attribute("value").is_none() {
+        if v.attribute("value").is_none() {
             return Err(CodecError::malformed(format_args!(
                 "GUI property {property_name} Map item has no value"
             )));
         }
-        if previous_key.is_some_and(|previous| key <= previous) {
-            return Err(CodecError::malformed(format_args!(
-                "GUI property {property_name} Map keys are not sorted and unique"
-            )));
-        }
-        previous_key = Some(key);
-    }
-    Ok(())
+        Ok(key)
+    })
 }
 
 fn flat_gui_records<'a, 'input>(
@@ -378,32 +374,6 @@ pub(super) fn validate_gui_records(
         )));
     }
     Ok(())
-}
-
-fn sole_gui_value<'a, 'input>(
-    property: roxmltree::Node<'a, 'input>,
-    property_name: &str,
-    tag: &str,
-) -> Result<roxmltree::Node<'a, 'input>, CodecError> {
-    crate::persistence::sole_element(property).ok_or_else(|| {
-        CodecError::malformed(format_args!(
-            "GUI property {property_name} requires one {tag} value"
-        ))
-    })
-}
-
-pub(super) fn sole_gui_list<'a, 'input>(
-    property: roxmltree::Node<'a, 'input>,
-    property_name: &str,
-    tag: &str,
-) -> Result<roxmltree::Node<'a, 'input>, CodecError> {
-    let root = sole_gui_value(property, property_name, tag)?;
-    if !root.has_tag_name(tag) {
-        return Err(CodecError::malformed(format_args!(
-            "GUI property {property_name} requires a leading {tag} value"
-        )));
-    }
-    Ok(root)
 }
 
 pub(super) fn gui_list_count(
@@ -548,17 +518,11 @@ fn validate_gui_geometry_value(
     property_name: &str,
     expected_tag: &str,
 ) -> Result<(), CodecError> {
-    let mut roots = property.children().filter(roxmltree::Node::is_element);
-    let Some(root) = roots.next().filter(|_| roots.next().is_none()) else {
-        return Err(CodecError::malformed(format_args!(
-            "GUI property {property_name} requires exactly one {expected_tag} value"
-        )));
-    };
-    if !root.has_tag_name(expected_tag) {
-        return Err(CodecError::malformed(format_args!(
-            "GUI property {property_name} requires a leading {expected_tag} value"
-        )));
-    }
+    let root = crate::persistence::sole_tagged_element(
+        property,
+        expected_tag,
+        format_args!("GUI property {property_name}"),
+    )?;
 
     let mut side_references = property
         .descendants()
@@ -605,7 +569,11 @@ fn validate_gui_points_transform(
             ))
         })?;
         finite &= value.is_finite();
-        count += 1;
+        count = count.checked_add(1).ok_or_else(|| {
+            CodecError::malformed(format_args!(
+                "GUI property {property_name} Points transform scalar count overflows"
+            ))
+        })?;
     }
     if count != 16 || !finite {
         return Err(CodecError::malformed(format_args!(
@@ -619,17 +587,11 @@ fn validate_visual_layer_list(
     property: roxmltree::Node<'_, '_>,
     property_name: &str,
 ) -> Result<(), CodecError> {
-    let mut roots = property.children().filter(roxmltree::Node::is_element);
-    let Some(root) = roots.next().filter(|_| roots.next().is_none()) else {
-        return Err(CodecError::malformed(format_args!(
-            "GUI property {property_name} requires exactly one VisualLayerList value"
-        )));
-    };
-    if !root.has_tag_name("VisualLayerList") {
-        return Err(CodecError::malformed(format_args!(
-            "GUI property {property_name} requires a leading VisualLayerList value"
-        )));
-    }
+    let root = crate::persistence::sole_tagged_element(
+        property,
+        "VisualLayerList",
+        format_args!("GUI property {property_name}"),
+    )?;
     let count = root
         .attribute("count")
         .ok_or_else(|| {
@@ -711,7 +673,11 @@ fn validate_gui_expression_engine(
     property: roxmltree::Node<'_, '_>,
     property_name: &str,
 ) -> Result<(), CodecError> {
-    let root = sole_gui_list(property, property_name, "ExpressionEngine")?;
+    let root = crate::persistence::sole_tagged_element(
+        property,
+        "ExpressionEngine",
+        format_args!("GUI property {property_name}"),
+    )?;
     let count = gui_list_count(root, property_name, "ExpressionEngine", "count")?;
     if root
         .children()
@@ -753,7 +719,11 @@ fn validate_gui_shape_list(
     property: roxmltree::Node<'_, '_>,
     property_name: &str,
 ) -> Result<(), CodecError> {
-    let root = sole_gui_list(property, property_name, "ShapeList")?;
+    let root = crate::persistence::sole_tagged_element(
+        property,
+        "ShapeList",
+        format_args!("GUI property {property_name}"),
+    )?;
     validate_gui_records(root, property_name, "ShapeList", "record", |shape| {
         !shape.has_tag_name("TopoShape")
             || (shape.attribute("file").is_none()
@@ -768,8 +738,12 @@ fn validate_gui_attribute_value(
     tag: &str,
     attribute: &str,
 ) -> Result<(), CodecError> {
-    let root = sole_gui_value(property, property_name, tag)?;
-    if !root.has_tag_name(tag) || root.attribute(attribute).is_none() {
+    let root = crate::persistence::sole_tagged_element(
+        property,
+        tag,
+        format_args!("GUI property {property_name}"),
+    )?;
+    if root.attribute(attribute).is_none() {
         return Err(CodecError::malformed(format_args!(
             "GUI property {property_name} {tag} value is invalid"
         )));
@@ -783,7 +757,11 @@ fn validate_gui_tagged_list(
     tag: &str,
     record: &str,
 ) -> Result<(), CodecError> {
-    let root = sole_gui_list(property, property_name, tag)?;
+    let root = crate::persistence::sole_tagged_element(
+        property,
+        tag,
+        format_args!("GUI property {property_name}"),
+    )?;
     validate_gui_records(root, property_name, tag, "record tag", |node| {
         !node.has_tag_name(record)
     })

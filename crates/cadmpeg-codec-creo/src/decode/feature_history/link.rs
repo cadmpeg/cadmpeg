@@ -1,7 +1,9 @@
 // SPDX-License-Identifier: Apache-2.0
 //! Sketch-history links and generated surface identity helpers.
 
-use super::super::sketch_ids::{model_sketch_id, section_owner_feature_id};
+use super::super::sketch_ids::{
+    definition_id_counts, model_sketch_id_with_counts, section_owner_feature_id,
+};
 use super::super::uniqueness::{
     unique_feature_definition_for_transform, unique_section_transforms,
 };
@@ -19,6 +21,7 @@ pub(in super::super) fn link_feature_sketch_history(
     feature_ids: &BTreeSet<IrFeatureId>,
     features: &mut [FeatureRecord],
 ) -> Result<(), CodecError> {
+    let counts = definition_id_counts(scan);
     for transform in unique_section_transforms(&scan.features.section_transforms) {
         let Some(feature_id) = transform.feature_id else {
             continue;
@@ -32,7 +35,7 @@ pub(in super::super) fn link_feature_sketch_history(
         else {
             continue;
         };
-        let Some(sketch) = model_sketch_id(scan, definition) else {
+        let Some(sketch) = model_sketch_id_with_counts(&counts, definition) else {
             continue;
         };
         let Some(sketch_feature) = section_owner_feature_id(scan, transform.definition_id, &sketch)
@@ -392,26 +395,21 @@ pub(in super::super) fn ordered_family_surface_bindings_for_feature(
 }
 
 pub(in super::super) fn profile_segment_ids(
-    definition_id: u32,
+    sketch: &cadmpeg_ir::design::ids::SketchId,
     segments: &[&crate::feature::definitions::FeatureSegment],
     profiles: &[Vec<SectionUse>],
 ) -> BTreeSet<u32> {
     let mut ids = BTreeSet::new();
     for segment in segments {
-        let matches = profiles.iter().flatten().any(|entity_use| {
-            let Some(suffix) = entity_use
-                .entity
-                .as_str()
-                .strip_prefix("creo:featdefs:sketch_entity#")
-            else {
-                return false;
-            };
-            let Some((scope, external)) = suffix.split_once(':') else {
-                return false;
-            };
-            crate::identity::matches_numbered_identity(scope, "", definition_id)
-                && crate::identity::matches_numbered_identity(external, "", segment.external_id)
-        });
+        let expected = super::super::sketch_ids::sketch_member_text(
+            sketch,
+            "sketch_entity",
+            segment.external_id,
+        );
+        let matches = profiles
+            .iter()
+            .flatten()
+            .any(|entity_use| entity_use.entity.as_str() == expected);
         if matches {
             ids.insert(segment.external_id);
         }

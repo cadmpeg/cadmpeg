@@ -2,6 +2,8 @@
 //! The second member table of a profile-2d object (§5.1), which holds the
 //! current member list, and the trailing third list of detached dimensions.
 
+#![cfg_attr(not(test), deny(clippy::arithmetic_side_effects))]
+
 use cadmpeg_ir::design::ops::sketch::PlanarCurve;
 
 use super::{CONSTRUCTION_SENTINEL, NO_MEMBER, WORD};
@@ -37,8 +39,14 @@ pub(super) struct MemberTables {
     pub(super) fallback: bool,
 }
 
-const _: () = assert!(current::FIRST_MEMBER == current::COUNT + WORD);
-const _: () = assert!(trailing::FIRST_MEMBER == trailing::COUNT + WORD);
+const _: () = assert!(matches!(
+    current::COUNT.checked_add(WORD),
+    Some(current::FIRST_MEMBER)
+));
+const _: () = assert!(matches!(
+    trailing::COUNT.checked_add(WORD),
+    Some(trailing::FIRST_MEMBER)
+));
 
 fn second_table(list: &Object<'_>, first_len: usize) -> Option<(Vec<u32>, usize)> {
     let base = profile_2d::FIRST_MEMBER.checked_add(first_len.checked_mul(WORD)?)?;

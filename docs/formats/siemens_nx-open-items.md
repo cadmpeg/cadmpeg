@@ -220,9 +220,9 @@ or assign its semantic role.
 
 **Question.** How are sketch constraints, driving dimensions, construction/reference flags, rational B-splines with non-unit weights, and the `feature_history` scalar-pair fallback records serialized and linked to solved sketch entities?
 
-**Known.** `siemens_nx.md` §7.1 defines the cross-section `feature_history` -> `model` join (`UGS::SKETCH_tol_csys` -> `UGS::SKETCH_new_sketch`) that projects sketch name, orthonormal plane frame (`SketchOrigin::Stored`), and solved planar `Point`, `Line`, `Circle`, `Arc` (including included curves), `Ellipse`, and open or periodic unit-weight `Nurbs` entities, and distinguishes genuinely empty sketches from unprojected sketches. `siemens_nx.md` §7.1 also defines the `feature_history` scalar-pair fallback lanes retained when no `model` sketch entities are decoded.
+**Known.** `siemens_nx.md` §7.1 defines the cross-section `feature_history` -> `model` join (`UGS::SKETCH_tol_csys` -> `UGS::SKETCH_new_sketch`) that projects sketch name, orthonormal plane frame (`SketchOrigin::Stored`), and solved planar `Point`, `Line`, `Circle`, `Arc` (including included curves), `Ellipse`, and open or periodic unit-weight `Nurbs` entities, and distinguishes genuinely empty sketches from unprojected sketches. `siemens_nx.md` §7.1 also defines the `feature_history` scalar-pair fallback lanes retained when no `model` sketch entities are decoded. In the `model` section, `UGS::SKETCH_new_sketch` stores a counted constraint list immediately after the geometric-entities lane anchored at `e0 18 01 10 81 01 <count:compact_u15> <model_ref>...`, referencing `UGS::CS2_constraint` (owning sketch `e0 38 01 10 81 ...`, entity refs `c4 01 0a 81 01 <count> <refs...>`, and constraint-type bytes after `80 f3 03 04 01 c0 45 ...`) and `UGS::CS2_dim_constraint` (dimension ref `c4 01 0a 61 <ref>` and scalar value after `80 f3 04 04 01 c0 45 00 00 03 01 <om_scalar>`). A separate `0x60`-prefixed 9-byte scalar encoding has been observed inside a `UGS::MATRIX` record referenced by solved sketch arcs; its decoding rule is not yet established.
 
-**Need.** We must identify the `model`-section encoding of sketch constraints, driving dimensions, construction/reference flags, and non-unit-weight rational spline sketch entities, as well as the coordinate space and owner roles of the `feature_history` scalar-pair lanes.
+**Need.** We must identify the `UGS::CS2_constraint` enum codes, driving-dimension semantics, construction/reference flags, non-unit-weight rational spline sketch entities, and the `0x60`-prefixed 9-byte scalar encoding in `UGS::MATRIX`, as well as the coordinate space and owner roles of the `feature_history` scalar-pair lanes.
 
 ### OM-03. `DATUM_PLANE` parametric inputs and matrix-free planes
 
@@ -373,7 +373,7 @@ face or feature set assigns either group a selection role. Compact values that e
 
 **Question.** Which serialized relations bind seed features or bodies, reference-pattern layouts, and `Geometry Instance` storage fields to patterned operations?
 
-**Known.** `siemens_nx.md` §7.1 defines cross-section OM joins that project linear and circular `Pattern Feature` and `Pattern Geometry` layouts (directions or axis, integer instance counts, and pitch expressions) into `PatternLayout::Linear` and `PatternLayout::Circular` while leaving `seeds` as `Unread`. `siemens_nx.md` §7.1 also defines the ten-slot construction-reference graph, the separate counted reference lane, and the `Geometry Instance` offset-store reference.
+**Known.** `siemens_nx.md` §7.1 defines cross-section OM joins that project linear and circular `Pattern Feature` and `Pattern Geometry` layouts (directions or axis, integer instance counts, and pitch expressions) into `PatternLayout::Linear` and `PatternLayout::Circular`, and the seeds and members of a `Pattern Feature`, while leaving the `seeds` of a `Pattern Geometry` as `Unread`. `siemens_nx.md` §7.1 also defines the ten-slot construction-reference graph, the separate counted reference lane, and the `Geometry Instance` offset-store reference.
 
 **Need.** Identify the seed-selection and reference-pattern links before projecting seed picks and non-linear/non-circular pattern layouts.
 
@@ -383,21 +383,21 @@ face or feature set assigns either group a selection role. Compact values that e
 
 **Question.** Which owning-pattern relations assign each counted instance-row scalar its physical role, units, and reference frame?
 
-**Known.** `siemens_nx.md` §7.1 "`Pattern Feature` and `Pattern Geometry` payloads contain at most one transform lane." and `siemens_nx.md` §7.1 "`Pattern Feature` also admits the wide-row form" define the pattern atom encodings, the `1/4` value scale, exact values, row order, and boundaries. `siemens_nx.md` §7.1 "The pattern row schema index addresses the owning OM section class declaration" defines the instance-class identity.
+**Known.** `siemens_nx.md` §7.1 "`Pattern Feature` and `Pattern Geometry` payloads contain at most one transform lane." and `siemens_nx.md` §7.1 "`Pattern Feature` also admits the wide-row form" define the pattern atom encodings, the `1/4` value scale, exact values, row order, and boundaries. `siemens_nx.md` §7.1 "The pattern row schema index addresses the owning OM section class declaration" defines the instance-class identity. The place and the key at the end of a row are resolved. A row of an instance that is off both axes of a grid holds a scalar for each direction. The row forms of §7.1 hold one, so the transform lane of such a pattern stays unread; the places and the keys of its rows are read.
 
-**Need.** Identify the owning pattern definition, scalar field roles, unit rules, reference frame, and meaning of the fifth wide-row cell before constructing neutral pattern coordinates or controls.
+**Need.** Identify the owning pattern definition, scalar field roles, unit rules, reference frame, the row form with two scalars, and meaning of the fifth wide-row cell before constructing neutral pattern coordinates or controls.
 
-**Conflict.** The instance class and terminal modes select object identity and byte layout; they do not assign pitch, span, angle, axis, or coordinate roles. Equality with an expression or a final-geometry coordinate does not bind a row to that expression or geometric instance. A rotation-matrix identity in four wide-row cells does not assign the fifth cell. Counted-row selectors have no resolved instance or frame relation.
+**Conflict.** The instance class and terminal modes select object identity and byte layout; they do not assign pitch, span, angle, axis, or coordinate roles. Equality with an expression or a final-geometry coordinate does not bind a row to that expression or geometric instance. A rotation-matrix identity in four wide-row cells does not assign the fifth cell. The place of an instance is a count of steps and states no length or angle.
 
-### OM-20. Pattern-row selector roles
+### OM-20. Keys of `Pattern Geometry` rows
 
-**Question.** Which owning-pattern relation maps a compact row key to an instance, and what do keys outside ordinary instance numbering mean?
+**Question.** Which instance does the key of a `Pattern Geometry` row name, and what joins the counted reference lane to the keys?
 
-**Known.** `siemens_nx.md` §7.1 "`Pattern Feature` and `Pattern Geometry` payloads contain at most one transform lane." defines exact unsigned compact keys and explicit row ordinals. The same-section row class is `UGS::ModlUtils::PatternInstance`. Ordinary keys can number repeated instances from two with the master numbered one. The separate counted reference lane retains its own ordered object indices.
+**Known.** `siemens_nx.md` §7.1 "`Pattern Feature` and `Pattern Geometry` payloads contain at most one transform lane." defines the place and the key at the end of a row. In a `Pattern Feature`, the key is the number less one of an instance, and `siemens_nx.md` §7.1 "**Pattern members.**" defines the operations of this instance. The same-section row class is `UGS::ModlUtils::PatternInstance`. The separate counted reference lane retains its own ordered object indices.
 
-**Need.** Identify the owning-pattern key domain and serialized key-to-instance relation before assigning seed, transform, or output operands. Establish the interpretation of zero and extended keys without converting the compact-index field to a signed integer or importing the two public API index domains.
+**Need.** Identify the relation from a `Pattern Geometry` row to its instance before assigning seed, transform, or output operands of that operation.
 
-**Conflict.** Compact keys can differ from row ordinal plus one and recur in distinct operation-owned lanes. Numeric equality with a data-block, OM object, operation, or fast-load identity does not establish a typed reference. No serialized relation joins the counted reference lane to these keys or binds either lane to construction-graph roles.
+**Conflict.** Keys recur in distinct operation-owned lanes, and the keys of a lane can have gaps. Numeric equality with a data-block, OM object, operation, or fast-load identity does not establish a typed reference. No serialized relation joins the counted reference lane to the keys or binds either lane to construction-graph roles.
 
 ### OM-21. `Multi Instance Output` roles
 
@@ -675,16 +675,6 @@ assigns control geometry, continuity, or terminal semantics.
 
 **Conflict.** The operation label and body-write relation identify the family, but the admitted object-index and payload lanes do not assign unique source-face, mirror-plane, or copy-or-replace roles.
 
-### OM-68. `Mirror Feature` construction roles
-
-**Question.** Which serialized fields define the seed features of a `Mirror Feature` operation?
-
-**Known.** `siemens_nx.md` §7.1 defines the `Mirror Feature` label as a mirror of features about a plane. The decoder resolves the mirror plane from a unique linked `DatumPlane` object or from the inline 3×4 Householder reflection matrix (`ff 06 ff ff ff ff 01 ff 00 00 01 02 <matrix_cls>`). The seed feature selection remains an unread input, so the operation still carries the construction-incomplete loss.
-
-**Need.** We must identify the seed features to construct a complete neutral feature-mirror operation.
-
-**Conflict.** The operation label and reflection matrix identify the family and mirror plane, but no admitted object-index or payload lane assigns the seed-feature role.
-
 ### OM-58. `SUBDIVISION_BODY` construction roles
 
 **Question.** Which serialized fields define the source body and subdivision roles of a body-writing `SUBDIVISION_BODY` operation?
@@ -797,13 +787,13 @@ these records by one.
 
 **Need.** Save a part with one `OFFSET_CURVE`, one `MIRROR_SET`, and one `ABSOLUTE_DATUM_PLANE`, changing one operand or placement control per save. Compare the operation payloads and owning OM class declarations.
 
-### OM-4065A. `IDENTICAL INSTANCE OUTPUT` and `Instance Feature` seed and instance roles
+### OM-4065A. `IDENTICAL INSTANCE OUTPUT` instance roles
 
-**Question.** Which serialized relations bind the compact selectors in `IDENTICAL INSTANCE OUTPUT` and the payloads of `Instance Feature` operations to the seed geometry, transform rows, and result bodies?
+**Question.** Which serialized relations bind the compact selectors in `IDENTICAL INSTANCE OUTPUT` to the seed geometry, transform rows, and result bodies?
 
-**Known.** `siemens_nx.md` §7.1 defines the counted selector lane of `IDENTICAL INSTANCE OUTPUT` (`row[count-1]`, ordinals `2..count`) and records both labels as pattern-history families. The decoder maps both labels to an unresolved pattern definition under `nx/feature.family-construction-unresolved`.
+**Known.** `siemens_nx.md` §7.1 defines the counted selector lane of `IDENTICAL INSTANCE OUTPUT` (`row[count-1]`, ordinals `2..count`) and the relation of an `Instance Feature` to its pattern, its place and the features that it owns. When every member of a resolved `Pattern Feature` or `Mirror Feature` has a valid instance index, non-empty `Instance Feature` entries, and exactly one unique `IDENTICAL INSTANCE OUTPUT` per seed (with no other owned feature), the decoder absorbs those `Instance Feature` and `IDENTICAL INSTANCE OUTPUT` records into the owning pattern or mirror while keeping its instances implicit with its exact seeds and layout. Any other `IDENTICAL INSTANCE OUTPUT`, and an `Instance Feature` whose pattern states no members, stays an unresolved pattern definition under `nx/feature.family-construction-unresolved`.
 
-**Need.** Save a linear pattern producing identical instances, then change the count and suppress one instance. Compare the `IDENTICAL INSTANCE OUTPUT` selector lane and `Instance Feature` records with the owning `Pattern Feature` and result bodies.
+**Need.** Save a linear pattern producing identical instances, then change the count and suppress one instance. Compare the `IDENTICAL INSTANCE OUTPUT` selector lane with the owning `Instance Feature` and the result bodies.
 
 ### OM-4065B. Merged entity names across multiple feature result `GROUP`s
 
@@ -827,7 +817,7 @@ A current entity of one result `GROUP` can be older than the `GROUP`, or newer o
 
 **Question.** Which serialized OM fields bind the remaining unread operands of `EXTRUDE`, `HOLE PACKAGE`, `CHAMFER`, `BLEND`, `THICKEN_SHEET`, and `RIB` operations (such as the faces or edges that operations other than `BLEND` and `CHAMFER` select, hole thread standards and start/end chamfers, rib wall thickness, and profiles without an earlier owning sketch)?
 
-**Known.** `siemens_nx.md` §7.1 defines cross-section OM joins that project `EXTRUDE` limits (including `UGS::SNAP_TO_selected` as `Limit::ToGeometry` with an unread target and no offset), direction, Boolean mode, and owning sketch profile, `SWP104` revolve and tube operands, `BLEND` constant radius and picked edges, `CHAMFER` size expressions and picked edges, `SHELL` wall thickness, `DRAFT` angle, pull direction, and neutral plane, `Mirror Feature` datum plane or inline Householder reflection matrix, `CYLINDER`, `SPHERE`, and `BLOCK` primitive dimensions and placements, `THICKEN_SHEET` one-side wall thickness, `SIMPLE HOLE` / `HOLE PACKAGE` / `CBORE_HOLE` / `CSUNK_HOLE` diameters, depths, until-selected limits (with an unread target and no offset), counterbore/countersink heads, drill-point or flat bottoms, and placements, and linear/circular `Pattern Feature` and `Pattern Geometry` layouts, while charging `nx/feature.construction-incomplete` for selections and operands not read from the OM payload (such as face or seed picks, edge picks of operations other than `BLEND` and `CHAMFER`, until-selected target references and offset frames, hole thread standards, rib operands, and profile curves without an earlier owning sketch).
+**Known.** `siemens_nx.md` §7.1 defines cross-section OM joins that project `EXTRUDE` limits (including `UGS::SNAP_TO_selected` as `Limit::ToGeometry` with an unread target and no offset), direction, Boolean mode, target body, and owning sketch profile, `SWP104` revolve and tube operands, `BLEND` constant radius and picked edges, `CHAMFER` size expressions and picked edges, `SHELL` wall thickness, `DRAFT` angle, pull direction, and neutral plane, `Mirror Feature` datum plane or inline Householder reflection matrix, `CYLINDER`, `SPHERE`, and `BLOCK` primitive dimensions and placements, `THICKEN_SHEET` one-side wall thickness, `SIMPLE HOLE` / `HOLE PACKAGE` / `CBORE_HOLE` / `CSUNK_HOLE` diameters, depths, until-selected limits (with an unread target and no offset), counterbore/countersink heads, drill-point or flat bottoms, and placements, and linear/circular `Pattern Feature` and `Pattern Geometry` layouts, while charging `nx/feature.construction-incomplete` for selections and operands not read from the OM payload (such as face or seed picks, edge picks of operations other than `BLEND` and `CHAMFER`, until-selected target references and offset frames, hole thread standards, rib operands, and profile curves without an earlier owning sketch).
 
 **Need.** For each family, save a minimal single-feature part twice, changing one authored control (face selection, thread standard, or rib thickness) per save, and compare the operation payload frames and referenced objects.
 

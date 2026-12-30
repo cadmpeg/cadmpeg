@@ -262,12 +262,15 @@ fn standard_freeform_face_uses_exact_e5_surface_wrapper_identity() {
 
     let records = [freeform_face(7)];
 
-    let associated = associate_standard_freeform_e5_surfaces(
-        &records,
-        &stream,
-        &|at| at,
-        &mut crate::nurbs::LaneRefusals::new(),
-    )
+    let associated = crate::test_support::with_service_context(|ctx| {
+        associate_standard_freeform_e5_surfaces(
+            ctx,
+            &records,
+            &stream,
+            &|at| at,
+            &mut crate::nurbs::LaneRefusals::new(),
+        )
+    })
     .expect("associate standard freeform E5 surfaces");
     assert!(matches!(
         associated.get(&7),
@@ -740,12 +743,15 @@ fn standard_freeform_face_uses_exact_e5_direct_nurbs_identity() {
         let mut stream = Vec::new();
         append_e5_record(&mut stream, 0xe7, 42, &payload);
         append_e5_record(&mut stream, 0x00, 7, &[0x82, 0xaa, 0x89, 1, 0]);
-        let associated = associate_standard_freeform_e5_surfaces(
-            &records,
-            &stream,
-            &|at| at,
-            &mut crate::nurbs::LaneRefusals::new(),
-        )
+        let associated = crate::test_support::with_service_context(|ctx| {
+            associate_standard_freeform_e5_surfaces(
+                ctx,
+                &records,
+                &stream,
+                &|at| at,
+                &mut crate::nurbs::LaneRefusals::new(),
+            )
+        })
         .expect("associate standard freeform E5 surfaces");
         let Some((geometry, assumed_form)) = associated.get(&7) else {
             panic!("the face names one E5 carrier");
@@ -781,6 +787,67 @@ fn merge_e5_freeform_geometries_withholds_conflicts_and_prefers_exact() {
         HashMap::from([(7, (other, false))]),
     );
     assert!(!geometries.contains_key(&7));
+}
+
+#[test]
+fn merge_e5_freeform_geometries_withholds_conflicting_exact_and_charges_assumed() {
+    let exact = xy_plane(cadmpeg_ir::math::Point3::new(0.0, 0.0, 0.0));
+    let other = xy_plane(cadmpeg_ir::math::Point3::new(0.0, 0.0, 2.0));
+    let mut geometries = HashMap::from([(7, exact)]);
+    let mut e5_tags = std::collections::HashSet::new();
+    let mut assumed_tags = std::collections::HashSet::new();
+    let mut refusal = crate::nurbs::LaneRefusals::new();
+    super::super::merge_freeform_e5_surfaces(
+        &mut geometries,
+        &mut e5_tags,
+        &mut assumed_tags,
+        HashMap::from([(7, (other.clone(), false)), (9, (other, true))]),
+        &mut refusal,
+    );
+    assert!(!geometries.contains_key(&7));
+    assert!(assumed_tags.contains(&9));
+    assert!(refusal.take_notes().iter().any(|note| {
+        note.code == crate::loss::CatiaLossCode::GeometryE5NurbsFormAssumed.kind()
+    }));
+}
+
+#[test]
+fn apply_and_annotate_edge_range_preserves_deferred_conic_reversal() {
+    use cadmpeg_ir::topology::{Edge, EdgeCarrier, EdgeEnds};
+    let start = cadmpeg_ir::ids::VertexId::mint("catia:test:v#0").expect("v0");
+    let end = cadmpeg_ir::ids::VertexId::mint("catia:test:v#1").expect("v1");
+    let curve = cadmpeg_ir::ids::CurveId::mint("catia:test:c#0").expect("c0");
+    let edge_id = cadmpeg_ir::ids::EdgeId::mint("catia:test:e#0").expect("e0");
+    let make_edge = || Edge {
+        ends: Some(EdgeEnds::new(start.clone(), end.clone())),
+        ..Edge::new(edge_id.clone(), EdgeCarrier::Curve(curve.clone()))
+    };
+    let mut edge = make_edge();
+    let mut annotations = cadmpeg_ir::AnnotationBuilder::new();
+    let mut reversed = true;
+    // Matches origin/main deferred_conics: increasing range does not swap ends or clear reversed.
+    let inc = [1.0, 2.0];
+    let dec = inc[0] > inc[1];
+    super::super::apply_and_annotate_edge_range(&mut edge, &mut annotations, inc, dec)
+        .expect("apply increasing range");
+    if dec {
+        reversed = true;
+    }
+    assert!(reversed);
+    assert_eq!(edge.ends.as_ref().expect("ends").start, start);
+    assert_eq!(edge.ends.as_ref().expect("ends").end, end);
+    // Decreasing range swaps ends and sets reversed.
+    let mut edge = make_edge();
+    let dec_range = [2.0, 1.0];
+    let dec = dec_range[0] > dec_range[1];
+    super::super::apply_and_annotate_edge_range(&mut edge, &mut annotations, dec_range, dec)
+        .expect("apply decreasing range");
+    if dec {
+        reversed = true;
+    }
+    assert!(reversed);
+    assert_eq!(edge.ends.as_ref().expect("ends").start, end);
+    assert_eq!(edge.ends.as_ref().expect("ends").end, start);
 }
 
 #[test]

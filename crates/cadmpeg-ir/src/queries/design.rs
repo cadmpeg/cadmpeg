@@ -357,6 +357,16 @@ impl<'a> DesignRecords<'a> {
             .map(|&(scope, _)| scope)
     }
 
+    /// The definition a feature belongs to: its `component` where stated,
+    /// else its scope's definition (§5.8).
+    pub fn owner_definition(&self, feature: &str) -> Option<&'a crate::ids::ProductDefinitionId> {
+        let (&feature, record) = self.features.get_key_value(feature)?;
+        record.component.as_ref().or_else(|| {
+            let scope = self.scope_of(MemberKey::Feature(feature))?;
+            self.scopes.get(scope).map(|scope| &scope.definition)
+        })
+    }
+
     pub fn container_of(&self, position: PositionKey<'_>) -> Option<&'a Container> {
         let id = match position {
             PositionKey::Start(id) => id,

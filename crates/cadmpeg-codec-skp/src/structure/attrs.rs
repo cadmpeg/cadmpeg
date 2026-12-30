@@ -2,6 +2,8 @@
 //! Document metadata, options, shadow settings, attribute dictionaries, and
 //! bounded JSON serialization for nested `AttrValue::Array` values.
 
+#![cfg_attr(not(test), deny(clippy::arithmetic_side_effects))]
+
 use std::f64::consts::PI;
 
 use cadmpeg_core::decode::u64_from_index;
@@ -749,7 +751,11 @@ impl JsonWriter<'_> {
                     if i > 0 && !self.push_bounded(",") {
                         break;
                     }
-                    self.write_value(item, depth + 1);
+                    let Some(next_depth) = depth.checked_add(1) else {
+                        self.truncated = true;
+                        break;
+                    };
+                    self.write_value(item, next_depth);
                 }
                 if !self.truncated {
                     self.push_bounded("]");
@@ -760,7 +766,7 @@ impl JsonWriter<'_> {
 }
 
 fn snake_key(key: &str) -> String {
-    let mut out = String::with_capacity(key.len() + 4);
+    let mut out = String::with_capacity(key.len());
     for (idx, ch) in key.chars().enumerate() {
         if ch.is_ascii_uppercase() {
             if idx > 0 {

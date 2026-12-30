@@ -64,6 +64,12 @@ impl CurveHead {
     }
 }
 
+/// Whether the 64-byte head is a selected construction line: value 2, profile
+/// locus, role 2, state 0 and selector byte `0x0c`.
+pub(super) fn construction_line_head(payload: &[u8], offset: usize) -> bool {
+    CurveHead::at(payload, offset) == Some(CurveHead(2, Locus::Profile, 2, 0, 0x0c))
+}
+
 /// Whether the two endpoint words at `ends` precede the word `selector` and
 /// the f64 -1.0.
 pub(super) fn curve_body(payload: &[u8], offset: usize, ends: usize, selector: u32) -> bool {

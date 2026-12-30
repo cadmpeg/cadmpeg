@@ -12,6 +12,8 @@
 //! line is the one the pcurve stores, so nothing is assumed, approximated or
 //! left out, as with the choice between the two signs of an edge interval.
 
+#![cfg_attr(not(test), deny(clippy::arithmetic_side_effects))]
+
 use std::collections::{BTreeMap, BTreeSet};
 
 use cadmpeg_core::decode::DecodeContext;
@@ -152,10 +154,7 @@ pub(super) fn restate_line_pcurves(
             let Some(ends) = &edge.ends else {
                 continue;
             };
-            let [start, end] = match coedge.sense {
-                Sense::Forward => [&ends.start, &ends.end],
-                Sense::Reversed => [&ends.end, &ends.start],
-            };
+            let (start, end) = ends.along(coedge.sense);
             let (Some(start), Some(end)) =
                 (vertices.get(start.as_str()), vertices.get(end.as_str()))
             else {

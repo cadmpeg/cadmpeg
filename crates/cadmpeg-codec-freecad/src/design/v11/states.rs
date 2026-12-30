@@ -39,15 +39,14 @@ use cadmpeg_ir::design::evaluation::{BaseChain, Evaluation, StateBase, StateCont
 use cadmpeg_ir::design::feature::{builds_tool_body, FeatureOperation};
 use cadmpeg_ir::design::ids::EvaluationId;
 use cadmpeg_ir::design::ids::FeatureId;
-use cadmpeg_ir::design::names::{NameEntry, NameTable, NativeName, NativeNameValue};
+use cadmpeg_ir::design::names::{NameEntry, NameTable};
 use cadmpeg_ir::design::refs::{
     EntityRef, Evaluated, InState, Member, Position, RecordRef, StateRef,
 };
 use cadmpeg_ir::document::CadIr;
 use cadmpeg_ir::geometry::pcurve::Pcurve;
 use cadmpeg_ir::geometry::{
-    Curve, CurveGeometry, ProceduralCurve, ProceduralSurface, SolvedCurveGeometry,
-    SolvedSurfaceGeometry, Surface, SurfaceGeometry,
+    Curve, CurveGeometry, ProceduralCurve, ProceduralSurface, Surface, SurfaceGeometry,
 };
 use cadmpeg_ir::identity_hash::FastBuildHasher;
 use cadmpeg_ir::ids::{
@@ -733,12 +732,11 @@ fn name_occurrence(
     let Some(text) = NonBlankString::new(mapped) else {
         return Ok(());
     };
+    let native =
+        crate::facts::native_name_from(cadmpeg_ir::design::names::NativeNameValue::Text(text));
     let entity = mint_entity(occurrence.indexed_name, id)?;
     entries.entry(entity).or_insert(NameEntry {
-        native: Some(NativeName {
-            codec: cadmpeg_ir::codec_id!("fcstd"),
-            value: NativeNameValue::Text(text),
-        }),
+        native: Some(native),
         ..NameEntry::new()
     });
     Ok(())
@@ -980,12 +978,13 @@ share_but_source_object!(Point, SubdSurface);
 
 impl Share for Surface {
     fn share(&mut self, base: &Self, _: &[Owners; 2]) -> bool {
-        let Self {
-            id,
-            geometry,
-            source_object: _,
-        } = self;
-        let shared = *id == base.id && shown(geometry) == shown(&base.geometry);
+        let shared = share_solved(
+            self.id == base.id,
+            &self.geometry,
+            &base.geometry,
+            true,
+            SurfaceGeometry::solved,
+        );
         if shared {
             self.source_object.clone_from(&base.source_object);
         }
@@ -995,15 +994,13 @@ impl Share for Surface {
 
 impl Share for Curve {
     fn share(&mut self, base: &Self, _: &[Owners; 2]) -> bool {
-        let Self {
-            id,
-            geometry,
-            parameter_range,
-            source_object: _,
-        } = self;
-        let shared = *id == base.id
-            && *parameter_range == base.parameter_range
-            && shown_curve(geometry) == shown_curve(&base.geometry);
+        let shared = share_solved(
+            self.id == base.id,
+            &self.geometry,
+            &base.geometry,
+            self.parameter_range == base.parameter_range,
+            CurveGeometry::solved,
+        );
         if shared {
             self.source_object.clone_from(&base.source_object);
         }
@@ -1023,12 +1020,28 @@ impl Share for ProceduralCurve {
     }
 }
 
-fn shown(geometry: &SurfaceGeometry) -> Result<&SolvedSurfaceGeometry, &SurfaceGeometry> {
-    geometry.solved().ok_or(geometry)
-}
-
-fn shown_curve(geometry: &CurveGeometry) -> Result<&SolvedCurveGeometry, &CurveGeometry> {
-    geometry.solved().ok_or(geometry)
+/// Ids match, `extra` holds (a curve's parameter range; true for a surface),
+/// and the solved geometry matches. A carrier with no solved geometry is
+/// compared as itself, so a solved carrier and an unsolved one do not share.
+fn share_solved<G, S>(
+    ids_match: bool,
+    geometry: &G,
+    base: &G,
+    extra: bool,
+    solved: impl for<'a> Fn(&'a G) -> Option<&'a S>,
+) -> bool
+where
+    G: PartialEq,
+    S: PartialEq,
+{
+    if !(ids_match && extra) {
+        return false;
+    }
+    match (solved(geometry), solved(base)) {
+        (Some(left), Some(right)) => left == right,
+        (None, None) => geometry == base,
+        _ => false,
+    }
 }
 
 #[derive(Default)]
@@ -1580,6 +1593,37 @@ trait Carrier: Record + Sized {
     }
 }
 
+/// Solved value, then the construction that produces it in parentheses, or `n`.
+fn produced<V: Serialize, P: Serialize>(
+    key: &mut Key<'_>,
+    value: &V,
+    producer: Option<&P>,
+) -> Result<(), CodecError> {
+    key.value(value, &[])?;
+    match producer {
+        Some(construction) => {
+            key.tag(b'(');
+            key.value(construction, &["id"])?;
+            key.tag(b')');
+        }
+        None => key.tag(b'n'),
+    }
+    Ok(())
+}
+
+/// The owning carrier's id, or `n`, then this construction without its own id.
+fn owned<V: Serialize>(
+    key: &mut Key<'_>,
+    owner: Option<&str>,
+    value: &V,
+) -> Result<(), CodecError> {
+    match owner {
+        Some(owner) => key.string(owner),
+        None => key.tag(b'n'),
+    }
+    key.value(value, &["id"])
+}
+
 impl Carrier for Point {}
 impl Carrier for Pcurve {}
 impl Carrier for SubdSurface {}
@@ -1588,16 +1632,11 @@ impl Carrier for Edge {}
 
 impl Carrier for Surface {
     fn content(&self, side: &Side<'_>, key: &mut Key<'_>) -> Result<(), CodecError> {
-        key.value(&self.geometry.solved(), &[])?;
-        match side.surface_producers.get(self.id.as_str()) {
-            Some(construction) => {
-                key.tag(b'(');
-                key.value(*construction, &["id"])?;
-                key.tag(b')');
-            }
-            None => key.tag(b'n'),
-        }
-        Ok(())
+        produced(
+            key,
+            &self.geometry.solved(),
+            side.surface_producers.get(self.id.as_str()).copied(),
+        )
     }
 
     fn hidden(&self) -> Option<&str> {
@@ -1610,16 +1649,11 @@ impl Carrier for Surface {
 
 impl Carrier for Curve {
     fn content(&self, side: &Side<'_>, key: &mut Key<'_>) -> Result<(), CodecError> {
-        key.value(&(self.geometry.solved(), &self.parameter_range), &[])?;
-        match side.curve_producers.get(self.id.as_str()) {
-            Some(construction) => {
-                key.tag(b'(');
-                key.value(*construction, &["id"])?;
-                key.tag(b')');
-            }
-            None => key.tag(b'n'),
-        }
-        Ok(())
+        produced(
+            key,
+            &(self.geometry.solved(), &self.parameter_range),
+            side.curve_producers.get(self.id.as_str()).copied(),
+        )
     }
 
     fn hidden(&self) -> Option<&str> {
@@ -1632,11 +1666,11 @@ impl Carrier for Curve {
 
 impl Carrier for ProceduralSurface {
     fn content(&self, side: &Side<'_>, key: &mut Key<'_>) -> Result<(), CodecError> {
-        match side.surface_owners.get(self.id.as_str()) {
-            Some(owner) => key.string(owner),
-            None => key.tag(b'n'),
-        }
-        key.value(self, &["id"])
+        owned(
+            key,
+            side.surface_owners.get(self.id.as_str()).copied(),
+            self,
+        )
     }
 
     fn owner<'o>(&self, owners: &'o Owners) -> Option<&'o str> {
@@ -1646,11 +1680,7 @@ impl Carrier for ProceduralSurface {
 
 impl Carrier for ProceduralCurve {
     fn content(&self, side: &Side<'_>, key: &mut Key<'_>) -> Result<(), CodecError> {
-        match side.curve_owners.get(self.id.as_str()) {
-            Some(owner) => key.string(owner),
-            None => key.tag(b'n'),
-        }
-        key.value(self, &["id"])
+        owned(key, side.curve_owners.get(self.id.as_str()).copied(), self)
     }
 
     fn owner<'o>(&self, owners: &'o Owners) -> Option<&'o str> {

@@ -382,4 +382,71 @@ mod tests {
         let overlapped = (0..attempts).any(|_| two_phase_overlaps());
         assert_eq!(overlapped, parallel, "neutral and native did not overlap");
     }
+
+    fn three_way_overlaps() -> bool {
+        use std::sync::{Condvar, Mutex};
+        use std::thread::ThreadId;
+        use std::time::Duration;
+
+        let arena = DecodeArena::new();
+        let mut policy = DecodePolicy::service();
+        policy.limits.max_entities = 100;
+        let (ctx, _) = DecodeContext::from_root_bytes(&[], &arena, &policy).expect("context");
+        let arrived = Mutex::new([None::<ThreadId>; 3]);
+        let changed = Condvar::new();
+        let meets_peers = |slot: usize| {
+            let id = std::thread::current().id();
+            let mut guard = arrived.lock().expect("lock");
+            guard[slot] = Some(id);
+            changed.notify_all();
+            let (guard, _) = changed
+                .wait_timeout_while(guard, Duration::from_secs(1), |ids| {
+                    ids.iter().any(Option::is_none)
+                })
+                .expect("wait");
+            let [Some(a), Some(b), Some(c)] = *guard else {
+                return false;
+            };
+            a != b && b != c && a != c
+        };
+        let res = run_validation_phases::<CodecError>(
+            &ctx,
+            3,
+            false,
+            |ctx| {
+                let met = meets_peers(0);
+                ctx.charge_entities(10, "neutral")?;
+                Ok(ValidationReport {
+                    findings: vec![finding("neutral", if met { "ok" } else { "seq" })],
+                    ..ValidationReport::new(ValidationCoverage::default())
+                })
+            },
+            |ctx| {
+                let met = meets_peers(1);
+                ctx.charge_entities(20, "native")?;
+                Ok(vec![finding("native", if met { "ok" } else { "seq" })])
+            },
+            |ctx| {
+                let met = meets_peers(2);
+                ctx.charge_entities(30, "measured")?;
+                Ok(vec![finding("measured", if met { "ok" } else { "seq" })])
+            },
+        );
+        let (report, native, measured) = res.expect("validation phases");
+        assert_eq!(ctx.usage().entities, 60);
+        report.findings[0].message.ends_with(":ok")
+            && native[0].message.ends_with(":ok")
+            && measured[0].message.ends_with(":ok")
+    }
+
+    #[test]
+    fn overlapped_runs_neutral_native_and_measured_concurrently() {
+        let three_way = cadmpeg_core::parallelism() >= 3;
+        let attempts = if three_way { 60 } else { 1 };
+        let overlapped = (0..attempts).any(|_| three_way_overlaps());
+        assert_eq!(
+            overlapped, three_way,
+            "neutral, native, and measured did not overlap on three threads"
+        );
+    }
 }

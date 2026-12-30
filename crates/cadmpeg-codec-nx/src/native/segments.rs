@@ -1,6 +1,8 @@
 // SPDX-License-Identifier: Apache-2.0
 //! Segment-index, stream-link, and body-lineage extractors and record types.
 
+#![cfg_attr(not(test), deny(clippy::arithmetic_side_effects))]
+
 use std::collections::{BTreeMap, BTreeSet};
 
 use serde::{Deserialize, Serialize};
@@ -225,9 +227,7 @@ fn sole_binding(
     bindings: &[SegmentBodyBinding],
     pred: impl Fn(&SegmentBodyBinding) -> bool,
 ) -> Option<&SegmentBodyBinding> {
-    let mut matches = bindings.iter().filter(|binding| pred(binding));
-    let binding = matches.next()?;
-    matches.next().is_none().then_some(binding)
+    crate::om::unique_candidate(bindings.iter().filter(|binding| pred(binding)))
 }
 
 pub(super) fn unique_segment_body_binding(
@@ -505,15 +505,15 @@ pub(super) fn boolean_offset_store_resolution(
     operation: &FeatureBooleanOperation,
     columns: &BTreeMap<u32, Option<&DataBlock>>,
 ) -> BooleanOffsetStoreResolution {
-    let participant_count = operation.tools.len() + 1;
     let participants = std::iter::once(operation.target.token.value())
         .chain(operation.tools.iter().map(|token| token.token.value()));
     let mut has_offset_store_evidence = false;
-    let mut resolved_count = 0usize;
+    let mut all_resolved = true;
     let mut section_ordinal = None;
     let mut complete = BTreeMap::new();
     for object_index in participants {
         let Some(block) = columns.get(&object_index) else {
+            all_resolved = false;
             continue;
         };
         let Some(block) = block else {
@@ -525,12 +525,11 @@ pub(super) fn boolean_offset_store_resolution(
             return BooleanOffsetStoreResolution::Unresolved;
         }
         section_ordinal = Some(block.section_ordinal);
-        resolved_count += 1;
     }
     if !has_offset_store_evidence {
         return BooleanOffsetStoreResolution::None;
     }
-    if resolved_count != participant_count {
+    if !all_resolved {
         return BooleanOffsetStoreResolution::Unresolved;
     }
     BooleanOffsetStoreResolution::Complete(complete)
@@ -722,8 +721,8 @@ pub(super) fn segment_body_bindings(
     };
     let entry_offset = entry.file_span().map_or(0, |(offset, _)| offset);
     let word_at = |word: usize| {
-        let row = index.row(word / 3)?;
-        Some(match word % 3 {
+        let row = index.row(word.checked_div(3)?)?;
+        Some(match word.checked_rem(3)? {
             0 => row.type_code,
             1 => row.subtype_code,
             _ => row.value,

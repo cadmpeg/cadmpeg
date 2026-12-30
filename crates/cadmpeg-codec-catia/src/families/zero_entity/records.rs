@@ -3,6 +3,8 @@
 //! Decodes analytic (plane, cylinder, cone, torus) and inline non-rational
 //! NURBS surface carriers from a zero-entity record stream.
 
+#![cfg_attr(not(test), deny(clippy::arithmetic_side_effects))]
+
 /// Zero-entity `a9 03` stream surface decoders.
 use cadmpeg_core::decode::index_from_u32;
 use cadmpeg_core::decode::{DecodeContext, View};
@@ -27,6 +29,11 @@ use crate::layout::zero_entity_edge_stride_5e1a as edge_5e1a;
 use crate::layout::zero_entity_pcurve_2171 as pcurve_2171;
 use crate::layout::zero_entity_vertex_owner_5d06 as vertex_5d06;
 use crate::wire::bytes::{f64_le, f64_point, f64_vector};
+
+/// The element at one-based `ordinal` in `records`.
+pub(crate) fn by_ordinal<T>(records: &[T], ordinal: u32) -> Option<&T> {
+    records.get(usize::try_from(ordinal.checked_sub(1)?).ok()?)
+}
 
 /// A directly decoded analytic carrier in the zero-entity `a9 03` stream.
 #[derive(Debug, Clone)]
@@ -109,7 +116,7 @@ impl ZeroEntityLoopMembers {
         }
         terminal_id
             .checked_sub(gap)?
-            .checked_sub(u32::try_from(member_count.get() - 1).ok()?)?;
+            .checked_sub(u32::try_from(member_count.get().checked_sub(1_usize)?).ok()?)?;
         Some(Self {
             terminal_id,
             gap,
@@ -126,8 +133,10 @@ impl ZeroEntityLoopMembers {
     }
 
     pub(crate) fn member_ids(&self) -> impl Iterator<Item = u32> + '_ {
-        std::iter::successors(Some(self.terminal_id - self.gap), |id| id.checked_sub(1))
-            .take(self.member_count.get())
+        std::iter::successors(self.terminal_id.checked_sub(self.gap), |id| {
+            id.checked_sub(1)
+        })
+        .take(self.member_count.get())
     }
 
     fn support_slots(&self) -> impl Iterator<Item = u32> + '_ {
@@ -135,31 +144,13 @@ impl ZeroEntityLoopMembers {
     }
 }
 
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, cadmpeg_derive::WireCode)]
 #[repr(u8)]
+#[wire(repr = u8, method = as_byte, error = "invalid zero-entity loop class")]
 pub(crate) enum ZeroEntityLoopClass {
     Outer41 = 0x41,
     Bound50 = 0x50,
     ReversedC1 = 0xc1,
-}
-
-impl ZeroEntityLoopClass {
-    const fn from_byte(byte: u8) -> Option<Self> {
-        match byte {
-            0x41 => Some(Self::Outer41),
-            0x50 => Some(Self::Bound50),
-            0xc1 => Some(Self::ReversedC1),
-            _ => None,
-        }
-    }
-
-    pub(crate) const fn as_byte(self) -> u8 {
-        match self {
-            Self::Outer41 => 0x41,
-            Self::Bound50 => 0x50,
-            Self::ReversedC1 => 0xc1,
-        }
-    }
 }
 
 #[derive(Debug, Clone, PartialEq)]
@@ -208,6 +199,7 @@ pub(crate) struct ZeroEntityOrientedUsePair {
     pub(crate) header_pos: usize,
     pub(crate) header_record_ordinal: u32,
     base_columns: [u32; 2],
+    side_allocations: [[u32; 2]; 2],
     pub(crate) uses: [ZeroEntityOrientedUse; 2],
 }
 
@@ -217,8 +209,10 @@ impl ZeroEntityOrientedUsePair {
     }
 
     pub(crate) const fn allocations(&self, slot: ZeroEntityUseSlot) -> [u32; 2] {
-        let side = slot.side();
-        [self.base_columns[0] + side, self.base_columns[1] + side]
+        match slot {
+            ZeroEntityUseSlot::First => self.side_allocations[0],
+            ZeroEntityUseSlot::Second => self.side_allocations[1],
+        }
     }
 }
 
@@ -401,27 +395,44 @@ pub(crate) fn zero_entity_records_in_range_checked(
     let mut records = Vec::new();
     let mut position = range.start;
     let mut truncated_at = None;
-    while let Some(skipped) = data
-        .get(position + a9_03::FAMILY..range.end)
+    while let Some(skipped) = position
+        .checked_add(a9_03::FAMILY)
+        .and_then(|start| data.get(start..range.end))
         .and_then(|rest| memchr::memmem::find(rest, &[0xa9, 0x03]))
     {
-        position += skipped;
-        if position + a9_03::LEN > range.end {
+        let Some(next_position) = position.checked_add(skipped) else {
+            truncated_at = Some(position);
+            break;
+        };
+        position = next_position;
+        if position
+            .checked_add(a9_03::LEN)
+            .is_none_or(|end| end > range.end)
+        {
             truncated_at = Some(position);
             break;
         }
-        let tag = [
-            data[position + a9_03::TAG_HI],
-            data[position + a9_03::TAG_LO_LENGTH_DRIVER],
-        ];
-        let nominal_end =
-            position.checked_add(usize::from(data[position + a9_03::TAG_LO_LENGTH_DRIVER]) + 12);
+        let (Some(&tag_hi), Some(&tag_lo)) = (
+            position
+                .checked_add(a9_03::TAG_HI)
+                .and_then(|at| data.get(at)),
+            position
+                .checked_add(a9_03::TAG_LO_LENGTH_DRIVER)
+                .and_then(|at| data.get(at)),
+        ) else {
+            truncated_at = Some(position);
+            break;
+        };
+        let tag = [tag_hi, tag_lo];
+        let nominal_end = usize::from(tag_lo)
+            .checked_add(12_usize)
+            .and_then(|len| position.checked_add(len));
         let Some(nominal_end) = nominal_end else {
             truncated_at = Some(position);
             break;
         };
         let end = if tag == [0x21, 0x18] {
-            if data.get(position.checked_add(12).unwrap_or(data.len())) == Some(&0x10) {
+            if position.checked_add(12_usize).and_then(|at| data.get(at)) == Some(&0x10) {
                 let Some(end) = zero_entity_2118_logical_end(data, position) else {
                     truncated_at = Some(position);
                     break;
@@ -498,7 +509,10 @@ fn zero_entity_nurbs_layout(data: &[u8], record: usize) -> Option<ZeroEntityNurb
 
     let pole_marker_start = grid.checked_sub(3)?;
     let available = pole_marker_start.checked_sub(knot_start)?;
-    let minimum_after_u = 2usize.checked_mul(5)?.checked_add(1)?.checked_add(2 * 13)?;
+    let minimum_after_u = 2usize
+        .checked_mul(5)?
+        .checked_add(1)?
+        .checked_add(2_usize.checked_mul(13)?)?;
     let max_u_distinct = available.checked_sub(minimum_after_u)?.checked_div(13)?;
     if max_u_distinct < 2 {
         return None;
@@ -571,7 +585,7 @@ fn zero_entity_nurbs_knot_lane(
     let control_count = mults
         .iter()
         .try_fold(0u32, |sum, value| sum.checked_add(*value))?
-        .checked_sub(degree + 1)?;
+        .checked_sub(degree.checked_add(1_u32)?)?;
     if !(1..=9).contains(&degree)
         || usize::try_from(control_count).ok()? != expected_control_count
         || end != distinct_end.checked_add(distinct_count.checked_mul(5)?)?
@@ -656,8 +670,9 @@ pub(crate) fn zero_entity_ownership_roots_from_records(
         let mut valid = true;
         for index in 0..count {
             let Some(offset) = index
-                .checked_mul(5)
-                .and_then(|at| face_roster.pos.checked_add(13 + at))
+                .checked_mul(5_usize)
+                .and_then(|at| 13_usize.checked_add(at))
+                .and_then(|at| face_roster.pos.checked_add(at))
             else {
                 valid = false;
                 break;
@@ -687,28 +702,33 @@ pub(crate) fn zero_entity_ownership_roots_from_records(
 /// the decoder walks framed records.
 #[cfg(test)]
 fn zero_entity_surfaces(data: &[u8]) -> Vec<ZeroEntitySurface> {
-    zero_entity_surfaces_from_records(
-        data,
-        &zero_entity_records(data),
-        &mut crate::nurbs::LaneRefusals::new(),
-    )
+    crate::test_support::with_service_context(|ctx| {
+        zero_entity_surfaces_from_records(
+            ctx,
+            data,
+            &zero_entity_records(data),
+            &mut crate::nurbs::LaneRefusals::new(),
+        )
+    })
+    .expect("zero-entity surfaces within service budget")
 }
 
 pub(super) fn zero_entity_surfaces_from_records(
+    ctx: &DecodeContext<'_>,
     data: &[u8],
     records: &[ZeroEntityRecord],
     refusal: &mut crate::nurbs::LaneRefusals,
-) -> Vec<ZeroEntitySurface> {
+) -> Result<Vec<ZeroEntitySurface>, CodecError> {
     let mut surfaces = Vec::new();
     for &record in records {
-        if let Some(geometry) = zero_entity_surface_at(data, record.pos, refusal) {
+        if let Some(geometry) = zero_entity_surface_at(ctx, data, record.pos, refusal)? {
             surfaces.push(ZeroEntitySurface {
                 pos: record.pos,
                 geometry,
             });
         }
     }
-    surfaces
+    Ok(surfaces)
 }
 
 #[cfg(test)]
@@ -733,19 +753,28 @@ pub(crate) fn zero_entity_support_runs_from_records(
 ) -> Result<Vec<ZeroEntitySupportRun>, CodecError> {
     let mut runs = Vec::new();
     let mut index = 0usize;
-    while index + 1 < records.len() {
+    while index
+        .checked_add(1_usize)
+        .is_some_and(|n| n < records.len())
+    {
         let carrier_record = records[index];
-        let Some(carrier_geometry) = zero_entity_surface_at(data, carrier_record.pos, refusal)
+        let Some(carrier_geometry) =
+            zero_entity_surface_at(ctx, data, carrier_record.pos, refusal)?
         else {
-            index += 1;
+            index = index.checked_add(1_usize).ok_or_else(|| {
+                CodecError::malformed("zero-entity support record index overflow")
+            })?;
             continue;
         };
-        if records[index + 1].tag[0] != 0x21 {
-            index += 1;
+        let Some(next_index) = index.checked_add(1_usize) else {
+            break;
+        };
+        if records[next_index].tag[0] != 0x21 {
+            index = next_index;
             continue;
         }
         let mut supports = Vec::new();
-        let mut next = index + 1;
+        let mut next = next_index;
         while records
             .get(next)
             .is_some_and(|record| record.tag[0] == 0x21)
@@ -812,7 +841,9 @@ pub(crate) fn zero_entity_support_runs_from_records(
                 supports.clear();
                 break;
             }
-            next += 1;
+            next = next
+                .checked_add(1_usize)
+                .ok_or_else(|| CodecError::malformed("zero-entity support run index overflow"))?;
         }
         if !supports.is_empty() {
             runs.push(ZeroEntitySupportRun {
@@ -822,7 +853,7 @@ pub(crate) fn zero_entity_support_runs_from_records(
                 supports,
             });
         }
-        index = next.max(index + 1);
+        index = next.max(next_index);
     }
     let mut faces = zero_entity_faces_from_records(data, records);
     let loops = zero_entity_loops_from_records(data, records);
@@ -848,10 +879,16 @@ pub(crate) fn zero_entity_support_runs_from_records(
     }
     let mut loop_roster_is_valid = flattened_terminals == loop_terminals;
     if loop_roster_is_valid {
-        let mut loop_index = 0;
+        let mut loop_index = 0_usize;
         for (face, terminals) in faces.iter().zip(&face_terminals) {
-            let loop_end = loop_index + terminals.len();
-            let face_loops = &loops[loop_index..loop_end];
+            let Some(loop_end) = loop_index.checked_add(terminals.len()) else {
+                loop_roster_is_valid = false;
+                break;
+            };
+            let Some(face_loops) = loops.get(loop_index..loop_end) else {
+                loop_roster_is_valid = false;
+                break;
+            };
             loop_index = loop_end;
             if !face_loops.first().is_some_and(|outer| {
                 matches!(
@@ -912,11 +949,15 @@ pub(crate) fn drop_supports_with_refused_carriers(
             continue;
         }
         let mut scratch = crate::nurbs::LaneRefusals::new();
-        let Some(supports) = records[index + 1..]
-            .iter()
-            .take_while(|record| record.tag[0] == 0x21)
-            .map(|record| zero_entity_support_occurrence(data, *record, &mut scratch))
-            .collect::<Option<Vec<_>>>()
+        let Some(supports) = index
+            .checked_add(1_usize)
+            .and_then(|start| records.get(start..))
+            .and_then(|rest| {
+                rest.iter()
+                    .take_while(|record| record.tag[0] == 0x21)
+                    .map(|record| zero_entity_support_occurrence(data, *record, &mut scratch))
+                    .collect::<Option<Vec<_>>>()
+            })
         else {
             continue;
         };
@@ -1013,8 +1054,11 @@ pub(crate) fn oriented_closed_model_endpoints(
         if oriented.len() <= 1 {
             return None;
         }
-        let previous = (index + oriented.len() - 1) % oriented.len();
-        let next = (index + 1) % oriented.len();
+        let previous = index
+            .checked_add(oriented.len())?
+            .checked_sub(1_usize)?
+            .checked_rem(oriented.len())?;
+        let next = index.checked_add(1_usize)?.checked_rem(oriented.len())?;
         let (Some(previous), Some(next)) = (oriented[previous], oriented[next]) else {
             return None;
         };
@@ -1030,8 +1074,13 @@ pub(crate) fn oriented_closed_model_endpoints(
         .iter()
         .enumerate()
         .all(|(index, endpoints)| {
-            endpoints[1].distance(complete[(index + 1) % complete.len()][0].get())
-                <= CLOSURE_TOLERANCE
+            index
+                .checked_add(1_usize)
+                .and_then(|next| next.checked_rem(complete.len()))
+                .and_then(|next| complete.get(next))
+                .is_some_and(|next_endpoints| {
+                    endpoints[1].distance(next_endpoints[0].get()) <= CLOSURE_TOLERANCE
+                })
         })
         .then_some(complete)
 }
@@ -1053,20 +1102,27 @@ fn zero_entity_faces_from_records(
     let mut faces = Vec::new();
     for record in records {
         let face = (|| -> Option<ZeroEntityFace> {
-            if record.tag[0] != 0x5f || tagged_u32(data, record.pos + 7) != Some(1) {
+            if record.tag[0] != 0x5f
+                || tagged_u32(data, record.pos.checked_add(7_usize)?) != Some(1)
+            {
                 return None;
             }
             let count = data
-                .get(record.pos + 12)
+                .get(record.pos.checked_add(12_usize)?)
                 .and_then(|value| value.checked_sub(0x80))?;
             let count = usize::from(count);
-            if count < 2 || record.pos.checked_add(14 + count * 5) != Some(record.end) {
+            let expected_len = count.checked_mul(5_usize)?.checked_add(14_usize)?;
+            if count < 2 || record.pos.checked_add(expected_len) != Some(record.end) {
                 return None;
             }
             let mut allocations = Vec::new();
 
             for index in 0..count {
-                let value = tagged_u32(data, record.pos + 13 + index * 5)?;
+                let offset = record
+                    .pos
+                    .checked_add(13_usize)?
+                    .checked_add(index.checked_mul(5_usize)?)?;
+                let value = tagged_u32(data, offset)?;
                 allocations.push(value);
             }
             if allocations.contains(&0) {
@@ -1085,7 +1141,7 @@ fn zero_entity_faces_from_records(
                 return None;
             }
             let terminal_control = data
-                .get(record.end - 1)
+                .get(record.end.checked_sub(1_usize)?)
                 .and_then(|value| ZeroEntityFaceControl::from_byte(*value))?;
             Some(ZeroEntityFace {
                 pos: record.pos,
@@ -1114,63 +1170,73 @@ fn zero_entity_loops_from_records(
                 return None;
             }
             let reference_count = data
-                .get(record.pos + 12)
+                .get(record.pos.checked_add(12_usize)?)
                 .and_then(|value| value.checked_sub(0x80))?;
             let reference_count = usize::from(reference_count);
             if reference_count < 3 || reference_count % 2 == 0 {
                 return None;
             }
-            let edge_count = (reference_count - 1) / 2;
+            let last_ref = reference_count.checked_sub(1_usize)?;
+            let edge_count = last_ref / 2;
             let mut references = Vec::new();
 
             for index in 0..reference_count {
-                let value = tagged_u32(data, record.pos + 13 + index * 5)?;
+                let offset = record
+                    .pos
+                    .checked_add(13_usize)?
+                    .checked_add(index.checked_mul(5_usize)?)?;
+                let value = tagged_u32(data, offset)?;
                 references.push(value);
             }
             let mut edge_stride_distances = Vec::new();
-            edge_stride_distances.extend(
-                references[1..reference_count - 1]
-                    .iter()
-                    .step_by(2)
-                    .copied(),
-            );
+            edge_stride_distances.extend(references[1..last_ref].iter().step_by(2).copied());
             if edge_stride_distances.contains(&0) {
                 return None;
             }
-            let terminal_id = references[reference_count - 1];
+            let terminal_id = references[last_ref];
             let gap = terminal_id.checked_sub(references[0])?;
             let member_count = NonZeroUsize::new(edge_count)?;
             let members = ZeroEntityLoopMembers::try_new(terminal_id, gap, member_count)?;
             if !members
                 .member_ids()
-                .eq(references[..reference_count - 1].iter().step_by(2).copied())
+                .eq(references[..last_ref].iter().step_by(2).copied())
             {
                 return None;
             }
-            let trailer = record.pos.checked_add(13 + reference_count * 5)?;
+            let trailer = record
+                .pos
+                .checked_add(13_usize)?
+                .checked_add(reference_count.checked_mul(5_usize)?)?;
             let loop_class = data
-                .get(trailer + 1)
-                .and_then(|value| ZeroEntityLoopClass::from_byte(*value))?;
+                .get(trailer.checked_add(1_usize)?)
+                .and_then(|value| ZeroEntityLoopClass::try_from(*value).ok())?;
             let Ok(edge_count_byte) = u8::try_from(edge_count) else {
                 return None;
             };
-            if data.get(trailer) != Some(&(0x80 + edge_count_byte)) {
+            if data.get(trailer) != Some(&0x80_u8.checked_add(edge_count_byte)?) {
                 return None;
             }
-            let packed_length = (edge_count * 3).div_ceil(8);
-            if trailer.checked_add(3 + packed_length) != Some(record.end)
-                || data.get(trailer + 2 + packed_length) != Some(&0x01)
+            let packed_length = edge_count.checked_mul(3_usize)?.div_ceil(8);
+            let packed_start = trailer.checked_add(2_usize)?;
+            let packed_end = packed_start.checked_add(packed_length)?;
+            if packed_end.checked_add(1_usize) != Some(record.end)
+                || data.get(packed_end) != Some(&0x01)
             {
                 return None;
             }
-            let packed = data.get(trailer + 2..trailer + 2 + packed_length)?;
+            let packed = data.get(packed_start..packed_end)?;
             let mut forward_senses = Vec::new();
 
             for index in 0..edge_count {
-                let bit = index * 3;
-                let code = (0..3).fold(0, |code, offset| {
-                    code | (((packed[(bit + offset) / 8] >> ((bit + offset) % 8)) & 1) << offset)
-                });
+                let bit = index.checked_mul(3_usize)?;
+                let mut code = 0_u8;
+                for offset in 0_usize..3_usize {
+                    let pos = bit.checked_add(offset)?;
+                    let byte = *packed.get(pos / 8_usize)?;
+                    let shift_right = u32::try_from(pos % 8_usize).ok()?;
+                    let shift_left = u32::try_from(offset).ok()?;
+                    code |= (byte.checked_shr(shift_right)? & 1_u8).checked_shl(shift_left)?;
+                }
                 match code {
                     2 => forward_senses.push(false),
                     7 => forward_senses.push(true),
@@ -1201,10 +1267,10 @@ fn zero_entity_support_occurrence(
     record: ZeroEntityRecord,
     refusal: &mut crate::nurbs::LaneRefusals,
 ) -> Option<ZeroEntitySupportOccurrence> {
-    if data.get(record.pos + 12) != Some(&0x10) {
+    if data.get(record.pos.checked_add(12_usize)?) != Some(&0x10) {
         return None;
     }
-    let face_local_slot = View::u32_le_at(data, record.pos + 13)?;
+    let face_local_slot = View::u32_le_at(data, record.pos.checked_add(13_usize)?)?;
     if face_local_slot == 0 {
         return None;
     }
@@ -1359,7 +1425,7 @@ fn zero_entity_support_pcurve(
             data,
             record
                 .pos
-                .checked_add(multiplicity_start + index.checked_mul(5)?)?,
+                .checked_add(multiplicity_start.checked_add(index.checked_mul(5_usize)?)?)?,
         )?);
     }
     if multiplicities != expected_multiplicities {
@@ -1378,20 +1444,21 @@ fn zero_entity_support_pcurve(
     for index in 0usize..control_count {
         let at = record
             .pos
-            .checked_add(pole_start + index.checked_mul(16)?)?;
+            .checked_add(pole_start.checked_add(index.checked_mul(16_usize)?)?)?;
         control_points.push(FinitePoint2::from_coordinates(
             f64_le(data, at)?,
             f64_le(data, at.checked_add(8)?)?,
         ));
     }
     let weights = if let Some(weight_start) = weight_start {
+        let weight_start: usize = weight_start;
         let mut weights = Vec::new();
         for index in 0usize..control_count {
             let weight = f64_le(
                 data,
                 record
                     .pos
-                    .checked_add(weight_start + index.checked_mul(8)?)?,
+                    .checked_add(weight_start.checked_add(index.checked_mul(8_usize)?)?)?,
             )?;
             weights.push(PositiveReal::new(weight.get()).map(NonZeroReal::from)?);
         }
@@ -1434,6 +1501,10 @@ pub(super) fn zero_entity_neutral_pcurve(
     refusal: &mut crate::nurbs::LaneRefusals,
 ) -> Option<PcurveGeometry> {
     let [u_scale, v_scale] = zero_entity_chart_scale(surface)?;
+    let map = crate::analytic::ChartMap {
+        factor: [u_scale, v_scale],
+        ..crate::analytic::ChartMap::IDENTITY
+    };
     let PcurveGeometry::Nurbs { nurbs } = pcurve else {
         return None;
     };
@@ -1443,14 +1514,14 @@ pub(super) fn zero_entity_neutral_pcurve(
         cadmpeg_ir::geometry::pcurve::PcurveNurbsPoles::Polynomial { points } => {
             for point in points {
                 let point = point.get();
-                let scaled = FinitePoint2::new(Point2::new(point.u * u_scale, point.v * v_scale))?;
+                let scaled = FinitePoint2::new(map.point([point.u, point.v]).into())?;
                 control_points.push(scaled);
             }
         }
         cadmpeg_ir::geometry::pcurve::PcurveNurbsPoles::Rational { points } => {
             for pole in points {
                 let point = pole.point.get();
-                let scaled = FinitePoint2::new(Point2::new(point.u * u_scale, point.v * v_scale))?;
+                let scaled = FinitePoint2::new(map.point([point.u, point.v]).into())?;
                 control_points.push(scaled);
             }
         }
@@ -1664,17 +1735,16 @@ pub(crate) fn zero_entity_edge_strides_from_records(
     for &record in records {
         let parsed = (|| {
             if record.tag != [0x5e, 0x1a]
-                || tagged_u32(data, record.pos + edge_5e1a::TAGGED_ONE_PREFIX) != Some(1)
-                || data.get(record.pos + edge_5e1a::TERMINAL) != Some(&0x21)
+                || tagged_u32(data, record.pos.checked_add(edge_5e1a::TAGGED_ONE_PREFIX)?)
+                    != Some(1)
+                || data.get(record.pos.checked_add(edge_5e1a::TERMINAL)?) != Some(&0x21)
             {
                 return None;
             }
             let mut allocations = [0; 5];
             for (index, allocation) in allocations.iter_mut().enumerate() {
-                *allocation = tagged_u32(
-                    data,
-                    record.pos.checked_add(edge_5e1a::ALLOCATIONS + index * 5)?,
-                )?;
+                let offset = edge_5e1a::ALLOCATIONS.checked_add(index.checked_mul(5_usize)?)?;
+                *allocation = tagged_u32(data, record.pos.checked_add(offset)?)?;
             }
             if allocations.contains(&0) {
                 return None;
@@ -1710,25 +1780,25 @@ pub(crate) fn zero_entity_oriented_use_pairs_from_records(
             if header.tag != [0x25, 0x69]
                 || side_one.tag != [0x06, 0x38]
                 || side_two.tag != [0x06, 0x38]
-                || tagged_u32(data, header.pos + 7) != Some(1)
-                || data.get(header.pos + 12) != Some(&0x82)
+                || tagged_u32(data, header.pos.checked_add(7_usize)?) != Some(1)
+                || data.get(header.pos.checked_add(12_usize)?) != Some(&0x82)
             {
                 return None;
             }
             let base_columns = [
-                tagged_u32(data, header.pos + 13)?,
-                tagged_u32(data, header.pos + 18)?,
+                tagged_u32(data, header.pos.checked_add(13_usize)?)?,
+                tagged_u32(data, header.pos.checked_add(18_usize)?)?,
             ];
             let parse_use = |record: ZeroEntityRecord, expected_side: u32| {
-                if tagged_u32(data, record.pos + 7) != Some(1)
-                    || data.get(record.pos + 12) != Some(&0x83)
-                    || tagged_u32(data, record.pos + 13) != Some(expected_side)
+                if tagged_u32(data, record.pos.checked_add(7_usize)?) != Some(1)
+                    || data.get(record.pos.checked_add(12_usize)?) != Some(&0x83)
+                    || tagged_u32(data, record.pos.checked_add(13_usize)?) != Some(expected_side)
                 {
                     return None;
                 }
                 let allocations = [
-                    tagged_u32(data, record.pos + 18)?,
-                    tagged_u32(data, record.pos + 23)?,
+                    tagged_u32(data, record.pos.checked_add(18_usize)?)?,
+                    tagged_u32(data, record.pos.checked_add(23_usize)?)?,
                 ];
                 let expected_allocations = [
                     base_columns[0].checked_add(expected_side)?,
@@ -1737,16 +1807,22 @@ pub(crate) fn zero_entity_oriented_use_pairs_from_records(
                 if allocations != expected_allocations {
                     return None;
                 }
-                Some(ZeroEntityOrientedUse {
-                    pos: record.pos,
-                    record_ordinal: record.ordinal,
-                })
+                Some((
+                    ZeroEntityOrientedUse {
+                        pos: record.pos,
+                        record_ordinal: record.ordinal,
+                    },
+                    expected_allocations,
+                ))
             };
+            let (first_use, first_allocations) = parse_use(*side_one, 1)?;
+            let (second_use, second_allocations) = parse_use(*side_two, 2)?;
             Some(ZeroEntityOrientedUsePair {
                 header_pos: header.pos,
                 header_record_ordinal: header.ordinal,
                 base_columns,
-                uses: [parse_use(*side_one, 1)?, parse_use(*side_two, 2)?],
+                side_allocations: [first_allocations, second_allocations],
+                uses: [first_use, second_use],
             })
         })();
         if let Some(pair) = parsed {
@@ -1772,14 +1848,20 @@ pub(crate) fn zero_entity_vertex_incidences_from_records(
                 [0x05, 0x15] => 4,
                 _ => return None,
             };
-            if tagged_u32(data, record.pos + 7) != Some(1)
-                || data.get(record.pos + 12) != Some(&(0x80 + count))
+            if tagged_u32(data, record.pos.checked_add(7_usize)?) != Some(1)
+                || data.get(record.pos.checked_add(12_usize)?) != Some(&0x80_u8.checked_add(count)?)
                 || record.end != owner.pos
                 || !zero_entity_vertex_owner(data, *owner)
             {
                 return None;
             }
-            let slot = |index: usize| tagged_u32(data, record.pos + 13 + index * 5);
+            let slot = |index: usize| {
+                let offset = record
+                    .pos
+                    .checked_add(13_usize)?
+                    .checked_add(index.checked_mul(5_usize)?)?;
+                tagged_u32(data, offset)
+            };
             let allocations = match record.tag {
                 [0x05, 0x0b] => ZeroEntityVertexAllocations::Two([slot(0)?, slot(1)?]),
                 [0x05, 0x10] => ZeroEntityVertexAllocations::Three([slot(0)?, slot(1)?, slot(2)?]),
@@ -1825,37 +1907,37 @@ fn zero_entity_vertex_owner(data: &[u8], record: ZeroEntityRecord) -> bool {
 }
 
 fn tagged_u32(data: &[u8], at: usize) -> Option<u32> {
-    (data.get(at) == Some(&0x10)).then(|| View::u32_le_at(data, at + 1))?
+    (data.get(at) == Some(&0x10)).then(|| View::u32_le_at(data, at.checked_add(1_usize)?))?
 }
 
 fn zero_entity_surface_at(
+    ctx: &DecodeContext<'_>,
     data: &[u8],
     record: usize,
     refusal: &mut crate::nurbs::LaneRefusals,
-) -> Option<SurfaceGeometry> {
-    let (tag, payload) = (|| {
-        let tag = [
-            *data.get(record + a9_03::TAG_HI)?,
-            *data.get(record + a9_03::TAG_LO_LENGTH_DRIVER)?,
-        ];
+) -> Result<Option<SurfaceGeometry>, CodecError> {
+    let Some((tag, payload)) = (|| {
+        let tag_lo = *data.get(record.checked_add(a9_03::TAG_LO_LENGTH_DRIVER)?)?;
+        let tag = [*data.get(record.checked_add(a9_03::TAG_HI)?)?, tag_lo];
         if !zero_entity_surface_carrier_tag(tag) {
             return None;
         }
-        let payload_end = record
-            .checked_add(usize::from(*data.get(record + a9_03::TAG_LO_LENGTH_DRIVER)?) + 12)?;
-        let payload = data.get(record + a9_03::LEN..payload_end)?;
+        let payload_end = record.checked_add(usize::from(tag_lo).checked_add(12_usize)?)?;
+        let payload = data.get(record.checked_add(a9_03::LEN)?..payload_end)?;
         Some((tag, payload))
-    })()?;
+    })() else {
+        return Ok(None);
+    };
     if matches!(tag, [0x34, 0xc8 | 0x5e]) {
-        return zero_entity_nurbs_surface(data, record, refusal);
+        return zero_entity_nurbs_surface(ctx, data, record, refusal);
     }
-    match tag {
+    Ok(match tag {
         [0x27, 0x6a] => zero_entity_plane(payload),
         [0x28, 0x8a] => zero_entity_cylinder(payload),
         [0x29, 0xb8] => zero_entity_cone(payload),
         [0x2b, 0xc8] => zero_entity_torus(payload),
         _ => None,
-    }
+    })
 }
 
 fn zero_entity_surface_carrier_tag(tag: [u8; 2]) -> bool {
@@ -1879,27 +1961,41 @@ fn zero_entity_nurbs_shape(tag: [u8; 2]) -> Option<(usize, usize, usize)> {
 const ZERO_ENTITY_NURBS_SURFACE_PART: &str = "zero-entity-nurbs-surface";
 
 fn zero_entity_nurbs_surface(
+    ctx: &DecodeContext<'_>,
     data: &[u8],
     record: usize,
     refusal: &mut crate::nurbs::LaneRefusals,
-) -> Option<SurfaceGeometry> {
-    let layout = zero_entity_nurbs_layout(data, record)?;
-    let pole_count = crate::nurbs_surface_control_count(
+) -> Result<Option<SurfaceGeometry>, CodecError> {
+    let Some(layout) = zero_entity_nurbs_layout(data, record) else {
+        return Ok(None);
+    };
+    let Some(pole_count) = crate::nurbs_surface_control_count(
         index_from_u32(layout.u_count),
         index_from_u32(layout.v_count),
-    )?;
-    let mut control_points = Vec::new();
-
-    for pole in 0..pole_count {
-        let at = pole
-            .checked_mul(24)
-            .and_then(|offset| layout.grid.checked_add(offset))?;
-        control_points.push(Point3::new(
-            View::f64_le_at(data, at)?,
-            View::f64_le_at(data, at.checked_add(8)?)?,
-            View::f64_le_at(data, at.checked_add(16)?)?,
-        ));
-    }
+    ) else {
+        return Ok(None);
+    };
+    let Some(pole_end) = pole_count
+        .checked_mul(24)
+        .and_then(|bytes| layout.grid.checked_add(bytes))
+    else {
+        return Ok(None);
+    };
+    let Some(mut pole_view) = View::over_retained(data).child(layout.grid, pole_end) else {
+        return Ok(None);
+    };
+    let Some(control_points) = crate::nurbs::read_surface_poles(
+        ctx,
+        &mut pole_view,
+        pole_count,
+        "catia_zero_entity_nurbs_poles",
+    )?
+    else {
+        return Ok(None);
+    };
+    let Some(bytes) = data.get(record..layout.end) else {
+        return Ok(None);
+    };
     let u_knots = zero_entity_expand_knots(
         layout.u_distinct.iter().map(|knot| knot.get()),
         &layout.u_mults,
@@ -1909,31 +2005,23 @@ fn zero_entity_nurbs_surface(
         &layout.v_mults,
     );
     let v_count = index_from_u32(layout.v_count);
-    let surface =
-        crate::nurbs::finite_poles("zero-entity surface poles", control_points).and_then(|poles| {
-            let mut rows = Vec::new();
-
-            for row in poles.chunks(v_count) {
-                rows.push(row.to_vec());
-            }
-            cadmpeg_ir::geometry::nurbs::NurbsSurface::from_lanes(
-                cadmpeg_ir::geometry::nurbs::NurbsSurfaceAxis::new(layout.u_degree, u_knots, false),
-                cadmpeg_ir::geometry::nurbs::NurbsSurfaceAxis::new(layout.v_degree, v_knots, false),
-                cadmpeg_ir::geometry::nurbs::NurbsSurfaceLanes::new(rows, None),
-                false,
-            )
-        });
-    crate::nurbs::give_up_refused(
-        surface,
+    Ok(crate::nurbs::assemble_nurbs_surface(
+        [
+            cadmpeg_ir::geometry::nurbs::NurbsSurfaceAxis::new(layout.u_degree, u_knots, false),
+            cadmpeg_ir::geometry::nurbs::NurbsSurfaceAxis::new(layout.v_degree, v_knots, false),
+        ],
+        v_count,
+        (control_points, None),
+        "zero-entity surface",
         refusal,
-        format_args!("zero-entity NURBS surface record at byte {record}"),
-        crate::nurbs::SourceFrame {
+        &format_args!("zero-entity NURBS surface record at byte {record}"),
+        Some(crate::nurbs::SourceFrame {
             kind: ZERO_ENTITY_NURBS_SURFACE_PART,
             offset: record,
-            bytes: data.get(record..layout.end)?,
-        },
-    )
-    .map(|surface| SurfaceGeometry::Solved(SolvedSurfaceGeometry::Nurbs(surface)))
+            bytes,
+        }),
+    )?
+    .map(|surface| SurfaceGeometry::Solved(SolvedSurfaceGeometry::Nurbs(surface))))
 }
 
 fn zero_entity_expand_knots(
@@ -2603,5 +2691,50 @@ mod tests {
             construction,
             Some(ProceduralCurveDefinition::Helix(_))
         ));
+    }
+
+    #[test]
+    fn loop_record_decodes_max_u8_reference_count_and_packed_senses() {
+        // 127 references = 63 edges (the largest valid `0x80 + reference_count` u8 header).
+        let edge_count = 63_usize;
+        let reference_count = edge_count * 2 + 1;
+        let packed_length = (edge_count * 3).div_ceil(8);
+        let mut data = vec![0xa9, 0x03, 0x62, 0x00, 0, 0, 0, 0, 0, 0, 0, 0];
+        data.push(0x80_u8 + u8::try_from(reference_count).expect("fits u8"));
+        for edge in 0..edge_count {
+            let member = u32::try_from(200 - edge).expect("fits u32");
+            data.push(0x10);
+            data.extend_from_slice(&member.to_le_bytes());
+            data.push(0x10);
+            data.extend_from_slice(&1_u32.to_le_bytes());
+        }
+        data.push(0x10);
+        data.extend_from_slice(&201_u32.to_le_bytes());
+        data.push(0x80_u8 + u8::try_from(edge_count).expect("fits u8"));
+        data.push(0x41);
+        let mut packed = vec![0_u8; packed_length];
+        for edge in 0..edge_count {
+            let code = if edge % 2 == 0 { 7_u8 } else { 2_u8 };
+            let bit = edge * 3;
+            for offset in 0..3 {
+                if (code >> offset) & 1 != 0 {
+                    packed[(bit + offset) / 8] |= 1_u8 << ((bit + offset) % 8);
+                }
+            }
+        }
+        data.extend_from_slice(&packed);
+        data.push(0x01);
+        let record = super::ZeroEntityRecord {
+            pos: 0,
+            end: data.len(),
+            ordinal: 202,
+            tag: [0x62, 0x00],
+        };
+        let loops = super::zero_entity_loops_from_records(&data, &[record]);
+        assert_eq!(loops.len(), 1);
+        assert_eq!(loops[0].forward_senses.len(), edge_count);
+        for (edge, &forward) in loops[0].forward_senses.iter().enumerate() {
+            assert_eq!(forward, edge % 2 == 0);
+        }
     }
 }

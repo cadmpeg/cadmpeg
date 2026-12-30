@@ -1,6 +1,8 @@
 // SPDX-License-Identifier: Apache-2.0
 //! Geometry records owned by the legacy ASCII persistence object graph.
 
+#![cfg_attr(not(test), deny(clippy::arithmetic_side_effects))]
+
 use crate::legacy::value_index;
 use cadmpeg_core::decode::{index_from_u32, u64_from_index, DecodeContext};
 use cadmpeg_core::CodecError;
@@ -349,15 +351,8 @@ fn geometry_array_elements<'a>(
 ) -> Option<Vec<&'a ObjectRecord>> {
     let root = objects.child(None, root_name)?;
     let branch = objects.child(Some(root.offset), branch_name)?;
-    let mut arrays = objects
-        .children(Some(branch.offset), array_name)
-        .iter()
-        .filter(|array| array.payload.is_complete());
-    let array = arrays.next()?;
-    let elements = match arrays.next() {
-        Some(_) => None,
-        None => objects.elements(array),
-    };
+    let array = objects.sole_complete_child(Some(branch.offset), array_name)?;
+    let elements = objects.elements(array);
     if elements.is_none() {
         unread.push(array.offset);
     }
@@ -614,7 +609,8 @@ fn hermite_spline(
         return None;
     }
     if flipped {
-        let p_sum = params[0] + params[count - 1];
+        let &last_param = count.checked_sub(1).and_then(|idx| params.get(idx))?;
+        let p_sum = params[0] + last_param;
         if !p_sum.is_finite() {
             return None;
         }

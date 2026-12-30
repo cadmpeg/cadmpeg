@@ -1,5 +1,7 @@
 // SPDX-License-Identifier: Apache-2.0
 //! Typed `PmDc` feature records and feature-list terminators.
+
+#![cfg_attr(not(test), deny(clippy::arithmetic_side_effects))]
 use cadmpeg_core::decode::unique_index;
 use cadmpeg_ir::native::bytes::NativeBytes;
 
@@ -72,6 +74,7 @@ pub(crate) mod operation;
 pub(crate) mod pattern;
 pub(crate) mod profile;
 pub(crate) mod result;
+use profile::ProfileMode;
 pub(crate) mod revolve;
 mod sheet_cut;
 pub(crate) mod sheet_metal;
@@ -91,9 +94,7 @@ pub(crate) mod composite;
 const EPS_FEATURE_PROJECT_HOLE_E10: f64 = 1.0e-10;
 
 pub(crate) const FLAT_PATTERN_DEFINITION_KIND: &str = "FlatPatternDefinition";
-pub(crate) const FEATURE_TYPE: [u8; 16] = [
-    0x91, 0x4d, 0x87, 0x90, 0xd0, 0x11, 0xf8, 0xd1, 0x00, 0x08, 0xca, 0xbc, 0x06, 0x63, 0xdc, 0x09,
-];
+pub(crate) const FEATURE_TYPE: [u8; 16] = inventor_id(0x9087_4d91);
 const END_OF_FEATURES_TYPE: [u8; 16] = [
     0x24, 0xfd, 0x41, 0x8f, 0xd2, 0x11, 0xac, 0x6e, 0x00, 0x08, 0x2a, 0xab, 0x32, 0xa3, 0xdc, 0x09,
 ];
@@ -187,9 +188,7 @@ const PLATE_PROFILE_SELECTION_TYPE: [u8; 16] = [
 pub(crate) const KERNEL_ENTITY_LINK_TYPE: [u8; 16] = [
     0x21, 0x75, 0x0f, 0xcc, 0xd1, 0x11, 0x27, 0x80, 0xe3, 0x86, 0x19, 0x96, 0x22, 0x59, 0x01, 0x7a,
 ];
-pub(crate) const WORK_PLANE_TYPE: [u8; 16] = [
-    0x42, 0xdf, 0x52, 0xce, 0xd0, 0x11, 0xd0, 0xd2, 0x00, 0x08, 0xcc, 0xbc, 0x06, 0x63, 0xdc, 0x09,
-];
+pub(crate) const WORK_PLANE_TYPE: [u8; 16] = crate::sketch::sketch_entity_id(0xce52_df42);
 const TERMINATION_FLAG_TYPE: [u8; 16] = [
     0xfd, 0x24, 0x89, 0x3d, 0xd2, 0x11, 0xfa, 0x99, 0x00, 0x08, 0x40, 0xab, 0x06, 0x63, 0xdc, 0x09,
 ];
@@ -265,7 +264,7 @@ pub(crate) struct FeatureProjection {
     pub(crate) revolve_losses: Vec<cadmpeg_ir::report::loss::LossNote>,
     pub(crate) edge_treatment_losses: Vec<cadmpeg_ir::report::loss::LossNote>,
     pub(crate) loft_losses: Vec<cadmpeg_ir::report::loss::LossNote>,
-    pub(crate) refused_surface_lofts: std::collections::HashSet<String>,
+    pub(crate) refused_loft_sweeps: std::collections::HashSet<String>,
     pub(crate) split_losses: Vec<cadmpeg_ir::report::loss::LossNote>,
     /// The refused operands of the families without a loss list of their own.
     pub(crate) operand_losses: Vec<cadmpeg_ir::report::loss::LossNote>,
@@ -769,7 +768,14 @@ pub(crate) fn inventory(
                         Err(error) if matches!(error, CodecError::ResourceLimit(_)) => Err(error),
                         Err(_) => {
                             ctx.charge_entities(1, "admit Inventor thread definition")?;
-                            inventory.thread_definition_layout_native += 1;
+                            inventory.thread_definition_layout_native = inventory
+                                .thread_definition_layout_native
+                                .checked_add(1)
+                                .ok_or_else(|| {
+                                    CodecError::malformed(
+                                        "Inventor thread definition count overflows",
+                                    )
+                                })?;
                             Ok(())
                         }
                     }
@@ -843,20 +849,22 @@ pub(crate) fn inventory(
                     })
                 }),
                 type_id => feature_property_parser(type_id)
-                    .or_else(|| derived::parser(type_id, record.payload, version))
+                    .or_else(|| derived::parser(type_id, version))
                     .map_or_else(
                         || Ok(()),
-                        |parser| {
-                            parser(ctx, record.payload, version).and_then(|property| {
-                                push_record(
-                                    ctx,
-                                    &mut inventory.properties,
-                                    property,
-                                    segment.pair.token.key(),
-                                    record,
-                                    "admit Inventor PmDc feature property record",
-                                )
-                            })
+                        |dispatch| {
+                            dispatch
+                                .parse(ctx, record.payload, version)
+                                .and_then(|property| {
+                                    push_record(
+                                        ctx,
+                                        &mut inventory.properties,
+                                        property,
+                                        segment.pair.token.key(),
+                                        record,
+                                        "admit Inventor PmDc feature property record",
+                                    )
+                                })
                         },
                     ),
             };
@@ -1030,24 +1038,15 @@ pub(crate) fn inventory(
     Ok(inventory)
 }
 
-fn pattern_slots(
-    cursor: &mut Cursor<'_>,
+fn push_n<'a, T>(
+    cursor: &mut Cursor<'a>,
     count: usize,
-    slots: &mut Vec<crate::pmdc::PmDcReference>,
+    out: &mut Vec<T>,
+    read: fn(&mut Cursor<'a>, &'static str) -> Result<T, CodecError>,
+    field: &'static str,
 ) -> Result<(), CodecError> {
     for _ in 0..count {
-        slots.push(cursor.reference("pattern-feature property slot")?);
-    }
-    Ok(())
-}
-
-fn pattern_values(
-    cursor: &mut Cursor<'_>,
-    count: usize,
-    values: &mut Vec<u32>,
-) -> Result<(), CodecError> {
-    for _ in 0..count {
-        values.push(cursor.u32("pattern-feature extension value")?);
+        out.push(read(cursor, field)?);
     }
     Ok(())
 }
@@ -1057,167 +1056,242 @@ fn parse_pattern_feature(
     version: u8,
     family: PmDcPatternFamily,
 ) -> Result<PmDcPatternFeaturePayload, CodecError> {
-    let mut cursor = Cursor::new(source);
-    let header = state_content_header(&mut cursor, version)?;
-    let state = cursor.u32("pattern-feature state")?.cast_signed();
-    let outline_value = cursor.u32("pattern-feature outline value")?;
-    let properties = reference_list(&mut cursor, 2, "pattern-feature properties")?;
-    let value = cursor.u32("pattern-feature value")?;
-    let participants = reference_list(&mut cursor, 2, "pattern-feature participants")?;
-    let mut property_slots = Vec::new();
-    for _ in 0..6 {
-        property_slots.push(cursor.reference("pattern-feature property slot")?);
-    }
-    let control = cursor.u8("pattern-feature control")?;
-    let mut extension_values = Vec::new();
-    match family {
-        PmDcPatternFamily::Rectangular if version >= 29 => {
-            pattern_slots(&mut cursor, 12, &mut property_slots)?;
-            pattern_values(&mut cursor, 8, &mut extension_values)?;
-            pattern_slots(&mut cursor, 14, &mut property_slots)?;
-            if version >= 30 {
-                pattern_values(&mut cursor, 6, &mut extension_values)?;
+    const SLOT: &str = "pattern-feature property slot";
+    const VALUE: &str = "pattern-feature extension value";
+    crate::pmdc::parse_state_record(
+        source,
+        version,
+        "pattern-feature state",
+        "pattern feature",
+        |cursor, header, state| {
+            let outline_value = cursor.u32("pattern-feature outline value")?;
+            let properties = reference_list(cursor, 2, "pattern-feature properties")?;
+            let value = cursor.u32("pattern-feature value")?;
+            let participants = reference_list(cursor, 2, "pattern-feature participants")?;
+            let mut property_slots = Vec::new();
+            push_n(cursor, 6, &mut property_slots, Cursor::reference, SLOT)?;
+            let control = cursor.u8("pattern-feature control")?;
+            let mut extension_values = Vec::new();
+            match family {
+                PmDcPatternFamily::Rectangular if version >= 29 => {
+                    push_n(cursor, 12, &mut property_slots, Cursor::reference, SLOT)?;
+                    push_n(cursor, 8, &mut extension_values, Cursor::u32, VALUE)?;
+                    push_n(cursor, 14, &mut property_slots, Cursor::reference, SLOT)?;
+                    if version >= 30 {
+                        push_n(cursor, 6, &mut extension_values, Cursor::u32, VALUE)?;
+                    }
+                }
+                PmDcPatternFamily::Rectangular => {
+                    let remaining = if version > 20 { 26 } else { 20 };
+                    push_n(
+                        cursor,
+                        remaining,
+                        &mut property_slots,
+                        Cursor::reference,
+                        SLOT,
+                    )?;
+                }
+                PmDcPatternFamily::Circular => {
+                    while cursor.remaining() >= 4 {
+                        property_slots.push(cursor.reference(SLOT)?);
+                    }
+                }
+                PmDcPatternFamily::Mirror => {
+                    push_n(cursor, 5, &mut property_slots, Cursor::reference, SLOT)?;
+                    if version > 20 {
+                        push_n(cursor, 6, &mut extension_values, Cursor::u32, VALUE)?;
+                    }
+                    if version >= 29 {
+                        push_n(cursor, 1, &mut property_slots, Cursor::reference, SLOT)?;
+                        push_n(cursor, 8, &mut extension_values, Cursor::u32, VALUE)?;
+                        push_n(cursor, 1, &mut property_slots, Cursor::reference, SLOT)?;
+                    } else {
+                        push_n(cursor, 2, &mut property_slots, Cursor::reference, SLOT)?;
+                    }
+                }
             }
-        }
-        PmDcPatternFamily::Rectangular => {
-            let remaining = if version > 20 { 26 } else { 20 };
-            pattern_slots(&mut cursor, remaining, &mut property_slots)?;
-        }
-        PmDcPatternFamily::Circular => {
-            let slots = cursor.remaining() / 4;
-            pattern_slots(&mut cursor, slots, &mut property_slots)?;
-        }
-        PmDcPatternFamily::Mirror => {
-            pattern_slots(&mut cursor, 5, &mut property_slots)?;
-            if version > 20 {
-                pattern_values(&mut cursor, 6, &mut extension_values)?;
-            }
-            if version >= 29 {
-                pattern_slots(&mut cursor, 1, &mut property_slots)?;
-                pattern_values(&mut cursor, 8, &mut extension_values)?;
-                pattern_slots(&mut cursor, 1, &mut property_slots)?;
-            } else {
-                pattern_slots(&mut cursor, 2, &mut property_slots)?;
-            }
-        }
-    }
-    cursor.finish("pattern feature")?;
-    Ok(PmDcPatternFeaturePayload {
-        save_version_major: version,
-        header,
-        state,
-        outline_value,
-        properties,
-        value,
-        participants,
-        family,
-        property_slots,
-        control,
-        extension_values,
-    })
+            Ok(PmDcPatternFeaturePayload {
+                save_version_major: version,
+                header,
+                state,
+                outline_value,
+                properties,
+                value,
+                participants,
+                family,
+                property_slots,
+                control,
+                extension_values,
+            })
+        },
+    )
 }
 
 pub(crate) fn parse_feature(
     source: View<'_>,
     version: u8,
 ) -> Result<PmDcFeaturePayload, CodecError> {
-    let mut cursor = Cursor::new(source);
-    let header = state_content_header(&mut cursor, version)?;
-    let state = cursor.u32("feature state")?.cast_signed();
-    let outline_value = cursor.u32("feature outline value")?;
-    let properties = reference_list(&mut cursor, 2, "feature property list")?;
-    let value = cursor.u32("feature value")?;
-    cursor.finish("feature")?;
-    Ok(PmDcFeaturePayload {
-        save_version_major: version,
-        header,
-        state,
-        outline_value,
-        properties,
-        value,
-    })
+    crate::pmdc::parse_state_record(
+        source,
+        version,
+        "feature state",
+        "feature",
+        |cursor, header, state| {
+            let outline_value = cursor.u32("feature outline value")?;
+            let properties = reference_list(cursor, 2, "feature property list")?;
+            let value = cursor.u32("feature value")?;
+            Ok(PmDcFeaturePayload {
+                save_version_major: version,
+                header,
+                state,
+                outline_value,
+                properties,
+                value,
+            })
+        },
+    )
 }
 
 fn parse_terminator(
     source: View<'_>,
     version: u8,
 ) -> Result<PmDcFeatureTerminatorPayload, CodecError> {
-    let mut cursor = Cursor::new(source);
-    let header = state_content_header(&mut cursor, version)?;
-    let state = cursor.u32("feature terminator state")?.cast_signed();
-    cursor.finish("feature terminator")?;
-    Ok(PmDcFeatureTerminatorPayload {
-        save_version_major: version,
-        header,
-        state,
-    })
+    crate::pmdc::parse_state_record(
+        source,
+        version,
+        "feature terminator state",
+        "feature terminator",
+        |_, header, state| {
+            Ok(PmDcFeatureTerminatorPayload {
+                save_version_major: version,
+                header,
+                state,
+            })
+        },
+    )
 }
 
-type PropertyParser =
+pub(super) type PropertyParser =
     for<'a> fn(&DecodeContext<'a>, View<'a>, u8) -> Result<PmDcFeaturePropertyPayload, CodecError>;
 
-fn feature_property_parser(type_id: [u8; 16]) -> Option<PropertyParser> {
+#[derive(Clone, Copy)]
+pub(super) enum PropertyDispatch {
+    Cursor(
+        &'static str,
+        fn(&mut Cursor<'_>) -> Result<PmDcFeaturePropertyKind, CodecError>,
+    ),
+    References(PmDcFeatureReferenceFamily),
+    Enumeration(PmDcFeatureEnumFamily),
+    TerminatedEnum(&'static str, PmDcFeatureEnumFamily),
+    Boolean(&'static str, bool),
+    Full(PropertyParser),
+}
+
+impl PropertyDispatch {
+    pub(super) fn parse(
+        self,
+        ctx: &DecodeContext<'_>,
+        source: View<'_>,
+        version: u8,
+    ) -> Result<PmDcFeaturePropertyPayload, CodecError> {
+        match self {
+            Self::Cursor(record, read) => parse_property(source, version, record, read),
+            Self::References(family) => parse_references(source, version, family),
+            Self::Enumeration(family) => parse_enumeration(source, version, family),
+            Self::TerminatedEnum(record, family) => {
+                parse_terminated_enumeration(source, version, record, family)
+            }
+            Self::Boolean(record, require_empty_name) => {
+                parse_boolean_property(ctx, source, version, record, require_empty_name)
+            }
+            Self::Full(parser) => parser(ctx, source, version),
+        }
+    }
+}
+
+fn feature_property_parser(type_id: [u8; 16]) -> Option<PropertyDispatch> {
+    use PmDcFeatureEnumFamily as Enum;
+    use PmDcFeatureReferenceFamily as Ref;
+    use PropertyDispatch as D;
     match type_id {
-        loft_sweep::SECTION_LIST_TYPE => Some(loft_sweep::parse_sections),
-        loft_sweep::SECTION_TYPE => Some(loft_sweep::parse_section),
-        loft_sweep::FACE_LOOP_PARTICIPANT_TYPE => Some(loft_sweep::parse_face_loop_participant),
-        loft_sweep::FACE_LOOP_GROUP_TYPE => Some(loft_sweep::parse_face_loop_group),
-        loft_sweep::POINT_MAP_TYPE => Some(loft_sweep::parse_point_map),
-        loft_sweep::MAPPED_POINT_TYPE => Some(loft_sweep::parse_mapped_point),
+        loft_sweep::SECTION_LIST_TYPE => Some(D::References(Ref::LoftSections)),
+        loft_sweep::SECTION_TYPE => Some(D::Full(loft_sweep::parse_section)),
+        loft_sweep::FACE_LOOP_PARTICIPANT_TYPE => {
+            Some(D::Full(loft_sweep::parse_face_loop_participant))
+        }
+        loft_sweep::FACE_LOOP_GROUP_TYPE => Some(D::Full(loft_sweep::parse_face_loop_group)),
+        loft_sweep::POINT_MAP_TYPE => Some(D::References(Ref::MappedPoints)),
+        loft_sweep::MAPPED_POINT_TYPE => Some(D::Cursor(
+            "loft mapped point",
+            loft_sweep::parse_mapped_point,
+        )),
         loft_sweep::LOFT_MODE_TYPE
         | loft_sweep::SECTION_CONDITION_TYPE
         | loft_sweep::SWEEP_MODE_TYPE
         | loft_sweep::SWEEP_ORIENTATION_TYPE
-        | loft_sweep::SWEEP_SCALING_TYPE => Some(parse_auxiliary_enum),
-        PART_OPERATION_TYPE => Some(parse_part_operation),
-        EXTENT_TYPE => Some(parse_extent),
-        HOLE_TYPE => Some(parse_hole),
+        | loft_sweep::SWEEP_SCALING_TYPE
+        | AUXILIARY_ENUM_TYPE
+        | revolve::CONTROL_TYPE => Some(D::Enumeration(Enum::Auxiliary)),
+        PART_OPERATION_TYPE => Some(D::Enumeration(Enum::PartOperation)),
+        EXTENT_TYPE => Some(D::Enumeration(Enum::Extent)),
+        HOLE_TYPE => Some(D::Enumeration(Enum::Hole)),
         [0x50, 0xa8, 0x7a, 0xca, 0xd2, 0x11, 0x52, 0x2d, 0x00, 0x08, 0x3e, 0xab, 0x1b, 0x14, 0xdc, 0x09] => {
-            Some(fillet::variable::parse_sets)
+            Some(D::References(Ref::VariableFilletSets))
         }
         [0xb2, 0xe9, 0x99, 0xb7, 0xd2, 0x11, 0x52, 0x2d, 0x00, 0x08, 0x3e, 0xab, 0x1b, 0x14, 0xdc, 0x09] => {
-            Some(fillet::variable::parse_set)
+            Some(D::Cursor(
+                "variable fillet set",
+                fillet::variable::parse_set,
+            ))
         }
         [0x12, 0x31, 0x6e, 0xba, 0xd2, 0x11, 0xde, 0x2c, 0x00, 0x08, 0x3e, 0xab, 0x1b, 0x14, 0xdc, 0x09] => {
-            Some(fillet::variable::parse_stations)
+            Some(D::Cursor(
+                "fillet stations",
+                fillet::variable::parse_stations,
+            ))
         }
         [0x2c, 0x9a, 0xb9, 0x91, 0xd2, 0x11, 0xde, 0x2c, 0x00, 0x08, 0x3e, 0xab, 0x1b, 0x14, 0xdc, 0x09] => {
-            Some(fillet::variable::parse_station)
+            Some(D::Cursor("fillet station", fillet::variable::parse_station))
         }
-        FILLET_TYPE => Some(parse_fillet),
-        CHAMFER_TYPE => Some(parse_chamfer),
+        FILLET_TYPE => Some(D::Enumeration(Enum::Fillet)),
+        CHAMFER_TYPE => Some(D::TerminatedEnum("chamfer enumeration", Enum::Chamfer)),
         FILLET_EDGE_SELECTION_TYPE
         | face_draft::CONSTRUCTION_TYPE
         | face_draft::HOLD_TYPE
-        | face_draft::CONTROL_16_TYPE => Some(parse_wide_enumeration),
-        AUXILIARY_ENUM_TYPE => Some(parse_auxiliary_enum),
-        PLATE_SIDE_TYPE => Some(parse_plate_side),
-        BOOLEAN_TYPE => Some(parse_boolean),
-        coil::EXTENT_TYPE => Some(coil::parse_extent),
-        BOUNDARY_PATCH_TYPE => Some(parse_boundary_patch),
-        SELECTION_LIST_TYPE => Some(parse_selection_list),
-        hole::CENTERS_TYPE => Some(parse_hole_centers),
-        FEATURE_DIMENSIONS_TYPE => Some(parse_feature_dimensions),
-        OBJECT_COLLECTION_TYPE => Some(parse_object_collection),
-        BODY_SET_TYPE => Some(parse_body_set),
-        FILLET_EDGE_SETS_TYPE => Some(parse_fillet_edge_sets),
-        [0xe4, 0x69, 0xa1, 0xb3, 0xd1, 0x11, 0x38, 0x29, 0x60, 0x00, 0x8c, 0xb8, 0x01, 0xf3, 0x1b, 0xb0] => {
-            Some(parse_shell_direction)
+        | face_draft::CONTROL_16_TYPE => {
+            Some(D::Cursor("wide enumeration", parse_wide_enumeration))
         }
-        RDX_VARIABLE_TYPE => Some(parse_rdx_variable),
-        SURFACE_BODY_TYPE => Some(parse_surface_body),
-        PROFILE_SELECTION_TYPE | PLATE_PROFILE_SELECTION_TYPE => Some(parse_profile_selection),
-        PLACEMENT_TYPE => Some(parse_placement),
-        FILLET_EDGE_SET_TYPE => Some(parse_fillet_edge_set),
-        EDGE_COLLECTION_TYPE => Some(parse_edge_collection),
-        FACE_COLLECTION_TYPE => Some(parse_face_collection),
-        EDGE_ITEM_TYPE => Some(parse_edge_item),
-        FACE_ITEM_TYPE => Some(parse_face_item),
-        TERMINATION_FLAG_TYPE => Some(parse_termination_flag),
-        WORK_AXIS_TYPE => Some(parse_work_axis),
-        WORK_POINT_TYPE => Some(parse_work_point),
-        CIRCULAR_PATTERN_MODE_TYPE => Some(parse_circular_pattern_mode),
-        revolve::CONTROL_TYPE => Some(parse_auxiliary_enum),
+        PLATE_SIDE_TYPE => Some(D::Enumeration(Enum::PlateSide)),
+        BOOLEAN_TYPE => Some(D::Boolean("feature Boolean", false)),
+        coil::EXTENT_TYPE => Some(D::TerminatedEnum("coil extent", Enum::Auxiliary)),
+        BOUNDARY_PATCH_TYPE => Some(D::References(Ref::BoundaryPatch)),
+        SELECTION_LIST_TYPE => Some(D::References(Ref::SelectionList)),
+        hole::CENTERS_TYPE => Some(D::References(Ref::HoleCenters)),
+        FEATURE_DIMENSIONS_TYPE => Some(D::References(Ref::FeatureDimensions)),
+        OBJECT_COLLECTION_TYPE => Some(D::References(Ref::ObjectCollection)),
+        BODY_SET_TYPE => Some(D::Cursor("body set", parse_body_set)),
+        FILLET_EDGE_SETS_TYPE => Some(D::References(Ref::FilletEdgeSets)),
+        [0xe4, 0x69, 0xa1, 0xb3, 0xd1, 0x11, 0x38, 0x29, 0x60, 0x00, 0x8c, 0xb8, 0x01, 0xf3, 0x1b, 0xb0] => {
+            Some(D::Enumeration(Enum::ShellDirection))
+        }
+        RDX_VARIABLE_TYPE => Some(D::Full(parse_rdx_variable)),
+        SURFACE_BODY_TYPE => Some(D::Cursor("feature surface body", parse_surface_body)),
+        PROFILE_SELECTION_TYPE | PLATE_PROFILE_SELECTION_TYPE => {
+            Some(D::Cursor("profile selection", parse_profile_selection))
+        }
+        PLACEMENT_TYPE => Some(D::Cursor("feature placement", parse_placement)),
+        FILLET_EDGE_SET_TYPE => Some(D::Full(parse_fillet_edge_set)),
+        EDGE_COLLECTION_TYPE => Some(D::References(Ref::EdgeCollection)),
+        FACE_COLLECTION_TYPE => Some(D::References(Ref::FaceCollection)),
+        EDGE_ITEM_TYPE => Some(D::Cursor("edge item", parse_edge_item)),
+        FACE_ITEM_TYPE => Some(D::Full(parse_face_item)),
+        TERMINATION_FLAG_TYPE => Some(D::Cursor("termination flag", parse_termination_flag)),
+        WORK_AXIS_TYPE => Some(D::Full(parse_work_axis)),
+        WORK_POINT_TYPE => Some(D::Full(parse_work_point)),
+        CIRCULAR_PATTERN_MODE_TYPE => Some(D::Cursor(
+            "circular-pattern mode",
+            parse_circular_pattern_mode,
+        )),
         _ => sheet_metal::property_parser(type_id)
             .or_else(|| split::property_parser(type_id))
             .or_else(|| motion::parser(type_id))
@@ -1270,14 +1344,6 @@ fn enumeration_fields(
     Ok((cursor.i16(field)?, cursor.u16(field)?))
 }
 
-fn parse_shell_direction(
-    _: &DecodeContext<'_>,
-    source: View<'_>,
-    version: u8,
-) -> Result<PmDcFeaturePropertyPayload, CodecError> {
-    parse_enumeration(source, version, PmDcFeatureEnumFamily::ShellDirection)
-}
-
 fn parse_enumeration(
     source: View<'_>,
     version: u8,
@@ -1292,25 +1358,6 @@ fn parse_enumeration(
         })
     })
 }
-
-macro_rules! enum_parser {
-    ($name:ident, $family:ident) => {
-        fn $name(
-            _: &DecodeContext<'_>,
-            source: View<'_>,
-            version: u8,
-        ) -> Result<PmDcFeaturePropertyPayload, CodecError> {
-            parse_enumeration(source, version, PmDcFeatureEnumFamily::$family)
-        }
-    };
-}
-
-enum_parser!(parse_part_operation, PartOperation);
-enum_parser!(parse_extent, Extent);
-enum_parser!(parse_hole, Hole);
-enum_parser!(parse_fillet, Fillet);
-enum_parser!(parse_auxiliary_enum, Auxiliary);
-enum_parser!(parse_plate_side, PlateSide);
 
 fn parse_terminated_enumeration(
     source: View<'_>,
@@ -1335,57 +1382,45 @@ fn parse_terminated_enumeration(
 }
 
 fn parse_circular_pattern_mode(
-    _: &DecodeContext<'_>,
-    source: View<'_>,
-    version: u8,
-) -> Result<PmDcFeaturePropertyPayload, CodecError> {
-    parse_property(source, version, "circular-pattern mode", |cursor| {
-        let (type_value, value) = enumeration_fields(cursor, "circular-pattern mode")?;
-        let mut values = Vec::new();
-        for _ in 0..cursor.remaining() / 4 {
-            values.push(cursor.u32("circular-pattern mode extension value")?);
-        }
-        Ok(PmDcFeaturePropertyKind::CircularPatternMode {
-            type_value,
-            value,
-            values,
-        })
+    cursor: &mut Cursor<'_>,
+) -> Result<PmDcFeaturePropertyKind, CodecError> {
+    let (type_value, value) = enumeration_fields(cursor, "circular-pattern mode")?;
+    let mut values = Vec::new();
+    while cursor.remaining() >= 4 {
+        values.push(cursor.u32("circular-pattern mode extension value")?);
+    }
+    Ok(PmDcFeaturePropertyKind::CircularPatternMode {
+        type_value,
+        value,
+        values,
     })
 }
 
-fn parse_chamfer(
-    _: &DecodeContext<'_>,
-    source: View<'_>,
-    version: u8,
-) -> Result<PmDcFeaturePropertyPayload, CodecError> {
-    parse_terminated_enumeration(
-        source,
-        version,
-        "chamfer enumeration",
-        PmDcFeatureEnumFamily::Chamfer,
-    )
+fn parse_wide_enumeration(cursor: &mut Cursor<'_>) -> Result<PmDcFeaturePropertyKind, CodecError> {
+    let type_value = cursor.u32("wide enumeration type value")?;
+    let value = cursor.u32("wide enumeration value")?;
+    Ok(PmDcFeaturePropertyKind::WideEnumeration { type_value, value })
 }
 
-fn parse_wide_enumeration(
-    _: &DecodeContext<'_>,
-    source: View<'_>,
-    version: u8,
-) -> Result<PmDcFeaturePropertyPayload, CodecError> {
-    parse_property(source, version, "wide enumeration", |cursor| {
-        let type_value = cursor.u32("wide enumeration type value")?;
-        let value = cursor.u32("wide enumeration value")?;
-        Ok(PmDcFeaturePropertyKind::WideEnumeration { type_value, value })
-    })
-}
-
-fn parse_boolean(
+fn parse_boolean_property(
     ctx: &DecodeContext<'_>,
     source: View<'_>,
     version: u8,
+    record: &'static str,
+    require_empty_name: bool,
 ) -> Result<PmDcFeaturePropertyPayload, CodecError> {
-    parse_property(source, version, "feature Boolean", |cursor| {
+    parse_property(source, version, record, |cursor| {
         let (name, name_value) = if crate::pmdc::class_offsets::stores_class_offsets(version) {
             (String::new(), 0)
+        } else if require_empty_name {
+            let name_count = cursor.u32("split Boolean name count")?;
+            let name_value = cursor.u32("split Boolean name value")?;
+            if name_count != 0 || name_value != 0 {
+                return Err(CodecError::malformed(
+                    "Inventor PmDc split Boolean requires an empty name and zero name value",
+                ));
+            }
+            (String::new(), name_value)
         } else {
             (
                 cursor.utf16(ctx, "feature Boolean name")?,
@@ -1395,7 +1430,7 @@ fn parse_boolean(
         let raw = cursor.u8("feature Boolean raw value")?;
         if raw > 1 {
             return Err(CodecError::malformed(format_args!(
-                "Inventor PmDc feature Boolean value is {raw}"
+                "Inventor PmDc {record} value is {raw}"
             )));
         }
         Ok(PmDcFeaturePropertyKind::Boolean {
@@ -1417,37 +1452,10 @@ fn parse_references(
     })
 }
 
-macro_rules! reference_parser {
-    ($name:ident, $family:ident) => {
-        fn $name(
-            _: &DecodeContext<'_>,
-            source: View<'_>,
-            version: u8,
-        ) -> Result<PmDcFeaturePropertyPayload, CodecError> {
-            parse_references(source, version, PmDcFeatureReferenceFamily::$family)
-        }
-    };
-}
-
-reference_parser!(parse_boundary_patch, BoundaryPatch);
-reference_parser!(parse_selection_list, SelectionList);
-reference_parser!(parse_hole_centers, HoleCenters);
-reference_parser!(parse_feature_dimensions, FeatureDimensions);
-reference_parser!(parse_object_collection, ObjectCollection);
-reference_parser!(parse_fillet_edge_sets, FilletEdgeSets);
-reference_parser!(parse_edge_collection, EdgeCollection);
-reference_parser!(parse_face_collection, FaceCollection);
-
-fn parse_body_set(
-    _: &DecodeContext<'_>,
-    source: View<'_>,
-    version: u8,
-) -> Result<PmDcFeaturePropertyPayload, CodecError> {
-    parse_property(source, version, "body set", |cursor| {
-        let value = cursor.u32("body-set value")?;
-        let items = reference_list(cursor, 2, "body-set members")?;
-        Ok(PmDcFeaturePropertyKind::BodySet { value, items })
-    })
+fn parse_body_set(cursor: &mut Cursor<'_>) -> Result<PmDcFeaturePropertyKind, CodecError> {
+    let value = cursor.u32("body-set value")?;
+    let items = reference_list(cursor, 2, "body-set members")?;
+    Ok(PmDcFeaturePropertyKind::BodySet { value, items })
 }
 
 fn parse_rdx_variable(
@@ -1473,27 +1481,15 @@ fn parse_rdx_variable(
     })
 }
 
-fn parse_surface_body(
-    _: &DecodeContext<'_>,
-    source: View<'_>,
-    version: u8,
-) -> Result<PmDcFeaturePropertyPayload, CodecError> {
-    parse_property(source, version, "feature surface body", |cursor| {
-        let body = cursor.reference("feature surface body reference")?;
-        Ok(PmDcFeaturePropertyKind::SurfaceBody { body })
-    })
+fn parse_surface_body(cursor: &mut Cursor<'_>) -> Result<PmDcFeaturePropertyKind, CodecError> {
+    let body = cursor.reference("feature surface body reference")?;
+    Ok(PmDcFeaturePropertyKind::SurfaceBody { body })
 }
 
-fn parse_profile_selection(
-    _: &DecodeContext<'_>,
-    source: View<'_>,
-    version: u8,
-) -> Result<PmDcFeaturePropertyPayload, CodecError> {
-    parse_property(source, version, "profile selection", |cursor| {
-        let entity_link = cursor.reference("profile selection entity link")?;
-        let value = cursor.u8("profile selection value")?;
-        Ok(PmDcFeaturePropertyKind::ProfileSelection { entity_link, value })
-    })
+fn parse_profile_selection(cursor: &mut Cursor<'_>) -> Result<PmDcFeaturePropertyKind, CodecError> {
+    let entity_link = cursor.reference("profile selection entity link")?;
+    let value = cursor.u8("profile selection value")?;
+    Ok(PmDcFeaturePropertyKind::ProfileSelection { entity_link, value })
 }
 
 pub(crate) fn parse_kernel_entity_link(
@@ -1578,8 +1574,11 @@ pub(crate) fn parse_work_point(
     version: u8,
 ) -> Result<PmDcFeaturePropertyPayload, CodecError> {
     parse_property(source, version, "work point", |cursor| {
-        let extension_len = if version > 21 { 4 } else { 0 };
-        if cursor.remaining() < work_point::LEN + extension_len {
+        let extension_len: usize = if version > 21 { 4 } else { 0 };
+        let min_len = work_point::LEN
+            .checked_add(extension_len)
+            .ok_or_else(|| CodecError::malformed("Inventor PmDc work point length overflows"))?;
+        if cursor.remaining() < min_len {
             return Err(CodecError::malformed(format_args!(
                 "Inventor PmDc work point body has {} bytes before its reference lists",
                 cursor.remaining()
@@ -1601,15 +1600,9 @@ pub(crate) fn parse_work_point(
     })
 }
 
-fn parse_termination_flag(
-    _: &DecodeContext<'_>,
-    source: View<'_>,
-    version: u8,
-) -> Result<PmDcFeaturePropertyPayload, CodecError> {
-    parse_property(source, version, "termination flag", |cursor| {
-        let value = cursor.u8("termination flag value")?;
-        Ok(PmDcFeaturePropertyKind::TerminationFlag { value })
-    })
+fn parse_termination_flag(cursor: &mut Cursor<'_>) -> Result<PmDcFeaturePropertyKind, CodecError> {
+    let value = cursor.u8("termination flag value")?;
+    Ok(PmDcFeaturePropertyKind::TerminationFlag { value })
 }
 
 fn parse_surface(
@@ -1709,20 +1702,12 @@ fn parse_entity_style_link(
     })
 }
 
-fn parse_placement(
-    _: &DecodeContext<'_>,
-    source: View<'_>,
-    version: u8,
-) -> Result<PmDcFeaturePropertyPayload, CodecError> {
-    parse_property(source, version, "feature placement", |cursor| {
-        let transform = cursor.reference("feature placement transform reference")?;
-        let point = cursor.reference("feature placement point reference")?;
-        let value = cursor.reference("feature placement value reference")?;
-        Ok(PmDcFeaturePropertyKind::Placement {
-            transform,
-            point,
-            value,
-        })
+fn parse_placement(cursor: &mut Cursor<'_>) -> Result<PmDcFeaturePropertyKind, CodecError> {
+    let [transform, point, value] = cursor.references("feature placement reference")?;
+    Ok(PmDcFeaturePropertyKind::Placement {
+        transform,
+        point,
+        value,
     })
 }
 
@@ -1758,24 +1743,18 @@ fn parse_fillet_edge_set(
     })
 }
 
-fn parse_edge_item(
-    _: &DecodeContext<'_>,
-    source: View<'_>,
-    version: u8,
-) -> Result<PmDcFeaturePropertyPayload, CodecError> {
-    parse_property(source, version, "edge item", |cursor| {
-        let index_references = u32_list(cursor, 2, "edge-item index references")?;
-        let index_reference_value = if index_references.values().is_empty() {
-            -1
-        } else {
-            cursor.i32("edge-item index reference value")?
-        };
-        let value = cursor.u32("edge-item value")?;
-        Ok(PmDcFeaturePropertyKind::EdgeItem {
-            index_references,
-            index_reference_value,
-            value,
-        })
+fn parse_edge_item(cursor: &mut Cursor<'_>) -> Result<PmDcFeaturePropertyKind, CodecError> {
+    let index_references = u32_list(cursor, 2, "edge-item index references")?;
+    let index_reference_value = if index_references.values().is_empty() {
+        -1
+    } else {
+        cursor.i32("edge-item index reference value")?
+    };
+    let value = cursor.u32("edge-item value")?;
+    Ok(PmDcFeaturePropertyKind::EdgeItem {
+        index_references,
+        index_reference_value,
+        value,
     })
 }
 
@@ -2170,6 +2149,7 @@ pub(crate) struct ProjectionIndex<'a> {
     plate_sketches: HashMap<(&'a str, u32), u32>,
     operations: std::cell::RefCell<BTreeMap<String, operation::Operation>>,
     selection_reads: std::cell::RefCell<BTreeMap<String, loft_sweep::ResolvedSelection>>,
+    plate_operands: std::cell::RefCell<HashMap<String, sheet_metal::operands::PlateOperands>>,
 }
 
 #[derive(Default)]
@@ -2201,7 +2181,11 @@ pub(crate) fn project(
         result_model,
         result_states,
     } = *projected;
-    let total = inventory.features.len() + inventory.pattern_features.len();
+    let total = inventory
+        .features
+        .len()
+        .checked_add(inventory.pattern_features.len())
+        .ok_or_else(|| CodecError::malformed("Inventor feature inventory count overflows"))?;
     let mut feature_tokens = HashSet::new();
     for token in inventory
         .features
@@ -2226,7 +2210,7 @@ pub(crate) fn project(
             revolve_losses: Vec::new(),
             edge_treatment_losses: Vec::new(),
             loft_losses: Vec::new(),
-            refused_surface_lofts: std::collections::HashSet::new(),
+            refused_loft_sweeps: std::collections::HashSet::new(),
             split_losses: Vec::new(),
             operand_losses: Vec::new(),
             plate_losses: (!inventory.sheet_metal_flanges.is_empty())
@@ -2257,7 +2241,11 @@ pub(crate) fn project(
     let unique_work_planes = crate::record_identity::record_index(&inventory.work_planes);
     let unique_transforms = crate::record_identity::record_index(&sketch.transforms);
     let profile_entities = {
-        let mut all = Vec::with_capacity(sketch_entities.len() + open_entities.len());
+        let capacity = sketch_entities
+            .len()
+            .checked_add(open_entities.len())
+            .ok_or_else(|| CodecError::malformed("Inventor sketch entity count overflows"))?;
+        let mut all = Vec::with_capacity(capacity);
         all.extend_from_slice(sketch_entities);
         all.extend_from_slice(open_entities);
         all
@@ -2367,6 +2355,7 @@ pub(crate) fn project(
         plate_sketches: plate_sketches(inventory, sketch),
         operations: std::cell::RefCell::new(BTreeMap::new()),
         selection_reads: std::cell::RefCell::new(BTreeMap::new()),
+        plate_operands: std::cell::RefCell::new(HashMap::new()),
     };
     let labels = crate::label::labels_by_owner(&inventory.labels);
     let token = feature_tokens.iter().next().copied();
@@ -2424,7 +2413,7 @@ pub(crate) fn project(
     let mut revolve_losses = Vec::new();
     let mut edge_treatment_losses = Vec::new();
     let mut loft_losses = Vec::new();
-    let mut refused_surface_lofts = std::collections::HashSet::new();
+    let mut refused_loft_sweeps = std::collections::HashSet::new();
     let mut split_losses = Vec::new();
     let mut operand_losses = Vec::new();
     let mut bends_with_options = 0_usize;
@@ -2433,6 +2422,7 @@ pub(crate) fn project(
     let mut fold_refusals = sheet_metal::fold::Refusals::default();
     let mut face_refusals = BTreeMap::<String, PlateRefusal>::new();
     let mut neutral = 0_usize;
+    let surface_occurrences = SurfaceOccurrenceIndex::new(inventory, &label_of);
     for feature in &inventory.features {
         let token = feature.identity.segment_token.as_str();
         if consumed.contains_key(&(token.to_owned(), feature.identity.record_ordinal)) {
@@ -2440,8 +2430,10 @@ pub(crate) fn project(
         }
         let mut label = label_of(feature.identity.record_ordinal);
         let placed = history.placement(feature.identity.record_ordinal).is_some();
-        if !placed && surface_extrusion_occurrence(feature, label, inventory, &label_of, &index) {
-            neutral += 1;
+        if !placed && surface_occurrences.contains(feature, label, &index) {
+            neutral = neutral.checked_add(1).ok_or_else(|| {
+                CodecError::malformed("Inventor projected feature count overflows")
+            })?;
             continue;
         }
         let revolve_loss_count = revolve_losses.len();
@@ -2453,7 +2445,11 @@ pub(crate) fn project(
             match bend_part::options(feature, &index)? {
                 Ok(options) => {
                     feature_options.insert(history_feature_id(&feature.identity)?, options);
-                    bends_with_options += usize::from(placed);
+                    bends_with_options = bends_with_options
+                        .checked_add(usize::from(placed))
+                        .ok_or_else(|| {
+                            CodecError::malformed("Inventor bend options count overflows")
+                        })?;
                 }
                 Err(reason) => refused(
                     InventorLossCode::FeatureBendPartOperandsNative,
@@ -2576,10 +2572,11 @@ pub(crate) fn project(
                                 &mut loft_losses,
                             )
                         {
-                            refused_surface_lofts.insert(feature.id());
+                            refused_loft_sweeps.insert(feature.id());
                             None
                         } else {
-                            loft_sweep::projection::project(
+                            let before = loft_losses.len();
+                            let projected = loft_sweep::projection::project(
                                 ctx,
                                 feature,
                                 label,
@@ -2593,7 +2590,11 @@ pub(crate) fn project(
                                         .as_deref()
                                 },
                                 &mut loft_losses,
-                            )
+                            );
+                            if projected.is_none() && loft_losses.len() > before {
+                                refused_loft_sweeps.insert(feature.id());
+                            }
+                            projected
                         }
                     }
                     FeatureFamily::Coil => {
@@ -2602,7 +2603,9 @@ pub(crate) fn project(
                     FeatureFamily::Revolve => {
                         project_revolve(ctx, feature, label, &index, &mut revolve_losses)
                     }
-                    FeatureFamily::Motion => motion::project(ctx, feature, label, &index),
+                    FeatureFamily::Motion => {
+                        motion::project(ctx, feature, label, &index, &mut operand_losses)
+                    }
                     FeatureFamily::Combine => combine::project(ctx, feature, &index)
                         .map_err(|reason| {
                             refused(
@@ -2661,7 +2664,9 @@ pub(crate) fn project(
                         );
                     }
                 }
-                neutral += 1;
+                neutral = neutral.checked_add(1).ok_or_else(|| {
+                    CodecError::malformed("Inventor projected feature count overflows")
+                })?;
                 let mut node = node::Node::feature(
                     &feature.identity,
                     feature.id(),
@@ -2852,7 +2857,11 @@ pub(crate) fn project(
         }
         .transpose()?;
         match value {
-            Some(_) => neutral += 1,
+            Some(_) => {
+                neutral = neutral.checked_add(1).ok_or_else(|| {
+                    CodecError::malformed("Inventor projected feature count overflows")
+                })?;
+            }
             None => charge_history_feature(ctx)?,
         }
         projected.push(HistoryItem {
@@ -2869,77 +2878,55 @@ pub(crate) fn project(
             result: value.flatten(),
         });
     }
-    for record in &sketch.sketches {
-        let Some(placement) = history.placement(record.identity.record_ordinal) else {
-            continue;
-        };
-        if placement.kind != history::HistoryNodeKind::Sketch {
-            continue;
+    let mut push_history_node = |identity: &crate::record_identity::RecordIdentity,
+                                 id: String,
+                                 flags: u32,
+                                 kind: node::NodeKind,
+                                 matches: fn(history::HistoryNodeKind) -> bool|
+     -> Result<(), CodecError> {
+        if history
+            .placement(identity.record_ordinal)
+            .is_none_or(|placement| !matches(placement.kind))
+        {
+            return Ok(());
         }
-        let label = label_of(record.identity.record_ordinal);
+        let label = label_of(identity.record_ordinal);
         charge_history_feature(ctx)?;
         projected.push(HistoryItem {
-            record: record.identity.record_ordinal,
-
-            node: node::Node::new(
-                &record.identity,
-                record.id(),
-                record.header.flags,
-                label,
-                node::NodeKind::Sketch,
-            )?,
+            record: identity.record_ordinal,
+            node: node::Node::new(identity, id, flags, label, kind)?,
             label,
             result: None,
             neutral: false,
         });
+        Ok(())
+    };
+    for record in &sketch.sketches {
+        push_history_node(
+            &record.identity,
+            record.id(),
+            record.header.flags,
+            node::NodeKind::Sketch,
+            |kind| kind == history::HistoryNodeKind::Sketch,
+        )?;
     }
     for record in &spatial.records {
-        let Some(placement) = history.placement(record.identity.record_ordinal) else {
-            continue;
-        };
-        if placement.kind != history::HistoryNodeKind::Sketch {
-            continue;
-        }
-        let label = label_of(record.identity.record_ordinal);
-        charge_history_feature(ctx)?;
-        projected.push(HistoryItem {
-            record: record.identity.record_ordinal,
-
-            node: node::Node::new(
-                &record.identity,
-                record.id(),
-                record.header.flags,
-                label,
-                node::NodeKind::Sketch,
-            )?,
-            label,
-            result: None,
-            neutral: false,
-        });
+        push_history_node(
+            &record.identity,
+            record.id(),
+            record.header.flags,
+            node::NodeKind::Sketch,
+            |kind| kind == history::HistoryNodeKind::Sketch,
+        )?;
     }
     for record in &inventory.work_planes {
-        if history
-            .placement(record.identity.record_ordinal)
-            .is_none_or(|placement| placement.kind != history::HistoryNodeKind::WorkPlane)
-        {
-            continue;
-        }
-        let label = label_of(record.identity.record_ordinal);
-        charge_history_feature(ctx)?;
-        projected.push(HistoryItem {
-            record: record.identity.record_ordinal,
-
-            node: node::Node::new(
-                &record.identity,
-                record.id(),
-                record.header.flags,
-                label,
-                node::NodeKind::WorkPlane(work_plane::plane(record)),
-            )?,
-            label,
-            result: None,
-            neutral: false,
-        });
+        push_history_node(
+            &record.identity,
+            record.id(),
+            record.header.flags,
+            node::NodeKind::WorkPlane(work_plane::plane(record)),
+            |kind| kind == history::HistoryNodeKind::WorkPlane,
+        )?;
     }
     for record in &inventory.properties {
         let kind = match &record.kind {
@@ -2951,32 +2938,18 @@ pub(crate) fn project(
             }
             _ => continue,
         };
-        if history
-            .placement(record.identity.record_ordinal)
-            .is_none_or(|placement| {
-                !matches!(
-                    placement.kind,
+        push_history_node(
+            &record.identity,
+            record.id(),
+            record.header.flags,
+            kind,
+            |kind| {
+                matches!(
+                    kind,
                     history::HistoryNodeKind::WorkAxis | history::HistoryNodeKind::WorkPoint
                 )
-            })
-        {
-            continue;
-        }
-        let label = label_of(record.identity.record_ordinal);
-        charge_history_feature(ctx)?;
-        projected.push(HistoryItem {
-            record: record.identity.record_ordinal,
-            node: node::Node::new(
-                &record.identity,
-                record.id(),
-                record.header.flags,
-                label,
-                kind,
-            )?,
-            label,
-            result: None,
-            neutral: false,
-        });
+            },
+        )?;
     }
     for record in &inventory.user_coordinate_systems {
         if history
@@ -3048,49 +3021,56 @@ pub(crate) fn project(
         .iter()
         .filter(|item| item.neutral && history.placement(item.record).is_none())
         .count();
-    let duplicate_ordinals =
-        cadmpeg_core::decode::repeated_keys(projected.iter().map(|item| item.node.ordinal));
-    projected.retain(|item| {
-        let keep = !duplicate_ordinals.contains(&item.node.ordinal);
-        if !keep && item.neutral {
-            neutral -= 1;
-        }
-        keep
-    });
-    neutral += 2 * projected
+    drop_duplicate_ordinals(&mut projected, &mut neutral, &mut operand_losses)?;
+    let contour_count = projected
         .iter()
         .filter(|item| {
             item.neutral && matches!(item.operation(&operations), Some(Operation::Contour { .. }))
         })
         .count();
-    neutral += sheet_metal::projection::project_bends(
+    let contour_extra = contour_count
+        .checked_mul(2)
+        .ok_or_else(|| CodecError::malformed("Inventor projected feature count overflows"))?;
+    neutral = neutral
+        .checked_add(contour_extra)
+        .ok_or_else(|| CodecError::malformed("Inventor projected feature count overflows"))?;
+    let bend_count = sheet_metal::projection::project_bends(
         ctx,
         &mut projected,
         &mut operations,
         &index,
         inventory,
     )?;
+    neutral = neutral
+        .checked_add(bend_count)
+        .ok_or_else(|| CodecError::malformed("Inventor projected feature count overflows"))?;
     loop {
-        let rejected = sheet_metal::projection::reject_incomplete_pairs(
-            ctx,
-            &mut projected,
-            &mut operations,
-            inventory,
-            &mut plate_refusals,
-        )? + sheet_metal::projection::reject_unresolved_inputs(
+        let rejected_pairs = sheet_metal::projection::reject_incomplete_pairs(
             ctx,
             &mut projected,
             &mut operations,
             inventory,
             &mut plate_refusals,
         )?;
-        neutral -= rejected;
+        let rejected_inputs = sheet_metal::projection::reject_unresolved_inputs(
+            ctx,
+            &mut projected,
+            &mut operations,
+            inventory,
+            &mut plate_refusals,
+        )?;
+        let rejected = rejected_pairs
+            .checked_add(rejected_inputs)
+            .ok_or_else(|| CodecError::malformed("Inventor rejected plate count overflows"))?;
+        neutral = neutral.checked_sub(rejected).ok_or_else(|| {
+            CodecError::malformed("Inventor rejected plate count exceeds neutral")
+        })?;
         if rejected == 0 {
             break;
         }
     }
     let mut corner_losses = Vec::new();
-    neutral += sheet_metal::corner::project(
+    let corner_count = sheet_metal::corner::project(
         &mut projected,
         &mut operations,
         &index,
@@ -3098,6 +3078,9 @@ pub(crate) fn project(
         &mut corner_losses,
         &mut feature_options,
     )?;
+    neutral = neutral
+        .checked_add(corner_count)
+        .ok_or_else(|| CodecError::malformed("Inventor projected feature count overflows"))?;
     let source_features = crate::record_identity::records_by_id(&inventory.features);
     let walls = projected
         .iter()
@@ -3109,6 +3092,7 @@ pub(crate) fn project(
             )
         })
         .collect::<HashMap<_, _>>();
+    let plates_by_key = sheet_metal::projection::plates_by_shared_key(inventory);
     for item in &mut projected {
         if item.neutral || !item.node.is_of(sheet_metal::BEND_CLASS) {
             continue;
@@ -3125,6 +3109,7 @@ pub(crate) fn project(
             ctx,
             source,
             &index,
+            &plates_by_key,
             inventory,
             |plate| {
                 let (id, place) = walls.get(&plate.id())?;
@@ -3135,8 +3120,14 @@ pub(crate) fn project(
         };
         item.result = Some(result?);
         item.neutral = true;
-        neutral += 1;
-        unresolved_states += usize::from(history.placement(item.record).is_none());
+        neutral = neutral
+            .checked_add(1)
+            .ok_or_else(|| CodecError::malformed("Inventor projected feature count overflows"))?;
+        unresolved_states = unresolved_states
+            .checked_add(usize::from(history.placement(item.record).is_none()))
+            .ok_or_else(|| {
+                CodecError::malformed("Inventor unresolved feature state count overflows")
+            })?;
     }
     operations.extend(index.operations.take());
     let mut selection_reads = selection_reads;
@@ -3195,7 +3186,7 @@ pub(crate) fn project(
         .stated()
         .filter(|(_, operation)| operation.has_native_section())
         .count();
-    extrusion_losses.extend(index.profiles.split_limit_loss());
+    extrusion_losses.extend(index.profiles.split_losses());
     Ok(FeatureProjection {
         feature_options,
         unresolved_features: total
@@ -3210,16 +3201,15 @@ pub(crate) fn project(
         revolve_losses,
         edge_treatment_losses,
         loft_losses,
-        refused_surface_lofts,
+        refused_loft_sweeps,
         split_losses,
         operand_losses: operand_losses
             .into_iter()
             .chain(bend_part::retained_loss(bends_with_options))
             .collect(),
-        plate_losses: plate_refusals
-            .losses(read)
+        plate_losses: sheet_metal::projection::losses(&plate_refusals, read)
             .into_iter()
-            .chain(contour_refusals.losses(read))
+            .chain(sheet_metal::contour::losses(&contour_refusals, read))
             .chain(fold_refusals.losses(read))
             .chain(sheet_metal::face_losses(&face_refusals, read))
             .chain(sheet_metal::unexplained_losses(inventory, read, |id| {
@@ -3236,6 +3226,41 @@ pub(crate) fn project(
         selection_reads,
         nodes,
     })
+}
+
+fn drop_duplicate_ordinals(
+    projected: &mut Vec<HistoryItem<'_>>,
+    neutral: &mut usize,
+    losses: &mut Vec<cadmpeg_ir::report::loss::LossNote>,
+) -> Result<(), CodecError> {
+    let duplicate_ordinals =
+        cadmpeg_core::decode::repeated_keys(projected.iter().map(|item| item.node.ordinal));
+    let mut dropped: usize = 0;
+    let mut dropped_neutral: usize = 0;
+    for item in projected.iter() {
+        if duplicate_ordinals.contains(&item.node.ordinal) {
+            dropped = dropped.checked_add(1).ok_or_else(|| {
+                CodecError::malformed("Inventor duplicate history node count overflows")
+            })?;
+            if item.neutral {
+                dropped_neutral = dropped_neutral.checked_add(1).ok_or_else(|| {
+                    CodecError::malformed("Inventor duplicate neutral node count overflows")
+                })?;
+            }
+        }
+    }
+    *neutral = neutral.checked_sub(dropped_neutral).ok_or_else(|| {
+        CodecError::malformed("Inventor duplicate neutral node count exceeds neutral")
+    })?;
+    projected.retain(|item| !duplicate_ordinals.contains(&item.node.ordinal));
+    losses.extend(
+        InventorLossCode::FeatureHistoryStateUnplaced.counted(dropped, |count| {
+            format!(
+                "Removed {count} history node(s) sharing a duplicate ordinal; their records cannot be ordered unambiguously."
+            )
+        }),
+    );
+    Ok(())
 }
 
 struct HistoryItem<'a> {
@@ -3330,20 +3355,25 @@ pub(crate) fn unrecognized_class_losses(
     nodes: node::Nodes<'_>,
 ) -> Vec<cadmpeg_ir::report::loss::LossNote> {
     let derived = format!("InventorClass:{}", derived::CLASS_ID);
-    let mut classes = BTreeMap::<&str, usize>::new();
-    for (_, family) in nodes.native() {
-        if let Some(class) = family.strip_prefix("InventorClass:") {
-            if family != derived {
-                *classes.entry(class).or_default() += 1;
-            }
-        }
-    }
+    let mut classes: Vec<&str> = nodes
+        .native()
+        .filter_map(|(_, family)| {
+            family
+                .strip_prefix("InventorClass:")
+                .filter(|_| family != derived)
+        })
+        .collect();
+    classes.sort_unstable();
     classes
-        .into_iter()
-        .map(|(class, count)| {
-            InventorLossCode::FeatureNativeClassUnrecognized.note(format!(
+        .chunk_by(|left, right| left == right)
+        .filter_map(|group| {
+            let class = group.first()?;
+            let count = group.len();
+            Some(
+                InventorLossCode::FeatureNativeClassUnrecognized.note(format!(
                 "Retained {count} feature(s) of unrecognized feature-label class {class} as native."
-            ))
+            )),
+            )
         })
         .collect()
 }
@@ -3501,52 +3531,89 @@ struct BoundaryProfile<'a> {
     sketch_id: cadmpeg_ir::design::ids::SketchId,
 }
 
+fn boundary_selections(
+    source: &PmDcFeature,
+    slot: usize,
+    index: &ProjectionIndex<'_>,
+    require_zero_value: bool,
+    required_type: Option<[u8; 16]>,
+) -> Option<(Vec<String>, Vec<u32>, Vec<bool>)> {
+    let boundary = references(
+        source,
+        slot,
+        PmDcFeatureReferenceFamily::BoundaryPatch,
+        index,
+    )?;
+    let mut distinct = HashSet::new();
+    if !boundary
+        .references()
+        .iter()
+        .all(|selection| distinct.insert(selection.index()))
+    {
+        return None;
+    }
+    let token = source.identity.segment_token.as_str();
+    let mut selections = Vec::new();
+    let mut links = Vec::new();
+    let mut inner = Vec::new();
+    for reference in boundary.references() {
+        let property = resolve_property(token, reference.index(), index)?;
+        if let Some(expected) = required_type {
+            if !crate::pmdc::type_id_eq(property.identity.type_id.as_str(), expected) {
+                return None;
+            }
+        }
+        let PmDcFeaturePropertyKind::ProfileSelection { entity_link, value } = &property.kind
+        else {
+            return None;
+        };
+        if require_zero_value && *value != 0 {
+            return None;
+        }
+        let ordinal = entity_link.index().checked_sub(1)?;
+        if !index.entity_style_links.contains(&(token, ordinal)) {
+            return None;
+        }
+        selections.push(property.id());
+        links.push(ordinal);
+        inner.push(property.header.flags & PROFILE_SELECTION_REGION == 0);
+    }
+    (!selections.is_empty()).then_some((selections, links, inner))
+}
+
+fn resolve_material_profile(
+    sketch: &crate::sketch::PmDcSketch,
+    neutral: &crate::sketch::read::ReadSketch,
+    links: &[u32],
+    inner: &[bool],
+    index: &ProjectionIndex<'_>,
+) -> Option<maps::ProfileRead> {
+    let token = sketch.identity.segment_token.as_str();
+    let ordinal = sketch.identity.record_ordinal;
+    let marked = if inner.first() == Some(&false) {
+        let mode = ProfileMode::MaterialMarked(inner);
+        index.profiles.select(token, ordinal, neutral, links, mode)
+    } else {
+        None
+    };
+    marked.or_else(|| {
+        index
+            .profiles
+            .select(token, ordinal, neutral, links, ProfileMode::Material)
+    })
+}
+
 impl<'a> BoundaryProfile<'a> {
     fn new(
         source: &PmDcFeature,
         label: &PmDcFeatureLabel,
         slot: usize,
         index: &ProjectionIndex<'a>,
+        require_zero_value: bool,
     ) -> Option<Self> {
-        let boundary = references(
-            source,
-            slot,
-            PmDcFeatureReferenceFamily::BoundaryPatch,
-            index,
-        )?;
-        let mut distinct = HashSet::new();
-        if !boundary
-            .references()
-            .iter()
-            .all(|selection| distinct.insert(selection.index()))
-        {
-            return None;
-        }
-        let mut selections = Vec::new();
-        let mut links = Vec::new();
-        let mut inner = Vec::new();
-        for reference in boundary.references() {
-            let property = resolve_property(
-                source.identity.segment_token.as_str(),
-                reference.index(),
-                index,
-            )?;
-            let PmDcFeaturePropertyKind::ProfileSelection { entity_link, .. } = &property.kind
-            else {
-                return None;
-            };
-            let ordinal = entity_link.index().checked_sub(1)?;
-            if !index
-                .entity_style_links
-                .contains(&(source.identity.segment_token.as_str(), ordinal))
-            {
-                return None;
-            }
-            selections.push(property.id());
-            links.push(ordinal);
-            inner.push(property.header.flags & PROFILE_SELECTION_REGION == 0);
-        }
-        if selections.is_empty() || label.participants.references().len() != 1 {
+        let (selections, links, inner) =
+            boundary_selections(source, slot, index, require_zero_value, None)?;
+        if label.participants.references().len() != 1 {
             return None;
         }
         let sketch_reference = label.participants.references().first()?;
@@ -3599,25 +3666,8 @@ impl<'a> BoundaryProfile<'a> {
         index
             .sketches_by_id
             .get(self.sketch_id.as_str())
-            .and_then(|neutral| {
-                let token = self.sketch.identity.segment_token.as_str();
-                let ordinal = self.sketch.identity.record_ordinal;
-                let marked = if self.inner.first() == Some(&false) {
-                    index.profiles.material_marked(
-                        token,
-                        ordinal,
-                        neutral,
-                        &self.links,
-                        &self.inner,
-                    )
-                } else {
-                    None
-                };
-                marked.or_else(|| {
-                    index
-                        .profiles
-                        .material(token, ordinal, neutral, &self.links)
-                })
+            .and_then(|&neutral| {
+                resolve_material_profile(self.sketch, neutral, &self.links, &self.inner, index)
             })
             .unwrap_or_else(|| self.selection())
     }
@@ -3631,51 +3681,16 @@ fn open_sketch_regions(
     let [participant] = label.participants.references() else {
         return None;
     };
-    let token = source.identity.segment_token.as_str();
     let raw = index
         .sketches
-        .get(&(token, participant.record_ordinal()?))?
+        .get(&(
+            source.identity.segment_token.as_str(),
+            participant.record_ordinal()?,
+        ))?
         .as_ref()?;
     let neutral = *index.open_sketches.get(raw.id().as_str())?;
-    let boundary = references(source, 1, PmDcFeatureReferenceFamily::BoundaryPatch, index)?;
-    let mut distinct = HashSet::new();
-    if !boundary
-        .references()
-        .iter()
-        .all(|selection| distinct.insert(selection.index()))
-    {
-        return None;
-    }
-    let mut links = Vec::new();
-    let mut inner = Vec::new();
-    for reference in boundary.references() {
-        let property = resolve_property(token, reference.index(), index)?;
-        let PmDcFeaturePropertyKind::ProfileSelection {
-            entity_link,
-            value: 0,
-        } = &property.kind
-        else {
-            return None;
-        };
-        let ordinal = entity_link.index().checked_sub(1)?;
-        if !index.entity_style_links.contains(&(token, ordinal)) {
-            return None;
-        }
-        links.push(ordinal);
-        inner.push(property.header.flags & PROFILE_SELECTION_REGION == 0);
-    }
-    if links.is_empty() {
-        return None;
-    }
-    let ordinal = raw.identity.record_ordinal;
-    let marked = if inner.first() == Some(&false) {
-        index
-            .profiles
-            .material_marked(token, ordinal, neutral, &links, &inner)
-    } else {
-        None
-    };
-    let read = marked.or_else(|| index.profiles.material(token, ordinal, neutral, &links))?;
+    let (_, links, inner) = boundary_selections(source, 1, index, true, None)?;
+    let read = resolve_material_profile(raw, neutral, &links, &inner, index)?;
     matches!(read, maps::ProfileRead::Regions { .. }).then_some(read)
 }
 
@@ -3691,7 +3706,7 @@ fn project_extrusion(
     if !cut && !extrusion::boundary_patch_is_single_or_repeated(source.properties.references()) {
         return None;
     }
-    let boundary = BoundaryProfile::new(source, label, 1, index);
+    let boundary = BoundaryProfile::new(source, label, 1, index, false);
     let native_profile = if boundary.is_none() {
         Some(extrusion::native_profile(source, label, index)?)
     } else {
@@ -3705,9 +3720,8 @@ fn project_extrusion(
         extent,
         plane_side_assumed,
     } = extrusion::indexed_operands(source, label, index, extrusion::Output::Solid)?;
-    if plane_side_assumed {
-        losses.push(plane_side_loss());
-    }
+    let (mut profile_normal, mut direction, mut plane_side_assumed) =
+        (profile_normal, direction, plane_side_assumed);
     let slots = if compact_cut {
         ResultSlots::COMPACT_CUT
     } else {
@@ -3727,6 +3741,20 @@ fn project_extrusion(
             open_sketch_regions(source, label, index).unwrap_or(native)
         }
     };
+    if plane_side_assumed {
+        plane_side_assumed = extrusion::refine_plane_side(
+            source,
+            label,
+            &profile,
+            &extent,
+            &mut direction,
+            &mut profile_normal,
+            index,
+        );
+    }
+    if plane_side_assumed {
+        losses.push(plane_side_loss());
+    }
     let bodies = body_targets(source, slots, op, index);
     let operation = Operation::Extrude {
         profile_normal,
@@ -3771,97 +3799,134 @@ const SURFACE_EXTRUSION_START_FACE_SLOTS: [usize; 2] = [10, 17];
 /// Those extra bits have no separate reading.
 const SURFACE_EXTRUSION_OCCURRENCE_FLAGS: [u32; 2] = [0x0000_6200, 0x0000_6604];
 
-fn surface_extrusion_occurrence<'a>(
-    feature: &PmDcFeature,
-    label: Option<&PmDcFeatureLabel>,
-    inventory: &FeatureInventory,
-    label_of: &impl Fn(u32) -> Option<&'a PmDcFeatureLabel>,
-    index: &ProjectionIndex<'_>,
-) -> bool {
-    let Some(label) = label else {
-        return false;
-    };
-    let references = feature.properties.references();
-    if label.class_id() != SURFACE_EXTRUSION_CLASS_ID
-        || !label.participants.references().is_empty()
-        || feature.value != 0
-        || !matches!(feature.outline_value, 3 | 4 | 9)
-        || !SURFACE_EXTRUSION_OCCURRENCE_FLAGS.contains(&feature.header.flags)
-        || feature.properties.marker() != 2
-        || !matches!(
-            feature.properties.metadata(),
-            Some(&crate::pmdc::PmDcListMetadata::U32([4, second]))
-                if second == 0 || second == 16
-        )
-        || references.len() != 4
-        || references
-            .iter()
-            .any(|reference| !reference.qualified() || reference.index() == 0)
-    {
-        return false;
+type PatternParticipants = (HashSet<u32>, HashSet<u32>);
+
+struct SurfaceOccurrenceIndex<'a> {
+    patterns_by_owner: HashMap<(&'a str, u32), Vec<PatternParticipants>>,
+}
+
+impl<'a> SurfaceOccurrenceIndex<'a> {
+    fn new(
+        inventory: &'a FeatureInventory,
+        label_of: &impl Fn(u32) -> Option<&'a PmDcFeatureLabel>,
+    ) -> Self {
+        let mut source_indices = HashMap::new();
+        for record in &inventory.features {
+            source_indices
+                .entry((
+                    record.identity.segment_token.as_str(),
+                    record.identity.record_ordinal,
+                ))
+                .or_insert(record.header.source_index);
+        }
+        for record in &inventory.pattern_features {
+            source_indices
+                .entry((
+                    record.identity.segment_token.as_str(),
+                    record.identity.record_ordinal,
+                ))
+                .or_insert(record.header.source_index);
+        }
+        let mut patterns_by_owner: HashMap<(&'a str, u32), Vec<PatternParticipants>> =
+            HashMap::new();
+        for pattern in &inventory.pattern_features {
+            if pattern.header.source_index == 0 {
+                continue;
+            }
+            let Some(pattern_label) = label_of(pattern.identity.record_ordinal) else {
+                continue;
+            };
+            if pattern_label.class_id() != RECTANGULAR_PATTERN_CLASS_ID {
+                continue;
+            }
+            let token = pattern.identity.segment_token.as_str();
+            let participants = pattern_label
+                .participants
+                .references()
+                .iter()
+                .filter_map(|reference| reference.record_ordinal())
+                .collect::<HashSet<_>>();
+            let seed_sources = pattern
+                .participants
+                .references()
+                .iter()
+                .filter_map(|reference| {
+                    source_indices
+                        .get(&(token, reference.record_ordinal()?))
+                        .copied()
+                })
+                .collect::<HashSet<_>>();
+            patterns_by_owner
+                .entry((token, pattern.header.source_index))
+                .or_default()
+                .push((participants, seed_sources));
+        }
+        Self { patterns_by_owner }
     }
-    let mut words = [0_u32; 3];
-    for (slot, word) in words.iter_mut().enumerate() {
-        let Some(PmDcFeaturePropertyKind::RdxVariable {
-            name_value: 0,
-            nominal_value,
-            model_value,
-            ..
-        }) = slot_property(feature, slot, index).map(|property| &property.kind)
+
+    fn contains(
+        &self,
+        feature: &PmDcFeature,
+        label: Option<&PmDcFeatureLabel>,
+        index: &ProjectionIndex<'_>,
+    ) -> bool {
+        let Some(label) = label else {
+            return false;
+        };
+        let references = feature.properties.references();
+        if label.class_id() != SURFACE_EXTRUSION_CLASS_ID
+            || !label.participants.references().is_empty()
+            || feature.value != 0
+            || !matches!(feature.outline_value, 3 | 4 | 9)
+            || !SURFACE_EXTRUSION_OCCURRENCE_FLAGS.contains(&feature.header.flags)
+            || feature.properties.marker() != 2
+            || !matches!(
+                feature.properties.metadata(),
+                Some(&crate::pmdc::PmDcListMetadata::U32([4, second]))
+                    if second == 0 || second == 16
+            )
+            || references.len() != 4
+            || references
+                .iter()
+                .any(|reference| !reference.qualified() || reference.index() == 0)
+        {
+            return false;
+        }
+        let mut words = [0_u32; 3];
+        for (slot, word) in words.iter_mut().enumerate() {
+            let Some(PmDcFeaturePropertyKind::RdxVariable {
+                name_value: 0,
+                nominal_value,
+                model_value,
+                ..
+            }) = slot_property(feature, slot, index).map(|property| &property.kind)
+            else {
+                return false;
+            };
+            if nominal_value != model_value {
+                return false;
+            }
+            *word = *nominal_value;
+        }
+        let Some(PmDcFeaturePropertyKind::SurfaceBody { body }) =
+            slot_property(feature, 3, index).map(|property| &property.kind)
         else {
             return false;
         };
-        if nominal_value != model_value {
+        if body.qualified() || body.index() == 0 {
             return false;
         }
-        *word = *nominal_value;
-    }
-    let Some(PmDcFeaturePropertyKind::SurfaceBody { body }) =
-        slot_property(feature, 3, index).map(|property| &property.kind)
-    else {
-        return false;
-    };
-    if body.qualified() || body.index() == 0 {
-        return false;
-    }
-    let [_, seed_index, owner_index] = words;
-    let token = feature.identity.segment_token.as_str();
-    inventory.pattern_features.iter().any(|pattern| {
-        pattern.identity.segment_token.as_str() == token
-            && pattern.header.source_index == owner_index
-            && pattern.header.source_index != 0
-            && label_of(pattern.identity.record_ordinal).is_some_and(|pattern_label| {
-                pattern_label.class_id() == RECTANGULAR_PATTERN_CLASS_ID
-                    && pattern_label
-                        .participants
-                        .references()
-                        .iter()
-                        .any(|reference| {
-                            reference.record_ordinal() == Some(feature.identity.record_ordinal)
-                        })
-            })
-            && pattern.participants.references().iter().any(|reference| {
-                reference.record_ordinal().is_some_and(|ordinal| {
-                    record_source_index(inventory, token, ordinal) == Some(seed_index)
+        let [_, seed_index, owner_index] = words;
+        let token = feature.identity.segment_token.as_str();
+        self.patterns_by_owner
+            .get(&(token, owner_index))
+            .is_some_and(|patterns| {
+                patterns.iter().any(|(participants, seed_sources)| {
+                    participants.contains(&feature.identity.record_ordinal)
+                        && seed_sources.contains(&seed_index)
                 })
             })
-    })
-}
-
-fn record_source_index(inventory: &FeatureInventory, token: &str, ordinal: u32) -> Option<u32> {
-    if let Some(record) = inventory.features.iter().find(|record| {
-        record.identity.segment_token.as_str() == token && record.identity.record_ordinal == ordinal
-    }) {
-        return Some(record.header.source_index);
     }
-    inventory
-        .pattern_features
-        .iter()
-        .find(|record| {
-            record.identity.segment_token.as_str() == token
-                && record.identity.record_ordinal == ordinal
-        })
-        .map(|record| record.header.source_index)
 }
 
 fn surface_extrusion_profile(
@@ -3885,21 +3950,7 @@ fn surface_extrusion_profile(
     {
         return None;
     }
-    let boundary = references(source, 1, PmDcFeatureReferenceFamily::BoundaryPatch, index)?;
-    let token = source.identity.segment_token.as_str();
-    let zero_control = !boundary.references().is_empty()
-        && boundary.references().iter().all(|reference| {
-            resolve_property(token, reference.index(), index).is_some_and(|property| {
-                matches!(
-                    property.kind,
-                    PmDcFeaturePropertyKind::ProfileSelection { value: 0, .. }
-                )
-            })
-        });
-    if !zero_control {
-        return None;
-    }
-    match BoundaryProfile::new(source, label, 1, index) {
+    match BoundaryProfile::new(source, label, 1, index, true) {
         Some(boundary) => Some(
             boundary
                 .open_path(index)
@@ -3925,6 +3976,26 @@ fn project_surface_extrusion(
         extent,
         plane_side_assumed,
     } = extrusion::indexed_operands(source, label, index, extrusion::Output::Surface)?;
+    let (mut profile_normal, mut direction, mut plane_side_assumed) =
+        (profile_normal, direction, plane_side_assumed);
+    let result = match body_result(ctx, source, 16, index)? {
+        Ok(value) => value,
+        Err(error) => return Some(Err(error)),
+    };
+    if let Err(error) = ctx.charge_entities(1, "project Inventor feature") {
+        return Some(Err(error));
+    }
+    if plane_side_assumed {
+        plane_side_assumed = extrusion::refine_plane_side(
+            source,
+            label,
+            &profile,
+            &extent,
+            &mut direction,
+            &mut profile_normal,
+            index,
+        );
+    }
     if plane_side_assumed {
         losses.push(plane_side_loss());
     }
@@ -3939,13 +4010,6 @@ fn project_surface_extrusion(
         bodies: maps::BodyOperand::set(Vec::new()),
     };
     index.note_operation(&source.id(), operation);
-    let result = match body_result(ctx, source, 16, index)? {
-        Ok(value) => value,
-        Err(error) => return Some(Err(error)),
-    };
-    if let Err(error) = ctx.charge_entities(1, "project Inventor feature") {
-        return Some(Err(error));
-    }
     Some(Ok(result))
 }
 
@@ -3964,7 +4028,7 @@ fn project_revolve(
         unresolved_control,
         direction_assumed,
     } = revolve::indexed_operands(source, index).ok()?;
-    let boundary = BoundaryProfile::new(source, label, 1, index)?;
+    let boundary = BoundaryProfile::new(source, label, 1, index, false)?;
     let result = if revolve::is_body_form(source) {
         body_result(ctx, source, revolve::BODY_SLOT, index)?
     } else {
@@ -4142,10 +4206,11 @@ fn plate_profile(
         .and_then(Option::as_ref)?;
     let sketch_id = index.sketch_ids.get(sketch.id().as_str())?.clone();
     let neutral_sketch = index.sketches_by_id.get(sketch_id.as_str())?;
+    let mode = ProfileMode::Material;
     let profile = index
         .profiles
-        .material(token, sketch_ordinal, neutral_sketch, &[link])?;
-    Some((profile, neutral_sketch.axes.normal))
+        .select(token, sketch_ordinal, neutral_sketch, &[link], mode)?;
+    Some((profile, neutral_sketch.axes.normal.into()))
 }
 
 fn plate_result(
@@ -4303,10 +4368,50 @@ fn extrusion_side(
             }
             if let Some(target) = extent_target_plane(source, index, 11, 13, 18) {
                 Termination::ToPlane(target)
-            } else if let Some(target) = extent_target_parametric_face(source, index, 11, 13, 18) {
+            } else if let Some(target) = extent_target_face(
+                source,
+                index,
+                TargetFace {
+                    zero_slots: &[11],
+                    flag_slot: 13,
+                    expected_flag: 1,
+                    target_slot: 18,
+                    expected_type: SURFACE_TYPE,
+                    selection: operation::FaceSelection::Surface,
+                },
+                |surface| {
+                    matches!(
+                        surface.kind,
+                        PmDcFeaturePropertyKind::ParametricSurface {
+                            references,
+                            extension,
+                            state,
+                            value: 1,
+                            ..
+                        } if extrusion::zero_surface_controls(
+                            surface.save_version_major,
+                            references,
+                            extension,
+                            state,
+                        )
+                    )
+                },
+            ) {
                 target
             } else if extent == EXTENT_TO {
-                extent_target_face_item(source, index, 11, 12, 13, 18)?
+                extent_target_face(
+                    source,
+                    index,
+                    TargetFace {
+                        zero_slots: &[11, 18],
+                        flag_slot: 13,
+                        expected_flag: 0,
+                        target_slot: 12,
+                        expected_type: FACE_ITEM_TYPE,
+                        selection: operation::FaceSelection::Item,
+                    },
+                    |item| matches!(&item.kind, PmDcFeaturePropertyKind::FaceItem { index_references } if matches!(index_references.values(), [value] if *value != 0)),
+                )?
             } else {
                 return None;
             }
@@ -4450,75 +4555,46 @@ fn extent_target_plane(
     })
 }
 
-fn extent_target_parametric_face(
+#[derive(Clone, Copy)]
+struct TargetFace<'a> {
+    zero_slots: &'a [usize],
+    flag_slot: usize,
+    expected_flag: u8,
+    target_slot: usize,
+    expected_type: [u8; 16],
+    selection: operation::FaceSelection,
+}
+
+fn extent_target_face(
     source: &PmDcFeature,
     index: &ProjectionIndex<'_>,
-    plane_slot: usize,
-    flag_slot: usize,
-    surface_slot: usize,
+    spec: TargetFace<'_>,
+    valid: impl FnOnce(&PmDcFeatureProperty) -> bool,
 ) -> Option<Termination> {
     let references = source.properties.references();
-    if references.get(plane_slot)?.index() != 0 {
+    if spec
+        .zero_slots
+        .iter()
+        .any(|&slot| references.get(slot).is_none_or(|r| r.index() != 0))
+    {
         return None;
     }
     let token = source.identity.segment_token.as_str();
-    require_termination_flag(token, references.get(flag_slot)?.index(), 1, index)?;
-    let surface = resolve_property(token, references.get(surface_slot)?.index(), index)?;
-    if surface.identity.type_id.as_str() != type_id_string(SURFACE_TYPE) {
-        return None;
-    }
-    let PmDcFeaturePropertyKind::ParametricSurface {
-        references: surface_references,
-        extension,
-        state,
-        value,
-        ..
-    } = surface.kind
-    else {
-        return None;
-    };
-    if !extrusion::zero_surface_controls(
-        surface.save_version_major,
-        surface_references,
-        extension,
-        state,
-    ) || value != 1
+    require_termination_flag(
+        token,
+        references.get(spec.flag_slot)?.index(),
+        spec.expected_flag,
+        index,
+    )?;
+    let target = resolve_property(token, references.get(spec.target_slot)?.index(), index)?;
+    if !crate::pmdc::type_id_eq(target.identity.type_id.as_str(), spec.expected_type)
+        || !valid(target)
     {
         return None;
     }
     Some(Termination::ToFace {
-        native: surface.id(),
-        source: operation::FaceSelection::Surface,
-    })
-}
-
-fn extent_target_face_item(
-    source: &PmDcFeature,
-    index: &ProjectionIndex<'_>,
-    plane_slot: usize,
-    item_slot: usize,
-    flag_slot: usize,
-    surface_slot: usize,
-) -> Option<Termination> {
-    let references = source.properties.references();
-    if references.get(plane_slot)?.index() != 0 || references.get(surface_slot)?.index() != 0 {
-        return None;
-    }
-    let token = source.identity.segment_token.as_str();
-    require_termination_flag(token, references.get(flag_slot)?.index(), 0, index)?;
-    let item = resolve_property(token, references.get(item_slot)?.index(), index)?;
-    if item.identity.type_id.as_str() != type_id_string(FACE_ITEM_TYPE) {
-        return None;
-    }
-    let PmDcFeaturePropertyKind::FaceItem { index_references } = &item.kind else {
-        return None;
-    };
-    if !matches!(index_references.values(), [value] if *value != 0) {
-        return None;
-    }
-    Some(Termination::ToFace {
-        native: item.id(),
-        source: operation::FaceSelection::Item,
+        native: target.id(),
+        source: spec.selection,
     })
 }
 
@@ -4527,13 +4603,19 @@ fn target_plane(
     u_axis: [cadmpeg_ir::scalar::FiniteReal; 3],
     v_axis: [cadmpeg_ir::scalar::FiniteReal; 3],
     native: String,
-) -> Option<(operation::PlaneFrame, cadmpeg_core::text::NonBlankString)> {
+) -> Option<(
+    crate::sketch::read::PlaneFrame,
+    cadmpeg_core::text::NonBlankString,
+)> {
     let vector = |value: [cadmpeg_ir::scalar::FiniteReal; 3]| {
         Vector3::new(value[0].get(), value[1].get(), value[2].get())
     };
     let u_axis = vector(u_axis);
-    let plane =
-        operation::PlaneFrame::new(point_mm(&origin), u_axis.cross(vector(v_axis)), u_axis)?;
+    let plane = crate::sketch::read::PlaneFrame::new(
+        point_mm(&origin),
+        u_axis.cross(vector(v_axis)),
+        u_axis,
+    )?;
     Some((plane, cadmpeg_core::text::NonBlankString::new(native)?))
 }
 
@@ -4751,32 +4833,46 @@ fn hole_operation(
     let bore = length(1)
         .and_then(positive)
         .ok_or("slot 1 is not a positive diameter")?;
-    let depth = length(2).ok_or("slot 2 is not a depth")?;
-    let head_diameter = length(3).ok_or(HEAD)?;
-    let head_depth = length(4).ok_or(HEAD)?;
-    let head_angle = angle_parameter(source, 5, index).ok_or(HEAD)?;
-    let point_angle = angle_parameter(source, 6, index).ok_or(TIP)?;
+    let head_diameter = || length(3).and_then(positive).ok_or(HEAD);
+    let head_depth = || length(4).and_then(positive).ok_or(HEAD);
+    let head_angle = || {
+        angle_parameter(source, 5, index)
+            .and_then(interior)
+            .ok_or(HEAD)
+    };
+    let point_angle = || angle_parameter(source, 6, index).ok_or(TIP);
     let head = match hole_form {
-        0 if point_angle.get() == 0.0 => HoleHead::Simple,
-        0 => HoleHead::SimpleDrilled {
-            tip: interior(point_angle).ok_or(TIP)?,
-        },
+        0 => {
+            let point = point_angle()?;
+            if point.get() == 0.0 {
+                HoleHead::Simple
+            } else {
+                HoleHead::SimpleDrilled {
+                    tip: interior(point).ok_or(TIP)?,
+                }
+            }
+        }
         1 => HoleHead::Countersink {
-            diameter: positive(head_diameter).ok_or(HEAD)?,
-            angle: interior(head_angle).ok_or(HEAD)?,
+            diameter: head_diameter()?,
+            angle: head_angle()?,
         },
-        2 | 3 if point_angle.get() == 0.0 => HoleHead::Counterbore {
-            diameter: positive(head_diameter).ok_or(HEAD)?,
-            depth: positive(head_depth).ok_or(HEAD)?,
-        },
-        2 | 3 => HoleHead::CounterboreDrilled {
-            diameter: positive(head_diameter).ok_or(HEAD)?,
-            depth: positive(head_depth).ok_or(HEAD)?,
-            tip: interior(point_angle).ok_or(TIP)?,
-        },
+        2 | 3 => {
+            let diameter = head_diameter()?;
+            let depth = head_depth()?;
+            let point = point_angle()?;
+            if point.get() == 0.0 {
+                HoleHead::Counterbore { diameter, depth }
+            } else {
+                HoleHead::CounterboreDrilled {
+                    diameter,
+                    depth,
+                    tip: interior(point).ok_or(TIP)?,
+                }
+            }
+        }
         _ => return Err("slot 0 has a hole form without a stated head"),
     };
-    let end = hole::termination(source, index, depth)
+    let end = hole::termination(source, index, || length(2))
         .ok_or("slots 9 and 13 through 15 do not state the end of the hole")?;
     let transform = source
         .properties
@@ -5041,16 +5137,44 @@ fn feature_result_members(
     charged_result(ctx, identity, bodies, collection.id())
 }
 
+pub(super) trait FeatureSlots {
+    fn segment_token(&self) -> &str;
+    fn property_slots(&self) -> &[crate::pmdc::PmDcReference];
+}
+
+impl FeatureSlots for PmDcFeature {
+    fn segment_token(&self) -> &str {
+        self.identity.segment_token.as_str()
+    }
+
+    fn property_slots(&self) -> &[crate::pmdc::PmDcReference] {
+        self.properties.references()
+    }
+}
+
+impl FeatureSlots for PmDcPatternFeature {
+    fn segment_token(&self) -> &str {
+        self.identity.segment_token.as_str()
+    }
+
+    fn property_slots(&self) -> &[crate::pmdc::PmDcReference] {
+        &self.property_slots
+    }
+}
+
+pub(super) fn slot_reference(
+    source: &impl FeatureSlots,
+    slot: usize,
+) -> Option<crate::pmdc::PmDcReference> {
+    source.property_slots().get(slot).copied()
+}
+
 fn slot_property<'a>(
-    source: &PmDcFeature,
+    source: &impl FeatureSlots,
     slot: usize,
     index: &'a ProjectionIndex<'a>,
 ) -> Option<&'a PmDcFeatureProperty> {
-    resolve_property(
-        source.identity.segment_token.as_str(),
-        source.properties.references().get(slot)?.index(),
-        index,
-    )
+    index.slot_property(source, slot)
 }
 
 fn unique_owner(labels: &[PmDcFeatureLabel], feature: &PmDcFeature) -> bool {
@@ -5142,11 +5266,8 @@ fn enum16(
     }
 }
 
-fn boolean(source: &PmDcFeature, slot: usize, index: &ProjectionIndex<'_>) -> Option<bool> {
-    match slot_property(source, slot, index)?.kind {
-        PmDcFeaturePropertyKind::Boolean { value, .. } => Some(value),
-        _ => None,
-    }
+fn boolean(source: &impl FeatureSlots, slot: usize, index: &ProjectionIndex<'_>) -> Option<bool> {
+    index.slot_boolean(source, slot)
 }
 
 fn resolve_direction<'a>(
@@ -5166,13 +5287,13 @@ fn resolve_direction<'a>(
 }
 
 fn length_parameter(
-    source: &PmDcFeature,
+    source: &impl FeatureSlots,
     slot: usize,
     index: &ProjectionIndex<'_>,
 ) -> Option<Length> {
     length_reference(
-        source.identity.segment_token.as_str(),
-        source.properties.references().get(slot)?.index(),
+        source.segment_token(),
+        slot_reference(source, slot)?.index(),
         index,
     )
 }
@@ -5185,6 +5306,38 @@ impl<'a> ProjectionIndex<'a> {
     fn parameter_value(&self, token: &str, ordinal: u32) -> Option<&ParameterValue> {
         let parameter = self.parameter(token, ordinal)?;
         self.parameter_values.get(parameter.id().as_str())
+    }
+
+    fn slot_property(
+        &self,
+        source: &impl FeatureSlots,
+        slot: usize,
+    ) -> Option<&'a PmDcFeatureProperty> {
+        self.properties
+            .get(&(
+                source.segment_token(),
+                slot_reference(source, slot)?.index().checked_sub(1)?,
+            ))
+            .and_then(Option::as_ref)
+            .copied()
+    }
+
+    fn slot_boolean(&self, source: &impl FeatureSlots, slot: usize) -> Option<bool> {
+        boolean_value(self.slot_property(source, slot)?)
+    }
+
+    fn angle_value(&self, token: &str, ordinal: u32) -> Option<Angle> {
+        match self.parameter_value(token, ordinal)? {
+            ParameterValue::Angle(value) => Some(*value),
+            _ => None,
+        }
+    }
+}
+
+pub(crate) fn boolean_value(property: &PmDcFeatureProperty) -> Option<bool> {
+    match property.kind {
+        PmDcFeaturePropertyKind::Boolean { value, .. } => Some(value),
+        _ => None,
     }
 }
 
@@ -5204,18 +5357,14 @@ fn raw_length_reference(
 }
 
 fn angle_parameter(
-    source: &PmDcFeature,
+    source: &impl FeatureSlots,
     slot: usize,
     index: &ProjectionIndex<'_>,
 ) -> Option<Angle> {
-    let reference = source.properties.references().get(slot)?;
-    match index.parameter_value(
-        source.identity.segment_token.as_str(),
-        reference.index().checked_sub(1)?,
-    )? {
-        ParameterValue::Angle(value) => Some(*value),
-        _ => None,
-    }
+    index.angle_value(
+        source.segment_token(),
+        slot_reference(source, slot)?.index().checked_sub(1)?,
+    )
 }
 
 pub(crate) type PmDcFeatureProperty = Located<PmDcFeaturePropertyPayload>;
@@ -5256,6 +5405,15 @@ impl RecordPayload for PmDcFeaturePayload {
 }
 
 pub(crate) type PmDcKernelEntityLink = Located<PmDcKernelEntityLinkPayload>;
+
+impl PmDcKernelEntityLink {
+    pub(crate) fn targets_carrier(&self, segment_token: &str, record_ordinal: u32) -> bool {
+        self.header_value == 0
+            && self.identity.segment_token.as_str() == segment_token
+            && self.body.qualified()
+            && self.body.record_ordinal() == Some(record_ordinal)
+    }
+}
 
 impl RecordPayload for PmDcKernelEntityLinkPayload {
     const KIND: &'static str = "kernel-entity-link";
@@ -5403,6 +5561,176 @@ pub(crate) mod tests {
         })
         .expect("profile bodies");
         assert_eq!((bodies.bodies.len(), bodies.undecoded), (0, 1));
+    }
+
+    #[test]
+    fn an_incomplete_profile_body_emits_profile_body_undecoded_loss() {
+        use cadmpeg_asm::kernel_header::RefWidth;
+        use cadmpeg_asm::test_support::carrier::{
+            put_double, put_fields, put_header, put_int, put_plain, put_state, put_surface,
+            put_triple, INT, REF,
+        };
+        let width = RefWidth::Eight;
+        let mut raw = Vec::new();
+        put_header(&mut raw, width);
+        // Slot 0: asmheader.
+        put_plain(&mut raw, width, "asmheader", &[]);
+        // Slots 1..=3: body (key 7), lump, shell.
+        put_plain(
+            &mut raw,
+            width,
+            "body",
+            &[
+                (REF, -1),
+                (INT, 7),
+                (REF, -1),
+                (REF, 2),
+                (REF, -1),
+                (REF, -1),
+            ],
+        );
+        put_plain(
+            &mut raw,
+            width,
+            "lump",
+            &[
+                (REF, -1),
+                (INT, -1),
+                (REF, -1),
+                (REF, -1),
+                (REF, 3),
+                (REF, 1),
+            ],
+        );
+        put_plain(
+            &mut raw,
+            width,
+            "shell",
+            &[
+                (REF, -1),
+                (INT, -1),
+                (REF, -1),
+                (REF, -1),
+                (REF, -1),
+                (REF, 4),
+                (REF, -1),
+                (REF, 2),
+            ],
+        );
+        // Slot 4: face pointing at loop 6 and surface 5.
+        put_fields(
+            &mut raw,
+            width,
+            "face",
+            &[
+                (REF, -1),
+                (INT, -1),
+                (REF, -1),
+                (REF, -1),
+                (REF, 6),
+                (REF, 3),
+                (REF, -1),
+                (REF, 5),
+            ],
+        );
+        raw.extend_from_slice(&[0x0b, 0x0b, 0x11]);
+        // Slot 5: sphere-surface.
+        put_surface(&mut raw, width, [0.0; 3]);
+        // Slot 6: loop owned by face 4 pointing at coedge 7.
+        put_plain(
+            &mut raw,
+            width,
+            "loop",
+            &[
+                (REF, -1),
+                (INT, -1),
+                (REF, -1),
+                (REF, -1),
+                (REF, 7),
+                (REF, 4),
+            ],
+        );
+        // Slot 7: coedge pointing at edge 8.
+        put_fields(
+            &mut raw,
+            width,
+            "coedge",
+            &[
+                (REF, -1),
+                (INT, -1),
+                (REF, -1),
+                (REF, 7),
+                (REF, 7),
+                (REF, 7),
+                (REF, 8),
+            ],
+        );
+        raw.push(0x0b);
+        put_int(&mut raw, width, REF, 6);
+        put_int(&mut raw, width, INT, 0);
+        put_int(&mut raw, width, REF, -1);
+        raw.push(0x11);
+        // Slot 8: closed edge referencing vertex 9 at both ends.
+        put_fields(
+            &mut raw,
+            width,
+            "edge",
+            &[(REF, -1), (INT, -1), (REF, -1), (REF, 9)],
+        );
+        put_double(&mut raw, 0.0);
+        put_int(&mut raw, width, REF, 9);
+        put_double(&mut raw, std::f64::consts::TAU);
+        put_int(&mut raw, width, REF, 7);
+        put_int(&mut raw, width, REF, 10);
+        raw.extend_from_slice(&[0x0b, 0x11]);
+        // Slot 9: vertex with missing point reference (-1), so emit_edges_dense
+        // keeps edge 8 while emit_vertices_dense drops vertex 9.
+        put_plain(
+            &mut raw,
+            width,
+            "vertex",
+            &[
+                (REF, -1),
+                (INT, -1),
+                (REF, -1),
+                (REF, 8),
+                (INT, 0),
+                (REF, -1),
+            ],
+        );
+        // Slot 10: closed circle curve.
+        put_fields(
+            &mut raw,
+            width,
+            "ellipse-curve",
+            &[(REF, -1), (INT, -1), (REF, -1)],
+        );
+        put_triple(&mut raw, 0x13, [0.0; 3]);
+        put_triple(&mut raw, 0x14, [0.0, 0.0, 1.0]);
+        put_triple(&mut raw, 0x14, [1.0, 0.0, 0.0]);
+        put_double(&mut raw, 1.0);
+        raw.extend_from_slice(&[0x0b, 0x0b, 0x11]);
+        put_state(&mut raw, width, (13, -1, -1, 0), &[]);
+        let payload = crate::test_support::history_carrier::framed_carrier(&raw);
+        let bodies = with_record(
+            crate::kernel::KERNEL_RECORD_TYPE_ID,
+            &payload,
+            DecodePolicy::service(),
+            super::profile::decode_profile_bodies,
+        )
+        .expect("profile bodies");
+        assert_eq!((bodies.bodies.len(), bodies.undecoded), (1, 0));
+        assert_eq!(bodies.bodies[0].wires.len(), 1);
+        assert!(bodies.bodies[0].wires[0].edges.is_empty());
+        assert_eq!(bodies.bounded.len(), 1);
+        let loss = &bodies.bounded[0];
+        assert_eq!(
+            loss.code,
+            crate::loss::InventorLossCode::FeatureProfileBodyUndecoded.kind()
+        );
+        assert_eq!(loss.severity, cadmpeg_ir::report::Severity::Warning);
+        assert_eq!(loss.count, None);
+        assert_eq!(loss.entity, None);
     }
 
     #[test]
@@ -5796,6 +6124,7 @@ pub(crate) mod tests {
             plate_sketches: std::collections::HashMap::new(),
             operations: std::cell::RefCell::new(BTreeMap::new()),
             selection_reads: std::cell::RefCell::new(BTreeMap::new()),
+            plate_operands: std::cell::RefCell::new(std::collections::HashMap::new()),
         }
     }
 
@@ -6082,6 +6411,37 @@ pub(crate) mod tests {
             lower
         );
         assert!(ClassId::try_from("AB".repeat(16)).is_err());
+    }
+
+    #[test]
+    fn duplicate_ordinal_nodes_report_removal_loss() {
+        let item = |ordinal: u32, node_ordinal: u64, neutral: bool| {
+            let feature = test_feature(ordinal, 0, &[]);
+            let mut node =
+                super::node::Node::feature(&feature.identity, feature.id(), 0, None).expect("node");
+            node.ordinal = node_ordinal;
+            super::HistoryItem {
+                record: ordinal,
+                node,
+                label: None,
+                result: None,
+                neutral,
+            }
+        };
+        let mut projected = vec![item(10, 7, true), item(11, 7, false), item(12, 8, true)];
+        let mut neutral = 2_usize;
+        let mut losses = Vec::new();
+        super::drop_duplicate_ordinals(&mut projected, &mut neutral, &mut losses)
+            .expect("drop duplicate ordinals");
+        assert_eq!(projected.len(), 1);
+        assert_eq!(projected[0].record, 12);
+        assert_eq!(neutral, 1);
+        assert_eq!(losses.len(), 1);
+        assert_eq!(
+            losses[0].code.local_code(),
+            crate::loss::InventorLossCode::FeatureHistoryStateUnplaced.code()
+        );
+        assert_eq!(losses[0].count, Some(2));
     }
 
     mod body_selection;

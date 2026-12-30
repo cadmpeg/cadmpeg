@@ -2,75 +2,43 @@
 //! Variable edge-fillet sets and their station operands.
 
 use super::super::{
-    length_reference, parse_property, parse_references, reference_list, resolve_property,
-    FilletSet, PmDcFeature, PmDcFeatureEnumFamily, PmDcFeaturePropertyKind,
-    PmDcFeaturePropertyPayload, PmDcFeatureReferenceFamily, ProjectionIndex,
+    length_reference, reference_list, resolve_property, FilletSet, PmDcFeature,
+    PmDcFeatureEnumFamily, PmDcFeaturePropertyKind, PmDcFeatureReferenceFamily, ProjectionIndex,
 };
 use super::NativeReason;
 use crate::feature::operation::operands::EdgeRead;
 use crate::units::point_mm;
-use cadmpeg_core::{
-    decode::{DecodeContext, View},
-    CodecError,
-};
+use cadmpeg_core::CodecError;
 use cadmpeg_ir::scalar::{NonNegativeLength, PositiveLength};
 
-pub(in crate::feature) fn parse_sets(
-    _: &DecodeContext<'_>,
-    source: View<'_>,
-    version: u8,
-) -> Result<PmDcFeaturePropertyPayload, CodecError> {
-    parse_references(
-        source,
-        version,
-        PmDcFeatureReferenceFamily::VariableFilletSets,
-    )
-}
-
 pub(in crate::feature) fn parse_set(
-    _: &DecodeContext<'_>,
-    source: View<'_>,
-    version: u8,
-) -> Result<PmDcFeaturePropertyPayload, CodecError> {
-    parse_property(source, version, "variable fillet set", |cursor| {
-        let edges = cursor.reference("variable fillet edges")?;
-        let stations = cursor.reference("variable fillet stations")?;
-        let control = cursor.reference("variable fillet control")?;
-        Ok(PmDcFeaturePropertyKind::VariableFilletSet {
-            edges,
-            stations,
-            control,
-        })
+    cursor: &mut crate::reader::Cursor<'_>,
+) -> Result<PmDcFeaturePropertyKind, CodecError> {
+    let [edges, stations, control] = cursor.references("variable fillet set reference")?;
+    Ok(PmDcFeaturePropertyKind::VariableFilletSet {
+        edges,
+        stations,
+        control,
     })
 }
 
 pub(in crate::feature) fn parse_station(
-    _: &DecodeContext<'_>,
-    source: View<'_>,
-    version: u8,
-) -> Result<PmDcFeaturePropertyPayload, CodecError> {
-    parse_property(source, version, "fillet station", |cursor| {
-        let point = cursor.reference("fillet station point")?;
-        let radius = cursor.reference("fillet station radius")?;
-        let edge = cursor.reference("fillet station edge")?;
-        Ok(PmDcFeaturePropertyKind::FilletStation {
-            point,
-            radius,
-            edge,
-        })
+    cursor: &mut crate::reader::Cursor<'_>,
+) -> Result<PmDcFeaturePropertyKind, CodecError> {
+    let [point, radius, edge] = cursor.references("fillet station reference")?;
+    Ok(PmDcFeaturePropertyKind::FilletStation {
+        point,
+        radius,
+        edge,
     })
 }
 
 pub(in crate::feature) fn parse_stations(
-    _: &DecodeContext<'_>,
-    source: View<'_>,
-    version: u8,
-) -> Result<PmDcFeaturePropertyPayload, CodecError> {
-    parse_property(source, version, "fillet stations", |cursor| {
-        let items = reference_list(cursor, 2, "fillet stations")?;
-        let extra = reference_list(cursor, 2, "fillet secondary stations")?;
-        Ok(PmDcFeaturePropertyKind::FilletStations { items, extra })
-    })
+    cursor: &mut crate::reader::Cursor<'_>,
+) -> Result<PmDcFeaturePropertyKind, CodecError> {
+    let items = reference_list(cursor, 2, "fillet stations")?;
+    let extra = reference_list(cursor, 2, "fillet secondary stations")?;
+    Ok(PmDcFeaturePropertyKind::FilletStations { items, extra })
 }
 
 pub(in crate::feature) fn read(
@@ -225,7 +193,7 @@ mod tests {
     };
     use crate::feature::{project_fillet, PmDcFeatureProperty};
     use crate::pmdc::{PmDcListMetadata, PmDcReferenceList, PmDcU32List};
-    use cadmpeg_core::decode::{DecodeArena, DecodePolicy, ResourceDimension};
+    use cadmpeg_core::decode::{DecodeArena, DecodeContext, DecodePolicy, ResourceDimension};
     use cadmpeg_ir::scalar::{FiniteReal, Length};
 
     const SLOTS: [(usize, u32); 7] = [(1, 2), (11, 1), (2, 12), (3, 12), (4, 12), (5, 13), (8, 13)];

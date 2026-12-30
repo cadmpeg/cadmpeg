@@ -123,6 +123,7 @@ fn bounded_indexed_section_search_gives_up_its_entry_as_a_part() {
         .set(crate::container::IndexedSectionCache::Borrowed {
             sections: Vec::new(),
             blocks: std::collections::BTreeMap::new(),
+            control_forms: Vec::new(),
             bounded_entries: vec![0],
         })
         .expect("the cache is empty");
@@ -239,6 +240,7 @@ fn a_bounded_om_entry_already_retained_is_not_copied_twice() {
         .set(crate::container::IndexedSectionCache::Borrowed {
             sections: Vec::new(),
             blocks: std::collections::BTreeMap::new(),
+            control_forms: Vec::new(),
             bounded_entries: vec![0],
         })
         .expect("the cache is empty");

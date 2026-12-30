@@ -19,7 +19,7 @@
 use cadmpeg_ir::math::array::cross;
 use std::f64::consts::TAU;
 
-use cadmpeg_ir::eval::edge_range::{canonical_conic_range, seam_allowance};
+use cadmpeg_ir::eval::edge_range::{arc_runs_forward, canonical_conic_range, seam_allowance};
 use cadmpeg_ir::eval::SpanBasis;
 use cadmpeg_ir::geometry::analytic::{
     CircleCurve, ConeSurface, CylinderSurface, EllipseCurve, LineCurve, PlaneSurface,
@@ -28,12 +28,14 @@ use cadmpeg_ir::geometry::analytic::{
 use cadmpeg_ir::geometry::nurbs::{
     index_knots, NurbsCurve, NurbsPoleGrid, NurbsPoles3, NurbsSurface, NurbsSurfaceAxis,
 };
-use cadmpeg_ir::geometry::pcurve::{PcurveGeometry, PcurveNurbs, PcurveNurbsPoles};
+use cadmpeg_ir::geometry::pcurve::{
+    PcurveGeometry, PcurveNurbs, PcurveNurbsPoles, PolarPcurveNurbs,
+};
 use cadmpeg_ir::geometry::revolved::RevolvedForm;
 use cadmpeg_ir::geometry::{SolvedCurveGeometry, SolvedSurfaceGeometry};
 use cadmpeg_ir::math::portable::Portable;
 use cadmpeg_ir::math::{Point2, Point3, Vector3};
-use cadmpeg_ir::scalar::IncreasingParameterInterval;
+use cadmpeg_ir::scalar::{FinitePoint2, IncreasingParameterInterval};
 
 use super::brep::{Curve, Curve2, Edge, Face, Frame, Surface};
 use crate::loss::SolidcraftLossCode;
@@ -44,6 +46,11 @@ const DIFFERENCE_STEP: f64 = 1.0e-6;
 const ANALYTIC_PCURVE_FIT_TOLERANCE: f64 = 1.0e-5;
 const ANALYTIC_PCURVE_AXIS_EPSILON: f64 = 1.0e-9;
 const ANALYTIC_PCURVE_RADIAL_FLOOR: f64 = 1.0e-6;
+const SEAM_SNAP_TOLERANCE: f64 = 1.0e-10;
+const SEAM_DEDUP_EPSILON: f64 = 1.0e-12;
+const SEAM_BISECTION_EPSILON: f64 = 1.0e-13;
+// resource-cap: MAX_POLAR_PIECES = 2
+const MAX_POLAR_PIECES: usize = 32;
 
 fn sub(a: V3, b: V3) -> V3 {
     [a[0] - b[0], a[1] - b[1], a[2] - b[2]]
@@ -183,9 +190,10 @@ fn nurbs_curve(curve: &Curve) -> Result<SolvedCurveGeometry, Refusal> {
         }
         _ => return Err("the curve is not a spline"),
     };
-    let degree = knots
+    let degree = points
         .len()
-        .checked_sub(points.len() + 1)
+        .checked_add(1)
+        .and_then(|min_knots| knots.len().checked_sub(min_knots))
         .and_then(|degree| u32::try_from(degree).ok())
         .ok_or("a spline has more control points than its knots allow")?;
     let poles =
@@ -325,6 +333,8 @@ impl Turn {
     /// to `end`: the axis is this plane's or its reverse, whichever the turn
     /// runs counterclockwise about.
     fn through(&self, start: f64, middle: V3, end: V3, closed: bool) -> Option<(V3, f64)> {
+        // A full turn makes `arc_runs_forward` see a sweep of zero.
+        const SLACK: f64 = 1.0e-12;
         let axis = unit(self.axis)?;
         let transverse = cross(axis, self.reference);
         let relative = |p: V3| {
@@ -337,14 +347,23 @@ impl Turn {
         };
         let middle_turn = relative(middle);
         let mut end_turn = relative(end);
-        if closed || end_turn == 0.0 {
+        let full = closed || end_turn == 0.0;
+        if full {
             end_turn = TAU;
         }
-        if middle_turn > 0.0 && middle_turn < end_turn {
-            return Some((axis, end_turn));
+        let forward = if full {
+            (middle_turn > SLACK && middle_turn < TAU - SLACK).then_some(true)
+        } else {
+            arc_runs_forward(0.0, end_turn, middle_turn, SLACK)
+        };
+        match forward {
+            Some(true) => Some((axis, end_turn)),
+            Some(false) => {
+                let sweep = TAU - end_turn;
+                (sweep > 0.0).then_some((scale(axis, -1.0), sweep))
+            }
+            None => None,
         }
-        let sweep = if closed { TAU } else { TAU - end_turn };
-        (sweep > 0.0).then_some((scale(axis, -1.0), sweep))
     }
 }
 
@@ -408,9 +427,9 @@ fn nurbs_surface(surface: &Surface) -> Result<SolvedSurfaceGeometry, Refusal> {
     };
     let columns = rows.first().map_or(0, Vec::len);
     let degree = |knots: &[f64], count: usize| {
-        knots
-            .len()
-            .checked_sub(count + 1)
+        count
+            .checked_add(1)
+            .and_then(|min_knots| knots.len().checked_sub(min_knots))
             .and_then(|degree| u32::try_from(degree).ok())
             .ok_or("a spline surface has more control points than its knots allow")
     };
@@ -469,9 +488,9 @@ fn form_agrees(
         };
         let agreement = dot(normal, analytic);
         if agreement > 0.0 {
-            votes += 1;
+            votes = votes.checked_add(1)?;
         } else if agreement < 0.0 {
-            votes -= 1;
+            votes = votes.checked_sub(1)?;
         }
     }
     (votes != 0).then_some(votes > 0)
@@ -589,12 +608,127 @@ pub(super) fn face_carrier(face: &Face) -> Result<SurfaceCarrier, Refusal> {
     Ok(carrier)
 }
 
-pub(super) fn analytic_pcurve(
+fn snap_seam_endpoints(polar: &PolarPcurveNurbs) -> Option<PolarPcurveNurbs> {
+    let mut poles = polar.poles();
+    let last = poles.len().checked_sub(1)?;
+    if last == 0 {
+        return None;
+    }
+    let mut changed = false;
+    for index in [0, last] {
+        let p = poles[index].radial.get();
+        if p.u < 0.0 && p.v.abs() <= SEAM_SNAP_TOLERANCE && p.v != 0.0 {
+            poles[index].radial = FinitePoint2::new(Point2::new(p.u, 0.0))?;
+            changed = true;
+        }
+    }
+    if !changed {
+        return Some(polar.clone());
+    }
+    let below = poles.iter().any(|pole| pole.radial.get().v < 0.0);
+    let above = poles.iter().any(|pole| pole.radial.get().v > 0.0);
+    let side = if below && !above { -0.0 } else { 0.0 };
+    for pole in &mut poles {
+        let p = pole.radial.get();
+        if p.v == 0.0 && p.u <= 0.0 {
+            pole.radial = FinitePoint2::new(Point2::new(p.u, side))?;
+        }
+    }
+    PolarPcurveNurbs::from_checked_lanes(
+        polar.degree(),
+        polar.knots().clone(),
+        poles,
+        polar.weights(),
+        polar.periodic(),
+    )
+    .ok()
+}
+
+fn find_seam_splits(
+    knots: &[f64],
+    [t0, t1]: [f64; 2],
+    native_edge_curve: &Curve,
+    origin: V3,
+    ref_axis: V3,
+    trans_axis: V3,
+) -> Vec<f64> {
+    const SUB_STEPS: u32 = 4;
+    let radial_xy = |t: f64| -> Option<(f64, f64)> {
+        let rel = sub(curve_point(native_edge_curve, t)?, origin);
+        Some((dot(rel, ref_axis), dot(rel, trans_axis)))
+    };
+    let mut breaks = vec![t0];
+    for &k in knots {
+        if k > t0 && k < t1 && breaks.last().is_none_or(|&last| k > last) {
+            breaks.push(k);
+        }
+    }
+    breaks.push(t1);
+    let mut splits: Vec<f64> = Vec::new();
+    let dedup_eps = SEAM_DEDUP_EPSILON * (1.0 + t0.abs().max(t1.abs()));
+    for span in breaks.windows(2) {
+        let [s0, s1] = [span[0], span[1]];
+        for step in 0..SUB_STEPS {
+            let a = s0 + (f64::from(step) / f64::from(SUB_STEPS)) * (s1 - s0);
+            let b = s0 + ((f64::from(step) + 1.0) / f64::from(SUB_STEPS)) * (s1 - s0);
+            let (Some((ax, ay)), Some((_, by))) = (radial_xy(a), radial_xy(b)) else {
+                continue;
+            };
+            let crosses = (ay < 0.0 && by > 0.0) || (ay > 0.0 && by < 0.0);
+            if !crosses {
+                if ay == 0.0
+                    && ax < 0.0
+                    && a > t0
+                    && a < t1
+                    && splits.last().is_none_or(|&last| a - last > dedup_eps)
+                {
+                    splits.push(a);
+                }
+                continue;
+            }
+            let (mut lo, mut hi, mut lo_y) = (a, b, ay);
+            for _ in 0..64 {
+                let mid = 0.5 * (lo + hi);
+                if hi - lo <= SEAM_BISECTION_EPSILON * (1.0 + mid.abs()) {
+                    break;
+                }
+                let Some((_, my)) = radial_xy(mid) else {
+                    break;
+                };
+                if my == 0.0 {
+                    lo = mid;
+                    hi = mid;
+                    break;
+                }
+                if (lo_y < 0.0 && my < 0.0) || (lo_y > 0.0 && my > 0.0) {
+                    lo = mid;
+                    lo_y = my;
+                } else {
+                    hi = mid;
+                }
+            }
+            let t_cross = 0.5 * (lo + hi);
+            let Some((cx, _)) = radial_xy(t_cross) else {
+                continue;
+            };
+            if cx < 0.0
+                && t_cross > t0
+                && t_cross < t1
+                && splits.last().is_none_or(|&last| t_cross - last > dedup_eps)
+            {
+                splits.push(t_cross);
+            }
+        }
+    }
+    splits
+}
+
+pub(super) fn analytic_pcurves(
     surface: &SolvedSurfaceGeometry,
     curve: &SolvedCurveGeometry,
     interval: [f64; 2],
     native_edge_curve: &Curve,
-) -> Option<PcurveGeometry> {
+) -> Option<Vec<(PcurveGeometry, [f64; 2])>> {
     enum Axial {
         Cylinder(f64),
         Cone { radius: f64, slope: f64 },
@@ -709,7 +843,8 @@ pub(super) fn analytic_pcurve(
                 return None;
             }
         }
-        return linear_pcurve(Point2::new(u0, v0), Point2::new(u0, v1));
+        return linear_pcurve(Point2::new(u0, v0), Point2::new(u0, v1))
+            .map(|geometry| vec![(geometry, interval)]);
     }
     if let SolvedCurveGeometry::Circle(circle) = curve {
         let c_origin: V3 = circle.center().get().into();
@@ -745,7 +880,8 @@ pub(super) fn analytic_pcurve(
                         < ANALYTIC_PCURVE_FIT_TOLERANCE
                 });
                 if fits {
-                    return linear_pcurve(Point2::new(u0, v0), Point2::new(u1, v0));
+                    return linear_pcurve(Point2::new(u0, v0), Point2::new(u1, v0))
+                        .map(|geometry| vec![(geometry, interval)]);
                 }
             }
         }
@@ -794,7 +930,7 @@ pub(super) fn analytic_pcurve(
                     return None;
                 }
             }
-            Some(image.pcurve)
+            Some(vec![(image.pcurve, interval)])
         }
         SolvedCurveGeometry::Nurbs(nurbs) => {
             let convex = nurbs
@@ -803,20 +939,72 @@ pub(super) fn analytic_pcurve(
             if !convex {
                 return None;
             }
+            let fits_piece = |[lo, hi]: [f64; 2]| -> bool {
+                [0.0, 0.25, 0.5, 0.75, 1.0].into_iter().all(|frac| {
+                    let param = lo + frac * (hi - lo);
+                    let Some(pt) = curve_point(native_edge_curve, param) else {
+                        return false;
+                    };
+                    let Some((u, _)) = angle_of(pt) else {
+                        return false;
+                    };
+                    let v = dot(sub(pt, origin), axis);
+                    norm(sub(eval_surface(u, v), pt)) < ANALYTIC_PCURVE_FIT_TOLERANCE
+                })
+            };
             let polar = form.spline_image(nurbs).ok()??;
-            if polar.meets_half_turn() {
-                return None;
-            }
-            for frac in [0.0, 0.25, 0.5, 0.75, 1.0] {
-                let param = t0 + frac * (t1 - t0);
-                let pt = curve_point(native_edge_curve, param)?;
-                let (u, _) = angle_of(pt)?;
-                let v = dot(sub(pt, origin), axis);
-                if norm(sub(eval_surface(u, v), pt)) >= ANALYTIC_PCURVE_FIT_TOLERANCE {
+            if !polar.meets_half_turn() {
+                if !fits_piece(interval) {
                     return None;
                 }
+                return Some(vec![(
+                    PcurveGeometry::PolarNurbs { nurbs: polar },
+                    interval,
+                )]);
             }
-            Some(PcurveGeometry::PolarNurbs { nurbs: polar })
+            // Split seam-crossing splines into exact seam-free PolarNurbs pieces
+            // via curve restriction at the -X half-turn crossings (bisecting any
+            // piece whose control polygon still straddles the ray).
+            let splits = find_seam_splits(
+                nurbs.knots(),
+                interval,
+                native_edge_curve,
+                origin,
+                ref_axis,
+                trans_axis,
+            );
+            let mut stack: Vec<[f64; 2]> = Vec::new();
+            let mut bounds = Vec::with_capacity(splits.len().checked_add(2)?);
+            bounds.push(t0);
+            bounds.extend(splits);
+            bounds.push(t1);
+            for window in bounds.windows(2).rev() {
+                stack.push([window[0], window[1]]);
+            }
+            let mut pieces = Vec::new();
+            while let Some([lo, hi]) = stack.pop() {
+                if pieces.len() >= MAX_POLAR_PIECES {
+                    return None;
+                }
+                let sub_curve = nurbs.restricted([lo, hi], 0.0).ok()?;
+                let raw_polar = form.spline_image(&sub_curve).ok()??;
+                let piece_polar = snap_seam_endpoints(&raw_polar)?;
+                if piece_polar.meets_half_turn() {
+                    let mid = 0.5 * (lo + hi);
+                    let projected = pieces.len().checked_add(stack.len())?.checked_add(2)?;
+                    if !(lo < mid && mid < hi) || projected > MAX_POLAR_PIECES {
+                        return None;
+                    }
+                    stack.push([mid, hi]);
+                    stack.push([lo, mid]);
+                    continue;
+                }
+                if !fits_piece([lo, hi]) {
+                    return None;
+                }
+                pieces.push((PcurveGeometry::PolarNurbs { nurbs: piece_polar }, [lo, hi]));
+            }
+            (!pieces.is_empty()).then_some(pieces)
         }
         _ => None,
     }
@@ -855,9 +1043,10 @@ pub(super) fn pcurve(
             (knots.clone(), points, Some(weights))
         }
     };
-    let degree = knots
+    let degree = points
         .len()
-        .checked_sub(points.len() + 1)
+        .checked_add(1)
+        .and_then(|min_knots| knots.len().checked_sub(min_knots))
         .and_then(|degree| u32::try_from(degree).ok())
         .ok_or("a pcurve has more control points than its knots allow")?;
     let poles = PcurveNurbsPoles::from_lanes(points, weights)
@@ -1000,6 +1189,20 @@ mod tests {
         assert!((sweep - 1.5 * std::f64::consts::PI).abs() < 1e-12);
     }
 
+    #[test]
+    fn a_witness_at_the_start_of_a_turn_is_refused() {
+        let plane = Turn {
+            axis: [0.0, 0.0, 1.0],
+            reference: [1.0, 0.0, 0.0],
+            centre: [0.0; 3],
+            radii: [1.0; 2],
+        };
+        assert_eq!(
+            plane.through(0.0, [1.0, 0.0, 0.0], [0.0, 1.0, 0.0], false),
+            None
+        );
+    }
+
     fn bilinear_patch(flip: bool) -> Surface {
         let points = if flip {
             vec![
@@ -1129,9 +1332,9 @@ mod tests {
             start: [0.0, 5.0, 2.0],
             end: [0.0, 5.0, 12.0],
         };
-        let PcurveGeometry::Nurbs { nurbs } =
-            analytic_pcurve(&cylinder, &ruling, [0.0, 10.0], &native_line).unwrap()
-        else {
+        let pieces = analytic_pcurves(&cylinder, &ruling, [0.0, 10.0], &native_line).unwrap();
+        assert_eq!(pieces.len(), 1);
+        let PcurveGeometry::Nurbs { nurbs } = &pieces[0].0 else {
             panic!("expected NURBS pcurve");
         };
         let [p0, p1] = nurbs.end_poles().unwrap();
@@ -1157,13 +1360,15 @@ mod tests {
             },
             radius: 5.0,
         };
-        let PcurveGeometry::Nurbs { nurbs } = analytic_pcurve(
+        let pieces = analytic_pcurves(
             &cylinder,
             &circle,
             [0.0, std::f64::consts::FRAC_PI_2],
             &native_circle,
         )
-        .unwrap() else {
+        .unwrap();
+        assert_eq!(pieces.len(), 1);
+        let PcurveGeometry::Nurbs { nurbs } = &pieces[0].0 else {
             panic!("expected NURBS pcurve");
         };
         let [p0, p1] = nurbs.end_poles().unwrap();
@@ -1192,10 +1397,9 @@ mod tests {
             )
             .unwrap(),
         );
-        assert!(matches!(
-            analytic_pcurve(&cylinder, &ellipse, [0.0, 1.0], &native_line),
-            Some(PcurveGeometry::PolarHarmonic(_))
-        ));
+        let pieces = analytic_pcurves(&cylinder, &ellipse, [0.0, 1.0], &native_line).unwrap();
+        assert_eq!(pieces.len(), 1);
+        assert!(matches!(pieces[0].0, PcurveGeometry::PolarHarmonic(_)));
 
         // Tilted ellipse whose major axis lies perpendicular to the cylinder
         // axis protrudes outside the cylinder and is refused.
@@ -1213,7 +1417,7 @@ mod tests {
             )
             .unwrap(),
         );
-        assert!(analytic_pcurve(&cylinder, &bad_ellipse, [0.0, 1.0], &native_line).is_none());
+        assert!(analytic_pcurves(&cylinder, &bad_ellipse, [0.0, 1.0], &native_line).is_none());
 
         // Rational quadratic quarter-circle arc on cylinder (not crossing -X seam)
         // projects to an exact polar NURBS pcurve.
@@ -1227,22 +1431,33 @@ mod tests {
             ],
         };
         let qarc_curve = nurbs_curve(&qarc).unwrap();
-        assert!(matches!(
-            analytic_pcurve(&cylinder, &qarc_curve, [0.0, 1.0], &qarc),
-            Some(PcurveGeometry::PolarNurbs { .. })
-        ));
+        let pieces = analytic_pcurves(&cylinder, &qarc_curve, [0.0, 1.0], &qarc).unwrap();
+        assert_eq!(pieces.len(), 1);
+        assert!(matches!(pieces[0].0, PcurveGeometry::PolarNurbs { .. }));
 
-        // Rational quadratic arc crossing the -X half-turn seam is refused.
+        // Rational quadratic arc crossing the -X half-turn seam splits into
+        // two exact seam-free PolarNurbs pieces covering [0, 1].
         let seam_arc = Curve::RationalSpline {
             knots: vec![0.0, 0.0, 0.0, 1.0, 1.0, 1.0],
             homogeneous: vec![
                 [-5.0 * w, 5.0 * w, 2.0, 1.0],
-                [-5.0 * w, 0.0, 2.0 * w, w],
+                [-5.0, 0.0, 2.0 * w, w],
                 [-5.0 * w, -5.0 * w, 2.0, 1.0],
             ],
         };
         let seam_curve = nurbs_curve(&seam_arc).unwrap();
-        assert!(analytic_pcurve(&cylinder, &seam_curve, [0.0, 1.0], &seam_arc).is_none());
+        let seam_pieces = analytic_pcurves(&cylinder, &seam_curve, [0.0, 1.0], &seam_arc).unwrap();
+        assert_eq!(seam_pieces.len(), 2);
+        assert_eq!(seam_pieces[0].1[0], 0.0);
+        assert!((seam_pieces[0].1[1] - 0.5).abs() < 1e-12);
+        assert_eq!(seam_pieces[0].1[1], seam_pieces[1].1[0]);
+        assert_eq!(seam_pieces[1].1[1], 1.0);
+        for (geom, _) in &seam_pieces {
+            let PcurveGeometry::PolarNurbs { nurbs } = geom else {
+                panic!("expected PolarNurbs piece");
+            };
+            assert!(!nurbs.meets_half_turn());
+        }
 
         // Rational quadratic curve off the cylinder surface is refused.
         let off_arc = Curve::RationalSpline {
@@ -1254,7 +1469,19 @@ mod tests {
             ],
         };
         let off_curve = nurbs_curve(&off_arc).unwrap();
-        assert!(analytic_pcurve(&cylinder, &off_curve, [0.0, 1.0], &off_arc).is_none());
+        assert!(analytic_pcurves(&cylinder, &off_curve, [0.0, 1.0], &off_arc).is_none());
+
+        // Rational quadratic seam-crossing arc off the cylinder surface is refused.
+        let off_seam_arc = Curve::RationalSpline {
+            knots: vec![0.0, 0.0, 0.0, 1.0, 1.0, 1.0],
+            homogeneous: vec![
+                [-6.0 * w, 6.0 * w, 2.0, 1.0],
+                [-6.0 * w, 0.0, 2.0 * w, w],
+                [-6.0 * w, -6.0 * w, 2.0, 1.0],
+            ],
+        };
+        let off_seam_curve = nurbs_curve(&off_seam_arc).unwrap();
+        assert!(analytic_pcurves(&cylinder, &off_seam_curve, [0.0, 1.0], &off_seam_arc).is_none());
 
         // Degree-1 2-point spline ruling on a 45-degree cone.
         let cone = SolvedSurfaceGeometry::Cone(
@@ -1273,9 +1500,9 @@ mod tests {
             points: vec![[2.0, 0.0, 0.0], [4.0, 0.0, 2.0]],
         };
         let spline_curve = nurbs_curve(&native_spline).unwrap();
-        let PcurveGeometry::Nurbs { nurbs } =
-            analytic_pcurve(&cone, &spline_curve, [0.0, 1.0], &native_spline).unwrap()
-        else {
+        let pieces = analytic_pcurves(&cone, &spline_curve, [0.0, 1.0], &native_spline).unwrap();
+        assert_eq!(pieces.len(), 1);
+        let PcurveGeometry::Nurbs { nurbs } = &pieces[0].0 else {
             panic!("expected NURBS pcurve");
         };
         let [p0, p1] = nurbs.end_poles().unwrap();

@@ -62,6 +62,23 @@ pub enum InspectError {
     },
 }
 
+/// Reads up to [`DETECTION_PREFIX_LEN`] bytes from `source` and resolves the
+/// source against `catalog`.
+///
+/// Leaves `source` positioned after the detection prefix; callers that need
+/// to re-read from the beginning seek to `0`.
+pub fn read_and_resolve_seekable_source<'a>(
+    catalog: &'a InputCatalog,
+    ctx: &DecodeContext<'_>,
+    source: &mut dyn ReadSeek,
+    forced: Option<ForcedInput>,
+) -> Result<(Vec<u8>, ResolvedSource<'a>), ResolveSourceError> {
+    let prefix = read_detection_prefix(ctx, source, DETECTION_PREFIX_LEN)?;
+    let resolved =
+        catalog.resolve_seekable_source(ctx, View::over_retained(&prefix), source, forced)?;
+    Ok((prefix, resolved))
+}
+
 /// Resolves and inspects exactly one source against a caller-held catalog.
 ///
 /// Equal-confidence ambiguity is a resolution error, and an explicit
@@ -79,11 +96,11 @@ pub fn resolve_and_inspect_with(
         limits: options.limits,
     };
     let (ctx, _) = DecodeContext::from_root_bytes(&[], &arena, &policy)?;
-    let prefix = read_prefix(&ctx, source)?;
-    let resolved =
-        catalog.resolve_seekable_source(&ctx, View::over_retained(&prefix), source, forced);
+    source.seek(SeekFrom::Start(0))?;
+    let resolved = read_and_resolve_seekable_source(catalog, &ctx, source, forced);
     ctx.finish_session()?;
-    match resolved? {
+    let (_prefix, resolved) = resolved?;
+    match resolved {
         ResolvedSource::Native { codec, selection } => {
             match inspect_codec(codec, source, options)? {
                 Ok(summary) => Ok(Inspected {
@@ -110,13 +127,6 @@ fn inspect_codec(
 ) -> std::io::Result<Result<ContainerSummary, CodecError>> {
     source.seek(SeekFrom::Start(0))?;
     Ok(codec.inspect(source, options))
-}
-
-fn read_prefix(ctx: &DecodeContext<'_>, source: &mut dyn ReadSeek) -> Result<Vec<u8>, CodecError> {
-    source.seek(SeekFrom::Start(0))?;
-    let prefix = read_detection_prefix(ctx, source, DETECTION_PREFIX_LEN)?;
-    source.seek(SeekFrom::Start(0))?;
-    Ok(prefix)
 }
 
 #[cfg(test)]

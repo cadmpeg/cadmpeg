@@ -22,7 +22,8 @@ pub(super) fn stream(count: u32, rest: &[u8]) -> Vec<u8> {
 pub(super) fn walk_with(bytes: &[u8], policy: &DecodePolicy) -> super::Walk {
     let arena = DecodeArena::new();
     let (ctx, _root) = DecodeContext::from_root_bytes(bytes, &arena, policy).expect("context");
-    super::walk(&ctx, &known(), bytes, Some(17000), &[]).expect("the stream holds a count")
+    let opening = super::Opening::stated(bytes).expect("the stream holds a count");
+    super::walk_configuration(&ctx, &known(), bytes, opening, Some(17000), &[]).expect("walk")
 }
 
 pub(super) fn walk_with_known(
@@ -33,5 +34,6 @@ pub(super) fn walk_with_known(
     let arena = DecodeArena::new();
     let (ctx, _root) =
         DecodeContext::from_root_bytes(bytes, &arena, &DecodePolicy::desktop()).expect("context");
-    super::walk(&ctx, known, bytes, Some(version), &[]).expect("the stream holds a count")
+    let opening = super::Opening::stated(bytes).expect("the stream holds a count");
+    super::walk_configuration(&ctx, known, bytes, opening, Some(version), &[]).expect("walk")
 }

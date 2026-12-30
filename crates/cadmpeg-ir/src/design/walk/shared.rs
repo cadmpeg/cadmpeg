@@ -6,11 +6,12 @@ use cadmpeg_core::CodecError;
 
 use super::{operand, ExpressionPlace, Visit, Walk};
 use crate::design::ops::shared::{
-    AxisLimits, Bounds, ChainLayout, ChainLink, ChainLinks, CircularLayout, CompositeStage,
-    Coupling, DimensionRun, DimensionTable, Increment, InstanceOrientation, Joint, JointConnector,
-    JointKind, JointOffset, Law, Limit, LinearLayout, LinearRun, Locus, MirrorLayout,
-    PathAxisControl, PathPosition, PathReference, PathRollControl, PatternLayout, PatternRun,
-    RadialDimension, RunSides, ScaleLayout, Spacing, Span, TableRow, UpToFill, WidthMode,
+    AxisLimits, Bounds, Cam, CamFollower, ChainLayout, ChainLink, ChainLinks, CircularLayout,
+    CompositeStage, Coupling, DimensionRun, DimensionTable, Increment, InstanceOrientation, Joint,
+    JointConnector, JointKind, JointOffset, Law, Limit, LinearLayout, LinearRun, Locus,
+    MirrorLayout, PathAxisControl, PathPosition, PathReference, PathRollControl, PatternLayout,
+    PatternRun, RadialDimension, RunSides, ScaleLayout, Spacing, Span, TableRow, UpToFill,
+    WidthMode,
 };
 
 use crate::design::dimension::Bound;
@@ -27,7 +28,7 @@ walk_fields! {
         Frenet,
         Native(_),
     }
-    struct Joint { connectors, kind, alignment: _, native_options, source_settings }
+    struct Joint { connectors, kind, alignment: _, outside_articulation: _, native_options, source_settings }
     enum JointConnector {
         Frame(f0),
         Plane(f0),
@@ -112,8 +113,12 @@ walk_fields! {
         Belt { ratio, radii },
         RackPinion { ratio, pitch_radius },
         Screw { pitch },
+        Linear { axes: _, ratio: _, offset: _ },
+        Cam(f0),
         Native(_),
     }
+    struct Cam { profile, follower, axis: _, tip, reversed: _, lift: _ }
+    enum CamFollower { Knife, Roller { radius }, Flat, Unread }
     struct DimensionRun { count => "DimensionRun.count", increments }
     struct DimensionTable { parameters, rows }
     struct Increment { parameter, step => "Increment.step" }

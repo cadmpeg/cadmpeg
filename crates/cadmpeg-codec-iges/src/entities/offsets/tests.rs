@@ -441,3 +441,38 @@ fn offset_arc_interval_end_accepts_stated_rounding_and_refuses_outside() {
         "expected TT2=0.05 to be refused"
     );
 }
+
+#[test]
+fn offset_of_admitted_large_radius_arc_keeps_its_bounded_range() {
+    use crate::test_support::test_owned::{owned_test_file_with_global, OwnedTestEntity};
+
+    let global = b"1H,,1H;,7Hproduct,8Hpart.igs,7Hcadmpeg,3H0.1,32,38,6,308,15,0H,1.0,2,2HMM,1,1.0,15H20260714.000000,1e-12,1e7,6Hauthor,3Horg,11,0,0H,0H;";
+    let bytes = owned_test_file_with_global(
+        &[
+            OwnedTestEntity::new(
+                100,
+                0,
+                "ARC",
+                "00010000",
+                "100,0,0,0,1e6,0,0,1000000.000000001;",
+            ),
+            OwnedTestEntity::new(
+                130,
+                0,
+                "OFFSET",
+                "00000000",
+                "130,1,1,0,3,2,10,0,0,0,0,0,1,0,1.5707963267948966;",
+            ),
+        ],
+        global,
+    );
+    let result = decode(bytes);
+    assert!(
+        !mentions(
+            result.report(),
+            "offset source has no bounded neutral parameter domain"
+        ),
+        "admitted Type 100 arc was rejected by offset range lookup: {:#?}",
+        result.report().losses
+    );
+}

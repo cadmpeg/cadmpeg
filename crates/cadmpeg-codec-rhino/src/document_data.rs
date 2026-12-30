@@ -1,6 +1,8 @@
 // SPDX-License-Identifier: Apache-2.0
 //! Rhino document properties, selectors, previews, and setting identities.
 
+#![cfg_attr(not(test), deny(clippy::arithmetic_side_effects))]
+
 use cadmpeg_ir::native::bytes::NativeBytes;
 use cadmpeg_ir::native::NativeToken;
 
@@ -11,15 +13,18 @@ use cadmpeg_ir::scalar::FiniteReal;
 use serde::Serialize;
 use std::ops::Range;
 
-use crate::chunks::{chunk_at, ArchiveVersion, BoundedReader, FramingError};
-use crate::class_wrapper::{parse_userdata, require_long, require_short_zero, UserdataDescriptor};
+use crate::chunks::{
+    open_long_chunk, visit_children_through_class_end, ArchiveVersion, BoundedReader, FramingError,
+    CHECKSUM_CHILD_CAP,
+};
+use crate::class_wrapper::{parse_userdata, require_long, UserdataDescriptor};
 use crate::container::{NativeInstall, Scan};
 use crate::records::{OpaqueRecord, Record};
 use crate::settings::{
-    scaled_coordinate, utf16_retained, EarthAnchor, IoSettings, MeshParameters, MillimeterScale,
+    read_scaled_length, utf16_retained, EarthAnchor, IoSettings, MeshParameters, MillimeterScale,
     PluginDeveloper, PluginSdk, UnitBinding, UnitSystem, UnitsAndTolerances,
 };
-use crate::wire::{flag_i32, Uuid};
+use crate::wire::{flag_i32, read_finite, Uuid};
 
 const SETTINGS_TABLE: u32 = 0x1000_0015;
 const ANNOTATION_SETTINGS: u32 = 0x2000_8034;
@@ -28,7 +33,6 @@ const RENDER_SETTINGS: u32 = 0x2000_803d;
 const RENDER_USERDATA: u32 = 0x2000_8136;
 const ANONYMOUS: u32 = 0x4000_8000;
 const CLASS_USERDATA: u32 = 0x0002_7ffd;
-const CLASS_END: u32 = 0x8002_7fff;
 
 #[derive(Debug, PartialEq, Eq)]
 struct RenderUserdataDescriptor {
@@ -353,19 +357,11 @@ fn length(
     reader: &mut BoundedReader<'_>,
     scale: MillimeterScale,
 ) -> Result<FiniteReal, FramingError> {
-    scaled_coordinate(reader.f64()?, scale).map_err(|unscaled| {
-        unscaled.charge(FramingError::structural(
-            reader.position(),
-            "scaled setting length is invalid",
-        ))
-    })
+    read_scaled_length(reader, scale, "setting length")
 }
 
 fn annotation_scale(reader: &mut BoundedReader<'_>) -> Result<FiniteReal, FramingError> {
-    let value = reader.f64()?;
-    FiniteReal::new(value).ok_or_else(|| {
-        FramingError::structural(reader.position(), "annotation scale is non-finite")
-    })
+    read_finite(reader, "annotation scale")
 }
 
 fn annotation_settings(
@@ -467,14 +463,14 @@ fn render_settings(
 ) -> Result<RenderSettingsRecord, FramingError> {
     let modern = data.get(body.start).copied() == Some(0);
     let (mut reader, minor, legacy_version) = if modern {
-        let chunk = chunk_at(data, body.start, body.end, archive, false)?;
-        if chunk.typecode != ANONYMOUS || chunk.short() {
-            return Err(FramingError::Structural {
-                offset: body.start,
-                message: "render-settings wrapper is invalid".to_string(),
-            });
-        }
-        let mut reader = BoundedReader::new(data, chunk.body().start, chunk.body().end)?;
+        let (_, mut reader) = open_long_chunk(
+            data,
+            body.start,
+            body.end,
+            archive,
+            ANONYMOUS,
+            "render-settings wrapper is invalid",
+        )?;
         let (major, minor) = (reader.i32()?, reader.i32()?);
         if major != 1 || minor < 0 {
             return Err(FramingError::unsupported(
@@ -641,44 +637,38 @@ fn render_userdata(
     archive: ArchiveVersion,
     checksum_warnings: &mut Diagnostics,
 ) -> Result<RenderUserdataDescriptor, FramingError> {
-    let mut offset = record.body().start;
     let mut items = Vec::new();
     let mut unknown_chunks = Vec::new();
-    while offset < record.body().end {
-        let chunk = chunk_at(data, offset, record.body().end, archive, false)?;
-        match chunk.typecode {
-            CLASS_USERDATA => {
-                require_long(&chunk, CLASS_USERDATA)?;
-
-                let item = parse_userdata(data, &chunk, archive, checksum_warnings)?;
-                items.push(item);
-                offset = chunk.next_offset();
+    let children = visit_children_through_class_end(
+        data,
+        record.body(),
+        archive,
+        CHECKSUM_CHILD_CAP,
+        "render userdata",
+        |chunk| {
+            match chunk.typecode {
+                CLASS_USERDATA => {
+                    require_long(chunk, CLASS_USERDATA)?;
+                    items.push(parse_userdata(data, chunk, archive, checksum_warnings)?);
+                }
+                0 => {
+                    return Err(FramingError::structural(
+                        chunk.header_start,
+                        "render userdata contains a zero typecode",
+                    ));
+                }
+                _ => unknown_chunks.push(chunk.range()),
             }
-            CLASS_END => {
-                require_short_zero(&chunk, CLASS_END)?;
-                return Ok(RenderUserdataDescriptor {
-                    source: record.range.clone(),
-                    items,
-                    unknown_chunks,
-                    suffix: chunk.next_offset()..record.body().end,
-                });
-            }
-            0 => {
-                return Err(FramingError::structural(
-                    chunk.header_start,
-                    "render userdata contains a zero typecode",
-                ));
-            }
-            _ => {
-                unknown_chunks.push(chunk.range());
-                offset = chunk.next_offset();
-            }
-        }
-    }
-    Err(FramingError::structural(
-        record.body().end,
-        "render userdata is missing its class end",
-    ))
+            Ok(())
+        },
+    )?;
+    let end = children.last().map_or(record.body().end, |range| range.end);
+    Ok(RenderUserdataDescriptor {
+        source: record.range.clone(),
+        items,
+        unknown_chunks,
+        suffix: end..record.body().end,
+    })
 }
 
 fn numbered_id(prefix: &str, index: usize) -> String {

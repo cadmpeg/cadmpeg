@@ -3,6 +3,8 @@
 //! terms they were formed from, which is what states the degree of the problem
 //! and the sign of its discriminant.
 
+#![cfg_attr(not(test), deny(clippy::arithmetic_side_effects))]
+
 use cadmpeg_ir::scalar::FiniteReal;
 use cadmpeg_ir::scalar::{multiply_divide, power_of_two_bound, scale_power_of_two};
 use std::ops::{Deref, DerefMut};
@@ -52,14 +54,27 @@ impl QuadraticRoots {
     }
 
     pub(super) fn retain(&mut self, mut predicate: impl FnMut(&f64) -> bool) {
-        let mut retained = 0;
-        for index in 0..self.len {
-            if predicate(&self.values[index]) {
-                self.values[retained] = self.values[index];
-                retained += 1;
+        match self.len {
+            0 => {}
+            1 => {
+                if !predicate(&self.values[0]) {
+                    self.len = 0;
+                }
+            }
+            _ => {
+                let keep_first = predicate(&self.values[0]);
+                let keep_second = predicate(&self.values[1]);
+                match (keep_first, keep_second) {
+                    (true, true) => {}
+                    (true, false) => self.len = 1,
+                    (false, true) => {
+                        self.values[0] = self.values[1];
+                        self.len = 1;
+                    }
+                    (false, false) => self.len = 0,
+                }
             }
         }
-        self.len = retained;
     }
 
     pub(super) fn dedup_by(&mut self, same: impl FnOnce(&mut f64, &mut f64) -> bool) {
@@ -180,31 +195,45 @@ pub(super) fn real_roots(
             QuadraticRoots::empty()
         };
     }
-    let exponent = |value: f64| power_of_two_bound(value).unwrap_or(0);
+    let exponent = |value: f64| power_of_two_bound(value).unwrap_or(0_i32);
     let variable_exponent = if constant.value != 0.0 {
-        (exponent(constant.value) - exponent(quadratic.value)).div_euclid(2)
+        let Some(diff) = exponent(constant.value).checked_sub(exponent(quadratic.value)) else {
+            return QuadraticRoots::empty();
+        };
+        diff.div_euclid(2)
     } else if linear.value != 0.0 {
-        exponent(linear.value) - exponent(quadratic.value)
+        let Some(diff) = exponent(linear.value).checked_sub(exponent(quadratic.value)) else {
+            return QuadraticRoots::empty();
+        };
+        diff
     } else {
-        0
+        0_i32
     };
     let coefficients = [quadratic, linear, constant];
-    let shifts = [2 * variable_exponent, variable_exponent, 0];
-    let scale_exponent = coefficients
-        .iter()
-        .zip(shifts)
-        .filter_map(|(coefficient, shift)| {
-            power_of_two_bound(coefficient.value.abs().max(coefficient.terms)).map(|e| e + shift)
-        })
-        .max()
-        .unwrap_or(0);
+    let Some(twice_variable_exponent) = variable_exponent.checked_mul(2) else {
+        return QuadraticRoots::empty();
+    };
+    let shifts = [twice_variable_exponent, variable_exponent, 0_i32];
+    let mut scale_exponent: Option<i32> = None;
+    for (coefficient, shift) in coefficients.iter().zip(shifts) {
+        if let Some(bound) = power_of_two_bound(coefficient.value.abs().max(coefficient.terms)) {
+            let Some(shifted) = bound.checked_add(shift) else {
+                return QuadraticRoots::empty();
+            };
+            scale_exponent = Some(scale_exponent.map_or(shifted, |current| current.max(shifted)));
+        }
+    }
+    let scale_exponent = scale_exponent.unwrap_or(0_i32);
     let mut values = [0.0; 3];
     let mut errors = [0.0; 3];
     for (index, (coefficient, shift)) in coefficients.into_iter().zip(shifts).enumerate() {
-        let Some(value) = scale_power_of_two(coefficient.value, shift - scale_exponent) else {
+        let Some(offset) = shift.checked_sub(scale_exponent) else {
             return QuadraticRoots::empty();
         };
-        let Some(terms) = scale_power_of_two(coefficient.terms, shift - scale_exponent) else {
+        let Some(value) = scale_power_of_two(coefficient.value, offset) else {
+            return QuadraticRoots::empty();
+        };
+        let Some(terms) = scale_power_of_two(coefficient.terms, offset) else {
             return QuadraticRoots::empty();
         };
         values[index] = value.get();
@@ -242,23 +271,34 @@ pub(super) fn real_roots(
             return Some(0.0);
         }
         let numerator_exponent = power_of_two_bound(numerator)?;
-        let ratio = scale_power_of_two(numerator, -numerator_exponent)?.get()
-            / scale_power_of_two(denominator, -denominator_exponent)?.get();
-        scale_power_of_two(ratio, numerator_exponent - denominator_exponent + shift)
-            .map(FiniteReal::get)
+        let ratio = scale_power_of_two(numerator, numerator_exponent.checked_neg()?)?.get()
+            / scale_power_of_two(denominator, denominator_exponent.checked_neg()?)?.get();
+        let exponent = numerator_exponent
+            .checked_sub(denominator_exponent)?
+            .checked_add(shift)?;
+        scale_power_of_two(ratio, exponent).map(FiniteReal::get)
     };
     // q is in the scaled variable's chart. Combine the chart exponent with
     // each original coefficient before division can overflow or underflow.
     // Original coefficients also retain bits lost by subnormal common scaling.
+    let Some(first_shift) = scale_exponent.checked_sub(variable_exponent) else {
+        return QuadraticRoots::empty();
+    };
+    let Some(second_shift) = variable_exponent.checked_sub(scale_exponent) else {
+        return QuadraticRoots::empty();
+    };
     let candidates = [
-        scaled_quotient(q, quadratic.value, scale_exponent - variable_exponent),
-        scaled_quotient(constant.value, q, variable_exponent - scale_exponent),
+        scaled_quotient(q, quadratic.value, first_shift),
+        scaled_quotient(constant.value, q, second_shift),
     ];
-    let mut roots = QuadraticRoots::empty();
-    for root in candidates.into_iter().flatten() {
-        roots.values[roots.len] = root;
-        roots.len += 1;
-    }
+    let mut roots = match candidates {
+        [Some(first), Some(second)] => QuadraticRoots {
+            values: [first, second],
+            len: 2,
+        },
+        [Some(only), None] | [None, Some(only)] => QuadraticRoots::one(only),
+        [None, None] => QuadraticRoots::empty(),
+    };
     roots.sort_by(f64::total_cmp);
     roots.dedup_by(|second, first| *second == *first);
     roots

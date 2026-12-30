@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: Apache-2.0
 //! Entity selection operands and work point sketch point frames.
 
-use super::face_sources::indexed_operand_headers;
+use super::face_sources::OperandHeaderIndex;
 use crate::container::ContainerScan;
 use crate::design::decode::meta::StreamTypes;
 use crate::design::decode::text::{design_record_id, unbraced_guid};
@@ -63,9 +63,8 @@ pub(crate) fn decode_entity_selection_operands(
     scan: &ContainerScan,
     scopes: &[DesignParameterScope],
     groups: &[DesignConstructionOperandGroup],
-    headers: &[DesignRecordHeader],
+    headers: &OperandHeaderIndex,
 ) -> Result<Vec<DesignEntitySelectionOperand>, CodecError> {
-    let headers = indexed_operand_headers(headers);
     let mut out = Vec::new();
     for group in groups {
         let Some(stream) = native_stream(&group.id) else {

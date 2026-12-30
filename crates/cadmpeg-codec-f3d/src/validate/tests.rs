@@ -24,6 +24,7 @@ mod body_ownership;
 mod chamfer_sets;
 mod class_383_operand_paths;
 mod combine_forms;
+mod combine_tool_entities;
 mod compaction;
 mod component_occurrences;
 mod configurations;
@@ -44,6 +45,7 @@ mod inline_meshes;
 mod operand_group_carrier;
 mod repro_fragments;
 mod subentity_tags;
+mod timeline;
 mod xref;
 
 #[track_caller]

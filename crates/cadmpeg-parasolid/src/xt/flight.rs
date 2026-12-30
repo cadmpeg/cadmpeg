@@ -127,6 +127,55 @@ impl<T, R: FnMut()> Drop for Landing<T, R> {
     }
 }
 
+/// Run a claimed flight, record its decode trace, and share the outcome when
+/// no resource limit stopped it.
+pub(crate) fn run_recorded_flight<T, S: Clone, E>(
+    ctx: &cadmpeg_core::decode::DecodeContext<'_>,
+    flight: Arc<Flight<S>>,
+    release: impl FnMut(),
+    run: impl FnOnce() -> Result<T, E>,
+    publish: impl FnOnce(&T, Arc<cadmpeg_core::decode::DecodeTrace>) -> Option<S>,
+) -> Result<T, E> {
+    let mut landing = Landing::new(flight, release);
+    let (result, trace) = ctx.record_trace(run);
+    let result = result?;
+    if ctx.resource_refusal().is_none() {
+        if let Some(shared) = publish(&result, Arc::new(trace)) {
+            landing.share(shared);
+        }
+    }
+    Ok(result)
+}
+
+/// Evict the oldest generation strictly before each bound in order until
+/// `need_more` returns false, latching `exhausted` to `state` when nothing
+/// remains to evict.
+pub(crate) fn evict_oldest_until<S>(
+    store: &mut S,
+    state: u64,
+    exhausted: &mut Option<u64>,
+    bounds: &[u64],
+    need_more: impl Fn(&S) -> bool,
+    oldest_before: impl Fn(&S, u64) -> Option<u64>,
+    mut evict: impl FnMut(&mut S, u64),
+) -> bool {
+    while need_more(store) {
+        if *exhausted == Some(state) {
+            return false;
+        }
+        let oldest = bounds
+            .iter()
+            .copied()
+            .find_map(|bound| oldest_before(store, bound));
+        let Some(oldest) = oldest else {
+            *exhausted = Some(state);
+            return false;
+        };
+        evict(store, oldest);
+    }
+    true
+}
+
 #[cfg(test)]
 mod tests {
     use super::{lock, Claim, Flights, Landing};

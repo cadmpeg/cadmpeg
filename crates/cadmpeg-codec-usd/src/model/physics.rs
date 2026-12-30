@@ -5,6 +5,8 @@
 //! angles from degrees to radians. At design depth each joint is a design
 //! `Joint` feature on the joint's local frames (`crate::joint`).
 
+#![cfg_attr(not(test), deny(clippy::arithmetic_side_effects))]
+
 mod primitive;
 
 use std::collections::{BTreeMap, BTreeSet};
@@ -162,6 +164,7 @@ impl super::Builder<'_, '_, '_, '_> {
             self.ir.model.articulations.push(Articulation {
                 id: crate::ids::articulation(&prim.path),
                 root: occurrence.clone().into(),
+                joint: None,
             });
             self.admit("usd_articulation")?;
         }
@@ -320,9 +323,49 @@ impl super::Builder<'_, '_, '_, '_> {
         let Some(material) = bound else {
             return Ok(None);
         };
+        self.read_material(material).map(Some)
+    }
+
+    /// Reads the materials that hold engineering data and that no collider
+    /// binds.
+    pub(super) fn materials_with_data(&mut self) -> Result<(), cadmpeg_core::CodecError> {
+        let stage = self.stage;
+        for prim in &stage.prims {
+            if prim.in_instance.is_none()
+                && prim
+                    .api_schemas()
+                    .contains(crate::design::MATERIAL_DATA_API)
+            {
+                self.read_material(prim)?;
+            }
+        }
+        Ok(())
+    }
+
+    fn read_material(
+        &mut self,
+        material: &Prim<'_>,
+    ) -> Result<cadmpeg_ir::ids::PhysicalMaterialId, cadmpeg_core::CodecError> {
         let id = crate::ids::physical_material(&material.path);
         if self.physical_materials.insert(material.path.clone()) {
             let data = crate::schema::physics::material(material, &mut self.issues);
+            let engineering = match super::design::material_data(material, &mut self.issues) {
+                Ok(Some((data, unread))) => {
+                    for name in unread {
+                        let entry = self.tallies.unread_properties.entry(name).or_default();
+                        *entry = entry.checked_add(1).ok_or_else(|| {
+                            cadmpeg_core::CodecError::malformed("unread property count overflows")
+                        })?;
+                    }
+                    Some(data)
+                }
+                Ok(None) => None,
+                Err(reason) => {
+                    let schema = crate::design::MATERIAL_DATA_API;
+                    self.issues.malformed(material, schema, reason);
+                    None
+                }
+            };
             let density = data
                 .density
                 .map(|value| value * self.kilograms_per_unit / self.scale.powi(3));
@@ -332,6 +375,7 @@ impl super::Builder<'_, '_, '_, '_> {
                 static_friction: data.static_friction.and_then(NonNegativeReal::new),
                 dynamic_friction: data.dynamic_friction.and_then(NonNegativeReal::new),
                 restitution: data.restitution.and_then(NonNegativeReal::new),
+                data: engineering.map(Box::new),
                 ..PhysicalMaterial::new(id.clone())
             });
             self.admit("usd_physical_material")?;
@@ -344,7 +388,7 @@ impl super::Builder<'_, '_, '_, '_> {
                 None,
             );
         }
-        Ok(Some(id))
+        Ok(id)
     }
 
     fn drive(&self, data: &JointData, drive: &Drive) -> Option<JointDrive> {
@@ -522,24 +566,59 @@ impl super::Builder<'_, '_, '_, '_> {
                 }
             }
             let mut dropped = data.dropped.clone();
-            if matches!(data.kind, JointType::Revolute | JointType::Prismatic) && data.limit.locks()
-            {
-                dropped.push("physics:lowerLimit and physics:upperLimit (reversed)".to_owned());
-            }
-            if data.kind == JointType::Distance {
-                if data.distance.locks() {
+            let mut report_limit =
+                |names: [&str; 2], limit: &crate::schema::physics::Limit, factor: f64| {
+                    for (name, value) in names.into_iter().zip(limit.range()) {
+                        if value.is_some_and(|v| !(v * factor).is_finite()) {
+                            self.tallies
+                                .joint_properties
+                                .push(format!("{path}: {name}"));
+                        }
+                    }
+                };
+            let deg = std::f64::consts::PI / 180.0;
+            match data.kind {
+                JointType::Revolute | JointType::Prismatic if data.limit.locks() => {
+                    dropped.push("physics:lowerLimit and physics:upperLimit (reversed)".to_owned());
+                }
+                JointType::Revolute | JointType::Prismatic => {
+                    let factor = if data.kind == JointType::Revolute {
+                        deg
+                    } else {
+                        self.scale
+                    };
+                    report_limit(
+                        ["physics:lowerLimit", "physics:upperLimit"],
+                        &data.limit,
+                        factor,
+                    );
+                }
+                JointType::Distance if data.distance.locks() => {
                     dropped
                         .push("physics:minDistance and physics:maxDistance (reversed)".to_owned());
-                } else {
-                    for (name, value) in ["physics:minDistance", "physics:maxDistance"]
-                        .into_iter()
-                        .zip(data.distance.range())
-                    {
-                        if value.is_some_and(|value| !(value * self.scale).is_finite()) {
-                            dropped.push(name.to_owned());
+                }
+                JointType::Distance => {
+                    report_limit(
+                        ["physics:minDistance", "physics:maxDistance"],
+                        &data.distance,
+                        self.scale,
+                    );
+                }
+                JointType::Generic => {
+                    for freedom in DriveAxis::ALL {
+                        let dof = crate::joint::instance(freedom);
+                        if let Some(limit) = data.limits.get(dof).filter(|limit| !limit.locks()) {
+                            let factor = match freedom {
+                                DriveAxis::Rotation { .. } => deg,
+                                DriveAxis::Translation { .. } => self.scale,
+                            };
+                            let [low, high] =
+                                ["low", "high"].map(|end| format!("limit:{dof}:physics:{end}"));
+                            report_limit([&low, &high], limit, factor);
                         }
                     }
                 }
+                _ => {}
             }
             let feature = if design {
                 let feature = self.joint_feature(&path, &data, drives, component);
@@ -550,7 +629,7 @@ impl super::Builder<'_, '_, '_, '_> {
                 }
                 feature
             } else {
-                self.joints_beyond_depth = true;
+                self.design_beyond_depth = true;
                 None
             };
             if feature.is_some() {
@@ -563,7 +642,9 @@ impl super::Builder<'_, '_, '_, '_> {
                                 self.kilograms_per_unit,
                             )
                             .is_some_and(|factor| (value * factor).is_finite())
-                    }) || data.bool_options.iter().any(|(option, _)| option == name)
+                    }) || (data.collision.is_some() && name == "physics:collisionEnabled")
+                        || (data.outside_articulation.is_some()
+                            && name == "physics:excludeFromArticulation")
                         || (data.cone_axis.is_some() && name == "physics:axis"))
                 });
             }
@@ -588,7 +669,11 @@ impl super::Builder<'_, '_, '_, '_> {
             let joint_id = id;
             admitted.insert(joint_id.clone());
             self.admit("usd_joint")?;
+            if let Some(prim) = self.stage.find(&path) {
+                self.articulation_joint(prim, bodies, feature.as_ref())?;
+            }
             let target = feature.map(|feature| {
+                self.joint_paths.insert(path.clone(), feature.clone());
                 self.joint_features.insert(joint_id, feature.clone());
                 SolverTarget::Joint { joint: feature }
             });
@@ -604,7 +689,43 @@ impl super::Builder<'_, '_, '_, '_> {
                 );
             }
         }
-        self.joint_scope()
+        Ok(())
+    }
+
+    /// Reads an articulation whose root API is on the joint that holds its root
+    /// body to the world.
+    fn articulation_joint(
+        &mut self,
+        prim: &Prim<'_>,
+        bodies: &[Option<String>; 2],
+        feature: Option<&FeatureId>,
+    ) -> Result<(), cadmpeg_core::CodecError> {
+        if !crate::schema::physx::applied(prim).contains("PhysicsArticulationRootAPI") {
+            return Ok(());
+        }
+        let ([Some(body), None] | [None, Some(body)], Some(feature)) = (bodies, feature) else {
+            self.tallies
+                .joint_properties
+                .push(format!("{}: PhysicsArticulationRootAPI", prim.path));
+            return Ok(());
+        };
+        let id = crate::ids::articulation(&prim.path);
+        self.ir.model.articulations.push(Articulation {
+            id: id.clone(),
+            root: PhysicsTarget::Occurrence {
+                occurrence: crate::ids::occurrence(body),
+            }
+            .into(),
+            joint: Some(feature.clone()),
+        });
+        self.admit("usd_articulation")?;
+        self.physx(
+            prim,
+            &[Holder::Articulation],
+            Some(&SolverTarget::Articulation { articulation: id }),
+            None,
+        );
+        Ok(())
     }
 
     fn joint_feature(
@@ -662,16 +783,13 @@ impl super::Builder<'_, '_, '_, '_> {
                 )),
             );
         }
-        for (name, value) in &data.bool_options {
-            if let Some(key) =
-                cadmpeg_ir::design::names::CodecName::new(&cadmpeg_ir::codec_id!("usd"), name)
-            {
-                design.native_options.insert(
-                    key,
-                    cadmpeg_ir::design::options::NativeOption::Bool(Dimension::Literal(*value)),
-                );
-            }
+        if let Some(collision) = data.collision {
+            design.native_options.insert(
+                cadmpeg_ir::codec_name!("usd:physics:collisionEnabled"),
+                cadmpeg_ir::design::options::NativeOption::Bool(Dimension::Literal(collision)),
+            );
         }
+        design.outside_articulation = data.outside_articulation;
         let id = crate::ids::joint_feature(path);
         let name = self
             .stage
@@ -687,16 +805,6 @@ impl super::Builder<'_, '_, '_, '_> {
             )
         });
         Some(id)
-    }
-
-    fn joint_scope(&mut self) -> Result<(), cadmpeg_core::CodecError> {
-        if self.joint_features.is_empty() {
-            return Ok(());
-        }
-        let joints = std::mem::take(&mut self.ir.design.features);
-        self.ir
-            .add_scope_group(&crate::ids::stage(), crate::ids::joint_group(), joints);
-        self.admit("usd_joint_scope")
     }
 }
 

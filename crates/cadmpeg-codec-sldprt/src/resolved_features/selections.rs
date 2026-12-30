@@ -1513,6 +1513,7 @@ fn flatten_surface_references(
 type SurfaceForm = fn(&[u8], usize) -> Option<Vec<FeatureInputComponentPathEntry>>;
 
 const SURFACE_FORMS: [SurfaceForm; 8] = [
+    counted_surface_component_path_at,
     compact_surface_selection_at,
     component_vector_path_at,
     |payload, marker| {
@@ -1521,7 +1522,6 @@ const SURFACE_FORMS: [SurfaceForm; 8] = [
     |payload, marker| {
         flatten_surface_references(compact_component_reference_list(payload, marker, false))
     },
-    counted_surface_component_path_at,
     compact_termination_reference_path_at,
     compact_sketch_surface_component_path_at,
     surface_chain_at,
@@ -2267,6 +2267,7 @@ fn compact_homogeneous_edge_ids(
     let mut ids = Vec::new();
     (|| {
         for index in 0..count {
+            compact_component_entry_at(payload, cursor, false)?;
             if payload.get(cursor + 4..cursor + 16)? != signature {
                 return None;
             }
@@ -2763,12 +2764,9 @@ pub(super) fn unique_marker_candidate(candidates: &[(String, bool)]) -> Option<&
         .filter(|(_, coordinate)| *coordinate)
         .map(|(id, _)| id.as_str());
     if let Some(first) = coordinate.next() {
-        return coordinate.next().is_none().then_some(first);
+        return sole(std::iter::once(first).chain(coordinate));
     }
-    let [(id, _)] = candidates else {
-        return None;
-    };
-    Some(id)
+    sole(candidates.iter().map(|(id, _)| id.as_str()))
 }
 
 pub(super) fn operand_accepts_marker(

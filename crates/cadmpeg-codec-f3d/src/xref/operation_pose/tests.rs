@@ -455,6 +455,38 @@ fn history_frame(marker: u8, values: &[u32], cursor: u32, translations: &[f64]) 
     body
 }
 
+/// The entry at the cursor gives the pose of the saved timeline position. The
+/// entries of rolled-back items follow it.
+#[test]
+fn a_table_gives_the_pose_of_the_entry_at_its_cursor() {
+    let world = |x: f64| {
+        let mut world = IDENTITY_ROWS;
+        world[0][3] = x;
+        world
+    };
+    // One entry is a flag pair, a reference of eleven bytes, the identity flag
+    // and a matrix.
+    let entry_length = 2 + 11 + 1 + 128;
+    let entries = 3;
+    let last = entry_frame(1, &[10], 3, [1, 0], world(4.0));
+    let run_at = last.len() - entries * entry_length;
+    let with_cursor = |cursor: u32| {
+        let mut body = last.clone();
+        body[run_at - 8..run_at - 4].copy_from_slice(&cursor.to_le_bytes());
+        for (at, x) in [(0, 1.0_f64), (1, 2.0)] {
+            let translation_at = run_at + at * entry_length + 14 + 24;
+            body[translation_at..translation_at + 8].copy_from_slice(&x.to_le_bytes());
+        }
+        body
+    };
+    for (cursor, x) in [(0, 1.0), (1, 2.0), (2, 4.0)] {
+        assert_eq!(parse(&with_cursor(cursor)).unwrap().matrix, world(x));
+    }
+    assert!(parse(&with_cursor(3)).is_none());
+    // No operation is applied, so no entry gives a pose.
+    assert!(parse(&with_cursor(u32::MAX)).is_none());
+}
+
 #[test]
 fn a_pose_history_keeps_every_entry_and_the_cursor() {
     let body = history_frame(3, &[1], 1, &[0.0, 1.0, 2.0]);
@@ -769,6 +801,23 @@ fn an_unsettled_table_form_keeps_its_losses() {
             frame_assumed,
             "{form:?}"
         );
+    }
+}
+
+/// The entries of rolled-back items do not settle the form of a table.
+#[test]
+fn only_the_entries_up_to_the_cursor_settle_a_form() {
+    for version in [1, 2] {
+        let mut pose = model().1.into_values().next().unwrap();
+        pose.table_version = Some(version);
+        pose.path_ordinal = None;
+        pose.frame = entry_frame(version, &[10], 2, [1, 0], TURNED_30);
+        assert!(pose.has_settled_form(), "{version}");
+        let cursor_at = pose.frame.len() - 2 * (2 + 11 + 1 + 128) - 8;
+        assert_eq!(pose.frame[cursor_at..cursor_at + 4], 1_u32.to_le_bytes());
+        pose.frame[cursor_at..cursor_at + 4].copy_from_slice(&0_u32.to_le_bytes());
+        assert!(parse(&pose.frame).is_some(), "{version}");
+        assert!(!pose.has_settled_form(), "{version}");
     }
 }
 

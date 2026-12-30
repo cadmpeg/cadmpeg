@@ -1,13 +1,15 @@
 // SPDX-License-Identifier: Apache-2.0
 //! The value of a `CLSID_JDim` object (`docs/formats/solidedge.md` §7.1).
 
+#![cfg_attr(not(test), deny(clippy::arithmetic_side_effects))]
+
 use cadmpeg_core::decode::{DecodeContext, View};
 
 use crate::counted_span;
 use crate::layout::{
-    dimension, dimension_compact, dimension_legacy_289, dimension_legacy_325, dimension_older_358,
-    dimension_older_402, dimension_older_410, dimension_older_423, dimension_older_434,
-    dimension_older_450, sketch_dim_header,
+    dimension, dimension_compact, dimension_legacy_289, dimension_legacy_317, dimension_legacy_325,
+    dimension_older_348, dimension_older_358, dimension_older_402, dimension_older_410,
+    dimension_older_423, dimension_older_434, dimension_older_450, sketch_dim_header,
 };
 
 struct Form {
@@ -91,6 +93,20 @@ pub(crate) fn value(bytes: &[u8]) -> Option<f64> {
                 target_repeat: dimension_older_358::TARGET_REPEAT,
                 value: dimension_older_358::VALUE,
             },
+            263 | 341 | 348 => Form {
+                marker: dimension_older_348::MARKER,
+                marker_value: dimension_older_348::MARKER_VALUE,
+                target: dimension_older_348::TARGET,
+                target_repeat: dimension_older_348::TARGET_REPEAT,
+                value: dimension_older_348::VALUE,
+            },
+            317 => Form {
+                marker: dimension_legacy_317::MARKER,
+                marker_value: dimension_legacy_317::MARKER_VALUE,
+                target: dimension_legacy_317::TARGET,
+                target_repeat: dimension_legacy_317::TARGET_REPEAT,
+                value: dimension_legacy_317::VALUE,
+            },
             325 | 332 => Form {
                 marker: dimension_legacy_325::MARKER,
                 marker_value: dimension_legacy_325::MARKER_VALUE,
@@ -111,19 +127,23 @@ pub(crate) fn value(bytes: &[u8]) -> Option<f64> {
     })
 }
 
-const DIAMETER_HEADER_IS_RADIUS: u8 = 0x01;
+const STATE_DRIVING: u8 = 0x01;
 const EPS_DIAMETER_M: f64 = 1e-6;
 
 /// The diameter, in metres, of a diameter dimension with the header value and
 /// the trailing value of `bytes`, where `circle` is the diameter of its circle
-/// (§5.5), and whether only the diameter form of the header states it.
+/// (§5.5), and whether only the driving state of the header states it. The
+/// trailing value of a driven dimension can be zero and is then not stated.
 pub(crate) fn diameter(
     bytes: &[u8],
     header: Option<f64>,
     tail: Option<f64>,
     circle: Option<f64>,
 ) -> Option<(f64, bool)> {
-    if let Some(tail) = tail {
+    let driving = bytes
+        .get(sketch_dim_header::STATE)
+        .map(|state| state & STATE_DRIVING != 0);
+    if let Some(tail) = tail.filter(|tail| *tail != 0.0 || driving != Some(false)) {
         return Some((tail, false));
     }
     let header = header?;
@@ -135,9 +155,7 @@ pub(crate) fn diameter(
     if let Some(diameter) = fits {
         return Some((diameter, false));
     }
-    let form = bytes.get(sketch_dim_header::DIAMETER_FORM)?;
-    let radius = form & DIAMETER_HEADER_IS_RADIUS != 0;
-    Some((if radius { 2.0 * header } else { header }, true))
+    Some((if driving? { 2.0 * header } else { header }, true))
 }
 
 const JDIM_MARKER: [u8; 2] = [0x01, 0x00];
@@ -162,9 +180,13 @@ pub(crate) fn parse_jdim_tail(
     // A mark without strings, and the value before it.
     let plain = |end: usize| {
         let mark = end.checked_sub(4)?;
-        let bare = bytes[mark..mark + 2] == JDIM_MARKER
-            && matches!(bytes[mark + 2], JDIM_TAIL_KIND_PLAIN | JDIM_TAIL_KIND_ALT)
-            && bytes[mark + 3] == 0;
+        let mark_mid = mark.checked_add(2)?;
+        let bare = bytes.get(mark..mark_mid)? == JDIM_MARKER
+            && matches!(
+                *bytes.get(mark_mid)?,
+                JDIM_TAIL_KIND_PLAIN | JDIM_TAIL_KIND_ALT
+            )
+            && *bytes.get(mark.checked_add(3)?)? == 0;
         let value = View::f64_le_at(bytes, mark.checked_sub(8)?)?;
         (bare && value.is_finite()).then_some((value, None))
     };
@@ -178,42 +200,61 @@ pub(crate) fn parse_jdim_tail(
         if end < 20 {
             break;
         }
-        if bytes[end] > 3
-            || bytes[end + 1..end + 4] != [0, 0, 0]
-            || bytes[end + 4..].iter().any(|byte| *byte != 0)
+        let (Some(end_1), Some(end_4)) = (end.checked_add(1), end.checked_add(4)) else {
+            continue;
+        };
+        if bytes.get(end).is_none_or(|&b| b > 3)
+            || bytes.get(end_1..end_4) != Some([0, 0, 0].as_slice())
+            || bytes
+                .get(end_4..)
+                .is_some_and(|rest| rest.iter().any(|byte| *byte != 0))
         {
             continue;
         }
         if let Some(tail) = plain(end) {
             return Some(tail);
         }
-        let floor = end
-            .checked_sub(JDIM_TAIL_MAX_BACKSCAN)
-            .unwrap_or(16)
-            .max(16);
+        let floor = if end >= JDIM_TAIL_MAX_BACKSCAN {
+            end.abs_diff(JDIM_TAIL_MAX_BACKSCAN)
+        } else {
+            16
+        }
+        .max(16);
         let Some(mut scan) = end.checked_sub(6) else {
             continue;
         };
         while scan >= floor {
-            if bytes[scan..scan + 2] == JDIM_MARKER
-                && matches!(bytes[scan + 2], JDIM_TAIL_KIND_PLAIN | JDIM_TAIL_KIND_ALT)
-            {
-                let flags = bytes[scan + 3];
-                if flags != 0 && (flags & !JDIM_TAIL_KNOWN_BITS) == 0 {
-                    let mut comment = None;
-                    if parse_jdim_tail_strings(ctx, bytes, scan + 4, end, flags, &mut comment) {
-                        if let Some(value) =
-                            View::f64_le_at(bytes, scan - 8).filter(|v| v.is_finite())
-                        {
-                            return Some((value, comment));
+            if let (Some(scan_2), Some(scan_3), Some(scan_4), Some(val_at)) = (
+                scan.checked_add(2),
+                scan.checked_add(3),
+                scan.checked_add(4),
+                scan.checked_sub(8),
+            ) {
+                if bytes.get(scan..scan_2) == Some(JDIM_MARKER.as_slice())
+                    && matches!(
+                        bytes.get(scan_2),
+                        Some(&(JDIM_TAIL_KIND_PLAIN | JDIM_TAIL_KIND_ALT))
+                    )
+                {
+                    if let Some(&flags) = bytes.get(scan_3) {
+                        if flags != 0 && (flags & !JDIM_TAIL_KNOWN_BITS) == 0 {
+                            let mut comment = None;
+                            if parse_jdim_tail_strings(ctx, bytes, scan_4, end, flags, &mut comment)
+                            {
+                                if let Some(value) =
+                                    View::f64_le_at(bytes, val_at).filter(|v| v.is_finite())
+                                {
+                                    return Some((value, comment));
+                                }
+                            }
                         }
                     }
                 }
             }
-            if scan == 0 {
+            let Some(prev) = scan.checked_sub(1) else {
                 break;
-            }
-            scan -= 1;
+            };
+            scan = prev;
         }
     }
     None
@@ -249,3 +290,6 @@ fn parse_jdim_tail_strings(
     }
     at == end
 }
+
+#[cfg(test)]
+mod tests;

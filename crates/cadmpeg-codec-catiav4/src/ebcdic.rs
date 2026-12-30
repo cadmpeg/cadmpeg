@@ -2,6 +2,8 @@
 //! IBM EBCDIC code page 037 (US/Canada) decoding helpers for CATIA V4 header
 //! records.
 
+#![cfg_attr(not(test), deny(clippy::arithmetic_side_effects))]
+
 /// Printable ASCII mapping for IBM EBCDIC code page 037 (`CP037`).
 const CP037_PRINTABLE: [Option<u8>; 256] = [
     None,

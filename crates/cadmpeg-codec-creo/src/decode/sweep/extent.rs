@@ -1,6 +1,8 @@
 // SPDX-License-Identifier: Apache-2.0
 //! Extrusion span resolution from carriers, cylinders, NURBS translation, and rectilinear planes.
 
+#![cfg_attr(not(test), deny(clippy::arithmetic_side_effects))]
+
 use super::super::holes::placement::ExtrusionSpan;
 use super::super::holes::sweep::{extrusion_extent_and_direction, extrusion_span};
 use super::super::uniqueness::{
@@ -172,7 +174,7 @@ fn blind_extrusion_from_carriers(
         })
         .then_some(())?;
     let mut unique_stations = [0.0; 2];
-    let mut station_count = 0;
+    let mut station_count = 0_usize;
     for (origin, normal) in planes {
         let normal = normalize(*normal)?;
         let alignment = dot(normal, direction).abs();
@@ -186,7 +188,7 @@ fn blind_extrusion_from_carriers(
                     return None;
                 }
                 unique_stations[station_count] = station;
-                station_count += 1;
+                station_count = station_count.checked_add(1)?;
             }
         } else if alignment > EPS_SWEEP_EXTENT_DEGENERATE || !alignment.is_finite() {
             return None;
@@ -364,6 +366,9 @@ pub(in super::super) fn bounded_cylinder_span(
     frame: crate::surface::PositionalCylinderFrame,
     planes: &[([f64; 3], [f64; 3])],
 ) -> Option<ExtrusionCarrierSpan> {
+    if frame.origin_at_midpoint() {
+        return None;
+    }
     let axis = unit_length(*frame.frame().orthonormal_frame().axis());
     let vector = (|| -> Option<[f64; 3]> {
         let vector = match frame.length() {
@@ -536,7 +541,7 @@ pub(in super::super) fn generated_nurbs_translation_extent(
         )?;
         let mut start = None;
         let mut end = None;
-        let mut linked_sides = 0;
+        let mut linked_sides = 0_usize;
         for entry in &table.entries {
             match (entry.class_id(), entry.source_entity_id()) {
                 (204, None) if start.replace(entry.entity_id).is_none() => {}
@@ -550,7 +555,7 @@ pub(in super::super) fn generated_nurbs_translation_extent(
                                 | crate::surface::SurfaceKind::Extrusion(_)
                         ))
                     .then_some(())?;
-                    linked_sides += 1;
+                    linked_sides = linked_sides.checked_add(1)?;
                 }
                 (200, None) => {
                     let row = visible.get(entry.entity_id)?;

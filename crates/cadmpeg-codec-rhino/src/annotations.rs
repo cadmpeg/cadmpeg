@@ -1,6 +1,8 @@
 // SPDX-License-Identifier: Apache-2.0
 //! General Rhino text, leader, and text-dot annotations.
 
+#![cfg_attr(not(test), deny(clippy::arithmetic_side_effects))]
+
 mod pmi;
 
 use cadmpeg_ir::native::bytes::NativeBytes;
@@ -13,7 +15,7 @@ use cadmpeg_ir::scalar::{FiniteReal, NonNegativeReal};
 use cadmpeg_ir::unknown::part::{Cause, GivenUpPart};
 use serde::Serialize;
 
-use crate::chunks::{chunk_at, kept, ArchiveVersion, BoundedReader, FramingError};
+use crate::chunks::{kept, open_long_chunk, ArchiveVersion, BoundedReader, FramingError};
 use crate::class_wrapper::{repeated_userdata, userdata_records, ClassUserdata, UserdataSource};
 use crate::container::Scan;
 use crate::loss::RhinoLossCode;
@@ -274,16 +276,13 @@ fn anonymous(
     archive: ArchiveVersion,
     expected_minor: i32,
 ) -> Result<BoundedReader<'_>, FramingError> {
-    let chunk = chunk_at(data, range.start, range.end, archive, false)?;
-    if chunk.typecode != ANONYMOUS || chunk.short() {
-        return Err(FramingError::structural(
-            range.start,
-            "annotation wrapper is invalid",
-        ));
-    }
-    let mut reader = BoundedReader::new(data, chunk.body().start, chunk.body().end)?;
-    let major = reader.i32()?;
-    let minor = reader.i32()?;
+    let (chunk, reader, (major, minor)) = crate::chunks::open_versioned_anonymous(
+        data,
+        range.start,
+        range.end,
+        archive,
+        "annotation wrapper is invalid",
+    )?;
     if major != 1 || minor < expected_minor {
         return Err(FramingError::unsupported(
             chunk.body().start,
@@ -305,7 +304,10 @@ fn parse_v5_text_extra(
     let mask_color = reader.array()?;
     let border_offset_factor = FiniteReal::new(reader.f64()?).ok_or_else(|| {
         FramingError::structural(
-            reader.position() - 8,
+            reader
+                .position()
+                .checked_sub(8)
+                .unwrap_or(reader.position()),
             "V5 text mask border offset is not finite",
         )
     })?;
@@ -364,18 +366,21 @@ fn decode_annotation(
         for _ in 0..bytes / 16 {
             let point = [outer.f64()?, outer.f64()?];
             let point = cadmpeg_ir::scalar::FiniteVector::new(point).ok_or_else(|| {
-                FramingError::structural(outer.position() - 16, "leader point is not finite")
+                FramingError::structural(
+                    outer.position().checked_sub(16).unwrap_or(outer.position()),
+                    "leader point is not finite",
+                )
             })?;
             points.push([
                 scaled_coordinate(point[0], scale).map_err(|unscaled| {
                     unscaled.charge(FramingError::structural(
-                        outer.position() - 16,
+                        outer.position().checked_sub(16).unwrap_or(outer.position()),
                         "scaled leader point is invalid",
                     ))
                 })?,
                 scaled_coordinate(point[1], scale).map_err(|unscaled| {
                     unscaled.charge(FramingError::structural(
-                        outer.position() - 8,
+                        outer.position().checked_sub(8).unwrap_or(outer.position()),
                         "scaled leader point is invalid",
                     ))
                 })?,
@@ -406,14 +411,14 @@ fn decode_legacy_annotation(
         reader.skip_remaining()?;
         return Ok(value);
     }
-    let chunk = chunk_at(data, range.start, range.end, archive, false)?;
-    if chunk.typecode != ANONYMOUS || chunk.short() {
-        return Err(FramingError::structural(
-            range.start,
-            "legacy annotation wrapper is invalid",
-        ));
-    }
-    let mut outer = BoundedReader::new(data, chunk.body().start, chunk.body().end)?;
+    let (chunk, mut outer) = open_long_chunk(
+        data,
+        range.start,
+        range.end,
+        archive,
+        ANONYMOUS,
+        "legacy annotation wrapper is invalid",
+    )?;
     if outer.i32()? != 1 || outer.i32()? < 0 {
         return Err(FramingError::unsupported(
             chunk.body().start,
@@ -536,13 +541,19 @@ fn decode_v2_annotation(
             || raw_text_height.abs() > crate::dimensions::V2_REALLY_BIG_NUMBER
         {
             return Err(FramingError::structural(
-                reader.position() - 8,
+                reader
+                    .position()
+                    .checked_sub(8)
+                    .unwrap_or(reader.position()),
                 "V2 text height is outside the source bound",
             ));
         }
         let text_height = scaled_coordinate(raw_text_height, scale).map_err(|unscaled| {
             unscaled.charge(FramingError::structural(
-                reader.position() - 8,
+                reader
+                    .position()
+                    .checked_sub(8)
+                    .unwrap_or(reader.position()),
                 "scaled V2 text height is invalid",
             ))
         })?;
@@ -681,6 +692,50 @@ fn decode_v2_annotation_arrow(
     Ok((tail, head))
 }
 
+fn base_annotation(
+    identity: &crate::objects::SourceIdentity,
+    source_offset: u64,
+    kind: AnnotationKind,
+    rich_text: String,
+    plane: Plane,
+    v5_text_extra: Option<V5TextExtraRecord>,
+    leader_points: Vec<[FiniteReal; 2]>,
+) -> AnnotationRecord {
+    let (links, key, source_uuid) = record_identity(identity);
+    AnnotationRecord {
+        id: format!("rhino:document:annotation#{key}"),
+        source_offset,
+        source_uuid,
+        kind,
+        rich_text,
+        plane_origin: plane.origin,
+        plane_x_axis: plane.xaxis,
+        plane_y_axis: plane.yaxis,
+        plane_z_axis: plane.zaxis,
+        plane_equation: plane.equation,
+        dimstyle_uuid: None,
+        annotation_type: 0,
+        text_rectangle_width: FiniteReal::ZERO,
+        text_rotation_radians: FiniteReal::ZERO,
+        horizontal_alignment: 0,
+        vertical_alignment: 0,
+        wrapped: false,
+        horizontal_direction: plane_horizontal_direction(plane),
+        allow_text_scaling: false,
+        legacy_text_display_mode: None,
+        legacy_user_text: None,
+        legacy_user_positioned_text: None,
+        legacy_style_index: None,
+        legacy_text_height: None,
+        legacy_justification: None,
+        v2_default_text: None,
+        v2_text: None,
+        v5_text_extra,
+        leader_points,
+        links,
+    }
+}
+
 fn record_identity(identity: &crate::objects::SourceIdentity) -> (Vec<String>, &str, String) {
     (
         vec![identity.record_id().to_string()],
@@ -799,6 +854,15 @@ pub(crate) fn install(
                 })?;
             }
         }
+        let source_offset = cadmpeg_core::decode::u64_from_index(object.range.start);
+        let (links, key, source_uuid) = record_identity(identity);
+        let annotation_kind = |leader| {
+            if leader {
+                AnnotationKind::Leader
+            } else {
+                AnnotationKind::Text
+            }
+        };
         match class {
             AnnotationClass::Modern { leader } => {
                 let Some((value, points)) = kept(
@@ -816,23 +880,7 @@ pub(crate) fn install(
                 else {
                     continue;
                 };
-
-                let (links, key, source_uuid) = record_identity(identity);
                 let record = AnnotationRecord {
-                    id: format!("rhino:document:annotation#{key}"),
-                    source_offset: cadmpeg_core::decode::u64_from_index(object.range.start),
-                    source_uuid,
-                    kind: if leader {
-                        AnnotationKind::Leader
-                    } else {
-                        AnnotationKind::Text
-                    },
-                    rich_text: value.rich_text,
-                    plane_origin: value.plane.origin,
-                    plane_x_axis: value.plane.xaxis,
-                    plane_y_axis: value.plane.yaxis,
-                    plane_z_axis: value.plane.zaxis,
-                    plane_equation: value.plane.equation,
                     dimstyle_uuid: (!value.dimstyle_id.is_nil())
                         .then(|| format!("{}", value.dimstyle_id)),
                     annotation_type: value.kind,
@@ -843,17 +891,15 @@ pub(crate) fn install(
                     wrapped: value.wrapped,
                     horizontal_direction: value.horizontal_direction,
                     allow_text_scaling: value.allow_text_scaling,
-                    legacy_text_display_mode: None,
-                    legacy_user_text: None,
-                    legacy_user_positioned_text: None,
-                    legacy_style_index: None,
-                    legacy_text_height: None,
-                    legacy_justification: None,
-                    v2_default_text: None,
-                    v2_text: None,
-                    v5_text_extra,
-                    leader_points: points,
-                    links,
+                    ..base_annotation(
+                        identity,
+                        source_offset,
+                        annotation_kind(leader),
+                        value.rich_text,
+                        value.plane,
+                        v5_text_extra,
+                        points,
+                    )
                 };
                 notes.push(source.annotation(&record)?);
                 annotations.push(record);
@@ -872,38 +918,13 @@ pub(crate) fn install(
                 else {
                     continue;
                 };
-                let mut leader_points = Vec::new();
-                leader_points.extend(
-                    value
-                        .points
-                        .into_iter()
-                        .map(cadmpeg_ir::scalar::FiniteVector::finite_components),
-                );
-
-                let (links, key, source_uuid) = record_identity(identity);
+                let leader_points = value
+                    .points
+                    .into_iter()
+                    .map(cadmpeg_ir::scalar::FiniteVector::finite_components)
+                    .collect();
                 let record = AnnotationRecord {
-                    id: format!("rhino:document:annotation#{key}"),
-                    source_offset: cadmpeg_core::decode::u64_from_index(object.range.start),
-                    source_uuid,
-                    kind: if leader {
-                        AnnotationKind::Leader
-                    } else {
-                        AnnotationKind::Text
-                    },
-                    rich_text: value.rich_text,
-                    plane_origin: value.plane.origin,
-                    plane_x_axis: value.plane.xaxis,
-                    plane_y_axis: value.plane.yaxis,
-                    plane_z_axis: value.plane.zaxis,
-                    plane_equation: value.plane.equation,
-                    dimstyle_uuid: None,
                     annotation_type: value.kind,
-                    text_rectangle_width: FiniteReal::ZERO,
-                    text_rotation_radians: FiniteReal::ZERO,
-                    horizontal_alignment: 0,
-                    vertical_alignment: 0,
-                    wrapped: false,
-                    horizontal_direction: plane_horizontal_direction(value.plane),
                     allow_text_scaling: value.allow_text_scaling,
                     legacy_text_display_mode: Some(value.text_display_mode),
                     legacy_user_text: Some(value.user_text),
@@ -911,11 +932,15 @@ pub(crate) fn install(
                     legacy_style_index: Some(value.dimstyle_index),
                     legacy_text_height: Some(value.text_height),
                     legacy_justification: Some(value.justification),
-                    v2_default_text: None,
-                    v2_text: None,
-                    v5_text_extra,
-                    leader_points,
-                    links,
+                    ..base_annotation(
+                        identity,
+                        source_offset,
+                        annotation_kind(leader),
+                        value.rich_text,
+                        value.plane,
+                        v5_text_extra,
+                        leader_points,
+                    )
                 };
                 notes.push(source.annotation(&record)?);
                 annotations.push(record);
@@ -934,10 +959,9 @@ pub(crate) fn install(
                 else {
                     continue;
                 };
-                let (links, key, source_uuid) = record_identity(identity);
                 let mut record = v2_record(
                     format!("rhino:document:annotation#{key}"),
-                    cadmpeg_core::decode::u64_from_index(object.range.start),
+                    source_offset,
                     object.class_uuid,
                     value,
                 );
@@ -955,11 +979,9 @@ pub(crate) fn install(
                 let Some(data) = kept(decoded, give_up)? else {
                     continue;
                 };
-
-                let (links, key, source_uuid) = record_identity(identity);
                 let record = TextDotRecord {
                     id: format!("rhino:document:text_dot#{key}"),
-                    source_offset: cadmpeg_core::decode::u64_from_index(object.range.start),
+                    source_offset,
                     source_uuid,
                     data,
                     links,
@@ -975,11 +997,9 @@ pub(crate) fn install(
                 else {
                     continue;
                 };
-
-                let (links, key, source_uuid) = record_identity(identity);
                 let record = AnnotationArrowRecord {
                     id: format!("rhino:document:annotation_arrow#{key}"),
-                    source_offset: cadmpeg_core::decode::u64_from_index(object.range.start),
+                    source_offset,
                     source_uuid,
                     tail,
                     head,

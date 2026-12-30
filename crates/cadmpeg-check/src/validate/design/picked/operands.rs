@@ -13,12 +13,16 @@ use cadmpeg_ir::design::ops::surface::Knit;
 use cadmpeg_ir::design::selection::{
     Anchor, MemberOrder, OrderedSelection, Picked, Picks, Selection, SetSelection,
 };
+use cadmpeg_ir::queries::design::MemberKey;
 
 use super::super::constructions::input_selections;
-use super::super::matching::{Matcher, StateTopology};
+use super::super::matching::StateTopology;
 use super::super::sheets;
 use super::apart::straight_length;
-use super::{all_entities, entities, resolved_entities, Entity, Probe};
+use super::{
+    all_from, all_resolvable_picks, entities_from, has_resolvable_picks, is_resolvable_pick,
+    push_ids, resolve_pick_ids, resolve_selection_ids, resolved_from, Entity, Probe,
+};
 
 struct Operands<'a> {
     bodies: BTreeSet<&'a str>,
@@ -26,16 +30,12 @@ struct Operands<'a> {
 }
 
 impl<'a> Operands<'a> {
-    fn of<O: MemberOrder>(
-        matcher: &Matcher<'a>,
-        topology: &StateTopology<'a>,
-        selection: &'a Selection<O>,
-    ) -> Option<Self> {
+    fn of_groups(topology: &StateTopology<'a>, groups: &[Option<Vec<&'a str>>]) -> Option<Self> {
         let mut operands = Self {
             bodies: BTreeSet::new(),
             faces: BTreeSet::new(),
         };
-        for entity in all_entities(matcher, topology, selection)? {
+        for entity in all_from(topology, groups)? {
             match entity {
                 Entity::Body(body) => operands.bodies.insert(body),
                 Entity::Face(face) => operands.faces.insert(face),
@@ -137,20 +137,31 @@ impl<'a> Probe<'_, 'a> {
         operands: &'a Selection<O>,
         lists: [&'a Option<Box<SetSelection>>; 2],
     ) {
+        if !all_resolvable_picks(operands) {
+            return;
+        }
         let mut outside = BTreeSet::new();
         for list in lists.into_iter().flatten() {
-            if list.at != operands.at {
+            if list.at != operands.at || !has_resolvable_picks(list) {
                 continue;
             }
             for state in self.states(&operands.at) {
-                let Some(topology) = state.matcher.topology() else {
+                let op_groups = resolve_selection_ids(&state.matcher, operands);
+                if op_groups.iter().any(Option::is_none) {
+                    continue;
+                }
+                let list_groups = resolve_selection_ids(&state.matcher, list);
+                let mut seeds = Vec::new();
+                push_ids(&op_groups, &mut seeds);
+                push_ids(&list_groups, &mut seeds);
+                let Some(topology) = self.topology_for(&state, &seeds, false) else {
                     continue;
                 };
-                let Some(found) = Operands::of(&state.matcher, topology, operands) else {
+                let Some(found) = Operands::of_groups(&topology, &op_groups) else {
                     continue;
                 };
-                for entity in resolved_entities(&state.matcher, topology, list) {
-                    outside.extend(found.outside(topology, entity));
+                for entity in resolved_from(&topology, &list_groups) {
+                    outside.extend(found.outside(&topology, entity));
                 }
             }
         }
@@ -185,37 +196,59 @@ impl<'a> Probe<'_, 'a> {
                 }
                 let [first, _] = &mate.connectors;
                 let selections = connector_selections(first);
-                if selections.is_empty() || selections.iter().any(|s| s.at != *moved_at) {
+                if selections.is_empty()
+                    || !all_resolvable_picks(&transform.bodies)
+                    || selections
+                        .iter()
+                        .any(|s| s.at != *moved_at || !all_resolvable_picks(s))
+                {
                     continue;
                 }
                 for state in self.states(moved_at) {
-                    let Some(topology) = state.matcher.topology() else {
+                    let moved_groups = resolve_selection_ids(&state.matcher, &transform.bodies);
+                    if moved_groups.iter().any(Option::is_none) {
+                        continue;
+                    }
+                    let mut seeds = Vec::new();
+                    push_ids(&moved_groups, &mut seeds);
+                    let mut sel_groups = Vec::with_capacity(selections.len());
+                    let mut complete = true;
+                    for selection in &selections {
+                        let groups = resolve_selection_ids(&state.matcher, selection);
+                        if groups.iter().any(Option::is_none) {
+                            complete = false;
+                            break;
+                        }
+                        push_ids(&groups, &mut seeds);
+                        sel_groups.push(groups);
+                    }
+                    if !complete {
+                        continue;
+                    }
+                    let Some(topology) = self.topology_for(&state, &seeds, false) else {
                         continue;
                     };
-                    let moved: Option<BTreeSet<&str>> =
-                        all_entities(&state.matcher, topology, &transform.bodies).and_then(
-                            |found| {
-                                found
-                                    .into_iter()
-                                    .map(|entity| match entity {
-                                        Entity::Body(body) => Some(body),
-                                        _ => None,
-                                    })
-                                    .collect()
-                            },
-                        );
+                    let moved: Option<BTreeSet<&str>> = all_from(&topology, &moved_groups)
+                        .and_then(|found| {
+                            found
+                                .into_iter()
+                                .map(|entity| match entity {
+                                    Entity::Body(body) => Some(body),
+                                    _ => None,
+                                })
+                                .collect()
+                        });
                     let Some(moved) = moved else {
                         continue;
                     };
-                    let held =
-                        selections
-                            .iter()
-                            .try_fold(BTreeSet::new(), |mut held, selection| {
-                                for entity in all_entities(&state.matcher, topology, *selection)? {
-                                    held.extend(holding_bodies(topology, entity)?);
-                                }
-                                Some(held)
-                            });
+                    let held = sel_groups
+                        .iter()
+                        .try_fold(BTreeSet::new(), |mut held, groups| {
+                            for entity in all_from(&topology, groups)? {
+                                held.extend(holding_bodies(&topology, entity)?);
+                            }
+                            Some(held)
+                        });
                     if held.is_some_and(|held| held.is_disjoint(&moved)) {
                         apart.insert((step_at, mate_at));
                     }
@@ -237,24 +270,38 @@ impl<'a> Probe<'_, 'a> {
         let Some(federation) = &knit.federation else {
             return;
         };
-        if federation.at != knit.elements.at {
+        if federation.at != knit.elements.at || !all_resolvable_picks(&knit.elements) {
             return;
         }
         let picked = seeds(federation);
+        if !picked.iter().any(|pick| is_resolvable_pick(pick)) {
+            return;
+        }
         let mut outside = BTreeSet::new();
         for state in self.states(&knit.elements.at) {
-            let Some(topology) = state.matcher.topology() else {
+            let elem_groups = resolve_selection_ids(&state.matcher, &knit.elements);
+            if elem_groups.iter().any(Option::is_none) {
+                continue;
+            }
+            let pick_groups: Vec<_> = picked
+                .iter()
+                .map(|pick| resolve_pick_ids(&state.matcher, pick))
+                .collect();
+            let mut seeds = Vec::new();
+            push_ids(&elem_groups, &mut seeds);
+            push_ids(&pick_groups, &mut seeds);
+            let Some(topology) = self.topology_for(&state, &seeds, false) else {
                 continue;
             };
-            let Some(elements) = Operands::of(&state.matcher, topology, &knit.elements) else {
+            let Some(elements) = Operands::of_groups(&topology, &elem_groups) else {
                 continue;
             };
-            for pick in &picked {
-                for entity in entities(&state.matcher, topology, pick)
+            for group in &pick_groups {
+                for entity in entities_from(&topology, group.as_deref())
                     .into_iter()
                     .flatten()
                 {
-                    outside.extend(elements.outside(topology, entity));
+                    outside.extend(elements.outside(&topology, entity));
                 }
             }
         }
@@ -270,28 +317,44 @@ impl<'a> Probe<'_, 'a> {
     /// a straight edge shorter than every sheet's thickness entering the
     /// feature is none.
     pub(super) fn break_corner(&mut self, corners: &'a SetSelection) {
-        if corners.at != Anchor::Input {
+        if corners.at != Anchor::Input || !has_resolvable_picks(corners) {
             return;
         }
+        let readings = sheets::readings(self.index, MemberKey::Feature(self.feature.id.as_str()));
         let mut short = BTreeMap::new();
         for state in self.states(&corners.at) {
-            let Some(thinnest) = sheets::entering(
-                self.index,
-                self.feature.id.as_str(),
-                sheets::Reading::of(state.configuration),
-            )
-            .and_then(|entering| entering.thicknesses)
-            .and_then(|thicknesses| thicknesses.into_iter().reduce(f64::min)) else {
+            let Some(thinnest) = readings
+                .iter()
+                .copied()
+                .filter(|reading| {
+                    reading.configuration == state.configuration
+                        && reading.suppressed(self.index, self.feature) != Some(true)
+                        && self
+                            .index
+                            .records
+                            .definition_in(self.feature, reading.configuration, reading.arrangement)
+                            .is_some_and(|definition| std::ptr::eq(definition, self.definition))
+                })
+                .filter_map(|reading| {
+                    sheets::entering(self.index, self.feature.id.as_str(), reading)
+                        .and_then(|entering| entering.thicknesses)
+                        .and_then(|thicknesses| thicknesses.into_iter().reduce(f64::min))
+                })
+                .reduce(f64::max)
+            else {
                 continue;
             };
-            let Some(topology) = state.matcher.topology() else {
+            let groups = resolve_selection_ids(&state.matcher, corners);
+            let mut seeds = Vec::new();
+            push_ids(&groups, &mut seeds);
+            let Some(topology) = self.topology_for(&state, &seeds, false) else {
                 continue;
             };
-            for entity in resolved_entities(&state.matcher, topology, corners) {
+            for entity in resolved_from(&topology, &groups) {
                 let Entity::Edge(edge) = entity else {
                     continue;
                 };
-                if let Some(length) = straight_length(topology, edge) {
+                if let Some(length) = straight_length(&topology, edge) {
                     if length < thinnest - self.linear {
                         short.insert(edge, (length, thinnest));
                     }

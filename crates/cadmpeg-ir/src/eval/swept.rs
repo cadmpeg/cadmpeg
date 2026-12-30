@@ -159,19 +159,40 @@ fn construction_periods(
 /// The base gives no answer where its partials span no plane.
 #[must_use]
 pub fn offset_keeps_sides([du, dv]: [Vector3; 2], offset: [Vector3; 2]) -> bool {
-    let normal = du.cross(dv);
+    let chart = |vector: Vector3| {
+        let ([x, y, z], exponent) = crate::scalar::FiniteVector3::new(vector)?.binade_chart()?;
+        Some((Vector3::new(x.get(), y.get(), z.get()), exponent))
+    };
+    let (Some((u, eu)), Some((v, ev))) = (chart(du), chart(dv)) else {
+        return true;
+    };
+    let normal = u.cross(v);
     let area = normal.norm();
-    if area.is_nan() || area <= LEAST_PARTIAL_SINE * du.norm() * dv.norm() {
+    if area.is_nan() || area <= LEAST_PARTIAL_SINE * u.norm() * v.norm() {
         return true;
     }
     let normal = normal.scale(1.0 / area);
-    let [[uu, uv], [vu, vv]] = offset.map(|partial| {
+    let (Some((ou, eou)), Some((ov, eov))) = (chart(offset[0]), chart(offset[1])) else {
+        return false;
+    };
+    let [[uu, uv], [vu, vv]] = [ou, ov].map(|partial| {
         [
-            partial.cross(dv).dot(normal) / area,
-            du.cross(partial).dot(normal) / area,
+            partial.cross(v).dot(normal) / area,
+            u.cross(partial).dot(normal) / area,
         ]
     });
-    uu + vv > 0.0 && uu * vv - uv * vu > COLLAPSED_SHARE
+    let shift_u = eou - eu;
+    let shift_v = eov - ev;
+    let trace_positive = if uu == 0.0 || vv == 0.0 {
+        uu + vv > 0.0
+    } else {
+        let top = shift_u.max(shift_v);
+        crate::math::power_of_two_product(uu, shift_u - top)
+            + crate::math::power_of_two_product(vv, shift_v - top)
+            > 0.0
+    };
+    trace_positive
+        && crate::math::power_of_two_product(uu * vv - uv * vu, shift_u + shift_v) > COLLAPSED_SHARE
 }
 
 /// The motion of a sweep.

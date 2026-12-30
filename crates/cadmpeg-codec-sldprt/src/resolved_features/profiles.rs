@@ -34,7 +34,7 @@ use super::endpoints::{
     relation_reference_curve_record, terminal_relation_class_offset, unique_arc_center_marker,
     wide_coordinate_roster_full_circle,
 };
-use super::grid::{located, native_cell, quantize, QUANTUM};
+use super::grid::{located, native_cell, native_millimetres, quantize, QUANTUM};
 use super::holes::SupportFrame;
 use super::markers::{
     compact_legacy_142_profile_curve_endpoints, inline_arc_coordinates,
@@ -70,7 +70,7 @@ use crate::classification::{native_object_class, NativeClassKind};
 use crate::design_read::nodes::{Node, Profile, Role};
 use crate::design_read::relations::SketchConstraint;
 use crate::design_read::sketches::{
-    EllipseRadii, ListRecord, Sketch, SketchEntity, SketchEntityUse, SketchGeometry,
+    EllipseRadii, Helper, ListRecord, Sketch, SketchEntity, SketchEntityUse, SketchGeometry,
     SketchGeometryDefinition, SketchGeometryKind, SketchPlacement, SketchProfiles, SketchTextSize,
 };
 use crate::history::project::sketch::{BlockInPlane, BlockPlane, BLOCK_PROFILE_SKETCH_KEY};
@@ -87,6 +87,7 @@ use cadmpeg_ir::design::ids::{SketchEntityId, SketchId};
 use cadmpeg_ir::design::regions::linear_form::Side;
 use cadmpeg_ir::math::{Point2, Point3, Vector3};
 use cadmpeg_ir::scalar::FinitePoint2;
+use cadmpeg_ir::scalar::UnitVector3;
 use cadmpeg_ir::scalar::{Angle, Length};
 use cadmpeg_ir::transform::Transform;
 use cadmpeg_ir::AnnotationBuilder;
@@ -249,9 +250,30 @@ impl ExactProfiles {
         span: &std::ops::Range<usize>,
     ) -> Option<crate::carchive::surface_words::SurfaceWords> {
         let words = self.walks.get(lane)?.surfaces.words.iter();
-        let mut words = words.filter(|(end, _)| span.start < *end && *end <= span.end);
-        let (_, first) = words.next()?;
-        words.next().is_none().then_some(*first)
+        sole(words.filter(|(end, _)| span.start < *end && *end <= span.end))
+            .map(|(_, first)| *first)
+    }
+
+    /// The one face move in `span` of the lane `lane`.
+    pub(crate) fn face_move(
+        &self,
+        lane: &str,
+        span: &std::ops::Range<usize>,
+    ) -> Option<&crate::carchive::face_moves::FaceMove> {
+        let moves = self.walks.get(lane)?.surfaces.moves.iter();
+        let mut moves = moves.filter(|read| span.start < read.end && read.end <= span.end);
+        moves.next().filter(|_| moves.next().is_none())
+    }
+
+    /// The one cut by a surface in `span` of the lane `lane`.
+    pub(crate) fn surface_cut(
+        &self,
+        lane: &str,
+        span: &std::ops::Range<usize>,
+    ) -> Option<&crate::carchive::surface_cuts::SurfaceCut> {
+        let cuts = self.walks.get(lane)?.surfaces.cuts.iter();
+        let mut cuts = cuts.filter(|cut| span.start < cut.end && cut.end <= span.end);
+        cuts.next().filter(|_| cuts.next().is_none())
     }
 
     /// The boxes of pieces in `span` of the lane `lane`, in stream order.
@@ -786,6 +808,20 @@ impl ExactProfiles {
             .map(|held| &held.guides[..])
     }
 
+    /// The parts of its sketch that the one profile feature named `name` that the walk of the
+    /// lane `lane` read takes.
+    pub(crate) fn selection(
+        &self,
+        lane: &str,
+        name: &str,
+    ) -> Option<&crate::carchive::reader::WalkedSelection> {
+        sole::unanimous(
+            self.slice(lane, |walk| &walk.selections)
+                .iter()
+                .filter(|held| held.name == name),
+        )
+    }
+
     pub(crate) fn thread_values(
         &self,
         lane: &str,
@@ -885,6 +921,61 @@ impl ExactProfiles {
         projections.get(index.ok()?)
     }
 
+    /// The one profile feature whose sketch the profile feature `name` reuses, in each of `lanes`
+    /// that states one.
+    pub(crate) fn reused_profile(&self, lanes: &[FeatureInputLane], name: &str) -> Option<&str> {
+        let stated = lanes.iter().flat_map(|lane| {
+            let reused = self.slice(&lane.id, |walk| &walk.reused_profiles).iter();
+            reused.filter(|(reuse, _)| reuse == name)
+        });
+        let bases = stated.map(|(_, base)| base.as_str());
+        sole::sole(bases.collect::<std::collections::BTreeSet<_>>())
+    }
+
+    /// The sketch object that the profile feature `name` of the lane `lane` has in the earlier
+    /// stream `config`.
+    pub(crate) fn shared_sketch(
+        &self,
+        lane: &str,
+        config: &str,
+        name: &str,
+    ) -> Option<&crate::carchive::reader::WalkedSketch> {
+        let shared = self.slice(lane, |walk| &walk.shared_sketches);
+        let (_, index) = sole::sole_in(shared, |(feature, _)| feature == name)?;
+        let sketches = self.slice(config, |walk| &walk.sketches);
+        sole::sole_in(sketches, |sketch| sketch.index == Some(*index))
+    }
+
+    /// Each sketch object of the stream `config` that profile features of the lane `lane` name, with
+    /// the name of the feature.
+    pub(crate) fn shared_sketch_owners(
+        &self,
+        lane: &str,
+        config: &str,
+    ) -> Vec<(&crate::carchive::reader::WalkedSketch, &str)> {
+        let shared = self.slice(lane, |walk| &walk.shared_sketches).iter();
+        let owned = shared.filter_map(|(name, _)| {
+            let sketch = self.shared_sketch(lane, config, name)?;
+            Some((sketch, name.as_str()))
+        });
+        owned.collect()
+    }
+
+    /// Whether the record at `offset` of the lane is the head of an `sgSlot_c` object.
+    pub(crate) fn is_slot(&self, lane: &str, offset: u64) -> bool {
+        let mut slots = self.slice(lane, |walk| &walk.slots).iter();
+        slots.any(|&slot| u64_from_index(slot) == offset)
+    }
+
+    /// The sketches of the lane, where the walk reached its end.
+    pub(crate) fn walked_sketches(
+        &self,
+        lane: &str,
+    ) -> Option<&[crate::carchive::reader::WalkedSketch]> {
+        let walk = self.walks.get(lane)?;
+        walk.stop().is_none().then_some(&walk.sketches[..])
+    }
+
     pub(crate) fn walk_stop(&self, lane: &str) -> Option<crate::carchive::WalkStop> {
         self.walks.get(lane)?.stop()
     }
@@ -978,6 +1069,127 @@ struct UnreadRecords<'a> {
     lists: &'a SketchRecordLists,
     markers: &'a SortedOffsets,
     classes: Option<&'a HashMap<u16, String>>,
+}
+
+/// The sketch object of a profile feature that the `Config-N` stream of its lane holds.
+struct SharedObject<'a> {
+    lane: &'a FeatureInputLane,
+    sketch: &'a crate::carchive::reader::WalkedSketch,
+    lists: SketchRecordLists,
+    classes: Option<&'a HashMap<u16, String>>,
+}
+
+/// What the records of a shared sketch object give.
+#[derive(Default)]
+struct SharedEntities {
+    entities: Vec<SketchEntity>,
+    outside_profile: HashSet<SketchEntityId>,
+    /// The records that give no entity.
+    unread: Vec<usize>,
+}
+
+impl<'a> SharedObject<'a> {
+    fn of(
+        context: super::lane_cache::CachedLaneContext<'_, 'a>,
+        lanes: &'a [FeatureInputLane],
+        lane: &FeatureInputLane,
+        feature: &crate::records::Feature,
+    ) -> Option<Self> {
+        let exact = context.exact?;
+        let mut configs = lanes.iter().filter(|other| {
+            is_supplemental_config_lane(other) && other.configuration == lane.configuration
+        });
+        let (config, None) = (configs.next()?, configs.next()) else {
+            return None;
+        };
+        let sketch = exact.shared_sketch(&lane.id, &config.id, &feature.name)?;
+        Some(Self {
+            lane: config,
+            sketch,
+            lists: SketchRecordLists::new(&config.native_payload),
+            classes: exact.known_tags(&config.id),
+        })
+    }
+
+    fn entities(
+        &self,
+        sketch: &SketchId,
+        ordinal: u32,
+        project: &impl Fn([f64; 2]) -> Option<Point2>,
+    ) -> SharedEntities {
+        let payload = &self.lane.native_payload;
+        let lane = self.lane.key();
+        let markers = self.lane.sketch_entities.iter();
+        let markers = markers.map(|marker| (marker.offset(), marker.id()));
+        let markers = markers.collect::<HashMap<_, _>>();
+        let mut read = SharedEntities::default();
+        for &(offset, _) in &self.sketch.records {
+            if super::sketch_lists::external_record(payload, offset) {
+                continue;
+            }
+            let listed = listed_entity(
+                payload,
+                &self.lists,
+                offset,
+                &|_| true,
+                project,
+                ChordTest::Required,
+                self.classes,
+            );
+            let Some(Ok(listed)) = listed else {
+                read.unread.push(offset);
+                continue;
+            };
+            let Ok(id) = SketchEntityId::mint(format!(
+                "sldprt:model:sketch-entity#markers:{lane}:{ordinal}:record:{offset}"
+            )) else {
+                continue;
+            };
+            let construction = marker_is_construction(
+                payload,
+                &self.lists,
+                offset,
+                &listed.geometry,
+                listed.construction,
+            );
+            let mut entity = SketchEntity::new(id, sketch.clone(), listed.geometry)
+                .with_native_ref(
+                    markers
+                        .get(&u64_from_index(offset))
+                        .map(|id| (*id).to_owned()),
+                )
+                .with_read_construction(construction);
+            entity.helper = helper_record(payload, &self.lists, offset, self.classes);
+            entity.list_record = Some(ListRecord {
+                lane: lane.to_owned(),
+                offset,
+            });
+            if listed.outside_profile {
+                read.outside_profile.insert(entity.id().clone());
+            }
+            read.entities.push(entity);
+        }
+        read
+    }
+
+    /// The loss of the curve records that give no entity.
+    fn unread(
+        &self,
+        read: &SharedEntities,
+        project: &impl Fn([f64; 2]) -> Option<Point2>,
+        owner: &str,
+    ) -> Option<cadmpeg_ir::report::loss::LossNote> {
+        let records = UnreadRecords {
+            payload: &self.lane.native_payload,
+            lists: &self.lists,
+            markers: &SortedOffsets::new([]),
+            classes: self.classes,
+        };
+        let curves = read.unread.iter().copied();
+        let curves = curves
+            .filter(|&offset| super::sketch_lists::curve_record(&self.lane.native_payload, offset));
+        unread_curve_records_loss(&records, curves, project, owner)
+    }
 }
 
 fn unread_curve_records_loss(
@@ -1549,7 +1761,7 @@ pub(crate) fn project_compact_sketch_profiles_with_cache(
             let frame = (origin, normal, u_axis);
             let inward = plane_index.inward_normal([context_start, start, end], frame);
             let sketch = empty_sketch(sketch_id.clone(), native_feature, lane, Some(frame), inward);
-            let project_point = |position: [f64; 2]| located(native_cell(position).cells()?);
+            let project_point = |position: [f64; 2]| native_millimetres(position);
             let project = |marker: &SketchInputEntity| project_point(marker.coordinates_m?.get());
             let line_id = |index: usize| {
                 SketchEntityId::mint(format!(
@@ -1803,7 +2015,7 @@ pub(crate) struct HeldMarkerGeometry {
     /// states one.
     unread_admitted: Vec<((SketchId, String), Option<ChordConflict>)>,
     unbound_readings: Vec<UnboundMarkerReading>,
-    outside_profile: HashSet<SketchEntityId>,
+    pub(crate) outside_profile: HashSet<SketchEntityId>,
 }
 
 impl HeldMarkerGeometry {
@@ -2213,7 +2425,7 @@ pub(crate) fn project_marker_backed_sketches_with_cache(
     losses: &mut Vec<cadmpeg_ir::report::loss::LossNote>,
 ) -> Result<PlaneBindings, CodecError> {
     // The markers and records of a sketch object state coordinates of the sketch itself.
-    let project_coordinates = |position: [f64; 2]| located(native_cell(position).cells()?);
+    let project_coordinates = |position: [f64; 2]| native_millimetres(position);
     let snapped = |point: Point2| located(quantize(point, QUANTUM).cells()?);
     let cache = cached_context.cache;
     let shared_plane_frames = cached_context.plane_frames;
@@ -2289,7 +2501,7 @@ pub(crate) fn project_marker_backed_sketches_with_cache(
             },
         },
         &feature_frames,
-        &mut plane_bindings,
+        (&mut plane_bindings, losses),
     );
     let node_positions = NodePositions::new(nodes);
     let flat_sketches = crate::history::flat_sketches::sketch_ids(histories);
@@ -2666,9 +2878,28 @@ pub(crate) fn project_marker_backed_sketches_with_cache(
                             lane,
                             start..end,
                             &sketch_id,
-                            &|position: [f64; 2]| transform?.place(native_cell(position)),
+                            &|position: [f64; 2]| transform?.place_native(position),
                             texts,
                         );
+                        let mut sketch = sketch;
+                        if let Some(shared) =
+                            SharedObject::of(cached_context, lanes, lane, native_feature)
+                        {
+                            let place =
+                                |position: [f64; 2]| transform?.place(native_cell(position));
+                            let read = shared.entities(&sketch_id, native_feature.ordinal, &place);
+                            let owner =
+                                format!("Sketch {sketch_id} (feature {})", native_feature.name);
+                            losses.extend(shared.unread(&read, &place, &owner));
+                            let closed = marker_sketch_profiles(
+                                &read.entities,
+                                |_| true,
+                                &read.outside_profile,
+                            );
+                            sketch.profiles = SketchProfiles::try_from(closed).unwrap_or_default();
+                            sketch_entities.extend(read.entities);
+                            held_geometry.outside_profile.extend(read.outside_profile);
+                        }
                         sketches.push(sketch);
                         plane_bindings.record(&sketch_id, binding);
                     }
@@ -3734,9 +3965,12 @@ fn empty_sketch(
     inward: bool,
 ) -> Sketch {
     let placement = frame.and_then(|(origin, normal, u_axis)| {
-        let level = u_axis - normal.scale(normal.dot(u_axis) / normal.dot(normal));
-        let placed = |u_axis| SketchPlacement::try_resolved(origin, normal, u_axis).ok();
-        placed(u_axis).or_else(|| placed(level))
+        let placed = |axis| SketchPlacement::try_resolved(origin, normal, axis).ok();
+        placed(u_axis).or_else(|| {
+            let axis = UnitVector3::normalized(normal)?;
+            let level = axis.perpendicular_direction(u_axis)?;
+            placed(*level.as_raw())
+        })
     });
     Sketch {
         id,
@@ -3868,7 +4102,7 @@ fn draw_rectangle(
             continue;
         };
         let Some(endpoint) = legacy_extended_rectangle_diagonal_endpoint(payload, marker)
-            .and_then(|end| located(native_cell(end.get()).cells()?))
+            .and_then(|end| native_millimetres(end.get()))
         else {
             continue;
         };
@@ -4022,6 +4256,7 @@ fn marker_sketch_profiles(
     let curves = projected
         .iter()
         .filter(|entity| !outside_profile.contains(entity.id()))
+        .filter(|entity| entity.helper != Some(Helper::Deleted))
         .collect::<Vec<_>>();
     let closed = closed_marker_profiles(&curves);
     let read = curves
@@ -4057,14 +4292,17 @@ struct SketchBlockProfileInput<'a> {
     instances: &'a [SketchBlockInstancePlacement],
     sketches: &'a [Sketch],
     sketch_entities: &'a [SketchEntity],
+    outside_profile: &'a HashSet<SketchEntityId>,
 }
 
 pub(crate) fn project_sketch_block_profiles(
     nodes: &mut [Node],
     sketches: &mut Vec<Sketch>,
     sketch_entities: &mut Vec<SketchEntity>,
+    outside_profile: &HashSet<SketchEntityId>,
     histories: &[crate::records::FeatureHistory],
     lanes: &[FeatureInputLane],
+    losses: &mut Vec<cadmpeg_ir::report::loss::LossNote>,
 ) {
     let metadata = histories
         .iter()
@@ -4130,7 +4368,6 @@ pub(crate) fn project_sketch_block_profiles(
 
                 let mut block_sketches = HashMap::<u32, SketchId>::new();
                 let mut block_feature_ids = HashMap::<u32, String>::new();
-                let mut definitions_complete = true;
                 for (_, native_definition) in intervening.iter().filter(|(_, feature)| {
                     native_object_class(feature.input_class.as_deref().unwrap_or_default())
                         == NativeClassKind::SketchBlockDefinition
@@ -4139,67 +4376,88 @@ pub(crate) fn project_sketch_block_profiles(
                         .source_value()
                         .filter(|source| children.contains(source))
                     else {
-                        definitions_complete = false;
-                        break;
+                        continue;
                     };
                     let Some(definition_index) =
                         node_positions.first(native_definition.id.as_str())
                     else {
-                        definitions_complete = false;
-                        break;
+                        continue;
                     };
                     let Role::Block(Some(sketch_id)) = &nodes[definition_index].role else {
-                        definitions_complete = false;
-                        break;
+                        continue;
                     };
                     let Some(sketch) = sketches.iter().find(|sketch| sketch.id == *sketch_id)
                     else {
-                        definitions_complete = false;
-                        break;
+                        continue;
                     };
                     if sketch.native_ref.as_deref() != Some(lane.id.as_str()) {
-                        definitions_complete = false;
-                        break;
+                        continue;
                     }
                     block_sketches.insert(source, sketch_id.clone());
                     block_feature_ids
                         .insert(source, nodes[definition_index].id.as_str().to_owned());
                 }
-                if !definitions_complete || block_sketches.len() != children.len() {
+                if block_sketches.is_empty()
+                    || (own_host.is_none() && block_sketches.len() != children.len())
+                {
+                    losses.push(
+                        crate::loss::SldprtLossCode::DesignSketchBlockInstanceNative.note(format!(
+                            "block profile sketch {} ({}) dropped because one or more block definitions were unread",
+                            native_profile.id, native_profile.name
+                        )),
+                    );
                     continue;
                 }
 
-                let placed = intervening
-                    .iter()
-                    .filter(|(_, feature)| {
-                        native_object_class(feature.input_class.as_deref().unwrap_or_default())
-                            == NativeClassKind::SketchBlockInstance
-                    })
-                    .map(|(_, native_instance)| {
-                        let node = &nodes[node_positions.first(native_instance.id.as_str())?];
-                        let Role::Instance {
-                            block: Some((block_source, block)),
-                            placement: Some(transform),
-                            ..
-                        } = &node.role
-                        else {
-                            return None;
-                        };
-                        (block_feature_ids.get(block_source).map(String::as_str)
-                            == Some(block.as_str()))
-                        .then(|| SketchBlockInstancePlacement {
-                            feature_id: node.id.as_str().to_owned(),
-                            block_source: *block_source,
-                            transform: *transform,
-                        })
-                    });
-                let instances = if own_host.is_some() {
+                let mut placed = Vec::new();
+                let mut skipped_instances = Vec::new();
+                for (_, native_instance) in intervening.iter().filter(|(_, feature)| {
+                    native_object_class(feature.input_class.as_deref().unwrap_or_default())
+                        == NativeClassKind::SketchBlockInstance
+                }) {
+                    let placement =
+                        node_positions
+                            .first(native_instance.id.as_str())
+                            .and_then(|index| {
+                                let node = &nodes[index];
+                                let Role::Instance {
+                                    block: Some((block_source, block)),
+                                    placement: Some(transform),
+                                    ..
+                                } = &node.role
+                                else {
+                                    return None;
+                                };
+                                (block_feature_ids.get(block_source).map(String::as_str)
+                                    == Some(block.as_str()))
+                                .then(|| SketchBlockInstancePlacement {
+                                    feature_id: node.id.as_str().to_owned(),
+                                    block_source: *block_source,
+                                    transform: *transform,
+                                })
+                            });
+                    match placement {
+                        Some(placement) => placed.push(placement),
+                        None => skipped_instances.push(native_instance),
+                    }
+                }
+                for skipped in &skipped_instances {
+                    losses.push(
+                        crate::loss::SldprtLossCode::DesignSketchBlockInstanceNative.note(format!(
+                            "block instance {} ({}) left out of sketch {} because its definition or placement was unread",
+                            skipped.id, skipped.name, native_profile.id
+                        )),
+                    );
+                }
+                let instances: Vec<_> = if own_host.is_some() {
                     placed
-                        .flatten()
+                        .into_iter()
                         .filter(|instance| BlockPlane::HOST.place(instance.transform).is_some())
                         .collect()
+                } else if skipped_instances.is_empty() {
+                    placed
                 } else {
-                    placed.collect::<Option<Vec<_>>>().unwrap_or_default()
+                    Vec::new()
                 };
                 let Some(first) = instances.first() else {
                     continue;
@@ -4216,6 +4474,7 @@ pub(crate) fn project_sketch_block_profiles(
                             instances: &instances,
                             sketches,
                             sketch_entities,
+                            outside_profile,
                         },
                         BlockPlane::HOST,
                     );
@@ -4245,6 +4504,7 @@ pub(crate) fn project_sketch_block_profiles(
                         instances: &instances,
                         sketches,
                         sketch_entities,
+                        outside_profile,
                     },
                     plane,
                 ) else {
@@ -4400,9 +4660,12 @@ fn assemble_sketch_block_copies(
             assembled_entities.push(entity);
         }
         let recovered_profiles = if source_sketch.profiles.is_empty() {
-            Some(closed_marker_profiles_allowing_shared_endpoints(
-                &source_entities,
-            ))
+            let eligible = source_entities
+                .iter()
+                .copied()
+                .filter(|entity| !input.outside_profile.contains(entity.id()))
+                .collect::<Vec<_>>();
+            Some(closed_marker_profiles_allowing_shared_endpoints(&eligible))
         } else {
             None
         };
@@ -4563,7 +4826,10 @@ fn project_detached_legacy_config_sketches_with_cache(
     native_features: &crate::records::HistoryFeatures<'_>,
     input_lanes: super::lane_cache::CachedLanes<'_, '_, '_>,
     feature_frames: &HashMap<String, SupportFrame>,
-    plane_bindings: &mut PlaneBindings,
+    (plane_bindings, losses): (
+        &mut PlaneBindings,
+        &mut Vec<cadmpeg_ir::report::loss::LossNote>,
+    ),
 ) {
     let lanes = input_lanes.lanes;
     let cache = input_lanes.context.cache;
@@ -4623,7 +4889,7 @@ fn project_detached_legacy_config_sketches_with_cache(
                     break 'feature_edit;
                 };
                 let sketch = empty_sketch(sketch_id, native_feature, lane, Some(frame), false);
-                let project = |position: [f64; 2]| located(native_cell(position).cells()?);
+                let project = |position: [f64; 2]| native_millimetres(position);
 
                 let mut curves = markers
                     .iter()
@@ -4644,6 +4910,7 @@ fn project_detached_legacy_config_sketches_with_cache(
                         markers,
                         &curves,
                         &project,
+                        losses,
                     )
                 });
                 let Some((sketch, mut entities)) = projected else {
@@ -4896,6 +5163,7 @@ fn legacy_config_collinear_sketch(
     markers: &[&SketchInputEntity],
     curves: &[&SketchInputEntity],
     project: &impl Fn([f64; 2]) -> Option<Point2>,
+    losses: &mut Vec<cadmpeg_ir::report::loss::LossNote>,
 ) -> Option<(Sketch, Vec<SketchEntity>)> {
     let prepared = (|| {
         let [negative_curve, first_curve, second_curve, third_curve] = curves else {
@@ -4931,12 +5199,25 @@ fn legacy_config_collinear_sketch(
         .enumerate()
         .map(|(ordinal, (marker, point))| (marker, point, ordinal))
         .collect::<Vec<_>>();
-    let origin = markers
+    let origins = markers
         .iter()
         .copied()
         .filter(|marker| marker.object_index().is_none())
         .filter_map(|marker| Some((marker, marker.coordinates_m?.get())))
+        .collect::<Vec<_>>();
+    let origin = origins
+        .iter()
+        .copied()
         .min_by_key(|(marker, _)| marker.offset())?;
+    if origins.len() > 1 {
+        losses.push(crate::loss::SldprtLossCode::SketchSecondReading.note(format!(
+            "sketch {} ({}): {} markers without an object index; earliest marker offset {} is assumed as the collinear origin",
+            sketch.id,
+            native_feature.name,
+            origins.len(),
+            origin.0.offset()
+        )));
+    }
     let ordinal = chain.len();
     chain.push((origin.0, origin.1, ordinal));
     chain.sort_unstable_by(|left, right| {
@@ -5566,6 +5847,7 @@ mod detached_legacy_sketch_tests {
                 instances: &instances,
                 sketches: &[source],
                 sketch_entities: &[first, second, third],
+                outside_profile: &std::collections::HashSet::new(),
             },
             BlockPlane::of_first(instances[0].transform).unwrap(),
         )
@@ -5659,6 +5941,7 @@ mod detached_legacy_sketch_tests {
                 instances: &instances,
                 sketches: &sketches,
                 sketch_entities: &entities,
+                outside_profile: &std::collections::HashSet::new(),
             },
             BlockPlane::of_first(instances[0].transform).unwrap(),
         )
@@ -5770,6 +6053,7 @@ mod detached_legacy_sketch_tests {
                         }],
                         sketches: &[source],
                         sketch_entities: &[entity],
+                        outside_profile: &std::collections::HashSet::new(),
                     },
                     BlockPlane::HOST,
                 )
@@ -5796,6 +6080,288 @@ mod detached_legacy_sketch_tests {
                 assert_eq!(copies.profiles[0][0].reversed, mirrored);
             }
         }
+    }
+
+    #[test]
+    fn a_block_copy_keeps_curves_outside_the_profile_out_of_recovered_profiles() {
+        let block = mint::<SketchId>("synthetic:test:id#outside-block");
+        let source = Sketch {
+            id: block.clone(),
+            profiles: SketchProfiles::default(),
+            ..sketch()
+        };
+        let corners = [
+            Point2::new(0.0, 0.0),
+            Point2::new(10.0, 0.0),
+            Point2::new(10.0, 5.0),
+            Point2::new(0.0, 5.0),
+        ];
+        let entities = (0..4)
+            .map(|index| {
+                let id = mint::<SketchEntityId>(&format!("synthetic:test:id#side-{index}"));
+                let geometry = SketchGeometry::try_from(SketchGeometryDefinition::Line {
+                    start: corners[index],
+                    end: corners[(index + 1) % 4],
+                })
+                .unwrap();
+                SketchEntity::new(id, block.clone(), geometry)
+            })
+            .collect::<Vec<_>>();
+        let outside = entities
+            .iter()
+            .map(|entity| entity.id().clone())
+            .collect::<std::collections::HashSet<_>>();
+        let copies = assemble_sketch_block_copies(
+            &SketchBlockProfileInput {
+                sketch_id: &sketch().id,
+                native_profile: &feature(),
+                native_ref: "lane",
+                configuration: None,
+                block_sketches: &HashMap::from([(23, block)]),
+                instances: &[SketchBlockInstancePlacement {
+                    feature_id: "synthetic:test:id#instance".into(),
+                    block_source: 23,
+                    transform: Transform::identity(),
+                }],
+                sketches: &[source],
+                sketch_entities: &entities,
+                outside_profile: &outside,
+            },
+            BlockPlane::HOST,
+        )
+        .unwrap();
+        assert_eq!(copies.entities.len(), 4);
+        assert!(copies.profiles.is_empty(), "{:?}", copies.profiles);
+    }
+
+    #[test]
+    fn a_damaged_sibling_block_keeps_the_readable_instance_and_charges_a_loss() {
+        use crate::test_support::records::history_feature;
+        let host_id = mint::<SketchId>("synthetic:test:id#host");
+        let good_id = mint::<SketchId>("synthetic:test:id#good-block");
+        let lane = FeatureInputLane {
+            names: vec![
+                crate::records::FeatureInputName {
+                    id: "n0".into(),
+                    parent: "lane".into(),
+                    ordinal: 0,
+                    offset: 10,
+                    object_id: crate::records::ObjectId::try_from(1).ok(),
+                    value: "Host".into(),
+                },
+                crate::records::FeatureInputName {
+                    id: "n1".into(),
+                    parent: "lane".into(),
+                    ordinal: 1,
+                    offset: 20,
+                    object_id: crate::records::ObjectId::try_from(2).ok(),
+                    value: "GoodDef".into(),
+                },
+                crate::records::FeatureInputName {
+                    id: "n2".into(),
+                    parent: "lane".into(),
+                    ordinal: 2,
+                    offset: 30,
+                    object_id: crate::records::ObjectId::try_from(3).ok(),
+                    value: "BadDef".into(),
+                },
+                crate::records::FeatureInputName {
+                    id: "n3".into(),
+                    parent: "lane".into(),
+                    ordinal: 3,
+                    offset: 40,
+                    object_id: crate::records::ObjectId::try_from(4).ok(),
+                    value: "GoodInst".into(),
+                },
+                crate::records::FeatureInputName {
+                    id: "n4".into(),
+                    parent: "lane".into(),
+                    ordinal: 4,
+                    offset: 50,
+                    object_id: crate::records::ObjectId::try_from(5).ok(),
+                    value: "BadInst".into(),
+                },
+            ],
+            ..crate::test_support::history::bare_lane("lane")
+        };
+        let mut host_feature =
+            history_feature("host", "Host", "Profile", Some("moProfileFeature_c"));
+        host_feature.source_id = crate::records::FeatureSource::from_value(1);
+        host_feature.properties.insert(
+            cadmpeg_core::nonblank_const!("DissectableChildren"),
+            "2,3".into(),
+        );
+        let mut good_def =
+            history_feature("good-def", "GoodDef", "Block", Some("moSketchBlockDef_c"));
+        good_def.source_id = crate::records::FeatureSource::from_value(2);
+        let mut bad_def = history_feature("bad-def", "BadDef", "Block", Some("moSketchBlockDef_c"));
+        bad_def.source_id = crate::records::FeatureSource::from_value(3);
+        let mut good_inst =
+            history_feature("good-inst", "GoodInst", "Inst", Some("moSketchBlockInst_c"));
+        good_inst.source_id = crate::records::FeatureSource::from_value(4);
+        let mut bad_inst =
+            history_feature("bad-inst", "BadInst", "Inst", Some("moSketchBlockInst_c"));
+        bad_inst.source_id = crate::records::FeatureSource::from_value(5);
+        let history = crate::test_support::history::history(vec![
+            host_feature,
+            bad_def,
+            good_def,
+            good_inst,
+            bad_inst,
+        ]);
+        let fid = |name: &str| {
+            mint::<cadmpeg_ir::design::ids::FeatureId>(&format!("synthetic:test:id#{name}"))
+        };
+        let node = |name: &str, role: Role| Node {
+            id: fid(name),
+            name: Some(name.into()),
+            suppressed: false,
+            native_ref: name.into(),
+            role,
+            references: Vec::new(),
+            repeats: None,
+        };
+        let mut nodes = vec![
+            node("host", Role::Sketch(Some(host_id.clone()))),
+            node("good-def", Role::Block(Some(good_id.clone()))),
+            node("bad-def", Role::Block(None)),
+            node(
+                "good-inst",
+                Role::Instance {
+                    block: Some((2, fid("good-def"))),
+                    host: Some(fid("host")),
+                    origin: None,
+                    placement: Some(Transform::identity()),
+                },
+            ),
+            node(
+                "bad-inst",
+                Role::Instance {
+                    block: Some((3, fid("bad-def"))),
+                    host: Some(fid("host")),
+                    origin: None,
+                    placement: Some(Transform::identity()),
+                },
+            ),
+        ];
+        let good_line = SketchEntity::new(
+            mint::<SketchEntityId>("synthetic:test:id#good-line"),
+            good_id.clone(),
+            SketchGeometry::try_from(SketchGeometryDefinition::Line {
+                start: Point2::new(0.0, 0.0),
+                end: Point2::new(5.0, 0.0),
+            })
+            .unwrap(),
+        );
+        let mut sketches = vec![
+            Sketch {
+                id: host_id,
+                native_ref: Some("lane".into()),
+                ..sketch()
+            },
+            Sketch {
+                id: good_id,
+                native_ref: Some("lane".into()),
+                profiles: vec![vec![SketchEntityUse {
+                    entity: good_line.id().clone(),
+                    reversed: false,
+                }]]
+                .try_into()
+                .unwrap(),
+                ..sketch()
+            },
+        ];
+        let mut entities = vec![good_line];
+        let mut losses = Vec::new();
+        super::project_sketch_block_profiles(
+            &mut nodes,
+            &mut sketches,
+            &mut entities,
+            &std::collections::HashSet::new(),
+            &[history],
+            &[lane],
+            &mut losses,
+        );
+        assert!(
+            entities
+                .iter()
+                .any(|entity| entity.projection_instance() == Some("synthetic:test:id#good-inst")),
+            "readable instance should receive copies"
+        );
+        assert!(
+            losses.iter().any(|loss| {
+                loss.code == crate::loss::SldprtLossCode::DesignSketchBlockInstanceNative.kind()
+                    && loss.message.contains("bad-inst")
+            }),
+            "{losses:?}"
+        );
+    }
+
+    #[test]
+    fn multiple_null_index_collinear_origins_take_the_first_and_charge_a_loss() {
+        let mut payload = vec![0u8; 80];
+        payload[56..58].copy_from_slice(&[0x1e, 0x00]);
+        payload[58..66].copy_from_slice(&(-0.005f64).to_le_bytes());
+        payload[66..74].copy_from_slice(&0.0f64.to_le_bytes());
+        let lane = FeatureInputLane {
+            native_payload: payload.into(),
+            ..crate::test_support::history::bare_lane("lane")
+        };
+        let curve = |id: &str, offset: u64| {
+            crate::test_support::sketch_records::unstated_marker(
+                id,
+                "feature",
+                0,
+                offset,
+                SketchInputKind::LineOrCircle,
+                None,
+            )
+        };
+        let point = |id: &str, index: Option<u32>, offset: u64, u: f64| {
+            let mut marker = crate::test_support::sketch_records::unstated_marker(
+                id,
+                "feature",
+                0,
+                offset,
+                SketchInputKind::Point,
+                Some([u, 0.0]),
+            );
+            marker.object_index = index;
+            marker
+        };
+        let c = [
+            curve("c0", 0),
+            curve("c1", 1),
+            curve("c2", 2),
+            curve("c3", 3),
+        ];
+        let p = [
+            point("o1", None, 10, 0.0),
+            point("o2", None, 20, 0.001),
+            point("p18", Some(18), 30, 0.002),
+            point("p19", Some(19), 40, 0.004),
+            point("p21", Some(21), 50, 0.006),
+        ];
+        let curve_refs = c.iter().collect::<Vec<_>>();
+        let marker_refs = p.iter().collect::<Vec<_>>();
+        let mut losses = Vec::new();
+        let projected = super::legacy_config_collinear_sketch(
+            &lane,
+            &feature(),
+            &sketch(),
+            &marker_refs,
+            &curve_refs,
+            &|pos| super::native_millimetres(pos),
+            &mut losses,
+        );
+        assert!(projected.is_some());
+        assert!(
+            losses.iter().any(|loss| {
+                loss.code == crate::loss::SldprtLossCode::SketchSecondReading.kind()
+                    && loss.message.contains("offset 10")
+            }),
+            "{losses:?}"
+        );
     }
 }
 

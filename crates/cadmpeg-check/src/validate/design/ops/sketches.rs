@@ -24,7 +24,7 @@ use cadmpeg_ir::math::Vector3;
 use cadmpeg_ir::report::check::Finding;
 
 use super::super::names::sketch_layout_coordinates;
-use super::super::sketch_shape::{stated_shape, Shape, Shaped};
+use super::super::sketch_shape::{stated_shape, EntityShape, Shape, Shaped};
 use cadmpeg_ir::queries::design::{DesignRecords, MemberKey};
 
 /// The ids and curves of one sketch space.
@@ -154,7 +154,9 @@ impl<'a, S: Space> Entities<'a, S> {
     }
 
     fn point(&self, id: &str) -> bool {
-        self.shape(id).is_none_or(|shape| shape == Shape::Point)
+        self.by_id
+            .get(id)
+            .is_none_or(|entity| EntityShape::of(&entity.definition).may_be_point())
     }
 
     fn curve(&self, id: &str) -> bool {
@@ -208,7 +210,14 @@ pub(super) fn picks_point(index: &DesignRecords<'_>, target: &PickTarget) -> boo
 }
 
 pub(super) fn picks_no_point(index: &DesignRecords<'_>, target: &PickTarget) -> bool {
-    picked_shape(index, target).is_some_and(|shape| shape != Shape::Point)
+    let shape = match target {
+        PickTarget::SketchEntity(id) => Planar::entity_by_id(index, id.as_str())
+            .map(|entity| EntityShape::of(&entity.definition)),
+        PickTarget::SpatialSketchEntity(id) => Spatial::entity_by_id(index, id.as_str())
+            .map(|entity| EntityShape::of(&entity.definition)),
+        _ => None,
+    };
+    shape.is_some_and(|shape| !shape.may_be_point())
 }
 
 pub(super) fn picks_no_circle(index: &DesignRecords<'_>, target: &PickTarget) -> bool {
@@ -735,10 +744,6 @@ fn check_role<S: Space>(
         return;
     }
     let holder_shape = stated_shape(&holder.definition);
-    let derived_unsolved = matches!(
-        &holder.definition,
-        EntityDefinition::Defined { form, solved: None } if matches!(**form, EntityForm::Derived(_))
-    );
     let point_role = matches!(
         role,
         DefiningRole::Start
@@ -751,7 +756,7 @@ fn check_role<S: Space>(
             | DefiningRole::Insertion
     );
     let mut refuse = |message: Ruled<'_>| error(findings, id, message);
-    if point_role && !derived_unsolved && holder_shape.is_some_and(|shape| shape != Shape::Point) {
+    if point_role && !EntityShape::of(&holder.definition).may_be_point() {
         refuse(cadmpeg_ir::rule!(
             "design.entity-holds-point-role-no-point",
             "the entity holds the point role {role:?} but is no point"
@@ -1123,9 +1128,11 @@ fn check_relation<S: Space>(
                 None => ops.shape(a).is_none_or(line),
                 Some(b) => {
                     ops.operand(b, findings);
-                    [a, b]
-                        .iter()
-                        .all(|operand| ops.shape(operand).is_none_or(|shape| shape == Shape::Point))
+                    [a, b].iter().all(|operand| match operand {
+                        Operand::Entity(entity) => ops.point(entity),
+                        Operand::Frame(PrincipalEntity::Origin) | Operand::Model(_) => true,
+                        Operand::Frame(_) => false,
+                    })
                 }
             };
             if !fits {
@@ -1585,7 +1592,12 @@ fn check_region(
     findings: &mut Vec<Finding>,
 ) {
     let at = sketch.as_str();
-    if region.outer.is_empty() {
+    if region.outer.is_empty()
+        && !findings.iter().any(|finding| {
+            finding.entity.as_deref() == Some(at)
+                && finding.rule.as_str() == "design.sketchregion-outer-boundary-empty"
+        })
+    {
         error(
             findings,
             at,
@@ -1605,25 +1617,28 @@ fn check_region(
             ),
         );
     }
-    for boundary in region.outer.iter().chain(region.holes.iter().flatten()) {
-        if !names_region_curve(index, sketch, boundary) {
-            error(
+    check_uses(
+        index,
+        sketch,
+        region.outer.iter().chain(region.holes.iter().flatten()),
+        |fault, boundary| {
+            match fault {
+            UseFault::NotCurve => error(
                 findings,
                 at,
                 cadmpeg_ir::rule!("design.sketchregion-boundary-use-names-no-non", "a SketchRegion boundary use names {}, which is no non-construction curve of the sketch", boundary.entity.as_str()),
-            );
-        }
-        if !fragment_below_count(boundary) {
-            error(
+            ),
+            UseFault::FragmentOutOfRange => error(
                 findings,
                 at,
                 cadmpeg_ir::rule!(
                     "design.sketchregion-boundary-fragment-index-not-below",
                     "a SketchRegion boundary fragment's index is not below its count"
                 ),
-            );
+            ),
         }
-    }
+        },
+    );
 }
 
 fn check_loop_region(
@@ -1681,25 +1696,44 @@ fn check_loops(index: &DesignRecords<'_>, sketch: &Sketch, findings: &mut Vec<Fi
                 ),
             );
         }
-        for boundary in uses {
-            if !names_region_curve(index, &sketch.id, boundary) {
-                error(
-                    findings,
-                    at,
-                    cadmpeg_ir::rule!("design.sketch-loop-boundary-use-names-no-non", "a boundary use of loop {} of the sketch's loop inventory names {}, which is no non-construction curve of the sketch", position, boundary.entity.as_str()),
-                );
-            }
-            if !fragment_below_count(boundary) {
-                error(
-                    findings,
-                    at,
-                    cadmpeg_ir::rule!(
-                        "design.sketch-loop-boundary-fragment-index-not-below",
-                        "a boundary fragment of loop {} of the sketch's loop inventory has an index that is not below its count",
-                        position
-                    ),
-                );
-            }
+        check_uses(index, &sketch.id, uses, |fault, boundary| {
+            match fault {
+            UseFault::NotCurve => error(
+                findings,
+                at,
+                cadmpeg_ir::rule!("design.sketch-loop-boundary-use-names-no-non", "a boundary use of loop {} of the sketch's loop inventory names {}, which is no non-construction curve of the sketch", position, boundary.entity.as_str()),
+            ),
+            UseFault::FragmentOutOfRange => error(
+                findings,
+                at,
+                cadmpeg_ir::rule!(
+                    "design.sketch-loop-boundary-fragment-index-not-below",
+                    "a boundary fragment of loop {} of the sketch's loop inventory has an index that is not below its count",
+                    position
+                ),
+            ),
+        }
+        });
+    }
+}
+
+enum UseFault {
+    NotCurve,
+    FragmentOutOfRange,
+}
+
+fn check_uses<'a>(
+    index: &DesignRecords<'_>,
+    sketch: &SketchId,
+    uses: impl IntoIterator<Item = &'a BoundaryUse>,
+    mut on_fault: impl FnMut(UseFault, &BoundaryUse),
+) {
+    for boundary in uses {
+        if !names_region_curve(index, sketch, boundary) {
+            on_fault(UseFault::NotCurve, boundary);
+        }
+        if !fragment_below_count(boundary) {
+            on_fault(UseFault::FragmentOutOfRange, boundary);
         }
     }
 }

@@ -746,7 +746,14 @@ pub(super) fn hole(mut reader: Reader<'_>) -> FeatureOperation {
         family,
         designation,
     } = reader.context.read.hole_data(reader.record);
+    let family_conflicting = matches!(
+        family,
+        crate::resolved_features::holes::catalog::Field::Conflicting
+    );
     let family = family.value();
+    if family_conflicting {
+        reader.unread("the family of a hole");
+    }
     let type_end = type_end.value();
     let drawn = profile
         .and_then(|profile| hole_profile(reader.context, profile))

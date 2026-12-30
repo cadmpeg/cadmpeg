@@ -2,10 +2,12 @@
 //! The `UsdPhysics` schemas (spec §16): joints, rigid bodies, mass,
 //! collision, articulation roots, and physics materials, in scene units.
 
+#![cfg_attr(not(test), deny(clippy::arithmetic_side_effects))]
+
 use std::collections::BTreeMap;
 
 use crate::schema::physx::Freedom;
-use crate::schema::{boolean, real, token, vector, Issues};
+use crate::schema::{boolean, choice, real, token, vector, Issues};
 use crate::stage::Prim;
 
 /// The joint prim types (spec §16.4).
@@ -121,7 +123,10 @@ pub(crate) struct JointData {
     pub(crate) drives: Vec<Drive>,
     pub(crate) limits: BTreeMap<String, Limit>,
     pub(crate) real_options: Vec<(String, f64)>,
-    pub(crate) bool_options: Vec<(String, bool)>,
+    /// The value of `physics:collisionEnabled`.
+    pub(crate) collision: Option<bool>,
+    /// The value of `physics:excludeFromArticulation`.
+    pub(crate) outside_articulation: Option<bool>,
     pub(crate) ratio: Option<f64>,
     pub(crate) coupled: Vec<Option<String>>,
     pub(crate) dropped: Vec<String>,
@@ -176,22 +181,6 @@ fn nonnegative<const N: usize>(values: &[f64; N]) -> bool {
 
 fn magnitude(prim: &Prim<'_>, name: &str, issues: &mut Issues) -> Option<f64> {
     checked(prim, name, issues, nonnegative).map(|[value]| value)
-}
-
-/// Reads a token that must be one of `choices`, and names one that is not.
-fn choice<T: Copy>(
-    prim: &Prim<'_>,
-    name: &str,
-    choices: &[(&str, T)],
-    issues: &mut Issues,
-    unread: &mut Vec<String>,
-) -> Option<T> {
-    let stated = token(prim, name, issues)?;
-    let found = choices.iter().find(|(token, _)| *token == stated);
-    if found.is_none() {
-        unread.push(format!("{name} ({stated})"));
-    }
-    found.map(|(_, value)| *value)
 }
 
 fn tuple<const N: usize>(prim: &Prim<'_>, name: &str, issues: &mut Issues) -> Option<[f64; N]> {
@@ -337,14 +326,8 @@ pub(crate) fn joint(prim: &Prim<'_>, kind: JointType, issues: &mut Issues) -> Jo
         .filter_map(|name| real(prim, name, issues).map(|value| (name.to_owned(), value)))
         .filter(|(_, value)| value.is_finite())
         .collect(),
-        bool_options: [
-            "physics:collisionEnabled",
-            "physics:excludeFromArticulation",
-        ]
-        .into_iter()
-        .filter(|name| prim.property_names().contains(name))
-        .filter_map(|name| boolean(prim, name, issues).map(|value| (name.to_owned(), value)))
-        .collect(),
+        collision: boolean(prim, "physics:collisionEnabled", issues),
+        outside_articulation: boolean(prim, "physics:excludeFromArticulation", issues),
         ratio: match kind {
             JointType::Gear => checked(prim, "physics:gearRatio", issues, all_finite),
             JointType::RackPinion => checked(prim, "physics:ratio", issues, all_finite),

@@ -2,6 +2,7 @@
 //! Edge, edge-treatment vertex, and edge identity operands.
 
 use super::extrude_selections::parse_edge_identity_member;
+use super::face_sources::OperandHeaderIndex;
 use super::recipe_operands::{parse_edge_operand, parse_vertex_recipe};
 use crate::container::ContainerScan;
 use crate::design::decode::dimension_frames::bind_recipe_reference_candidates;
@@ -79,22 +80,14 @@ pub(crate) fn decode_edge_operands(
     scan: &ContainerScan,
     scopes: &[DesignParameterScope],
     groups: &[DesignConstructionOperandGroup],
-    (headers, types): (
+    (headers, header_index, types): (
         &[DesignRecordHeader],
+        &OperandHeaderIndex,
         &[cadmpeg_f3d_native::records::entity_header::SegmentType],
     ),
     recipes: &[ConstructionRecipe],
     losses: &mut Vec<LossNote>,
 ) -> Result<Vec<DesignEdgeOperand>, CodecError> {
-    let record_headers = headers;
-    let mut headers = HashMap::new();
-    for header in record_headers {
-        let Some(stream) = native_stream(&header.id) else {
-            continue;
-        };
-        let key = (stream, header.record_index);
-        headers.insert(key, header);
-    }
     let mut terminal_group_members = HashSet::new();
     for group in groups {
         let Some(stream) = native_stream(&group.id) else {
@@ -121,7 +114,7 @@ pub(crate) fn decode_edge_operands(
             ));
         }
     }
-    let limits = record_limits(record_headers, scopes);
+    let limits = record_limits(headers, scopes);
     let groups_of_scope = ScopeGroups::of(groups);
     let mut past_a_position = BTreeMap::<&str, usize>::new();
     let mut out = Vec::new();
@@ -209,7 +202,7 @@ pub(crate) fn decode_edge_operands(
             let Ok(ordinal) = u32::try_from(ordinal) else {
                 continue;
             };
-            let Some(header) = headers.get(&(stream, record_index)) else {
+            let Some(header) = header_index.get(&(stream, record_index)) else {
                 continue;
             };
             let terminal_group_member =
@@ -281,17 +274,9 @@ pub(crate) fn decode_edge_treatment_vertex_operands(
     scan: &ContainerScan,
     scopes: &[DesignParameterScope],
     groups: &[DesignConstructionOperandGroup],
-    headers: &[DesignRecordHeader],
+    header_index: &OperandHeaderIndex,
     recipes: &[ConstructionRecipe],
 ) -> Result<Vec<DesignEdgeTreatmentVertexOperand>, CodecError> {
-    let mut header_index = HashMap::new();
-    for header in headers {
-        let Some(stream) = native_stream(&header.id) else {
-            continue;
-        };
-        let key = (stream, header.record_index);
-        header_index.insert(key, header);
-    }
     let groups = ScopeGroups::of(groups);
     let mut out = Vec::new();
     for scope in scopes
@@ -414,6 +399,7 @@ pub(crate) fn has_edge_recipe_operands(
             | Kind::Hole
             | Kind::RPattern
             | Kind::RectangularPattern
+            | Kind::PathPattern
             | Kind::WorkPoint
             | Kind::WorkPlane
             | Kind::WorkAxis
@@ -436,6 +422,7 @@ pub(crate) fn edge_recipe_terminal_delta(
     match design_feature_family(kind) {
         Some(DesignFeatureFamily::Sweep) => 7,
         Some(DesignFeatureFamily::RectangularPattern | DesignFeatureFamily::CircularPattern) => 5,
+        _ if matches!(kind, Kind::PathPattern) => 7,
         _ if matches!(kind, Kind::WorkPoint | Kind::Hole | Kind::Rip) => 5,
         _ => 4,
     }
@@ -473,17 +460,9 @@ pub(crate) fn decode_edge_identity_operands(
     scan: &ContainerScan,
     scopes: &[DesignParameterScope],
     groups: &[DesignConstructionOperandGroup],
-    headers: &[DesignRecordHeader],
+    header_index: &OperandHeaderIndex,
     losses: &mut Vec<LossNote>,
 ) -> Result<Vec<DesignEdgeIdentityOperand>, CodecError> {
-    let mut header_index = HashMap::new();
-    for header in headers {
-        let Some(stream) = native_stream(&header.id) else {
-            continue;
-        };
-        let key = (stream, header.record_index);
-        header_index.insert(key, header);
-    }
     let mut out = Vec::new();
     for group in groups {
         let Some(stream) = native_stream(&group.id) else {

@@ -315,12 +315,40 @@ fn valid_pattern_index(
     instance: &InstanceIndex,
 ) -> Option<bool> {
     let expected = layout_coordinates(records, layout)?;
-    Some(
-        instance.0.iter().any(|coordinate| *coordinate != 0)
-            && expected.counts(instance)
-            && expected.in_range(instance)
-            && expected.seed_only(instance),
-    )
+    let mut valid = true;
+    check_pattern_index(Some(&expected), instance, |_| valid = false);
+    Some(valid)
+}
+
+#[derive(Clone, Copy)]
+pub(super) enum IndexFault {
+    AllZeros,
+    Count,
+    Range,
+    SeedOnly,
+}
+
+pub(super) fn check_pattern_index(
+    expected: Option<&LayoutCoordinates<'_>>,
+    instance: &InstanceIndex,
+    mut on_fault: impl FnMut(IndexFault),
+) {
+    if instance.0.iter().all(|&coordinate| coordinate == 0) {
+        on_fault(IndexFault::AllZeros);
+    }
+    let Some(expected) = expected else {
+        return;
+    };
+    if !expected.counts(instance) {
+        on_fault(IndexFault::Count);
+        return;
+    }
+    if !expected.in_range(instance) {
+        on_fault(IndexFault::Range);
+    }
+    if !expected.seed_only(instance) {
+        on_fault(IndexFault::SeedOnly);
+    }
 }
 
 pub(super) struct LayoutCoordinates<'a> {

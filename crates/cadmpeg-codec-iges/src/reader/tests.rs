@@ -312,7 +312,10 @@ fn tagged_loss(tag: &str) -> LossNote {
 }
 
 fn attributed_index(losses: &[LossNote]) -> std::collections::BTreeSet<u32> {
-    crate::reader::attributed_sequences(losses)
+    losses
+        .iter()
+        .filter_map(crate::directory::entry_named_by)
+        .collect()
 }
 
 #[test]

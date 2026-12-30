@@ -7,6 +7,8 @@
 //! these records. A `Chart` is what the `b2` and `b5` records admit. An E5 record
 //! has looser tolerances.
 
+#![cfg_attr(not(test), deny(clippy::arithmetic_side_effects))]
+
 use std::f64::consts::{FRAC_PI_2, PI, TAU};
 
 use cadmpeg_core::decode::View;
@@ -374,6 +376,14 @@ impl SphereChart {
         })
     }
 
+    pub(crate) fn surface(&self) -> cadmpeg_ir::geometry::analytic::SphereSurface {
+        cadmpeg_ir::geometry::analytic::SphereSurface::new(
+            self.center,
+            self.frame.into(),
+            cadmpeg_ir::scalar::NonZeroLength::from(self.radius),
+        )
+    }
+
     pub(crate) fn chart(&self) -> ChartMap {
         ChartMap::arc_lengths(1.0, [self.construction_radius.get(); 2])
     }
@@ -444,6 +454,15 @@ impl TorusChart {
         self.azimuth_sense() < 0.0
     }
 
+    pub(crate) fn surface(&self) -> cadmpeg_ir::geometry::analytic::TorusSurface {
+        cadmpeg_ir::geometry::analytic::TorusSurface::new(
+            self.center,
+            self.frame.into(),
+            self.major_radius,
+            cadmpeg_ir::scalar::NonZeroLength::from(self.minor_radius),
+        )
+    }
+
     pub(crate) fn chart(&self) -> ChartMap {
         ChartMap::arc_lengths(
             self.azimuth_sense(),
@@ -465,12 +484,12 @@ impl CylinderChart {
     pub(crate) fn read(payload: &[u8]) -> Option<Self> {
         use crate::layout::b2_axis_mask_cylinder_header as header;
         let mask = *payload.get(header::ZERO_MASK)?;
-        (mask >> 6 == 0).then_some(())?;
+        (mask.checked_shr(6)? == 0).then_some(())?;
         let origin = Cursor::new_at(payload, 0)?.point3()?;
         let mut view = View::over_retained(payload);
         view.seek(header::LEN)?;
         let reference = components_without_zeros(&mut view, mask)?;
-        let transverse = components_without_zeros(&mut view, mask >> 3)?;
+        let transverse = components_without_zeros(&mut view, mask.checked_shr(3)?)?;
         let frame = OrthonormalFrame3::completing(
             UnitVector3::new(reference.into())?,
             UnitVector3::new(transverse.into())?,

@@ -168,6 +168,68 @@ fn native_catalog_emits_anchored_operation_state_journal_groups() {
 }
 
 #[test]
+fn a_field_declared_history_section_keeps_its_state_journal() {
+    let payload = composed_feature_history_payload_with_state_journal();
+    let section_at = 32;
+    let payload_len = u32::from_be_bytes(
+        payload[section_at + 8..section_at + 12]
+            .try_into()
+            .expect("section length"),
+    );
+    let section_len = 16 + usize::try_from(payload_len).expect("section length");
+    let mut section = payload[section_at..section_at + section_len].to_vec();
+
+    let class = b"UGS::FEATURE_RECORD";
+    let class_at = find(&section, class).expect("feature class");
+    let other = b"UGS::OTHER_HISTORY!";
+    assert_eq!(class.len(), other.len());
+    section[class_at..class_at + class.len()].copy_from_slice(other);
+
+    let marker = b"unframed UGS::PayloadText";
+    let field = b"\x14m_rollForwardStates\xa0\x12\x8b";
+    let field_at = find(&section, marker).expect("registry tail");
+    section.splice(field_at..field_at, field.iter().copied());
+    let pointer_at = field_at + marker.len() + field.len();
+    let pointer = u32::from_le_bytes(
+        section[pointer_at..pointer_at + 4]
+            .try_into()
+            .expect("record-area pointer"),
+    );
+    section[pointer_at..pointer_at + 4].copy_from_slice(
+        &(pointer + u32::try_from(field.len()).expect("field length")).to_le_bytes(),
+    );
+
+    let counters = [
+        0x05, 0x01, 0x83, 0x20, 0x01, 0x02, 0x4e, 0x05, 0x02, 0x90, 0x12, 0x34, 0x03, 0x04, 0x4e,
+    ];
+    section.extend_from_slice(&counters);
+    let grown = u32::try_from(field.len() + counters.len()).expect("added bytes");
+    let len = u32::from_be_bytes(section[8..12].try_into().expect("section length"));
+    section[8..12].copy_from_slice(&(len + grown).to_be_bytes());
+
+    let parsed = crate::om::sections(&section)
+        .expect("section bytes")
+        .into_iter()
+        .next()
+        .expect("one section");
+    assert!(parsed
+        .fields
+        .iter()
+        .any(|definition| definition.name == "m_rollForwardStates"));
+    assert!(parsed
+        .types
+        .iter()
+        .all(|definition| definition.name != "UGS::FEATURE_RECORD"));
+    assert_eq!(
+        (
+            parsed.operation_state_counter_map().is_some(),
+            parsed.operation_state_journal_groups().is_some(),
+        ),
+        (true, true)
+    );
+}
+
+#[test]
 fn native_catalog_emits_field_declared_roll_forward_groups() {
     let file = ug_part_prt(segment_om_record_area_with_state_groups_and_counter_map());
     let container = container::scan_bytes(file).expect("required invariant");

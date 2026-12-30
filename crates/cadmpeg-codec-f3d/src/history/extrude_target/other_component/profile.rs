@@ -59,7 +59,7 @@ pub(crate) fn bind(
         else {
             continue;
         };
-        let Some(faces) = inputs.profile_faces(entered, (group, places), &members)? else {
+        let Some(faces) = inputs.profile_faces(entered, (group, places), &members, losses)? else {
             continue;
         };
         let mut withdrawn = vec![format!("Extrude profile group {}", group.id)];
@@ -124,13 +124,14 @@ impl Inputs<'_> {
         (history, state): (&AsmHistory, &AsmDeltaState),
         (group, places): (&DesignConstructionOperandGroup, &LimitPlaces),
         members: &[&DesignFaceOperand],
+        losses: &mut Vec<LossNote>,
     ) -> Result<Option<Vec<DesignExtrudeLimitFace>>, CodecError> {
         let Some((brep_source, topology)) =
             historical_brep_source(&history.id).zip(history.topology(state))
         else {
             return Ok(None);
         };
-        let Some(slots) = named_slots(members, &topology)? else {
+        let Some(slots) = named_slots(members, &topology, losses)? else {
             return Ok(None);
         };
         let tolerances = (self.linear_tolerance, self.angular_tolerance);
@@ -165,6 +166,7 @@ impl Inputs<'_> {
 fn named_slots(
     members: &[&DesignFaceOperand],
     topology: &AsmHistoricalTopology,
+    losses: &mut Vec<LossNote>,
 ) -> Result<Option<Vec<i64>>, CodecError> {
     let index = FaceRecipeIndex::new(topology);
     let mut recipes = RecipeTopologyCache::default();
@@ -176,10 +178,13 @@ fn named_slots(
         }
         let work = WorkBudget::new(MAX_FACE_RECIPE_MATCH_WORK);
         let slot = sole(named_faces(&operand, topology).into_iter()).or_else(|| {
-            index
-                .resolve_own_name(&operand, topology, &work)
-                .ok()
-                .flatten()
+            match index.resolve_own_name(&operand, topology, &work) {
+                Ok(slot) => slot,
+                Err(cadmpeg_core::decode::BudgetExhausted) => {
+                    losses.push(crate::history::deleted_named_face::work_exceeded(&operand));
+                    None
+                }
+            }
         });
         let Some(slot) = slot.filter(|slot| !slots.contains(slot)) else {
             return Ok(None);

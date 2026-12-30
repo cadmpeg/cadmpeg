@@ -45,7 +45,7 @@ mod sketch;
 mod tests;
 mod types;
 
-use std::collections::{BTreeMap, BTreeSet};
+use std::collections::{BTreeMap, BTreeSet, HashMap};
 
 use cadmpeg_core::decode::ResourceLimits;
 use cadmpeg_core::text::NonBlankString;
@@ -292,10 +292,11 @@ impl Fallback {
         &mut self,
         target: &CadIr,
         missing_states: MissingStateForm,
+        limits: &ResourceLimits,
         culprit: &Culprit,
         reason: &str,
-    ) -> bool {
-        match culprit {
+    ) -> Result<bool, CodecError> {
+        Ok(match culprit {
             Culprit::Item {
                 feature,
                 rolled: true,
@@ -330,7 +331,7 @@ impl Fallback {
             Culprit::Dimension(constraint) => {
                 newly(&mut self.dimensions, constraint, reason.to_owned())
             }
-            Culprit::Part(part) => self.drop_part(target, missing_states, *part, reason),
+            Culprit::Part(part) => self.drop_part(target, missing_states, limits, *part, reason)?,
             Culprit::Item {
                 feature,
                 rolled: false,
@@ -339,23 +340,29 @@ impl Fallback {
                     || self.drop_items(
                         target,
                         missing_states,
+                        limits,
                         ItemFault::Records(feature.clone()),
                         reason,
-                    )
+                    )?
             }
             Culprit::History(Some(feature)) => {
                 self.end_run(target, missing_states, feature, history_reason(reason))
                     || self.drop_items(
                         target,
                         missing_states,
+                        limits,
                         ItemFault::History(Some(feature.clone())),
                         reason,
-                    )
+                    )?
             }
-            Culprit::History(None) => {
-                self.drop_items(target, missing_states, ItemFault::History(None), reason)
-            }
-        }
+            Culprit::History(None) => self.drop_items(
+                target,
+                missing_states,
+                limits,
+                ItemFault::History(None),
+                reason,
+            )?,
+        })
     }
 
     /// End the run of the history-true form at `feature` for `reason`, where
@@ -389,50 +396,57 @@ impl Fallback {
         &mut self,
         target: &CadIr,
         missing_states: MissingStateForm,
+        limits: &ResourceLimits,
         fault: ItemFault,
         reason: &str,
-    ) -> bool {
-        let dropped = self.drop_part(target, missing_states, Part::Item, reason);
+    ) -> Result<bool, CodecError> {
+        let dropped = self.drop_part(target, missing_states, limits, Part::Item, reason)?;
         if dropped {
             self.fault = Some(fault);
         }
-        dropped
+        Ok(dropped)
     }
 
     pub(super) fn drop_next(
         &mut self,
         target: &CadIr,
         missing_states: MissingStateForm,
+        limits: &ResourceLimits,
         reason: &str,
-    ) -> bool {
-        Part::ORDER
-            .into_iter()
-            .any(|part| self.drop_part(target, missing_states, part, reason))
+    ) -> Result<bool, CodecError> {
+        for part in Part::ORDER {
+            if self.drop_part(target, missing_states, limits, part, reason)? {
+                return Ok(true);
+            }
+        }
+        Ok(false)
     }
 
     fn drop_part(
         &mut self,
         target: &CadIr,
         missing_states: MissingStateForm,
+        limits: &ResourceLimits,
         part: Part,
         reason: &str,
-    ) -> bool {
+    ) -> Result<bool, CodecError> {
         if self.reason(part).is_some() {
-            return false;
+            return Ok(false);
         }
-        let writes = plan(target, missing_states, self)
-            .ok()
-            .flatten()
-            .is_some_and(|design| match part {
+        let writes = match plan(target, missing_states, limits, self) {
+            Ok(design) => design.is_some_and(|design| match part {
                 Part::Dimensions => design.writes_dimensions(),
                 Part::Item => !design.item.items().is_empty() || !design.rolled.is_empty(),
                 Part::Planes => !design.sketches.planes.is_empty(),
                 Part::Sketches => design.writes_sketches(),
-            });
+            }),
+            Err(error @ CodecError::ResourceLimit(_)) => return Err(error),
+            Err(_) => false,
+        };
         if writes {
             self.dropped.push((part, reason.to_owned()));
         }
-        writes
+        Ok(writes)
     }
 }
 
@@ -458,14 +472,16 @@ pub(super) struct NeutralDesign<'a> {
 pub(super) fn plan<'a>(
     target: &'a CadIr,
     missing_states: MissingStateForm,
+    limits: &ResourceLimits,
     fallback: &Fallback,
 ) -> Result<Option<NeutralDesign<'a>>, CodecError> {
-    plan_with_expressions(target, missing_states, fallback, &BTreeMap::new())
+    plan_with_expressions(target, missing_states, limits, fallback, &BTreeMap::new())
 }
 
 pub(super) fn plan_with_expressions<'a>(
     target: &'a CadIr,
     missing_states: MissingStateForm,
+    limits: &ResourceLimits,
     fallback: &Fallback,
     expressions: &BTreeMap<String, String>,
 ) -> Result<Option<NeutralDesign<'a>>, CodecError> {
@@ -478,6 +494,9 @@ pub(super) fn plan_with_expressions<'a>(
     let Some(scope) = target.root_scope() else {
         return Ok(None);
     };
+    if let Some(problem) = Timelines::new(&target.design).of(scope).problems.first() {
+        return Err(CodecError::malformed(problem));
+    }
     let mut parameters = parameters::plan(target, &scope.definition, expressions);
     let features = scope_features(target, scope);
     let mut sketches = sketch_plan(
@@ -705,10 +724,25 @@ pub(super) fn plan_with_expressions<'a>(
                 None => feature.to_string(),
             }),
     ));
+    losses.extend(
+        ListedExportLoss::FeatureLowered.note(
+            "F3D",
+            "writes a solid for the form of the result that these features do not state",
+            item.items()
+                .iter()
+                .chain(&rolled_items)
+                .filter_map(|item| match item {
+                    Item::Extrude(extrude) if extrude.assumed_solid => {
+                        Some(extrude.feature.to_string())
+                    }
+                    _ => None,
+                }),
+        ),
+    );
     losses.extend(named_loss(
         F3dLossCode::WriterDesignRecordOmitted,
         "native option",
-        "the F3D Revolve item has no carrier for these options",
+        "the F3D item has no carrier for these options",
         item.items()
             .iter()
             .chain(&rolled_items)
@@ -755,7 +789,7 @@ pub(super) fn plan_with_expressions<'a>(
         base_feature = base_feature.without_bodies();
     }
     let restated = if base_feature.has_item() {
-        restated(target, scope, item.items(), &sketches, &mut losses)
+        restated(target, scope, item.items(), &sketches, limits, &mut losses)?
     } else {
         BTreeSet::new()
     };
@@ -992,69 +1026,89 @@ pub(in crate::writer::generate) fn state_at_marker(
     token: NativeToken,
     target: &CadIr,
     limits: &ResourceLimits,
-) -> Result<Option<(CadIr, Option<LossNote>)>, CodecError> {
+) -> Result<(Option<CadIr>, Option<LossNote>), CodecError> {
     if target.native.own(token).is_some() {
-        return Ok(None);
+        return Ok((None, None));
     }
     let Some(scope) = target.root_scope() else {
-        return Ok(None);
+        return Ok((None, None));
     };
     let features = scope_features(target, scope);
     let Some((end, _)) = run_end(target, scope, &features, &BTreeMap::new()) else {
-        return Ok(None);
+        return Ok((None, None));
     };
     let run = &features[..end];
     let [current] = scope.current.as_slice() else {
-        return Ok(None);
+        return Ok((None, None));
     };
     if !current.poses.is_empty() || !item::after_the_run(&current.at, run) {
-        return Ok(None);
+        return Ok((None, None));
     }
     let Some(last) = run
         .iter()
         .rposition(|feature| !is_stateless(target, feature))
     else {
-        return Ok(None);
+        return Ok((None, None));
     };
     let positions = run[last..]
         .iter()
         .map(|feature| Position::After(Member::Feature((*feature).clone())))
         .collect::<Vec<_>>();
-    let Some((evaluation, state)) = target
-        .usable_state_at(
+    let (evaluation, state) = match target
+        .usable_state_or_error(
             &scope.definition,
             scope.active_configuration.as_ref(),
             &positions,
             limits,
         )
         .map_err(CodecError::ResourceLimit)?
-    else {
-        return Ok(None);
+    {
+        cadmpeg_ir::queries::state_view::UsableState::Found(evaluation, state) => {
+            (evaluation, *state)
+        }
+        cadmpeg_ir::queries::state_view::UsableState::Failed(evaluation, error) => {
+            return Ok((
+                None,
+                Some(F3dLossCode::WriterDesignRecordOmitted.note(format!(
+                    "the stored state in evaluation {} at the timeline marker could not be resolved: {error}",
+                    evaluation.id
+                ))),
+            ));
+        }
+        cadmpeg_ir::queries::state_view::UsableState::Absent => return Ok((None, None)),
     };
     let Evaluated::State(at) = &evaluation.of else {
-        return Ok(None);
+        return Ok((None, None));
     };
     if state.records().bodies.is_empty() {
-        return Ok(None);
+        return Ok((None, None));
     }
     let mut staged = target.clone();
-    staged.geometry = state.records().clone();
+    let bodies = state
+        .records()
+        .bodies
+        .iter()
+        .map(|body| body.id.clone())
+        .collect();
+    let poses = state.poses().clone();
+    staged.geometry = cadmpeg_ir::brep::Topology::default();
+    staged.design.names = cadmpeg_ir::design::names::NameTable::default();
+    for definition in &mut staged.model.product_definitions {
+        definition.bodies.clear();
+        definition.instance_bodies.clear();
+    }
+    staged.install_state(&scope.definition, state);
     let Some(root) = staged
         .design
         .scopes
         .iter_mut()
         .find(|candidate| candidate.definition == scope.definition)
     else {
-        return Ok(None);
+        return Ok((None, None));
     };
     root.current = vec![CurrentState {
-        bodies: state
-            .records()
-            .bodies
-            .iter()
-            .map(|body| body.id.clone())
-            .collect(),
-        poses: state.poses().clone(),
+        bodies,
+        poses,
         ..CurrentState::new(at.clone(), EvaluationStatus::Current)
     }];
     staged
@@ -1071,7 +1125,7 @@ pub(in crate::writer::generate) fn state_at_marker(
             unwritten.join("; ")
         ))
     });
-    Ok(Some((staged, loss)))
+    Ok((Some(staged), loss))
 }
 
 pub(super) struct HeldState {
@@ -1090,27 +1144,41 @@ pub(super) fn held_state(
     target: &CadIr,
     scope: &DesignScope,
     missing_states: MissingStateForm,
+    limits: &ResourceLimits,
     earlier: &Fallback,
     fallback: &Fallback,
-) -> Option<HeldState> {
-    let before = fallback
+) -> Result<Option<HeldState>, CodecError> {
+    let Some(before) = fallback
         .ends
         .keys()
-        .find(|feature| !earlier.ends.contains_key(*feature))?;
+        .find(|feature| !earlier.ends.contains_key(*feature))
+    else {
+        return Ok(None);
+    };
     let [current] = scope.current.as_slice() else {
-        return None;
+        return Ok(None);
     };
     let features = scope_features(target, scope);
-    let run = &features[..features.iter().position(|feature| *feature == before)?];
-    let design = plan(target, missing_states, earlier).ok().flatten()?;
+    let Some(pos) = features.iter().position(|feature| *feature == before) else {
+        return Ok(None);
+    };
+    let run = &features[..pos];
+    let design = match plan(target, missing_states, limits, earlier) {
+        Ok(Some(design)) => design,
+        Ok(None) => return Ok(None),
+        Err(error @ CodecError::ResourceLimit(_)) => return Err(error),
+        Err(_) => return Ok(None),
+    };
     let kept = design
         .item
         .items()
         .iter()
         .filter(|item| run.contains(&item.feature()))
         .collect::<Vec<_>>();
-    let after = kept.last()?.feature();
-    Some(HeldState {
+    let Some(after) = kept.last().map(|item| item.feature()) else {
+        return Ok(None);
+    };
+    Ok(Some(HeldState {
         state: CurrentState {
             bodies: kept
                 .iter()
@@ -1123,7 +1191,7 @@ pub(super) fn held_state(
             )
         },
         before: before.clone(),
-    })
+    }))
 }
 
 impl NeutralDesign<'_> {
@@ -1469,8 +1537,9 @@ fn restated<'a>(
     scope: &DesignScope,
     items: &[Item<'_>],
     sketches: &SketchPlan<'_>,
+    limits: &ResourceLimits,
     losses: &mut Vec<LossNote>,
-) -> BTreeSet<&'a EvaluationId> {
+) -> Result<BTreeSet<&'a EvaluationId>, CodecError> {
     let mut bodies = BTreeSet::new();
     let mut written = BTreeMap::new();
     for item in items {
@@ -1486,12 +1555,29 @@ fn restated<'a>(
         }
         written.get(evaluation.of.state()?.feature()?)
     };
+    let definitions = &target.model.product_definitions;
+    let mut body_owners = HashMap::new();
+    for definition in definitions {
+        for body in &definition.bodies {
+            body_owners.entry(body).or_insert(&definition.id);
+        }
+    }
+    let placements = cadmpeg_ir::products::Placements::new(definitions, &[]);
     let mut restated = BTreeMap::new();
-    let limits = ResourceLimits::default();
+    let mut limit_error = None;
     let mut read = |index: usize, state: Result<ResolvedState, StateResolutionError>| {
         let evaluation = &target.design.evaluations[index];
-        let (Some((_, bodies)), Ok(state)) = (written_state(evaluation), state) else {
+        let Some((_, bodies)) = written_state(evaluation) else {
             return;
+        };
+        let state = match state {
+            Ok(state) => state,
+            Err(error) => {
+                if let Some(limit) = error.resource_limit() {
+                    limit_error.get_or_insert(limit);
+                }
+                return;
+            }
         };
         let mut losses = Vec::new();
         if !state.poses().is_empty()
@@ -1529,12 +1615,8 @@ fn restated<'a>(
             "the insertion history cannot stamp their names",
             unwritten_names.map(|(entity, _)| format!("{} in evaluation {id}", entity.id())),
         ));
-        let definitions = &target.model.product_definitions;
         let different_owners = state.owners().iter().filter(|(body, owner)| {
-            let current = definitions
-                .iter()
-                .find(|definition| definition.bodies.contains(body))
-                .map_or(&scope.definition, |definition| &definition.id);
+            let current = body_owners.get(body).copied().unwrap_or(&scope.definition);
             *owner != current
         });
         losses.extend(named_loss(
@@ -1545,7 +1627,8 @@ fn restated<'a>(
                 .map(|(body, owner)| format!("{body} owned by {owner} in evaluation {id}")),
         ));
         let different_members = state.members().iter().filter(|(occurrence, owner)| {
-            let current = cadmpeg_ir::products::owner(definitions, occurrence)
+            let current = placements
+                .owner(occurrence)
                 .map_or(&scope.definition, |definition| &definition.id);
             *owner != current
         });
@@ -1569,17 +1652,20 @@ fn restated<'a>(
         restated.insert(index, (id, losses));
     };
     target.evaluation_resolver().resolve_each(
-        &limits,
+        limits,
         |evaluation| written_state(evaluation).is_some(),
         &mut read,
     );
-    restated
+    if let Some(limit) = limit_error {
+        return Err(CodecError::ResourceLimit(limit));
+    }
+    Ok(restated
         .into_values()
         .map(|(id, charged)| {
             losses.extend(charged);
             id
         })
-        .collect()
+        .collect())
 }
 
 pub(in crate::writer) fn position(at: &Position) -> String {

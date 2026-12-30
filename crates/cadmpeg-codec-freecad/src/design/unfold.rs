@@ -14,12 +14,13 @@ use cadmpeg_ir::math::{Point3, Vector3};
 use cadmpeg_ir::scalar::FiniteReal;
 
 use super::bend::Bend;
-use super::bend_wall::{self, holds, StoredShapes, EPS_PERPENDICULAR, EPS_VERTEX_MM};
+use super::bend_wall::{self, holds, StoredShapes};
 use super::body::ReadBody;
 use super::feature::ReadFeature;
 use super::operand::{Links, ReadSelection, ReadTarget};
 use super::{ObjectRecord, PropertyRecord};
 use crate::native::property;
+use crate::native::{COINCIDENT_MM as EPS_VERTEX_MM, PERPENDICULAR_TOLERANCE as EPS_PERPENDICULAR};
 
 #[derive(Debug, Clone, PartialEq)]
 pub(crate) struct ReadUnfold {

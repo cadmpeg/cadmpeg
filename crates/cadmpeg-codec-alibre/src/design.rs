@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: Apache-2.0
 //! Projection of the Alibre feature history into the design layer: one scope,
 //! one ordered timeline, one feature for each state, sketches, and parameters.
+#![cfg_attr(not(test), deny(clippy::arithmetic_side_effects))]
 
 use std::collections::BTreeMap;
 
@@ -1092,6 +1093,7 @@ impl Projection<'_> {
                 kind: CodecName::new(&cadmpeg_ir::codec_id!("alibre"), &name.to_ascii_lowercase())
                     .ok_or_else(|| invalid("an operation record has no name"))?,
                 marker: None,
+                geometry: None,
                 native_options: BTreeMap::new(),
                 source_settings: BTreeMap::new(),
             },
@@ -1520,10 +1522,13 @@ pub(crate) fn project(
                 .insert(at, mint("sketch", sketch.record)?);
         }
     }
-    ctx.charge_entities(
-        cadmpeg_core::decode::u64_from_index(history.features.len() + history.parameters.len() + 2),
-        "project Alibre design records",
-    )?;
+    let record_count = cadmpeg_core::decode::u64_from_index(history.features.len())
+        .checked_add(cadmpeg_core::decode::u64_from_index(
+            history.parameters.len(),
+        ))
+        .and_then(|sum| sum.checked_add(2))
+        .ok_or_else(|| invalid("Alibre design record count overflows"))?;
+    ctx.charge_entities(record_count, "project Alibre design records")?;
     let mut features = Vec::new();
     let mut sketches = Vec::new();
     let mut spatial_sketches = Vec::new();
@@ -1546,10 +1551,10 @@ pub(crate) fn project(
                     SketchSolve::new(EvaluationStatus::Current),
                 )
             });
-            ctx.charge_entities(
-                cadmpeg_core::decode::u64_from_index(sketch.entities.len() + 1),
-                "project Alibre spatial sketch records",
-            )?;
+            let spatial_count = cadmpeg_core::decode::u64_from_index(sketch.entities.len())
+                .checked_add(1)
+                .ok_or_else(|| invalid("Alibre spatial sketch record count overflows"))?;
+            ctx.charge_entities(spatial_count, "project Alibre spatial sketch records")?;
             for (record, curve) in &sketch.entities {
                 let curve = match curve {
                     crate::history::SpatialCurve::Point(at) => SpatialCurve::Point(point3(*at)?),
@@ -1570,10 +1575,10 @@ pub(crate) fn project(
             let id = &projection.sketches[&at];
             sketches.push(projection.sketch(at, sketch, id, &projection.features[at])?);
             let (entities, constraints) = Projection::entities(sketch, id)?;
-            ctx.charge_entities(
-                cadmpeg_core::decode::u64_from_index(entities.len() + constraints.len()),
-                "project Alibre sketch records",
-            )?;
+            let sketch_count = cadmpeg_core::decode::u64_from_index(entities.len())
+                .checked_add(cadmpeg_core::decode::u64_from_index(constraints.len()))
+                .ok_or_else(|| invalid("Alibre sketch record count overflows"))?;
+            ctx.charge_entities(sketch_count, "project Alibre sketch records")?;
             sketch_entities.extend(entities);
             sketch_constraints.extend(constraints);
         }

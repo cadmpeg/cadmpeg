@@ -190,7 +190,9 @@ pub(crate) fn dimension_attachments(
     let mut attachments = Vec::new();
     for offset in find_iter(lane.window(), &[COMPOUND_OPEN]) {
         let link = section.child(anchor.checked_add(offset)?, end)?;
-        if let Some(AttachmentPrefix::Inline { reference_type, id }) = attachment_prefix(link) {
+        if let Some(AttachmentPrefix::Inline { reference_type, id }) =
+            dimension_attachment_prefix(link)
+        {
             attachments.push((reference_type, id));
         }
     }
@@ -361,13 +363,18 @@ fn text_suffix(view: &mut View<'_>) -> Option<u32> {
     text_attributes(view)?;
     compact(view)?;
     let owner_id = compact(view)?;
-    compact(view)?;
-    compact(view)?;
+    text_measure(view)?;
+    text_measure(view)?;
     expect(view, &[COMPOUND_VALUE])?;
-    compact(view)?;
-    compact(view)?;
-    compact(view)?;
+    text_measure(view)?;
+    text_measure(view)?;
+    text_measure(view)?;
     Some(owner_id)
+}
+
+fn text_measure(view: &mut View<'_>) -> Option<()> {
+    let head = view.u8()?;
+    crate::scalar::frame_scalar(head, view).map(|_| ())
 }
 
 fn named_text_suffix(view: &mut View<'_>) -> Option<u32> {
@@ -378,18 +385,18 @@ fn named_text_suffix(view: &mut View<'_>) -> Option<u32> {
     expect(view, b"\xe0\x01owner_id\0")?;
     let owner_id = compact(view)?;
     expect(view, b"\xe0\x02height\0")?;
-    compact(view)?;
+    text_measure(view)?;
     expect(view, b"\xe0\x02width_factor\0")?;
-    compact(view)?;
+    text_measure(view)?;
     expect(view, b"\xe0\x00format_info\0")?;
     expect(view, &[COMPOUND_VALUE])?;
     expect(view, b"\xe0\x02thickness\0")?;
     framing(view)?;
-    compact(view)?;
+    text_measure(view)?;
     expect(view, b"\xe0\x02actual_vertical_extent_start\0")?;
-    compact(view)?;
+    text_measure(view)?;
     expect(view, b"\xe0\x02actual_vertical_extent_end\0")?;
-    compact(view)?;
+    text_measure(view)?;
     Some(owner_id)
 }
 
@@ -439,7 +446,11 @@ fn placement_prefix(mut view: View<'_>) -> Option<PlacementPrefix> {
         if named {
             expect(&mut tail, b"\xe0\x00gtol_attach_pnt\0")?;
         }
-        attachment_prefix(tail)
+        if placement_type == 5 {
+            dimension_leader(tail, id)
+        } else {
+            attachment_prefix(tail)
+        }
     });
     Some(PlacementPrefix {
         placement_type,
@@ -448,7 +459,28 @@ fn placement_prefix(mut view: View<'_>) -> Option<PlacementPrefix> {
     })
 }
 
-fn point(mut view: View<'_>) -> Option<View<'_>> {
+fn dimension_leader(mut view: View<'_>, id: u32) -> Option<AttachmentPrefix> {
+    expect(&mut view, &[COMPOUND_OPEN])?;
+    let named = view.unread().starts_with(TYPE_FIELD);
+    if named {
+        expect(&mut view, TYPE_FIELD)?;
+    }
+    consume_if(&mut view, VALUE_PREFIX)?;
+    if view.unread().first() == Some(&CLASS_REFERENCE) {
+        class_reference(&mut view)?;
+    }
+    (compact(&mut view)? == 5).then_some(())?;
+    if named {
+        expect(&mut view, ATTACH_ID_FIELD)?;
+        framing(&mut view)?;
+    }
+    (compact(&mut view)? == id).then_some(AttachmentPrefix::Inline {
+        reference_type: 5,
+        id,
+    })
+}
+
+pub(super) fn point(mut view: View<'_>) -> Option<View<'_>> {
     let mut coordinates = 0_u8;
     while coordinates < 3 {
         let head = view.u8()?;
@@ -468,7 +500,21 @@ fn point(mut view: View<'_>) -> Option<View<'_>> {
     (coordinates == 3).then_some(view)
 }
 
-fn attachment_prefix(mut view: View<'_>) -> Option<AttachmentPrefix> {
+fn attachment_prefix(view: View<'_>) -> Option<AttachmentPrefix> {
+    parse_attachment_prefix(view, false)
+}
+
+/// Dimension `attach_ptr` links always carry a framed `att_offsets` array
+/// (`f8 <count> f7 <class> fb`). Requiring the class reference and array close
+/// keeps nested compounds inside `att_offsets` from matching as links.
+fn dimension_attachment_prefix(view: View<'_>) -> Option<AttachmentPrefix> {
+    parse_attachment_prefix(view, true)
+}
+
+fn parse_attachment_prefix(
+    mut view: View<'_>,
+    require_offsets_header: bool,
+) -> Option<AttachmentPrefix> {
     if view.unread().first() == Some(&NULL_ELEMENT) {
         return Some(AttachmentPrefix::Other);
     }
@@ -489,17 +535,24 @@ fn attachment_prefix(mut view: View<'_>) -> Option<AttachmentPrefix> {
     };
     skip_class_ref(&mut view, compact)?;
     expect(&mut view, &[ARRAY_OPEN])?;
+    if require_offsets_header {
+        let count = compact(&mut view)?;
+        if count > 0 {
+            class_reference(&mut view)?;
+            expect(&mut view, &[ARRAY_CLOSE])?;
+        }
+    }
     Some(AttachmentPrefix::Inline { reference_type, id })
 }
 
-fn nul_terminated<'a>(view: &mut View<'a>) -> Option<&'a [u8]> {
+pub(super) fn nul_terminated<'a>(view: &mut View<'a>) -> Option<&'a [u8]> {
     let length = view.unread().iter().position(|byte| *byte == 0)?;
     let value = view.take(length)?;
     expect(view, &[0])?;
     Some(value)
 }
 
-fn class_reference(view: &mut View<'_>) -> Option<u32> {
+pub(super) fn class_reference(view: &mut View<'_>) -> Option<u32> {
     expect(view, &[CLASS_REFERENCE])?;
     compact(view)
 }

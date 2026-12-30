@@ -2,6 +2,8 @@
 //! Drawing metadata and sheet structure from `Dwg_Models`, `Dwg_Objects`,
 //! `Dwg_Drawing`, and `DwgData` sections of a Creo `.drw` file.
 
+#![cfg_attr(not(test), deny(clippy::arithmetic_side_effects))]
+
 use cadmpeg_core::bytes::find_from;
 use cadmpeg_core::decode::View;
 
@@ -396,22 +398,22 @@ fn parse_first_view_header(slice: &[u8]) -> Option<ViewHeader> {
     let window = &slice[..limit];
     let id = find_from(window, ID, 0).and_then(|at| {
         let mut view = View::over_retained(window);
-        view.seek(at + ID.len())?;
+        view.seek(at.checked_add(ID.len())?)?;
         complete_compact(&mut view)
     });
     let name = find_from(window, NAME, 0).and_then(|at| {
         let mut view = View::over_retained(window);
-        view.seek(at + NAME.len())?;
+        view.seek(at.checked_add(NAME.len())?)?;
         cstr(&mut view)
     });
     let page_id = find_from(window, PAGE_ID, 0).and_then(|at| {
         let mut view = View::over_retained(window);
-        view.seek(at + PAGE_ID.len())?;
+        view.seek(at.checked_add(PAGE_ID.len())?)?;
         complete_compact(&mut view)
     });
     let model_name = find_from(window, MODEL_NAME, 0).and_then(|at| {
         let mut view = View::over_retained(window);
-        view.seek(at + MODEL_NAME.len())?;
+        view.seek(at.checked_add(MODEL_NAME.len())?)?;
         cstr(&mut view)
     });
     if id.is_none() && name.is_none() && page_id.is_none() && model_name.is_none() {

@@ -40,12 +40,13 @@ const NO_SHAPE: &str = "its shape or that of its source is not decoded";
 const NO_MATCH: &str = "its stored shape is not that of its source at its placement";
 
 pub(super) fn is_clone(object: &ObjectRecord, properties: &[&PropertyRecord]) -> bool {
-    matches!(
-        object.type_name.as_str(),
-        "Part::FeaturePython" | "Part::Part2DObjectPython"
+    crate::native::is_python_proxy(
+        object,
+        properties,
+        &["Part::FeaturePython", "Part::Part2DObjectPython"],
+        "draftobjects.clone",
+        "Clone",
     ) && property(properties, "PathResource").is_none()
-        && property(properties, "Proxy")
-            .is_some_and(|proxy| proxy.is_python_class("draftobjects.clone", "Clone"))
 }
 
 pub(super) fn read(
@@ -100,11 +101,7 @@ fn read_copy(
 }
 
 fn placement(owned: &[&PropertyRecord]) -> Option<Transform> {
-    match property(owned, "Placement") {
-        Some(property) => crate::placement::placement_matrix_unreported(property)
-            .map(crate::native::frame::FiniteFrame::transform),
-        None => Some(Transform::identity()),
-    }
+    crate::placement::placement_transform_or_identity(property(owned, "Placement"))
 }
 
 pub(super) fn settle(geometry: &Topology, features: &mut [ReadFeature]) {

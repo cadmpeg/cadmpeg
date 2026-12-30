@@ -1,18 +1,19 @@
 // SPDX-License-Identifier: Apache-2.0
 //! Section surface and curve construction and extrusion surface transfer.
 
+#![cfg_attr(not(test), deny(clippy::arithmetic_side_effects))]
+
 use super::super::feature_history::draft::feature_allows_linear_extrusion_with;
 use super::super::feature_history::link::{
     analytic_surface_id_for_feature, generated_surface_id_for_feature, surface_kind_for_geometry,
 };
 use super::super::native::annotate;
-use super::super::sketch::coordinates::resolved_section_points;
 use super::super::sketch::geometry::{
     resolved_section_segment_geometry, saved_section_entity_geometry,
 };
 use super::super::sketch::intersect::section_point_in_model;
 use super::super::sketch::radii::trim_segment_id;
-use super::super::sketch::skamp::complete_section_segment_rows;
+use super::super::sketch::skamp::section_segment_rows;
 use super::super::uniqueness::{
     unique_feature_definition_for_transform, unique_section_transforms,
 };
@@ -273,7 +274,7 @@ pub(in super::super) fn transfer_saved_spline_curves(
     losses: &mut Vec<cadmpeg_ir::report::loss::LossNote>,
     source_carriers: &mut SourceUnitCarriers,
 ) -> Result<usize, cadmpeg_core::CodecError> {
-    let mut transferred = 0;
+    let mut transferred = 0_usize;
     for transform in unique_section_transforms(&scan.features.section_transforms) {
         let Some(definition) =
             unique_feature_definition_for_transform(&scan.features.definitions, transform)
@@ -306,19 +307,25 @@ pub(in super::super) fn transfer_saved_spline_curves(
                 );
                 continue;
             };
-            transferred += usize::from(source_carriers.admit_row_curve(
-                ctx,
-                ir,
-                annotations,
-                curve_id,
-                CurveGeometry::Solved(SolvedCurveGeometry::Nurbs(placed)),
-                CarrierRecord {
-                    section: "FeatDefs",
-                    offset: spline.offset,
-                    tag: "placed_saved_interpolation_spline",
-                    object: format_args!("FeatDefs:saved_spline#{suffix}"),
-                },
-            )?);
+            transferred = transferred
+                .checked_add(usize::from(source_carriers.admit_row_curve(
+                    ctx,
+                    ir,
+                    annotations,
+                    curve_id,
+                    CurveGeometry::Solved(SolvedCurveGeometry::Nurbs(placed)),
+                    CarrierRecord {
+                        section: "FeatDefs",
+                        offset: spline.offset,
+                        tag: "placed_saved_interpolation_spline",
+                        object: format_args!("FeatDefs:saved_spline#{suffix}"),
+                    },
+                )?))
+                .ok_or_else(|| {
+                    cadmpeg_core::CodecError::malformed(
+                        "saved spline curve transfer count overflow",
+                    )
+                })?;
         }
     }
     Ok(transferred)
@@ -426,7 +433,8 @@ pub(in super::super) fn transfer_feature_extrusion_surfaces(
     source_carriers: &mut SourceUnitCarriers,
 ) -> Result<usize, cadmpeg_core::CodecError> {
     let schema_classes = crate::decode::sketch_transfer::recipe::FeatureSchemaClasses::new(scan);
-    let mut transferred = 0;
+    let resolved_sections = source_carriers.resolved_sections();
+    let mut transferred = 0_usize;
     for transform in unique_section_transforms(&scan.features.section_transforms) {
         let Some(definition) =
             unique_feature_definition_for_transform(&scan.features.definitions, transform)
@@ -444,9 +452,24 @@ pub(in super::super) fn transfer_feature_extrusion_surfaces(
         };
         let unique_saved_ids = unique_saved_section_internal_ids(definition);
         let ambiguous_segment_ids = ambiguous_section_segment_external_ids(definition);
-        let points = resolved_section_points(ctx, definition)?;
-        let solved = extrusion_solved_segment_ids(definition);
-        for segment in complete_section_segment_rows(definition)
+        let points = crate::decode::source_carriers::resolved_points_in_cache(
+            resolved_sections.as_deref(),
+            ctx,
+            definition,
+        )?;
+        let solved: BTreeSet<u32> = definition
+            .trim_entities
+            .iter()
+            .flat_map(|trim_entities| &trim_entities.rows)
+            .filter_map(|row| trim_segment_id(definition, row))
+            .collect();
+        let segments = definition
+            .segments
+            .as_ref()
+            .filter(|table| table.is_complete())
+            .map(|_| section_segment_rows(definition))
+            .unwrap_or_default();
+        for segment in segments
             .iter()
             .filter(|segment| solved.contains(&segment.external_id))
         {
@@ -471,19 +494,23 @@ pub(in super::super) fn transfer_feature_extrusion_surfaces(
                 &crate::identity::VISIBGEOM_SURFACE,
                 surface_id,
             )?;
-            transferred += usize::from(source_carriers.admit_row_surface(
-                ctx,
-                ir,
-                annotations,
-                id,
-                geometry,
-                CarrierRecord {
-                    section: "FeatDefs",
-                    offset: segment.offset,
-                    tag: "protextrude_section_carrier",
-                    object: format_args!("VisibGeom:{surface_id}"),
-                },
-            )?);
+            transferred = transferred
+                .checked_add(usize::from(source_carriers.admit_row_surface(
+                    ctx,
+                    ir,
+                    annotations,
+                    id,
+                    geometry,
+                    CarrierRecord {
+                        section: "FeatDefs",
+                        offset: segment.offset,
+                        tag: "protextrude_section_carrier",
+                        object: format_args!("VisibGeom:{surface_id}"),
+                    },
+                )?))
+                .ok_or_else(|| {
+                    cadmpeg_core::CodecError::malformed("extrusion surface transfer count overflow")
+                })?;
         }
 
         for (internal_id, section_geometry, offset) in
@@ -522,19 +549,25 @@ pub(in super::super) fn transfer_feature_extrusion_surfaces(
                 &crate::identity::VISIBGEOM_SURFACE,
                 native_surface_id,
             )?;
-            transferred += usize::from(source_carriers.admit_row_surface(
-                ctx,
-                ir,
-                annotations,
-                id,
-                geometry,
-                CarrierRecord {
-                    section: "FeatDefs",
-                    offset,
-                    tag: "protextrude_saved_section_carrier",
-                    object: format_args!("VisibGeom:{native_surface_id}"),
-                },
-            )?);
+            transferred = transferred
+                .checked_add(usize::from(source_carriers.admit_row_surface(
+                    ctx,
+                    ir,
+                    annotations,
+                    id,
+                    geometry,
+                    CarrierRecord {
+                        section: "FeatDefs",
+                        offset,
+                        tag: "protextrude_saved_section_carrier",
+                        object: format_args!("VisibGeom:{native_surface_id}"),
+                    },
+                )?))
+                .ok_or_else(|| {
+                    cadmpeg_core::CodecError::malformed(
+                        "saved extrusion surface transfer count overflow",
+                    )
+                })?;
         }
 
         let splines = semantic_saved_section_entities(definition)
@@ -672,7 +705,7 @@ pub(in super::super) fn transfer_feature_extrusion_surfaces(
                 );
                 continue;
             };
-            source_carriers.admit_procedural_surface(
+            source_carriers.admit_procedural(
                 ir,
                 &surface_id,
                 cadmpeg_ir::geometry::surface_payloads::ExtrusionSurfaceConstruction::try_new(
@@ -691,25 +724,14 @@ pub(in super::super) fn transfer_feature_extrusion_surfaces(
                 })
                 .map_err(cadmpeg_core::CodecError::malformed)?,
             )?;
-            transferred += 1;
+            transferred = transferred.checked_add(1).ok_or_else(|| {
+                cadmpeg_core::CodecError::malformed(
+                    "spline extrusion surface transfer count overflow",
+                )
+            })?;
         }
     }
     Ok(transferred)
-}
-
-fn extrusion_solved_segment_ids(
-    definition: &crate::feature::definitions::FeatureDefinition,
-) -> BTreeSet<u32> {
-    let mut solved = BTreeSet::new();
-    for id in definition
-        .trim_entities
-        .iter()
-        .flat_map(|trim_entities| &trim_entities.rows)
-        .filter_map(|row| trim_segment_id(definition, row))
-    {
-        solved.insert(id);
-    }
-    solved
 }
 
 const EPS_ENVELOPE_AGREEMENT: f64 = 1.0e-9;
@@ -865,7 +887,7 @@ pub(in crate::decode) fn transfer_envelope_replay_surfaces(
     }
     let schema_classes = crate::decode::sketch_transfer::recipe::FeatureSchemaClasses::new(scan);
     let associations = unique_surface_prototype_associations(scan)?;
-    let mut transferred = 0;
+    let mut transferred = 0_usize;
     for row in &scan.surfaces.rows {
         if schema_classes.get(row.feature_id)
             != Some(crate::feature::schema::SchemaClass::Protrusion)
@@ -951,19 +973,25 @@ pub(in crate::decode) fn transfer_envelope_replay_surfaces(
         )? {
             continue;
         }
-        transferred += usize::from(source_carriers.admit_row_surface(
-            ctx,
-            ir,
-            annotations,
-            id,
-            geometry,
-            CarrierRecord {
-                section: section.name(),
-                offset: row.offset,
-                tag: "angular_envelope_carrier_replay",
-                object: format_args!("{}:{}", section.name(), row.id),
-            },
-        )?);
+        transferred = transferred
+            .checked_add(usize::from(source_carriers.admit_row_surface(
+                ctx,
+                ir,
+                annotations,
+                id,
+                geometry,
+                CarrierRecord {
+                    section: section.name(),
+                    offset: row.offset,
+                    tag: "angular_envelope_carrier_replay",
+                    object: format_args!("{}:{}", section.name(), row.id),
+                },
+            )?))
+            .ok_or_else(|| {
+                cadmpeg_core::CodecError::malformed(
+                    "envelope replay surface transfer count overflow",
+                )
+            })?;
     }
     if transferred != 0 {
         losses.push(CreoLossCode::CarrierSweepEnvelopeReplays.note(format!(
@@ -1090,9 +1118,12 @@ fn angular_endpoints_agree_with_topology(
     let Some(points) = paired_points(ctx, record, surfaces, source_carriers)? else {
         return Ok(false);
     };
+    let (Some(&first_point), Some(&last_point)) = (points.first(), points.last()) else {
+        return Ok(false);
+    };
     let Some(points) = crate::decode::analytic::pcurves::directed_pcurve_points(
         row.directions,
-        [points[0], points[points.len() - 1]],
+        [first_point, last_point],
     ) else {
         return Ok(false);
     };
@@ -1187,17 +1218,17 @@ pub(in crate::decode) fn orient_sampled_circle(
             Some(std::f64::consts::TAU)
         } else {
             conic_angle(circle, endpoints[1].into())
-                .map(|angle| angle.rem_euclid(std::f64::consts::TAU))
+                .map(|angle| f64::rem_euclid(angle, std::f64::consts::TAU))
         }
     };
-    let mut angles = samples[1..samples.len() - 1]
+    let mut angles = samples[1..samples.len().checked_sub(1)?]
         .iter()
         .map(|&sample| conic_angle(&along, sample.into()))
         .collect::<Option<Vec<_>>>()?;
     if !forward {
         angles.reverse();
     }
-    let ends = [0.0, end(&along)? % std::f64::consts::TAU];
+    let ends = [0.0, f64::rem_euclid(end(&along)?, std::f64::consts::TAU)];
     let turned =
         if sampled_arc_runs_forward(ends, &angles, std::f64::consts::TAU, EPS_SAMPLE_ANGLE)? {
             along
@@ -1306,10 +1337,7 @@ fn chart_circle(
     {
         return None;
     }
-    let mut endpoints = [
-        record.samples[0][path],
-        record.samples[record.samples.len() - 1][path],
-    ];
+    let mut endpoints = [record.samples.first()?[path], record.samples.last()?[path]];
     let constant = (0..2).find(|coordinate| {
         record.samples.iter().all(|sample| {
             (sample[path][*coordinate] - endpoints[0][*coordinate]).abs() <= EPS_SAMPLE_PARAMETER
@@ -1359,8 +1387,11 @@ fn sampled_carrier(
         {
             return Ok(None);
         }
+        let (Some(&first_point), Some(&last_point)) = (points.first(), points.last()) else {
+            return Ok(None);
+        };
         let Some((candidate, _)) =
-            orient_sampled_circle(&candidate, &points, [points[0], points[points.len() - 1]])
+            orient_sampled_circle(&candidate, &points, [first_point, last_point])
         else {
             return Ok(None);
         };
@@ -1384,7 +1415,7 @@ pub(in crate::decode) fn transfer_sampled_sweep_circles(
     source_carriers: &mut SourceUnitCarriers,
 ) -> Result<usize, CodecError> {
     let chart_paths = ChartPaths::new(&scan.curves.two_chart_pcurves);
-    let mut transferred = 0;
+    let mut transferred = 0_usize;
     for record in &scan.curves.two_chart_pcurves {
         if !scan
             .curves
@@ -1429,19 +1460,23 @@ pub(in crate::decode) fn transfer_sampled_sweep_circles(
             losses.push(CreoLossCode::SampledPcurveCarrierUnresolved.note(format!("Curve {} at byte {} has no unique circular sweep construction from its complete paired charts",record.curve_id,record.offset)));
             continue;
         };
-        transferred += usize::from(source_carriers.admit_row_curve(
-            ctx,
-            ir,
-            annotations,
-            id,
-            geometry,
-            CarrierRecord {
-                section: "VisibGeom",
-                offset: record.offset,
-                tag: "sampled_sweep_circle",
-                object: format_args!("VisibGeom:{}", record.curve_id),
-            },
-        )?);
+        transferred = transferred
+            .checked_add(usize::from(source_carriers.admit_row_curve(
+                ctx,
+                ir,
+                annotations,
+                id,
+                geometry,
+                CarrierRecord {
+                    section: "VisibGeom",
+                    offset: record.offset,
+                    tag: "sampled_sweep_circle",
+                    object: format_args!("VisibGeom:{}", record.curve_id),
+                },
+            )?))
+            .ok_or_else(|| {
+                cadmpeg_core::CodecError::malformed("sampled sweep circle transfer count overflow")
+            })?;
     }
     if transferred != 0 {
         losses.push(CreoLossCode::CarrierSampledSweepCircles.note(format!(

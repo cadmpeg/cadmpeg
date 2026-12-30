@@ -276,10 +276,50 @@ fn the_names_a_relation_leaves_out_as_a_cycle_are_named_in_the_note() {
     assert_eq!(
         note.message,
         format!(
-            "2 parameters hold a parameter that closes a cycle of their relation as text and \
+            "Parameters hold a parameter that closes a cycle of their relation as text and \
              state no dependency on it (each with the names it holds as text): \
              {} (cyclic a), {} (cyclic r)",
             r.id, a.id
         )
+    );
+}
+
+#[test]
+fn all_cyclic_relation_parameters_are_named_across_notes() {
+    let parameters = (1..=10)
+        .map(|key| {
+            let mut param = assignment(key, &format!("p{key}"), "1", real(1.0));
+            if let ParameterSource::Assignment { cyclic, .. } = &mut param.source {
+                cyclic.push(format!("p{}", (key % 10) + 1));
+            }
+            param
+        })
+        .collect::<Vec<_>>();
+    let (_, losses) = project_all(&parameters, UnitSymbol::Mm);
+    let combined = losses
+        .iter()
+        .filter(|loss| loss.code == CreoLossCode::DesignParameterReferenceAsText.kind())
+        .map(|loss| loss.message.as_str())
+        .collect::<Vec<_>>()
+        .join("\n");
+    for key in 1..=10 {
+        assert!(
+            combined.contains(&format!("creo:featdefs:parameter#917:{key}")),
+            "missing parameter {key} in: {combined}"
+        );
+    }
+}
+
+#[test]
+fn duplicate_dimension_rows_for_one_owner_get_no_colliding_position() {
+    let first = read(1, 1, length(5.0));
+    let second = read(2, 1, length(6.0));
+    let scan = crate::test_support::empty_container_scan();
+    let owners = Owners::new(&scan, &[], &[]).expect("owners");
+    let params = [first, second];
+    let assigned = positions(&params, &owners);
+    assert!(
+        assigned.is_empty(),
+        "duplicate dimension row 0 should not assign colliding positions: {assigned:?}"
     );
 }

@@ -23,7 +23,7 @@ use cadmpeg_ir::report::Severity;
 use cadmpeg_ir::topology::{Edge, Face};
 use cadmpeg_ir::Exactness;
 
-use self::marked_fields::{resolve, resolve_with_head_consumed};
+use self::marked_fields::{resolve, resolve_request, resolve_with_head_consumed};
 use super::{entity_matches_slot, Inputs};
 use crate::design_v11::body::tests::{face_operand_draft, group, scope_at, SCOPE, STREAM};
 use crate::design_v11::exactness::{Mark, MarkOwner};
@@ -1648,12 +1648,16 @@ mod extrude_extents {
         let mut shared_marks = Vec::new();
         let mut shared_losses = Vec::new();
         let head_consumed = BTreeMap::new();
+        let head_working = BTreeSet::new();
+        let placed_sources = BTreeSet::new();
         let requests: Vec<_> = scope_defs
             .iter()
             .map(|scope_definition| super::super::ScopePickRequest {
                 scope_definition,
                 inputs,
                 head_consumed: &head_consumed,
+                head_working: &head_working,
+                placed_sources: &placed_sources,
             })
             .collect();
         for picks in super::super::resolve_scopes(
@@ -1908,3 +1912,4 @@ mod sketch_derivation_candidates;
 mod surface_extend_tail;
 mod sweep_path;
 mod tangent_chain_set;
+mod tool_entities;

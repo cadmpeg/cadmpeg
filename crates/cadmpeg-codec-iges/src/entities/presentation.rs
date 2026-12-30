@@ -1,6 +1,8 @@
 // SPDX-License-Identifier: Apache-2.0
 //! Directory display attributes and color definitions.
 
+#![cfg_attr(not(test), deny(clippy::arithmetic_side_effects))]
+
 use super::geometry::ProjectionOutcome;
 use super::properties::{attached_properties, attached_property, PropertyRead, PropertyValue};
 use super::{mirror_flag_valid, push_attributed_loss, vertical_text_flag_valid};
@@ -44,31 +46,11 @@ pub(crate) fn standard_color(number: i64) -> Option<Color> {
     Color::new(r, g, b, 1.0)
 }
 
-fn presentation_note(entry: &DirectoryEntry, reason: &str) -> cadmpeg_ir::report::loss::LossNote {
-    super::attributed_note(
-        entry,
-        IgesLossCode::DisplayDataNotProjected,
-        format_args!(
-            "IGES entity type {} form {} display data was not projected: {reason}",
-            entry.entity_type, entry.form
-        ),
-    )
-}
-
-fn push_presentation_loss(
-    losses: &mut Vec<cadmpeg_ir::report::loss::LossNote>,
-    entry: &DirectoryEntry,
-    cause: Cause,
-    reason: &str,
-) {
-    super::give_up(losses, entry, cause, presentation_note(entry, reason));
-}
-
 /// The decoded Definition Levels property whose sequence a level field states as
 /// its negative.
 fn definition_levels<'a>(
     level: i64,
-    entries: &BTreeMap<u32, &'a DirectoryEntry>,
+    entries: &crate::directory::SeqIndex<&'a DirectoryEntry>,
     decoded: &BTreeSet<u32>,
 ) -> Option<&'a DirectoryEntry> {
     negated_target(level, entries).filter(|target| {
@@ -81,12 +63,12 @@ fn push_retained_presentation_loss(
     entry: &DirectoryEntry,
     reason: &str,
 ) {
-    losses.push(presentation_note(entry, reason));
+    losses.push(super::LossDomain::DisplayData.note(entry, format_args!("{reason}")));
 }
 
 pub(super) fn general_note_font_valid_for_global_table(
     value: i64,
-    entries: &BTreeMap<u32, &DirectoryEntry>,
+    entries: &crate::directory::SeqIndex<&DirectoryEntry>,
     global_table: GlobalTable,
 ) -> bool {
     let standard = match global_table {
@@ -116,7 +98,7 @@ pub(super) fn new_general_note_font_valid(value: i64) -> bool {
 
 pub(super) fn new_general_note_charset_valid(
     value: i64,
-    entries: &BTreeMap<u32, &DirectoryEntry>,
+    entries: &crate::directory::SeqIndex<&DirectoryEntry>,
 ) -> bool {
     matches!(value, 1 | 1001 | 1002 | 1003 | 2001 | 3001) || negated_text_font(value, entries)
 }
@@ -184,7 +166,7 @@ impl Colors {
 fn text_font_definition(
     entry: &DirectoryEntry,
     record: &ParameterRecord,
-    entries: &BTreeMap<u32, &DirectoryEntry>,
+    entries: &crate::directory::SeqIndex<&DirectoryEntry>,
     global_table: GlobalTable,
 ) -> Option<TextFontDefinition> {
     let parameter_end = record.parameter_end();
@@ -222,17 +204,17 @@ fn text_font_definition(
             return None;
         }
         character_codes |= mask;
-        record.integer(cursor + 1)?;
-        record.integer(cursor + 2)?;
-        let motion_count = record.count(cursor + 3)?;
-        cursor += 4;
+        record.integer(cursor.checked_add(1)?)?;
+        record.integer(cursor.checked_add(2)?)?;
+        let motion_count = record.count(cursor.checked_add(3)?)?;
+        cursor = cursor.checked_add(4)?;
         for _ in 0..motion_count {
             record
                 .integer_or(cursor, 0)
                 .filter(|value| matches!(value, 0..=1))?;
-            record.integer(cursor + 1)?;
-            record.integer(cursor + 2)?;
-            cursor += 3;
+            record.integer(cursor.checked_add(1)?)?;
+            record.integer(cursor.checked_add(2)?)?;
+            cursor = cursor.checked_add(3)?;
         }
     }
     (cursor == parameter_end).then_some(TextFontDefinition { supersedes })
@@ -262,7 +244,7 @@ pub(super) fn project(
         admitted,
     } = *earlier;
     let records = crate::parameter::by_directory(parameters);
-    let entries = crate::directory::by_sequence(directory);
+    let entries = crate::directory::seq_index(directory);
     let mut decoded = BTreeSet::new();
     let mut losses = Vec::new();
     let mut colors = Colors::default();
@@ -347,7 +329,11 @@ pub(super) fn project(
             let mut levels = BTreeSet::new();
             let mut valid = true;
             for index in 0..count {
-                let Some(level) = record.integer(2 + index).filter(|level| *level >= 0) else {
+                let Some(level) = 2_usize
+                    .checked_add(index)
+                    .and_then(|field| record.integer(field))
+                    .filter(|level| *level >= 0)
+                else {
                     valid = false;
                     break;
                 };
@@ -392,7 +378,7 @@ pub(super) fn project(
             matches!(record.integer(1), Some(0 | 1))
                 && template.is_some_and(|sequence| {
                     entries
-                        .get(&sequence)
+                        .get(sequence)
                         .is_some_and(|target| target.entity_type == 308 && target.form == 0)
                 })
                 && record
@@ -405,19 +391,26 @@ pub(super) fn project(
             let count = record.count(1).filter(|count| *count > 0);
             count.is_some_and(|count| {
                 let expected_digits = count.div_ceil(4);
+                let Some(limit) = line_font_first_digit_limit(count) else {
+                    return false;
+                };
                 (0..count).all(|index| {
-                    record
-                        .number(2 + index)
+                    2_usize
+                        .checked_add(index)
+                        .and_then(|field| record.number(field))
                         .is_some_and(|value| value.is_finite() && value > 0.0)
-                }) && record.string(2 + count).is_some_and(|pattern| {
-                    pattern.len() == expected_digits
-                        && pattern.iter().all(u8::is_ascii_hexdigit)
-                        && u8::from_str_radix(
-                            std::str::from_utf8(&pattern[..1]).unwrap_or_default(),
-                            16,
-                        )
-                        .is_ok_and(|first| first < (1_u8 << (4 - (expected_digits * 4 - count))))
-                })
+                }) && 2_usize
+                    .checked_add(count)
+                    .and_then(|field| record.string(field))
+                    .is_some_and(|pattern| {
+                        pattern.len() == expected_digits
+                            && pattern.iter().all(u8::is_ascii_hexdigit)
+                            && u8::from_str_radix(
+                                std::str::from_utf8(&pattern[..1]).unwrap_or_default(),
+                                16,
+                            )
+                            .is_ok_and(|first| first < limit)
+                    })
             })
         };
         if valid {
@@ -436,11 +429,12 @@ pub(super) fn project(
         .filter(|entry| color_definition_type(entry.entity_type, entry.form))
     {
         let Some(record) = records.get(&entry.sequence).copied() else {
-            push_presentation_loss(
+            super::push_domain_loss(
                 &mut losses,
                 entry,
+                super::LossDomain::DisplayData,
                 Cause::Unreadable,
-                "Parameter Data record is missing",
+                format_args!("Parameter Data record is missing"),
             );
             continue;
         };
@@ -450,11 +444,12 @@ pub(super) fn project(
                 .filter(|value| (0.0..=100.0).contains(value))
         });
         let [Some(red), Some(green), Some(blue)] = components else {
-            push_presentation_loss(
+            super::push_domain_loss(
                 &mut losses,
                 entry,
+                super::LossDomain::DisplayData,
                 Cause::Unreadable,
-                "RGB percentage is outside 0 through 100",
+                format_args!("RGB percentage is outside 0 through 100"),
             );
             continue;
         };
@@ -477,11 +472,12 @@ pub(super) fn project(
                 | crate::parameter::TokenValue::Real(_)
                 | crate::parameter::TokenValue::Unreadable(_),
             ) => {
-                push_presentation_loss(
+                super::push_domain_loss(
                     &mut losses,
                     entry,
+                    super::LossDomain::DisplayData,
                     Cause::Unreadable,
-                    "optional color name is not a string",
+                    format_args!("optional color name is not a string"),
                 );
                 continue;
             }
@@ -490,20 +486,22 @@ pub(super) fn project(
             entry.status.subordinate(),
             entry.status.use_flag(global.global_table()),
         ) else {
-            push_presentation_loss(
+            super::push_domain_loss(
                 &mut losses,
                 entry,
+                super::LossDomain::DisplayData,
                 Cause::Unreadable,
-                "color definition Directory fields are invalid",
+                format_args!("color definition Directory fields are invalid"),
             );
             continue;
         };
         if !entry.color.is_none_or(|color| matches!(color, 0..=8)) {
-            push_presentation_loss(
+            super::push_domain_loss(
                 &mut losses,
                 entry,
+                super::LossDomain::DisplayData,
                 Cause::Unreadable,
-                "color definition Directory fields are invalid",
+                format_args!("color definition Directory fields are invalid"),
             );
             continue;
         }
@@ -520,11 +518,12 @@ pub(super) fn project(
         }
         let color = Color::new(red / 100.0, green / 100.0, blue / 100.0, 1.0);
         let Some(color) = color else {
-            push_presentation_loss(
+            super::push_domain_loss(
                 &mut losses,
                 entry,
+                super::LossDomain::DisplayData,
                 Cause::Unreadable,
-                "color definition components are outside [0, 100]",
+                format_args!("color definition components are outside [0, 100]"),
             );
             continue;
         };
@@ -622,7 +621,7 @@ pub(super) fn project(
     });
     for (sequence, word, target) in bodies.chain(faces) {
         let Some((sequence, color_number)) =
-            sequence.and_then(|sequence| Some((sequence, entries.get(&sequence)?.color?)))
+            sequence.and_then(|sequence| Some((sequence, entries.get(sequence)?.color?)))
         else {
             continue;
         };
@@ -641,9 +640,7 @@ pub(super) fn project(
         let Some(sequence) = sequences.body(&body.id) else {
             continue;
         };
-        body.visible = entries
-            .get(&sequence)
-            .map(|entry| entry.status.is_visible());
+        body.visible = entries.get(sequence).map(|entry| entry.status.is_visible());
         match attached_property(
             attached_properties(trailing_pointer_analysis, sequence),
             15,
@@ -651,7 +648,7 @@ pub(super) fn project(
             &records,
         ) {
             PropertyRead::Conflicting => {
-                if let Some(entry) = entries.get(&sequence) {
+                if let Some(entry) = entries.get(sequence) {
                     push_attributed_loss(
                         &mut losses,
                         entry,
@@ -672,7 +669,7 @@ pub(super) fn project(
     for face in &mut ir.geometry.faces {
         let Some((sequence, entry)) = sequences
             .face(&face.id)
-            .and_then(|sequence| Some((sequence, entries.get(&sequence)?)))
+            .and_then(|sequence| Some((sequence, entries.get(sequence)?)))
             .filter(|(_, entry)| entry.entity_type == 510)
         else {
             continue;
@@ -729,3 +726,16 @@ pub(super) fn project(
 pub(super) mod carriers;
 #[cfg(test)]
 mod tests;
+
+fn line_font_first_digit_limit(count: usize) -> Option<u8> {
+    if count == 0 {
+        return None;
+    }
+    let rem = count % 4;
+    let bits = if rem == 0 {
+        4_u32
+    } else {
+        u32::try_from(rem).ok()?
+    };
+    1_u8.checked_shl(bits)
+}

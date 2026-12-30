@@ -1,6 +1,8 @@
 // SPDX-License-Identifier: Apache-2.0
 //! Native conic trim parameters and their STEP spline representation.
 
+#![cfg_attr(not(test), deny(clippy::arithmetic_side_effects))]
+
 use cadmpeg_core::decode::View;
 use cadmpeg_ir::geometry::pcurve::{PcurveGeometry, PcurveNurbs, SphericalGreatCirclePcurve};
 use cadmpeg_ir::math::Point2;
@@ -90,6 +92,8 @@ fn fit_circle([u, v]: [f64; 2], r: f64, range: [f64; 2]) -> Option<(PcurveGeomet
 pub(super) struct SphereCircle {
     /// Increasing chart-U interval of the curve.
     pub(super) range: [f64; 2],
+    /// Lower latitude chart bound (`v0`) of the record.
+    pub(super) v0: f64,
     /// Increasing intrinsic station interval of the curve.
     station_range: [f64; 2],
     pub(super) equator_reflected: bool,
@@ -130,11 +134,11 @@ pub(super) fn sphere_circle(bytes: &[u8], radius: f64) -> Option<SphereCircle> {
         sphere_coordinate(&mut view, [1.0, 0.0, 0.0])?;
         let mut first = view;
         let circle = sphere_equation(&mut view, u.endpoints(), radius, v.upper() - v.lower())?;
-        let length = view.position() - first.position();
+        let length = view.position().checked_sub(first.position())?;
         sphere_coordinate(&mut view, [0.0, -1.0, 0.0])?;
         let mut second = view;
         sphere_equation(&mut view, u.endpoints(), radius, v.upper() - v.lower())?;
-        if view.position() - second.position() != length
+        if view.position().checked_sub(second.position()) != Some(length)
             || first.take(length)? != second.take(length)?
         {
             return None;
@@ -146,6 +150,7 @@ pub(super) fn sphere_circle(bytes: &[u8], radius: f64) -> Option<SphereCircle> {
     if !view.is_empty() {
         return None;
     }
+    circle.v0 = v.lower();
     if reflected {
         circle.slope = -circle.slope;
         circle.equator_reflected = true;
@@ -198,6 +203,7 @@ fn sphere_equation(
     }
     Some(SphereCircle {
         range,
+        v0: 0.0,
         station_range: range,
         equator_reflected: false,
         radius: scale,

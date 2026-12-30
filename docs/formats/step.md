@@ -918,7 +918,9 @@ supplies no attribute.
 effective length of at most 256 characters. A non-empty `FILE_NAME` timestamp
 uses the complete extended calendar-date and time-of-day form
 `YYYY-MM-DDTHH:MM:SS`, with an optional fractional second and an optional `Z`
-or signed `HH:MM` time-zone offset. Each `FILE_SCHEMA` identifier has an
+or signed `HH:MM` time-zone offset. A second is `00` through `59`. Hour `24`
+is valid only when the minute and the second are `00`, and a fractional
+second on that hour is valid only when every fraction digit is `0`. Each `FILE_SCHEMA` identifier has an
 effective length of at most 1024 characters. Its schema name is an EXPRESS
 `simple_id`: an ASCII letter followed by ASCII letters, digits, or underscores.
 ASCII lowercase schema-name letters are converted to uppercase for schema
@@ -1564,10 +1566,12 @@ not STEP unit ownership. It does not identify or select a unit occurrence,
 and entity-id or source order never selects the scale. When the exchange states no
 `LENGTH_UNIT` in any context or unscoped record, unscoped coordinates remain
 unscaled with an assumed `millimeter` default (`factor_to_mm: 1.0`), and the
-reader reports a `geometry.document-length-unit-assumed` warning. An exchange
-whose DATA sections hold no instance states no length and no angle, so the
-reader reports neither this warning nor
-`geometry.document-angle-unit-unresolved` for it. When at least
+reader reports a `geometry.document-length-unit-assumed` warning. When the
+exchange states no `PLANE_ANGLE_UNIT` in any context or unscoped record, angles
+remain unscaled with an assumed radian default, and the reader reports a
+`geometry.document-angle-unit-assumed` warning. An exchange whose DATA sections
+hold no instance states no length and no angle, so the reader reports neither
+warning nor `geometry.document-angle-unit-unresolved` for it. When at least
 one declared or unscoped `LENGTH_UNIT` fails to resolve or contexts state
 conflicting length scales, unscoped values remain unscaled (`millimeter`
 default, `factor_to_mm: 1.0`) and the reader reports a
@@ -1860,7 +1864,8 @@ basis curve. Trim selects are parameter values, Cartesian points, or both.
 `master_representation` has the type `trimming_preference`, which states the
 preferred way of trimming where the trimming is multiply defined. A trim that
 states one form is therefore defined by that form under each value of the
-attribute. CADIR decision: `decode.warning` names a stated preference for an
+attribute. Only `.CARTESIAN.` prefers a Cartesian select; `.PARAMETER.`,
+`.UNSPECIFIED.`, and an absent value prefer a parameter select. CADIR decision: `decode.warning` names a stated preference for an
 absent form. A preferred form that gives no parameter of the basis leaves the
 trim to the other form, and an absent `master_representation` is read as
 `UNSPECIFIED`; `geometry.trim-selector-assumed` reports both. A trimmed curve in a
@@ -2207,7 +2212,11 @@ derived body lies in model coordinates. A primitive feature's frame is the
 composed placement. A swept-area feature keeps its profile, direction, and
 axis as stated, and its `Feature.placement` is the orientation frame. A
 representation that lists two or more such placements composes no frame, and
-the decode reports `csg.plant-orientation-ambiguous`.
+the decode reports `csg.plant-orientation-ambiguous`. A placement named
+`plant item orientation` that does not resolve composes no frame either, and
+the decode reports `csg.plant-orientation-unresolved`. An item listed by two
+representations with different frames keeps its own placement, and the decode
+reports `csg.plant-orientation-ambiguous`.
 
 CADIR decision: every CSG primitive, swept-area solid, and Boolean result is
 one design feature (CADIR v11 §6.3 and §6.5). The features of a product
@@ -3917,6 +3926,9 @@ The measure item names distinguish the quantities:
 Names are case-insensitive. Area and volume values use their explicit measure
 units; point coordinates use the representation context's length unit. Derived
 unit factors have total length exponents two for area and three for volume.
+A validation area or volume measure whose explicit or derived unit does not
+resolve is given up (`decode.opaque-record-preserved`) and the quantity is not
+compared.
 For `VOLUME_MEASURE` and `AREA_MEASURE`, `DeclaredMeasure.precision` is half a
 unit in the last stored decimal digit of the real literal token (scaled by the
 measure unit). For `CARTESIAN_POINT` centroids, `DeclaredMeasure.precision` is
@@ -3970,33 +3982,68 @@ Each stated count is a separate assertion, including contradictory assertions.
 
 Reader capability: after product structure and PMI decoding, each supported
 count is compared with the records decoded for its target definition. An equal
-count is consumed. A difference emits `assembly.child-count-differs` for children
-or `pmi.count-differs` for PMI, with warning severity, the definition, the count
-type, and both numbers. A difference permits decode to continue. An unresolved
-target or an unreadable, negative, or fractional count keeps the existing opaque
-record loss. Saved views remain outside this comparison: `number of views` and
-counts attached to saved-view records remain opaque. Counts add no CADIR member.
+count is consumed. A `number of children` difference emits
+`assembly.child-count-differs` with error severity and records a
+`DeclaredQuantity::Count` validation measure so `check` fails, naming the
+definition and both numbers. A PMI count difference emits `pmi.count-differs`
+with warning severity. A saved-view `number of views` difference emits
+`drawing.view-count-differs` with warning severity and records a
+`DeclaredQuantity::Count` validation measure so `check` warns without failing.
+An unresolved target or an unreadable, negative, or fractional count keeps the
+existing opaque record loss.
 
 Writer capability: schemas that support validation properties receive
 `number of children` for each emitted assembly definition, including an empty
-assembly. The writer counts the usage occurrences that it emits and writes a
-geometric validation property of the definition shape. AP203 edition 1 omits
-these properties, as it does geometric validation measures. PMI counts remain
-outside the writer capability.
+assembly, `pmi validation property` counts computed from emitted PMI records
+(counting datum features only, excluding datums established solely by datum
+targets), and `number of views` computed from emitted saved views. Source count
+assertions are never copied verbatim to the output. AP203 edition 1 omits these
+properties, as it does geometric validation measures.
+
+AP242 Edition 4 quality-report controls (`reader::validation::quality_reports`)
+resolve `GAP_IN_TRIANGULATED_FACE` criteria,
+`TSDQ_POSITIVE_LENGTH_MEASURE_FOR_GAP_IN_TRIANGULATED_FACE` offset-radius
+parameters (kept separate from the Boolean inspection judgement),
+`TSDQ_LOCATION_OF_EXTREME_VALUE` face/edge-set bindings,
+missing-presentation finding provenance (`AuthorSupplied` vs `LocalRecheck`)
+across graphic-link moves, and criterion/instance summaries with or without
+`A3M_DETAILED_REPORT_REQUEST`. A summary alone establishes no affected edge or
+annotation. Older target schemas report the exact unsupported quality-report
+scope and retain independently usable geometry.
 
 A material property is a `PROPERTY_DEFINITION` named `material property`
 whose definition is a product definition or a `PRODUCT_DEFINITION_SHAPE`.
-Its description names the quantity: `material name` or `density of part`. A
-`PROPERTY_DEFINITION_REPRESENTATION` links it to a representation with one
-item. For `material name` the item is a `DESCRIPTIVE_REPRESENTATION_ITEM`;
+Its description names the quantity: `material name`, `density of part`,
+`mass of part` (`mass`), `centre of mass` (`center of mass`),
+`moments of inertia` (`principal moments of inertia`), or `thermal expansion`
+(`coefficient of thermal expansion`, with optional `;source=<key>;basis=<basis>`). A
+`PROPERTY_DEFINITION_REPRESENTATION` links it to a representation.
+For `material name` the representation holds one `DESCRIPTIVE_REPRESENTATION_ITEM`;
 its description, the text that ISO 10303-41 gives such an item, is the name
-of the part's material. For `density of part` the item is a
-`MEASURE_REPRESENTATION_ITEM` whose value is the density of the part in its
-unit. Either item may be a complex instance. The name is the last attribute
+of the part's material. For `density of part` and `mass of part` it holds one
+`MEASURE_REPRESENTATION_ITEM` whose value is the quantity in its unit
+(mass over length cubed, or mass). Either item may be a complex instance. The name is the last attribute
 of the `DESCRIPTIVE_REPRESENTATION_ITEM` partial in either form. The value and
 unit follow the item name in the `MEASURE_REPRESENTATION_ITEM` partial, and
 where that partial holds none, they are those of the `MEASURE_WITH_UNIT`
-partial. The property name
+partial. For `centre of mass` the representation holds a single
+`CARTESIAN_POINT` scaled by the representation's length unit; multiple points
+stay unread. For `moments of inertia` it holds three
+`MEASURE_REPRESENTATION_ITEM`s in a `mass * length^2` derived unit (normalized
+to `kg.mm2`) and an optional `AXIS2_PLACEMENT_3D` naming the principal axes
+frame. For `thermal expansion` it holds three
+`MEASURE_REPRESENTATION_ITEM`s in reciprocal kelvin (`K^-1`) and a linked
+`REPRESENTATION_RELATIONSHIP` named `applicability interval` carrying kelvin
+(or Celsius) temperature bounds. Missing units, missing environment conditions,
+or incomplete tensors stay unread with `material.property-unread`; absent
+components are never substituted with zero. Distinct material designations
+sharing the same label on separate product definitions keep separate
+`PhysicalMaterial` identities and owners. AP242 editions 1–3 write and read
+all six quantities; AP203 edition 2 and AP214 write `material name` and
+`density of part` and report missing mass, centre-of-mass, inertia/frame, and
+thermal-expansion/condition records with `material.property-not-written`;
+AP203 edition 1 reports missing material property, unit, frame, condition, and
+owner records. The property name
 `material property` and the quantity descriptions are case-insensitive;
 material names compare exactly.
 
@@ -4067,7 +4114,16 @@ any letter case, and another one is a `Native` name.
 A `DATUM_REFERENCE_MODIFIER_WITH_VALUE` states a diameter, a distance or a length
 by its type. CADIR decision: a typed length measure in the place of the
 `LENGTH_MEASURE_WITH_UNIT` states no unit. It is read in the length unit of the
-document and reports `pmi.length-unit-unresolved`. A value of another quantity, or one that is not positive where the
+document and reports `pmi.length-unit-unresolved`. In the Part 21 reader, a
+`LENGTH_MEASURE_WITH_UNIT` or `PLANE_ANGLE_MEASURE_WITH_UNIT` whose unit
+reference is absent or does not resolve keeps the value in the document's length
+or plane-angle unit and reports `pmi.length-unit-unresolved` or
+`pmi.angle-unit-unresolved`, naming whether the unit reference was absent or
+unresolved. (Unit-failure policies by caller: PMI measures fall back to the
+document unit with a loss; geometric validation area/volume measures skip the
+comparison when their explicit or derived unit does not resolve; material
+densities refuse the property with `material.property-unread` when the unit is
+not mass over length cubed.) A value of another quantity, or one that is not positive where the
 arm requires it, transfers no modifier and reports `pmi.datum-modifier-unread`,
 as does a type that AP242 does not name, which is a `Native` modifier without its
 value, and a modifier that is neither an enumerator nor such a record.
@@ -4482,6 +4538,7 @@ An omitted drawing record reports `presentation.drawing-records-omitted`, and an
 - **Sheets and sets:** A sheet exports as a `DRAWING_SHEET_REVISION` whose lower-left corner sits at the origin of a plane context in millimetres and radians. Because `presentation_area` WR1 requires an explicit size, a sheet that neither defines a size nor inherits one from its template is omitted, with its size box placed as an item in the sheet context. A drawing set exports as a `DRAWING_REVISION` of its `DRAWING_DEFINITION`; sets sharing one number and type become revisions of the same definition when their identifiers differ. To satisfy `drawing_sheet_revision_usage` UR1 (unique sheet numbers per set), the first sheet in a set without a number takes the blank number, and any further unnumbered sheet receives a generated number and reports the adjustment.
 - **Views, groups, clips, and templates:** A view exports as a `PRESENTATION_VIEW`. A positioned listing becomes a `MAPPED_ITEM` of the view's map, whereas an unpositioned listing becomes a `REPRESENTATION_RELATIONSHIP` from the sheet to the view. Because STEP has no group, clip, or template entities, views inside a group or clip are placed directly on the sheet at the sum of their listings, and template curves and texts become items of the sheet.
 - **View cameras and curves:** A view records its scale, direction, and shown geometry via a `CAMERA_IMAGE_3D_WITH_SCALE` referencing the `SHAPE_REPRESENTATION` of the product whose coordinates it uses. When that product contains bodies outside the view, the image references an unlinked `SHAPE_REPRESENTATION` containing only the shown bodies so importers do not duplicate the bodies. Views referencing occurrences or paths that contribute no shown items have no camera. The camera z-axis points toward the viewer, the view plane lies at the origin, and both window and image center on the view-frame origin. Because STEP requires a window, front plane, and model point under the view origin, the writer computes a window enclosing the view's shown geometry using untrimmed face and edge carriers; when no model point is provided, it uses the center of the bounding box of the vertices, edge sample points, and any full-face spheres and tori (or the circle box for a detail view), names the camera `origin assumed`, and reports `presentation.drawing-camera-assumed`. A view missing axes, scale, extent, or written shape—or a section view without a plane—is exported without a camera (reporting the omission) and places its curves in sheet units at scale `1`. Views hiding all four hidden-line classes use `CAMERA_MODEL_D3_WITH_HLHSR`, section views with a plane use `CAMERA_MODEL_D3_MULTI_CLIPPING`, and views requiring both use a complex instance; cameras are collected in one `DRAUGHTING_MODEL`. Each curve exports as the sole member of a `GEOMETRIC_CURVE_SET` because `styled_curve` WR1 requires a curve style and documents supply none.
+- **Saved views:** A view that no drawing record lists exports to AP242 as a camera in its own `DRAUGHTING_MODEL`, named by a `MODEL_GEOMETRIC_VIEW`. Draughting-model names are unique; view records retain the source name. The draughting model of an unnamed view has a made-up name, which reads back as the name of the view; `presentation.drawing-reduced` reports it. A default view uses `DEFAULT_MODEL_GEOMETRIC_VIEW` for one product shape; a further default for that shape reports `presentation.drawing-reduced`. Supported targets become mapped shapes or dimension presentations. Unsupported or unwritten targets, source settings, scales, and curves report `presentation.drawing-reduced` for the view. The camera carries parallel or perspective projection, one section plane, and hidden-line removal. View visibility uses `INVISIBILITY`. Computed windows and clipping planes, and absent origins, report `presentation.drawing-camera-assumed`. Views without usable axes or extents, views whose computed camera lengths do not define a finite valid volume, and all views for AP203 or AP214 report `presentation.drawing-records-omitted` with their identities.
 - **Text presentations:** A text presentation on a sheet, view, group, or clip exports as an occurrence placed with an `AXIS2_PLACEMENT_2D` inside that sheet or view, linked via a `DRAUGHTING_MODEL_ITEM_ASSOCIATION` naming the sheet or view; offset presentations use the sum of the two points. Presentations placed at multiple sheet locations or lacking text are omitted. Because `item_identified_representation_usage` UR1 and UR2 forbid duplicate links from one sheet or view to the same item or definition, any second link is omitted and reports `pmi.annotation-reduced`.
 
 `DRAUGHTING_MODEL` carries a presentation model with its set of items and context;
@@ -4529,3 +4586,184 @@ representation in its `CHARACTERIZED_ITEM_WITHIN_REPRESENTATION` partial.
 
 The draughting model and the camera stay opaque where no other rule reads them,
 as the camera of a view on a sheet does.
+
+### Locally refined splines (AP242 E2–E4)
+
+The STEP codec decodes `LOCAL_B_SPLINE`, `LOCALLY_REFINED_SPLINE_CURVE`,
+`LOCALLY_REFINED_SPLINE_SURFACE`, `LOCALLY_REFINED_SPLINE_VOLUME`, and their
+`RATIONAL_LOCALLY_REFINED_SPLINE_*` subtypes (both long names and Part 21 short
+names `LCBSP`, `LRSC`, `LRSS`, `LRSV`, `RLRSC`, `RLRSS`, `RLRSV`, in simple or
+complex instances) into the `step` native `locally_refined_splines` arena.
+
+- Basis scaling factors (`constraints_scaling`: finite, `0 < s <= 1`) and
+  rational weights (`weights_positive`: finite, `w > 0`) are stored, validated,
+  and exported independently alongside 1-based local knot indices,
+  multiplicities (`sum == degree + 2`), parameter domains, spline type,
+  linearity/closed flags, and face/PMI associations.
+- Valid curves and surfaces register neutral carrier identities in
+  `geometry.curves` and `geometry.surfaces` (using an exact tensor-product
+  `NurbsCurve` or `NurbsSurface` when equivalent with uniform basis scaling, or
+  `Unknown` otherwise so non-tensor-product patches keep their true basis
+  structure). Volumes retain all three parameter axes `(u, v, w)` in the native
+  record.
+- Invalid entities or entries (such as a missing scaling factor, a scaling
+  factor outside `(0, 1]`, a non-positive rational weight, or a broken knot
+  reference) are isolated with their entity identifier and field/item position
+  via `geometry.locally-refined-spline-invalid`, leaving valid siblings intact.
+- AP242 Edition 2 and Edition 3 exports regenerate local spline entities from
+  `native.step.locally_refined_splines` with fresh entity numbers. AP242
+  Edition 1, AP203, and AP214 lack these entities: exports emit
+  `geometry.locally-refined-spline-editability-lost` separately from
+  `geometry.locally-refined-spline-shape-deviation`, report
+  `geometry.locally-refined-spline-volume-omitted` for volumes, and refuse
+  export when `StepWriteOptions::refuse_lossy_local_splines` is set.
+- Standalone AP242 validation (`locally_refined_spline_constraints`) checks
+  received Part 21 bytes directly against the declared edition (rejecting local
+  spline entities on Edition 1 and validating constraints independently on
+  Editions 2, 3, and 4 without requiring a source sidecar).
+
+### Manufacturing operation links and task-method graphs
+
+The reader decodes executed/directed manufacturing actions (`ACTION`,
+`EXECUTED_ACTION`, `DIRECTED_ACTION`, `ACTION_ACTUAL`, `ACTION_HAPPENING`),
+explicitly-roled `ACTION_RELATIONSHIP` links, work-instruction documents and
+revisions (`DOCUMENT`, `DOCUMENT_FILE`, `APPLIED_IDENTIFICATION_ASSIGNMENT`
+with role `version`, `ACTION_METHOD_WITH_ASSOCIATED_DOCUMENTS`,
+`ACTION_METHOD_WITH_ASSOCIATED_DOCUMENTS_CONSTRAINED`,
+`APPLIED_DOCUMENT_REFERENCE`), target and responsibility assignments
+(`APPLIED_ACTION_ASSIGNMENT`, `APPLIED_ORGANIZATION_ASSIGNMENT`,
+`APPLIED_PERSON_AND_ORGANIZATION_ASSIGNMENT`), and inspection observations
+(`ACTION_PROPERTY`, `ACTION_PROPERTY_REPRESENTATION`) into the `step` native
+`manufacturing_operations` arena.
+
+- Every collection is sorted canonically by logical identity rather than Part
+  21 physical record order. Only relationships with explicit precedence or
+  sequence roles participate in precedence cycle detection; rework, inspection,
+  reference, trace, and generic roles do not imply ordering.
+- Observation identities are scoped by part scope, operation key, and local
+  observation key so identical operation labels or local identifiers in two
+  parts remain distinct.
+- Missing or dangling document references are retained as unresolved stubs and
+  reported via `manufacturing.operation-document-unresolved` identifying the
+  affected operation(s). Cycles in declared precedence edges are reported via
+  `manufacturing.operation-precedence-cycle`.
+- Per-operation document overrides allow updating the document revision for one
+  operation without mutating the shared `ACTION_METHOD` or sibling operations;
+  export emits distinct `ACTION_METHOD_WITH_ASSOCIATED_DOCUMENTS` records when
+  effective document sets diverge so reopening without source preserves each
+  binding independently.
+- AP242 Edition 4 task-method graphs (`TASK_METHOD`, `TASK_METHOD_VERSION`,
+  `TASK_INVOCATION`, `TASK_ELEMENT`, `TASK_ELEMENT_SEQUENCE`, `DECISION_POINT`,
+  `LOOPING_ELEMENT`, `EXIT_LOOP`, `CONCURRENT_TASK_ELEMENT`,
+  `SIMULTANEOUS_TASK_ELEMENT`, and explicit element/version relationships) are
+  stored separately in the `step` native `task_method_graphs` arena. Legal
+  loops never create precedence cycles or extra invocations, concurrent element
+  members acquire no precedence edges, and incomplete links (missing
+  `EXIT_LOOP` or missing/unresolved `TASK_METHOD_VERSION`) are reported via
+  `manufacturing.task-method-link-incomplete`.
+- On target bindings lacking these associations or Edition 4 task-method
+  entities, the exporter distinguishes a retained opaque method from a usable
+  graph, reports `manufacturing.operation-association-unavailable`,
+  `manufacturing.task-method-graph-unavailable`, and
+  `manufacturing.task-method-flattened`, and refuses export when
+  `StepWriteOptions::manufacturing_links_policy` is set to
+  `ManufacturingLinksExportPolicy::RefuseLossy`.
+- Standalone AP242 validation registers `manufacturing_operation_links` and
+  `task_method_graph_constraints` to validate received Part 21 bytes directly
+  against the declared edition without a source sidecar.
+
+### Design recipes separate from evaluated shapes
+
+The reader decodes authored AP242 design recipes (`PROCEDURAL_SHAPE_REPRESENTATION`,
+`PROCEDURAL_SHAPE_REPRESENTATION_SEQUENCE`, `VARIATIONAL_REPRESENTATION`,
+`VARIATIONAL_CURRENT_REPRESENTATION_RELATIONSHIP`,
+`EXPLICIT_PROCEDURAL_SHAPE_REPRESENTATION_RELATIONSHIP`, `EXPLICIT_CONSTRAINT`
+and its geometric subtypes, `MEASURE_REPRESENTATION_ITEM` parameters with units,
+`DESCRIPTIVE_REPRESENTATION_ITEM` recipe metadata and expressions, and linked
+PMI targets) into the `step` native `design_recipes` arena.
+
+- Authored recipe steps, parameters, expressions, and constraint roles
+  (`constrained_elements` versus `reference_elements`) remain separate from
+  evaluated or baked shape representations.
+- Logical operation sequence order comes from
+  `PROCEDURAL_SHAPE_REPRESENTATION_SEQUENCE.elements` rather than Part 21
+  physical record order. Collections sort canonically by logical identity.
+- Expressions use a pure unit-aware arithmetic subset. Unsupported expressions
+  stay inert with their verbatim source text and report
+  `design-recipe.unsupported-expression-inert`. Dependency cycles report
+  `design-recipe.expression-cycle` and missing parameter or element
+  dependencies report `design-recipe.missing-dependency`.
+- Editing a driving parameter bumps the recipe revision, re-evaluates
+  dependent safe expressions independently, and marks any mismatched current
+  evaluated shape as stale (`design-recipe.stale-evaluated-shape`) until a
+  matching caller-supplied replacement shape is paired.
+- Missing or removed operation references report
+  `design-recipe.missing-operation-ref`, and any PMI tolerance attached to a
+  removed operation reports `design-recipe.broken-pmi-attachment`. Retained
+  evaluated shapes do not suppress these losses.
+- Retained opaque records remain separate from editable recipe data and report
+  `design-recipe.opaque-recovery`. Alternate results, linked feature
+  definitions, suppression states, occurrence scopes, and cross-part scopes are
+  preserved across round trip.
+- On target schemas that lack these AP242 entities (`AP203` and `AP214`), the
+  writer omits illegal entities and reports `design-recipe.schema-unavailable`.
+  Decoding design-recipe entities declared under a schema that lacks them
+  reports `design-recipe.schema-mismatch`.
+  `StepWriteOptions::design_recipe_policy` set to
+  `DesignRecipeExportPolicy::RefuseLossy` refuses export when any design-recipe
+  loss would occur.
+- Standalone AP242 validation registers `design_recipe_separation` to validate
+  received Part 21 bytes directly against the declared edition without a source
+  sidecar.
+
+### Configuration control, effectivity, and governance links
+
+The reader decodes AP242 product revisions, configuration items/designs,
+serial-numbered effectivities, occurrence transforms, revision-scoped bore
+tolerances, document and executed-inspection bindings, scoped security
+classifications, delivery manifests and `SIGNATURE;` byte ranges, interface
+connector version graphs, person qualification assignments, scoped approvals,
+and risk consequences into the `step` native `configuration_control` arena.
+
+- Product, version, view, configuration, occurrence, and physical item
+  identities remain strictly distinct. Supplied release statuses are carried
+  verbatim without fabricating approvals.
+- Explicit serial-number resolution picks a single revision when exactly one
+  effectivity interval matches, preserves every definition when no selection is
+  made, and reports `configuration.effectivity-ambiguous` or
+  `configuration.missing-target` on overlapping intervals, removed effectivity
+  references, or unknown revision targets without silently choosing the latest
+  revision.
+- Occurrence-scoped edits update only the target occurrence transform without
+  moving siblings or reassigning revision-bound documents, inspections, or
+  approvals.
+- Security classifications preserve occurrence-specific versus product-wide
+  scopes and keep omitted responsible roles visible via
+  `configuration.missing-responsible-role` (and scope narrowing via
+  `configuration.scope-lost`).
+- Delivery package verification checks only caller-supplied member bytes,
+  retains expected digests when files change or go missing
+  (`configuration.delivery-unverified`), preserves source `SIGNATURE;` byte
+  ranges, and keeps caller trust verdicts `indeterminate` rather than marking
+  edited derivatives verified.
+- Interface connector `design`, `planned`, and `realized` versions validate
+  directed links and the same-product constraint even under identical port
+  labels and positions (`configuration.interface-product-mismatch`).
+- E4 qualification assignments stay separate from signers and report exchanged
+  or dangling person links (`configuration.qualification-changed`,
+  `configuration.missing-target`) without matching by display label.
+- Approval assignments preserve role, decision, actor, date, and exact target
+  action, flagging `ACTION_METHOD` substituted for `EXECUTED_ACTION` via
+  `configuration.approval-wrong-target-type`.
+- Risk consequences preserve formation-specific versus product-wide scopes,
+  keep derived dispositions `pending`, and never widen scope when an owner is
+  dropped (`configuration.risk-scope-violation`,
+  `configuration.missing-responsible-role`).
+- Exporting earlier targets that lack applied configuration assignments or E4
+  governance links emits `configuration.schema-unavailable`, decoding them
+  under an earlier declared schema emits `configuration.schema-mismatch`, and
+  `StepWriteOptions::configuration_control_policy` set to
+  `ConfigurationControlExportPolicy::RefuseLossy` refuses lossy export.
+- Standalone AP242 validation registers
+  `configuration_control_and_effectivity` to validate received Part 21 bytes
+  directly against the declared edition without a source sidecar.

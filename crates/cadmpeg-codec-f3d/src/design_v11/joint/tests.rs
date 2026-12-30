@@ -204,6 +204,7 @@ fn joint_origin(key: &str) -> Feature {
         FeatureOperation::Native {
             kind: codec_name("JointOrigin").unwrap(),
             marker: None,
+            geometry: None,
             native_options: NativeOptions::new(),
             source_settings: NativeOptions::new(),
         },
@@ -1595,4 +1596,28 @@ fn places_matches_ir_placements_first_wins_on_duplicate_owner() {
     let places = Places::new(&definitions, &occurrences, &OperandKeys::new(&[], &[], &[]));
     let expected = ir_placements.owner(&shared).map(|def| &def.id);
     assert_eq!(places.owner(&shared), expected);
+}
+
+#[test]
+fn a_yielding_key_of_another_document_leaves_the_occurrence_of_a_settled_key() {
+    let mut model = Model::new();
+    let insert =
+        crate::test_support::keyed_insert("f3d:k1@Design1/BulkStream.dat", (90, 9), CARRIED, true);
+    model.occurrences[3].native_ref = cadmpeg_ir::native::native_record_id(insert.id.clone());
+    let key = CARRIED.to_owned().try_into().unwrap();
+    let carriers = [carrier()];
+    for (carriers, reached) in [(&carriers[..], "part-c"), (&[], "part-b")] {
+        let scopes = [insert.clone()];
+        if carriers.is_empty() {
+            model.definitions[1].occurrences.push(occurrence("d"));
+            model.definitions.pop();
+        }
+        let keys = OperandKeys::new(carriers, &[], &scopes).among(&model.occurrences);
+        let places = Places::new(&model.definitions, &model.occurrences, &keys);
+        let owner = definition("root");
+        let named = places
+            .named_since(std::slice::from_ref(&key), &owner)
+            .unwrap();
+        assert_eq!(*named.definition, definition(reached));
+    }
 }

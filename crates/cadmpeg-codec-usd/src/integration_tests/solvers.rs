@@ -4,7 +4,8 @@
 
 use cadmpeg_ir::physics::solver::{SolverSettings, SolverTarget, SolverValue};
 
-use crate::test_support::{decode, encode, solver_value};
+use crate::loss::UsdLossCode;
+use crate::test_support::{decode, decode_with, encode, solver_value, Files};
 
 const FLOAT_TOLERANCE: f64 = 1e-6;
 
@@ -356,4 +357,43 @@ fn the_newton_properties_of_mujoco_joint_schemas_are_read() {
         real(solver_value(ir, "NewtonMimicAPI", "newton:mimicCoef1")),
         2.0
     ));
+}
+
+#[test]
+fn unmapped_solver_relationship_target_in_referenced_layer_is_reported() {
+    let referenced = r#"#usda 1.0
+def Xform "Sub"
+{
+    def Xform "A" (prepend apiSchemas = ["PhysicsRigidBodyAPI"]) {}
+    def Xform "B" (prepend apiSchemas = ["PhysicsRigidBodyAPI"]) {}
+    def PhysicsRevoluteJoint "J" (
+        prepend apiSchemas = ["NewtonMimicAPI", "PhysxMimicJointAPI:rotZ"]
+    )
+    {
+        rel physics:body0 = </Sub/A>
+        rel physics:body1 = </Sub/B>
+        rel newton:mimicJoint = </Other/Leader>
+        rel physxMimicJoint:rotZ:referenceJoint = </Other/Leader>
+    }
+}
+"#;
+    let root = r#"#usda 1.0
+def Xform "Placed" (
+    references = @./sub.usda@</Sub>
+)
+{
+}
+"#;
+    let files = Files(vec![("sub.usda", referenced.as_bytes())]);
+    let decoded = decode_with(root, &files);
+    let losses = &decoded.report().losses;
+    for name in ["newton:mimicJoint", "physxMimicJoint:rotZ:referenceJoint"] {
+        assert!(
+            losses.iter().any(|loss| {
+                loss.code == UsdLossCode::SolverPropertyNotTransferred.kind()
+                    && loss.message.contains(name)
+            }),
+            "missing loss for {name}: {losses:#?}"
+        );
+    }
 }

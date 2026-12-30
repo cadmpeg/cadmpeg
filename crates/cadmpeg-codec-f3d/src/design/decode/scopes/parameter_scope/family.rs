@@ -113,7 +113,7 @@ const FAMILIES: &[(&str, DesignFeatureKind)] = &[
         DesignFeatureKind::Extrude,
     ),
     (
-        "A07D5F17-68CB-464D-9935-BF68E98A865F",
+        super::super::fillet_set::SCOPE_TYPE_GUID,
         DesignFeatureKind::Fillet,
     ),
     (

@@ -1,12 +1,12 @@
 // SPDX-License-Identifier: Apache-2.0
 //! The parameters that place and size a datum target.
 
-use std::collections::{BTreeMap, BTreeSet, HashSet};
+use std::collections::{BTreeMap, BTreeSet, HashMap, HashSet};
 
 use cadmpeg_core::decode::DecodeContext;
 use cadmpeg_core::CodecError;
 use cadmpeg_ir::document::CadIr;
-use cadmpeg_ir::geometry::{SolvedCurveGeometry, SolvedSurfaceGeometry};
+use cadmpeg_ir::geometry::{Curve, SolvedCurveGeometry, SolvedSurfaceGeometry, Surface};
 use cadmpeg_ir::ids::{CurveId, PointId, ProductDefinitionId, SurfaceId};
 use cadmpeg_ir::math::{Point3, Vector3};
 use cadmpeg_ir::pmi::{DatumTargetForm, PmiDefinition, PmiQuantity, PmiTarget};
@@ -14,10 +14,11 @@ use cadmpeg_ir::references::InstanceTarget;
 use cadmpeg_ir::report::loss::LossNote;
 use cadmpeg_ir::scalar::PositiveLength;
 use cadmpeg_ir::scalar::{NonzeroVector, UnitVector3};
+use cadmpeg_ir::topology::{Edge, Face, Point, Vertex};
 use cadmpeg_ir::transform::Transform;
 
 use super::super::geometry::{placement_transform, GeometryData};
-use super::super::{decode_text, named_parameter, representation, RecordExt, ValueExt};
+use super::super::{named_parameter, representation, RecordExt, ValueExt};
 use super::{is_datum_target_name, measure, measure_context, shape_aspect_parameter, Annotations};
 use crate::loss::StepLossCode;
 use crate::parse::{Exchange, Value};
@@ -160,18 +161,14 @@ fn parameter(
     let Some(record) = exchange.records().get(item) else {
         return Ok(Err("is no record".into()));
     };
-    let name = named_parameter(record, "REPRESENTATION_ITEM", 0)
-        .or_else(|| record.simple_name().and_then(|_| record.parameter(0)))
-        .and_then(|name| {
-            decode_text(
-                exchange,
-                name,
-                losses,
-                item,
-                "datum target parameter name",
-                StepLossCode::MetadataStringInvalid,
-            )
-        });
+    let name = super::super::decode_metadata_name(
+        exchange,
+        record,
+        item,
+        &[],
+        "datum target parameter name",
+        losses,
+    );
     let name = name.unwrap_or_default().trim().to_ascii_lowercase();
     let read = match name.as_str() {
         "orientation" => {
@@ -232,6 +229,10 @@ pub(super) fn state_coordinates(
         .values()
         .any(states_coordinates)
         .then(|| cadmpeg_check::validate::PmiContexts::new(ir));
+    let geometry = all
+        .values()
+        .any(|parameters| parameters.placement.value.is_some())
+        .then(|| GeometryIndex::new(ir));
     for (id, parameters) in all {
         let Some(index) = annotations.get(id) else {
             continue;
@@ -263,7 +264,15 @@ pub(super) fn state_coordinates(
         };
         let frameless = (!framed).then_some("is in the coordinates of no one definition");
         let disagrees = parameters.placement.value.as_ref().and_then(|placement| {
-            agrees(placement, form.as_ref(), &annotation.targets, basis, ir).err()
+            let geometry = geometry.as_ref()?;
+            agrees(
+                placement,
+                form.as_ref(),
+                &annotation.targets,
+                basis,
+                geometry,
+            )
+            .err()
         });
         let refused = frameless.or(disagrees);
         settle("orientation", parameters.placement.items, refused);
@@ -290,12 +299,43 @@ pub(super) fn state_coordinates(
     }
 }
 
+struct GeometryIndex<'a> {
+    points: HashMap<&'a str, &'a Point>,
+    curves: HashMap<&'a str, &'a Curve>,
+    surfaces: HashMap<&'a str, &'a Surface>,
+    vertices: HashMap<&'a str, &'a Vertex>,
+    edges: HashMap<&'a str, &'a Edge>,
+    faces: HashMap<&'a str, &'a Face>,
+}
+
+impl<'a> GeometryIndex<'a> {
+    fn new(ir: &'a CadIr) -> Self {
+        let geometry = &ir.geometry;
+        Self {
+            points: geometry.points.iter().map(|p| (p.id.as_str(), p)).collect(),
+            curves: geometry.curves.iter().map(|c| (c.id.as_str(), c)).collect(),
+            surfaces: geometry
+                .surfaces
+                .iter()
+                .map(|s| (s.id.as_str(), s))
+                .collect(),
+            vertices: geometry
+                .vertices
+                .iter()
+                .map(|v| (v.id.as_str(), v))
+                .collect(),
+            edges: geometry.edges.iter().map(|e| (e.id.as_str(), e)).collect(),
+            faces: geometry.faces.iter().map(|f| (f.id.as_str(), f)).collect(),
+        }
+    }
+}
+
 fn agrees(
     placement: &Transform,
     form: Option<&DatumTargetForm>,
     targets: &[InstanceTarget<PmiTarget>],
     basis: &[InstanceTarget<PmiTarget>],
-    ir: &CadIr,
+    geometry: &GeometryIndex<'_>,
 ) -> Result<(), &'static str> {
     let Some(frame) = placement.proper_rigid_frame() else {
         return Err("is not a rigid placement");
@@ -311,7 +351,7 @@ fn agrees(
         if matches!(target.entity, PmiTarget::Unresolved { .. }) {
             continue;
         }
-        let (offset, parallel) = match shape(target, ir) {
+        let (offset, parallel) = match shape(target, geometry) {
             Some(Shape::Point(point)) => (center.distance(point), true),
             Some(Shape::Line(origin, direction)) => (
                 center.vector_from(origin).cross(direction).norm(),
@@ -324,7 +364,12 @@ fn agrees(
             ),
             Some(Shape::Cylinder(origin, axis, radius)) => {
                 let from = center.vector_from(origin);
-                let radial = from - axis.scale(from.dot(axis));
+                let along_axis = from.dot(axis);
+                let radial = Vector3::new(
+                    from.x - axis.x * along_axis,
+                    from.y - axis.y * along_axis,
+                    from.z - axis.z * along_axis,
+                );
                 let normal = radial.unit().unwrap_or(axis);
                 ((radial.norm() - radius).abs(), along(z, normal))
             }
@@ -345,17 +390,16 @@ enum Shape {
     Cylinder(Point3, Vector3, f64),
 }
 
-fn shape(target: &InstanceTarget<PmiTarget>, ir: &CadIr) -> Option<Shape> {
+fn shape(target: &InstanceTarget<PmiTarget>, geometry: &GeometryIndex<'_>) -> Option<Shape> {
     if target.path.is_some() {
         return None;
     }
-    let geometry = &ir.geometry;
     let point_shape = |id: &PointId| {
-        let point = geometry.points.iter().find(|point| point.id == *id)?;
+        let point = geometry.points.get(id.as_str())?;
         Some(Shape::Point(point.position().get()))
     };
     let curve_shape = |id: &CurveId| {
-        let curve = geometry.curves.iter().find(|curve| curve.id == *id)?;
+        let curve = geometry.curves.get(id.as_str())?;
         match curve.geometry.solved()? {
             SolvedCurveGeometry::Line(line) => {
                 Some(Shape::Line(line.origin().get(), *line.direction().as_raw()))
@@ -368,7 +412,7 @@ fn shape(target: &InstanceTarget<PmiTarget>, ir: &CadIr) -> Option<Shape> {
         }
     };
     let surface_shape = |id: &SurfaceId| {
-        let surface = geometry.surfaces.iter().find(|surface| surface.id == *id)?;
+        let surface = geometry.surfaces.get(id.as_str())?;
         match surface.geometry.solved()? {
             SolvedSurfaceGeometry::Plane(plane) => Some(Shape::Plane(
                 plane.origin().get(),
@@ -385,17 +429,17 @@ fn shape(target: &InstanceTarget<PmiTarget>, ir: &CadIr) -> Option<Shape> {
     match &target.entity {
         PmiTarget::Point { point } => point_shape(point),
         PmiTarget::Vertex { vertex } => {
-            let vertex = geometry.vertices.iter().find(|held| held.id == *vertex)?;
+            let vertex = geometry.vertices.get(vertex.as_str())?;
             point_shape(&vertex.point)
         }
         PmiTarget::Curve { curve } => curve_shape(curve),
         PmiTarget::Edge { edge } => {
-            let edge = geometry.edges.iter().find(|held| held.id == *edge)?;
+            let edge = geometry.edges.get(edge.as_str())?;
             curve_shape(edge.curve()?)
         }
         PmiTarget::Surface { surface } => surface_shape(surface),
         PmiTarget::Face { face } => {
-            let face = geometry.faces.iter().find(|held| held.id == *face)?;
+            let face = geometry.faces.get(face.as_str())?;
             surface_shape(&face.surface)
         }
         _ => None,

@@ -29,7 +29,7 @@ use serde_json::Value;
 const L6_GAPS: &[&str] = &[
     "SC-02: sketch planes built from the model (midplane, two edges, axis and point, three points, tangent, along a path, perpendicular, through a point)",
     "SC-03: variable and spline fillet radii",
-    "SC-04: operations the neutral pattern and sweep models cannot state (a mirror that joins its copies, a path pattern whose copies turn, a sweep held by a direction or by two rails, a loft whose rails stretch it, a coil on a sketch profile)",
+    "SC-04: operations whose SolidCraft conventions or neutral forms are unverified (a mirror that joins its copies, a path pattern whose copies turn, a sweep held by a direction or by two rails, a loft whose rails stretch it, a coil on a sketch profile)",
     "SC-05: periodic splines, fit splines with tangent handles, and the sketch pattern, slot, and arc-length relations",
 ];
 const L7_GAPS: &[&str] = &[

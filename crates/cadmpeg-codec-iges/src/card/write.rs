@@ -1,5 +1,6 @@
 // SPDX-License-Identifier: Apache-2.0
 //! Writing of Fixed ASCII cards.
+#![cfg_attr(not(test), deny(clippy::arithmetic_side_effects))]
 
 use super::{counted_string, CountedStringFault, CARD_WIDTH};
 use crate::error::malformed;
@@ -7,6 +8,9 @@ use cadmpeg_core::CodecError;
 
 pub(crate) const CARD_DATA_WIDTH: usize = 72;
 pub(crate) const PARAMETER_DATA_WIDTH: usize = 64;
+const CARD_LINE_WIDTH: usize = CARD_WIDTH + 1;
+const CARD_SEQUENCE_START: usize = CARD_DATA_WIDTH + 1;
+const SEVEN_DIGIT_LIMIT: u32 = 10_000_000;
 
 pub(crate) struct CardWriter {
     leading: Vec<u8>,
@@ -48,19 +52,17 @@ impl CardWriter {
     }
 
     pub(crate) fn start_line(&mut self, line: &[u8]) -> Result<(), CodecError> {
-        for data in line
-            .chunks(CARD_DATA_WIDTH)
+        line.chunks(CARD_DATA_WIDTH)
             .chain(line.is_empty().then_some(line))
-        {
-            push_card(
-                &mut self.leading,
-                data,
-                b'S',
-                &mut self.start_count,
-                self.fault,
-            )?;
-        }
-        Ok(())
+            .try_for_each(|data| {
+                push_card(
+                    &mut self.leading,
+                    data,
+                    b'S',
+                    &mut self.start_count,
+                    self.fault,
+                )
+            })
     }
 
     pub(crate) fn global(&mut self, text: &[u8]) -> Result<(), CodecError> {
@@ -76,29 +78,48 @@ impl CardWriter {
     }
 
     pub(crate) fn next_directory(&self) -> u32 {
-        self.directory_count + 1
+        assert!(
+            self.directory_count < SEVEN_DIGIT_LIMIT,
+            "directory sequence exceeds seven-digit invariant"
+        );
+        self.directory_count
+            .checked_add(1)
+            .unwrap_or(self.directory_count)
     }
 
     pub(crate) fn next_parameter(&self) -> u32 {
-        self.parameter_count + 1
+        assert!(
+            self.parameter_count < SEVEN_DIGIT_LIMIT,
+            "parameter sequence exceeds seven-digit invariant"
+        );
+        self.parameter_count
+            .checked_add(1)
+            .unwrap_or(self.parameter_count)
     }
 
     pub(crate) fn directory(&mut self, fields: &[[u8; 8]; 18]) -> Result<(), CodecError> {
-        for data in fields.as_flattened().chunks_exact(CARD_DATA_WIDTH) {
-            push_card(
-                &mut self.leading,
-                data,
-                b'D',
-                &mut self.directory_count,
-                self.fault,
-            )?;
-        }
-        Ok(())
+        fields
+            .as_flattened()
+            .chunks_exact(CARD_DATA_WIDTH)
+            .try_for_each(|data| {
+                push_card(
+                    &mut self.leading,
+                    data,
+                    b'D',
+                    &mut self.directory_count,
+                    self.fault,
+                )
+            })
     }
 
     pub(crate) fn parameters(&mut self, text: &[u8], owner: u32) -> Result<(), CodecError> {
-        self.parameters
-            .reserve((CARD_WIDTH + 1) * (text.len() / PARAMETER_DATA_WIDTH + 1));
+        let estimated = text
+            .len()
+            .checked_div(PARAMETER_DATA_WIDTH)
+            .and_then(|lines| lines.checked_add(1))
+            .and_then(|lines| CARD_LINE_WIDTH.checked_mul(lines))
+            .ok_or_else(|| (self.fault)("Parameter Data reservation overflows"))?;
+        self.parameters.reserve(estimated);
         lay_out(FreeFormat::Parameter, text, (b',', b';'), |data| {
             self.parameter(data, owner)
         })
@@ -135,8 +156,12 @@ impl CardWriter {
                 return Err((self.fault)("section count exceeds seven digits"));
             }
         }
-        self.leading
-            .reserve_exact(self.parameters.len() + CARD_WIDTH + 1);
+        let reserve = self
+            .parameters
+            .len()
+            .checked_add(CARD_LINE_WIDTH)
+            .ok_or_else(|| (self.fault)("Terminate card reservation overflows"))?;
+        self.leading.reserve_exact(reserve);
         self.leading.append(&mut self.parameters);
         push_card(&mut self.leading, &counts, b'T', &mut 0, self.fault)?;
         Ok(self.leading)
@@ -150,7 +175,7 @@ fn push_card(
     count: &mut u32,
     fault: fn(&'static str) -> CodecError,
 ) -> Result<(), CodecError> {
-    let mut card = [b' '; CARD_WIDTH + 1];
+    let mut card = [b' '; CARD_LINE_WIDTH];
     card[..CARD_DATA_WIDTH]
         .get_mut(..data.len())
         .ok_or_else(|| fault("card payload exceeds 72 columns"))?
@@ -159,16 +184,26 @@ fn push_card(
     card[CARD_WIDTH] = b'\n';
     *count = count
         .checked_add(1)
-        .filter(|next| write_right_aligned_u32(&mut card[CARD_DATA_WIDTH + 1..CARD_WIDTH], *next))
+        .filter(|next| write_right_aligned_u32(&mut card[CARD_SEQUENCE_START..CARD_WIDTH], *next))
         .ok_or_else(|| fault("card sequence exceeds seven digits"))?;
     cards.extend_from_slice(&card);
     Ok(())
 }
 
 fn write_right_aligned_u32(field: &mut [u8], mut value: u32) -> bool {
+    const DIGITS: &[u8; 10] = b"0123456789";
     for column in field.iter_mut().rev() {
-        *column = b'0' + u8::try_from(value % 10).unwrap_or(0);
-        value /= 10;
+        let Some(digit) = usize::try_from(value % 10)
+            .ok()
+            .and_then(|idx| DIGITS.get(idx).copied())
+        else {
+            return false;
+        };
+        *column = digit;
+        let Some(next) = value.checked_div(10) else {
+            return false;
+        };
+        value = next;
         if value == 0 {
             return true;
         }
@@ -234,27 +269,36 @@ pub(crate) fn lay_out(
         filled: 0,
         emit,
     };
-    let mut cursor = 0;
+    let mut cursor = 0_usize;
     loop {
         let start = cursor;
+        let ws = bytes[start..]
+            .iter()
+            .take_while(|byte| byte.is_ascii_whitespace())
+            .count();
         let value = start
-            + bytes[start..]
-                .iter()
-                .take_while(|byte| byte.is_ascii_whitespace())
-                .count();
+            .checked_add(ws)
+            .ok_or_else(|| section.malformed("offset overflows"))?;
         let string = section.string(bytes, value)?;
         let mut end = string.map_or(value, |(_, payload_end)| payload_end);
         while bytes
             .get(end)
             .is_some_and(|byte| *byte != parameter_delimiter && *byte != record_delimiter)
         {
-            end += 1;
+            end = end
+                .checked_add(1)
+                .ok_or_else(|| section.malformed("offset overflows"))?;
         }
         let delimiter = *bytes
             .get(end)
             .ok_or_else(|| section.malformed("delimiter is missing"))?;
-        cursor = end + 1;
-        let unbroken = string.map_or(cursor, |(header_end, _)| header_end) - start;
+        cursor = end
+            .checked_add(1)
+            .ok_or_else(|| section.malformed("offset overflows"))?;
+        let unbroken = string
+            .map_or(cursor, |(header_end, _)| header_end)
+            .checked_sub(start)
+            .ok_or_else(|| section.malformed("field length underflows"))?;
         if unbroken > section.width() {
             return Err(section.malformed("field exceeds one card"));
         }
@@ -280,7 +324,11 @@ struct OpenCard<E> {
 
 impl<E: FnMut(&[u8]) -> Result<(), CodecError>> OpenCard<E> {
     fn make_room(&mut self, columns: usize) -> Result<(), CodecError> {
-        if self.filled + columns > self.width {
+        let needed = self
+            .filled
+            .checked_add(columns)
+            .ok_or_else(|| malformed("IGES card column count overflows"))?;
+        if needed > self.width {
             self.columns[self.filled..self.width].fill(b' ');
             (self.emit)(&self.columns[..self.width])?;
             self.filled = 0;
@@ -291,9 +339,17 @@ impl<E: FnMut(&[u8]) -> Result<(), CodecError>> OpenCard<E> {
     fn push(&mut self, mut rest: &[u8]) -> Result<(), CodecError> {
         while !rest.is_empty() {
             self.make_room(1)?;
-            let (taken, left) = rest.split_at(rest.len().min(self.width - self.filled));
-            self.columns[self.filled..self.filled + taken.len()].copy_from_slice(taken);
-            self.filled += taken.len();
+            let room = self
+                .width
+                .checked_sub(self.filled)
+                .ok_or_else(|| malformed("IGES card remaining width underflows"))?;
+            let (taken, left) = rest.split_at(rest.len().min(room));
+            let end = self
+                .filled
+                .checked_add(taken.len())
+                .ok_or_else(|| malformed("IGES card column offset overflows"))?;
+            self.columns[self.filled..end].copy_from_slice(taken);
+            self.filled = end;
             rest = left;
         }
         Ok(())

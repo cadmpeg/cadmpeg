@@ -2,6 +2,8 @@
 //! Bounded pure-Rust Unix `compress` (`.Z`, `1F 9D`) LZW decompressor used for
 //! legacy compressed `CoCreate` / `SolidDesigner` packages and bundles.
 
+#![cfg_attr(not(test), deny(clippy::arithmetic_side_effects))]
+
 use cadmpeg_core::decode::{DecodeContext, ExpandSpec, View, WorkBudget};
 use cadmpeg_core::CodecError;
 
@@ -133,13 +135,13 @@ impl<'a> GroupBitReader<'a> {
             return None;
         }
         let mut acc: u32 = 0;
-        for (idx, &byte) in self.data[start_byte..end_byte].iter().enumerate() {
+        for (idx, &byte) in self.data.get(start_byte..end_byte)?.iter().enumerate() {
             let shift = u32::try_from(idx.checked_mul(8)?).ok()?;
-            acc |= u32::from(byte) << shift;
+            acc |= u32::from(byte).checked_shl(shift)?;
         }
         let shift = u32::try_from(total_bit % 8).ok()?;
-        let mask = (1_u32 << u32::from(code_bits)).checked_sub(1)?;
-        let code = u16::try_from((acc >> shift) & mask).ok()?;
+        let mask = 1_u32.checked_shl(u32::from(code_bits))?.checked_sub(1)?;
+        let code = u16::try_from(acc.checked_shr(shift)? & mask).ok()?;
 
         self.bit_offset = total_bit.checked_add(bits)?;
         self.codes_in_group = self.codes_in_group.checked_add(1)?;
@@ -155,16 +157,25 @@ impl<'a> GroupBitReader<'a> {
     }
 }
 
+fn code_max_value(code_bits: u8) -> Result<usize, CodecError> {
+    1_usize
+        .checked_shl(u32::from(code_bits))
+        .and_then(|limit| limit.checked_sub(1))
+        .ok_or_else(|| CodecError::Malformed("LZW bit width overflow".into()))
+}
+
 fn decode_lzw_into(
     payload: &[u8],
     header: LzwHeader,
     work: &WorkBudget,
     mut sink: impl FnMut(&[u8]) -> Result<bool, CodecError>,
 ) -> Result<(), CodecError> {
-    let max_table_len = 1_usize << usize::from(header.max_bits);
+    let max_table_len = 1_usize
+        .checked_shl(u32::from(header.max_bits))
+        .ok_or_else(|| CodecError::Malformed("LZW max_bits shift overflow".into()))?;
     let mut reader = GroupBitReader::new(payload);
     let mut code_bits: u8 = LZW_MIN_BITS;
-    let mut max_code: usize = (1_usize << usize::from(code_bits)) - 1;
+    let mut max_code: usize = code_max_value(code_bits)?;
     let initial_next: usize = if header.block_mode { 257 } else { 256 };
 
     let mut prefixes: Vec<u16> = Vec::new();
@@ -190,7 +201,7 @@ fn decode_lzw_into(
             code_bits = code_bits
                 .checked_add(1)
                 .ok_or_else(|| CodecError::Malformed("LZW bit width overflow".into()))?;
-            max_code = (1_usize << usize::from(code_bits)) - 1;
+            max_code = code_max_value(code_bits)?;
         }
 
         let Some(code) = reader.read_code(code_bits) else {
@@ -202,7 +213,7 @@ fn decode_lzw_into(
             prefixes.clear();
             suffixes.clear();
             code_bits = LZW_MIN_BITS;
-            max_code = (1_usize << usize::from(code_bits)) - 1;
+            max_code = code_max_value(code_bits)?;
             prev_code = None;
             continue;
         }
@@ -422,5 +433,27 @@ mod tests {
         assert!(!is_compress_lzw(b"\x1f\x9d\x08")); // bits < 9
         assert!(!is_compress_lzw(b"\x1f\x9d\x11")); // bits > 16
         assert!(!is_compress_lzw(b"\x1f\x9d\x2c")); // reserved bit set
+    }
+
+    #[test]
+    fn rejects_oversized_lzw_bit_widths_without_shift_panic() {
+        use super::{code_max_value, decode_lzw_into, GroupBitReader, LzwHeader};
+        use cadmpeg_core::decode::WorkBudget;
+
+        let mut reader = GroupBitReader::new(&[0xff; 8]);
+        assert_eq!(reader.read_code(32), None);
+        assert!(code_max_value(64).is_err());
+
+        let work = WorkBudget::new(16);
+        let result = decode_lzw_into(
+            &[],
+            LzwHeader {
+                max_bits: 64,
+                block_mode: false,
+            },
+            &work,
+            |_| Ok(true),
+        );
+        assert!(result.is_err());
     }
 }

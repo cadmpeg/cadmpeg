@@ -9,6 +9,8 @@
 //! `/Root/UG_PART/UG_PART` span or the opened legacy `UG_PART/UG_PART` stream
 //! to locate Parasolid data.
 
+#![cfg_attr(not(test), deny(clippy::arithmetic_side_effects))]
+
 use cadmpeg_core::container::ContainerRole;
 
 mod extref_entries;
@@ -228,8 +230,11 @@ pub(crate) struct RmFastLoadObjectIdTable {
 }
 
 impl RmFastLoadObjectIdTable {
-    pub(crate) fn member_offset(&self, ordinal: usize) -> usize {
-        self.count_offset + 4 + ordinal * 4
+    pub(crate) fn member_offset(&self, ordinal: usize) -> Option<usize> {
+        ordinal
+            .checked_mul(4_usize)
+            .and_then(|bytes| bytes.checked_add(4_usize))
+            .and_then(|offset| self.count_offset.checked_add(offset))
     }
 }
 
@@ -240,6 +245,14 @@ impl Region {
             Region::Footer => "FOOTER",
         }
     }
+}
+
+pub(crate) fn indexed_om_search_bound_reason(entry_name: &str) -> String {
+    format!(
+        "The indexed object-model section search in {entry_name} reached its work bound of {}; \
+         its remaining sections were skipped.",
+        crate::om::MAX_INDEXED_SECTION_REGISTRY_WORK,
+    )
 }
 
 impl<'a> Container<'a> {
@@ -354,20 +367,23 @@ impl<'a> Container<'a> {
     }
 
     pub(crate) fn segment_index(&self) -> Option<(&DirEntry, SegmentIndex<'_>)> {
+        const TWO_INDEX_ROWS: usize = index_row::LEN * 2;
         let entry = self.part_entry()?;
         let (_, payload) = entry.payload_in(&self.data)?;
-        let row_one = payload.get(index_row::LEN..index_row::LEN * 2)?;
+        let row_one = payload.get(index_row::LEN..TWO_INDEX_ROWS)?;
         let type_code = View::u32_le_at(row_one, index_row::TYPE_CODE)?;
         let subtype_code = View::u32_le_at(row_one, index_row::SUBTYPE_CODE)?;
         let byte_len = usize::try_from(View::u32_le_at(row_one, index_row::VALUE)?).ok()?;
         if type_code != 1
             || subtype_code != 1
-            || !(index_row::LEN * 2..=payload.len()).contains(&byte_len)
+            || !(TWO_INDEX_ROWS..=payload.len()).contains(&byte_len)
         {
             return None;
         }
-        let complete_len = byte_len / index_row::LEN * index_row::LEN;
-        let rows = &payload[..complete_len];
+        let complete_len = byte_len
+            .checked_div(index_row::LEN)?
+            .checked_mul(index_row::LEN)?;
+        let rows = payload.get(..complete_len)?;
         rows.chunks_exact(index_row::LEN)
             .try_for_each(|row| SegmentIndex::parse_row(row).map(|_| ()))?;
         Some((
@@ -551,34 +567,61 @@ impl<'a> Container<'a> {
                         .get(*entry_index)
                         .and_then(crate::container::DirEntry::file_span)
                         .map_or(0, |(offset, _)| offset);
-                    blocks.insert(
-                        OffsetBlockId::mint(section_ordinal, 0),
-                        (
-                            control.bytes,
-                            entry_offset + cadmpeg_core::decode::u64_from_index(control.offset),
-                        ),
-                    );
-                    for (ordinal, block) in (1..).zip(records) {
+                    if let Some(abs_control) = entry_offset
+                        .checked_add(cadmpeg_core::decode::u64_from_index(control.offset))
+                    {
                         blocks.insert(
-                            OffsetBlockId::mint(section_ordinal, ordinal),
-                            (
-                                block.bytes,
-                                entry_offset + cadmpeg_core::decode::u64_from_index(block.offset),
-                            ),
+                            OffsetBlockId::mint(section_ordinal, 0),
+                            (control.bytes, abs_control),
                         );
                     }
+                    for (ordinal, block) in (1_usize..).zip(records) {
+                        if let Some(abs_block) = entry_offset
+                            .checked_add(cadmpeg_core::decode::u64_from_index(block.offset))
+                        {
+                            blocks.insert(
+                                OffsetBlockId::mint(section_ordinal, ordinal),
+                                (block.bytes, abs_block),
+                            );
+                        }
+                    }
                 }
+                let control_forms = sections
+                    .iter()
+                    .map(|(_, section)| {
+                        section.as_offset_only().and_then(|(control, _, records)| {
+                            crate::om::offset_store_control_form(
+                                control.bytes,
+                                records.first().map(|record| record.bytes),
+                            )
+                        })
+                    })
+                    .collect();
                 IndexedSectionCache::Borrowed {
                     sections,
                     blocks,
+                    control_forms,
                     bounded_entries,
                 }
             }
             SourceImage::Owned(bytes) => {
                 let (_, layouts, bounded_entries) =
                     parse_indexed_section_cache(bytes, &self.entries, true);
+                let control_forms = layouts
+                    .iter()
+                    .map(|(_, layout)| {
+                        let section = layout.materialize();
+                        section.as_offset_only().and_then(|(control, _, records)| {
+                            crate::om::offset_store_control_form(
+                                control.bytes,
+                                records.first().map(|record| record.bytes),
+                            )
+                        })
+                    })
+                    .collect();
                 IndexedSectionCache::Owned {
                     layouts,
+                    control_forms,
                     bounded_entries,
                 }
             }
@@ -597,6 +640,24 @@ impl<'a> Container<'a> {
             .iter()
             .filter_map(|index| self.entries.get(*index))
             .collect()
+    }
+
+    pub(crate) fn bounded_indexed_om_entry_indices(&self) -> std::collections::BTreeSet<usize> {
+        let (IndexedSectionCache::Borrowed {
+            bounded_entries, ..
+        }
+        | IndexedSectionCache::Owned {
+            bounded_entries, ..
+        }) = self.indexed_section_cache();
+        bounded_entries.iter().copied().collect()
+    }
+
+    pub(crate) fn offset_store_control_forms(
+        &self,
+    ) -> &[Option<crate::om::OffsetStoreControlForm>] {
+        let (IndexedSectionCache::Borrowed { control_forms, .. }
+        | IndexedSectionCache::Owned { control_forms, .. }) = self.indexed_section_cache();
+        control_forms.as_slice()
     }
 
     pub(crate) fn indexed_om_sections(&self) -> Vec<(EntryRef<'_>, crate::om::IndexedSection<'_>)> {
@@ -638,17 +699,60 @@ impl<'a> Container<'a> {
             .collect()
     }
 
-    fn external_reference_payloads(&self) -> Vec<(&DirEntry, &[u8])> {
+    pub(crate) fn external_reference_entry_keys(&self) -> BTreeMap<usize, String> {
+        let mut indices_by_name = BTreeMap::<&str, Vec<usize>>::new();
+        let mut all_names = std::collections::BTreeSet::<&str>::new();
+        for (index, entry) in self.entries.iter().enumerate() {
+            if entry.content() != EntryContent::ExternalReferences {
+                continue;
+            }
+            all_names.insert(entry.name.as_str());
+            indices_by_name
+                .entry(entry.name.as_str())
+                .or_default()
+                .push(index);
+        }
+        let mut keys = BTreeMap::new();
+        for (name, indices) in indices_by_name {
+            if indices.len() <= 1 {
+                continue;
+            }
+            let mut next = 0_usize;
+            for index in indices {
+                let candidate = loop {
+                    let s = format!("{name}-{next}");
+                    if let Some(after) = next.checked_add(1_usize) {
+                        next = after;
+                    } else {
+                        break s;
+                    }
+                    if !all_names.contains(s.as_str()) {
+                        break s;
+                    }
+                };
+                keys.insert(index, candidate);
+            }
+        }
+        keys
+    }
+
+    fn external_reference_payloads(&self) -> Vec<(EntryRef<'_>, &[u8])> {
         self.entries
             .iter()
-            .filter(|entry| entry.content() == EntryContent::ExternalReferences)
-            .filter_map(|entry| Some((entry, entry.payload_in(&self.data)?.1)))
+            .enumerate()
+            .filter(|(_, entry)| entry.content() == EntryContent::ExternalReferences)
+            .filter_map(|(index, entry)| {
+                Some((
+                    EntryRef::new(&self.entries, index)?,
+                    entry.payload_in(&self.data)?.1,
+                ))
+            })
             .collect()
     }
 
     fn collect_external_references<'b, T, I>(
         &'b self,
-        parse: impl Fn(&'b DirEntry, &'b [u8]) -> I,
+        parse: impl Fn(EntryRef<'b>, &'b [u8]) -> I,
     ) -> Vec<T>
     where
         I: IntoIterator<Item = T>,
@@ -659,7 +763,7 @@ impl<'a> Container<'a> {
             .collect()
     }
 
-    pub(crate) fn external_reference_strings(&self) -> Vec<(&DirEntry, usize, String)> {
+    pub(crate) fn external_reference_strings(&self) -> Vec<(EntryRef<'_>, usize, String)> {
         self.collect_external_references(|entry, payload| {
             parse_extref_string_table(payload)
                 .into_iter()
@@ -668,7 +772,7 @@ impl<'a> Container<'a> {
         })
     }
 
-    pub(crate) fn external_reference_records(&self) -> Vec<(&DirEntry, ExtrefRecord)> {
+    pub(crate) fn external_reference_records(&self) -> Vec<(EntryRef<'_>, ExtrefRecord)> {
         self.collect_external_references(|entry, payload| {
             parse_extref_records(payload)
                 .into_iter()
@@ -676,15 +780,26 @@ impl<'a> Container<'a> {
         })
     }
 
-    pub(crate) fn part_external_reference_entries(&self) -> Option<(Vec<String>, Vec<[u32; 4]>)> {
-        let mut payloads = self
+    /// Whether the external references name a part other than the part that
+    /// holds them, or `None` where they do not state it.
+    pub(crate) fn names_another_part(&self) -> Option<bool> {
+        let stated: Vec<_> = self
             .external_reference_payloads()
             .into_iter()
-            .filter(|(entry, _)| entry.name == PART_EXTERNAL_REFERENCES);
-        let (_, payload) = payloads.next()?;
-        if payloads.next().is_some() {
-            return None;
+            .map(|(_, payload)| extref_names_another_part(payload))
+            .collect();
+        if stated.contains(&Some(true)) {
+            return Some(true);
         }
+        (!stated.is_empty() && !stated.contains(&None)).then_some(false)
+    }
+
+    pub(crate) fn part_external_reference_entries(&self) -> Option<(Vec<String>, Vec<[u32; 4]>)> {
+        let (_, payload) = crate::om::unique_candidate(
+            self.external_reference_payloads()
+                .into_iter()
+                .filter(|(entry, _)| entry.name == PART_EXTERNAL_REFERENCES),
+        )?;
         let (_, strings) = parse_extref_string_table(payload)?;
         let mut entries = Vec::new();
         for record in parse_extref_record_index(payload)? {
@@ -703,7 +818,7 @@ impl<'a> Container<'a> {
 
     pub(crate) fn external_reference_indexed_records(
         &self,
-    ) -> Vec<(&DirEntry, ExtrefIndexedRecord)> {
+    ) -> Vec<(EntryRef<'_>, ExtrefIndexedRecord)> {
         self.collect_external_references(|entry, payload| {
             parse_extref_record_index(payload)
                 .into_iter()
@@ -761,7 +876,12 @@ impl<'a> Container<'a> {
         };
         let mut object_ids = Vec::new();
         for ordinal in 0..count {
-            let offset = ids_start + ordinal * 4;
+            let offset = ordinal
+                .checked_mul(4_usize)
+                .and_then(|bytes| ids_start.checked_add(bytes))
+                .ok_or_else(|| {
+                    CodecError::Malformed("FastLoad object ID offset overflow".into())
+                })?;
             let object_id = View::u32_le_at(bytes, offset).ok_or_else(|| {
                 CodecError::Malformed("FastLoad object ID span is inconsistent".into())
             })?;
@@ -822,8 +942,7 @@ fn extref_text_scalar_width(payload: &[u8], at: usize) -> Option<usize> {
 
 fn locate_extref_string_table(payload: &[u8]) -> Option<(usize, usize, usize)> {
     let len = payload.len();
-    let window = len.min(EXTREF_ENTRY_REACH) + 1;
-    let slot = |offset: usize| offset % window;
+    let window = len.min(EXTREF_ENTRY_REACH).checked_add(1_usize)?;
     let mut reach = Vec::new();
     reach.resize(
         window,
@@ -833,38 +952,48 @@ fn locate_extref_string_table(payload: &[u8]) -> Option<(usize, usize, usize)> {
         },
     );
     for at in (0..len).rev() {
-        let text_end = extref_text_scalar_width(payload, at)
-            .map_or(at, |width| reach[slot(at + width)].text_end);
+        let text_end = match extref_text_scalar_width(payload, at) {
+            Some(width) => reach[at.checked_add(width)?.checked_rem(window)?].text_end,
+            None => at,
+        };
         let entries_to_end = (|| {
             let length = usize::from(View::u16_le_at(payload, at)?);
-            let text = at + 2;
+            let text = at.checked_add(2_usize)?;
             let end = text.checked_add(length)?;
-            let run_end = reach[slot(text)].text_end;
+            let run_end = reach[text.checked_rem(window)?].text_end;
             let whole_scalars = end == run_end
                 || (end < run_end && extref_text_scalar_width(payload, end).is_some());
             if !whole_scalars {
                 return None;
             }
-            reach[slot(end)].entries_to_end?.checked_add(1)
+            reach[end.checked_rem(window)?]
+                .entries_to_end?
+                .checked_add(1_usize)
         })();
-        reach[slot(at)] = ExtrefReach {
+        reach[at.checked_rem(window)?] = ExtrefReach {
             text_end,
             entries_to_end,
         };
         if payload[at] != 1 {
             continue;
         }
-        let Some(count) = View::u32_le_at(payload, at + 1) else {
+        let Some(count) = View::u32_le_at(payload, at.checked_add(1_usize)?) else {
             continue;
         };
-        let start = at + 5;
-        if let Some(entries) = reach[slot(start)].entries_to_end {
+        let start = at.checked_add(5_usize)?;
+        if let Some(entries) = reach[start.checked_rem(window)?].entries_to_end {
             if u64::try_from(entries) == Ok(u64::from(count)) {
                 return Some((at, entries, start));
             }
         }
     }
     None
+}
+
+/// Whether `name` is the file name of a part.
+pub(crate) fn is_part_name(name: &str) -> bool {
+    name.rsplit_once('.')
+        .is_some_and(|(stem, extension)| !stem.is_empty() && extension.eq_ignore_ascii_case("prt"))
 }
 
 type ExtrefStringTable = (usize, Vec<(usize, String)>);
@@ -883,6 +1012,33 @@ fn parse_extref_string_table(payload: &[u8]) -> Option<ExtrefStringTable> {
         pos = end;
     }
     Some((marker, out))
+}
+
+/// Whether a stream names a part other than its own, the first string of its
+/// table. `None` where a record or a name leaves that open.
+fn extref_names_another_part(payload: &[u8]) -> Option<bool> {
+    let (_, names) = parse_extref_string_table(payload)?;
+    let ((_, own), others) = names.split_first()?;
+    if others.iter().any(|(_, name)| is_part_name(name)) {
+        return Some(true);
+    }
+    let mut stated = is_part_name(own);
+    for record in parse_extref_record_index(payload)? {
+        let end = record.offset.checked_add(record.byte_len)?;
+        let bytes = payload.get(record.offset..end)?;
+        if parse_extref_empty_record(bytes).is_some() {
+            continue;
+        }
+        let Some(parsed) = extref_entries::parse_record(bytes) else {
+            stated = false;
+            continue;
+        };
+        if parsed.entries.iter().any(|entry| entry.id_slots[0] != 0) {
+            return Some(true);
+        }
+        stated &= parsed.complete;
+    }
+    stated.then_some(false)
 }
 
 fn parse_extref_records(payload: &[u8]) -> Vec<ExtrefRecord> {
@@ -910,10 +1066,13 @@ fn parse_extref_records(payload: &[u8]) -> Vec<ExtrefRecord> {
             let Ok(handles) = ExtrefHandles::new(handles) else {
                 continue;
             };
+            let Some(offset) = record.offset.checked_add(entry.entry_offset) else {
+                continue;
+            };
             out.push(ExtrefRecord {
                 record_id: record.record_id,
                 entry_ordinal,
-                offset: record.offset + entry.entry_offset,
+                offset,
                 declared_count: parsed.declared_count,
                 id_slots: entry.id_slots,
                 handles,
@@ -931,10 +1090,10 @@ fn parse_extref_record_index(payload: &[u8]) -> Option<Vec<ExtrefIndexedRecord>>
     let (string_table, _, _) = locate_extref_string_table(payload)?;
     let mut directory = Vec::new();
     let mut record_ids = std::collections::BTreeSet::new();
-    let mut at = 25usize;
+    let mut at = 25_usize;
     loop {
         let record_id = View::u32_le_at(payload, at)?;
-        at += 4;
+        at = at.checked_add(4_usize)?;
         if record_id == 0 {
             break;
         }
@@ -942,7 +1101,7 @@ fn parse_extref_record_index(payload: &[u8]) -> Option<Vec<ExtrefIndexedRecord>>
             return None;
         }
         let offset = usize::try_from(View::u32_le_at(payload, at)?).ok()?;
-        at += 4;
+        at = at.checked_add(4_usize)?;
         if offset >= string_table {
             return None;
         }
@@ -956,8 +1115,9 @@ fn parse_extref_record_index(payload: &[u8]) -> Option<Vec<ExtrefIndexedRecord>>
     }
     let mut records = Vec::new();
     for (index, (record_id, offset)) in directory.iter().copied().enumerate() {
-        let end = directory
-            .get(index + 1)
+        let end = index
+            .checked_add(1_usize)
+            .and_then(|next| directory.get(next))
             .map_or(string_table, |(_, offset)| *offset);
         let byte_len = end.checked_sub(offset)?;
         records.push(ExtrefIndexedRecord {
@@ -995,9 +1155,15 @@ pub(crate) fn parse_extref_reference_pairs(
         })();
         if let Some((handle, tagged_reference)) = pair {
             pairs.push((at, handle, tagged_reference));
-            at += 9;
+            let Some(next) = at.checked_add(9_usize) else {
+                break;
+            };
+            at = next;
         } else {
-            at += 1;
+            let Some(next) = at.checked_add(1_usize) else {
+                break;
+            };
+            at = next;
         }
     }
     pairs
@@ -1082,10 +1248,12 @@ pub(crate) enum IndexedSectionCache<'a> {
     Borrowed {
         sections: Vec<(usize, crate::om::IndexedSection<'a>)>,
         blocks: BTreeMap<String, (&'a [u8], u64)>,
+        control_forms: Vec<Option<crate::om::OffsetStoreControlForm>>,
         bounded_entries: Vec<usize>,
     },
     Owned {
         layouts: Vec<(usize, crate::om::cache::IndexedSectionLayout)>,
+        control_forms: Vec<Option<crate::om::OffsetStoreControlForm>>,
         bounded_entries: Vec<usize>,
     },
 }
@@ -1148,9 +1316,10 @@ impl OffsetBlockId {
         let (section, block) = Self::split_section(id)?;
         let parse = |text: &str| {
             let value = text.parse::<usize>().ok()?;
-            let digits = value
-                .checked_ilog10()
-                .map_or(1, |d| cadmpeg_core::decode::index_from_u32(d) + 1);
+            let digits = match value.checked_ilog10() {
+                Some(d) => cadmpeg_core::decode::index_from_u32(d).checked_add(1_usize)?,
+                None => 1_usize,
+            };
             (text.len() == digits).then_some(value)
         };
         Some((parse(section)?, parse(block)?))
@@ -1577,7 +1746,9 @@ fn try_entry(
     let name = value.to_owned();
     let body = match (
         View::u64_le_at(data, payload),
-        View::u64_le_at(data, payload + file_payload::SIZE),
+        payload
+            .checked_add(file_payload::SIZE)
+            .and_then(|off| View::u64_le_at(data, off)),
     ) {
         (Some(off), Some(size)) if !name.ends_with('/') && size > 0 => {
             let file_len = cadmpeg_core::decode::u64_from_index(data.len());

@@ -5,6 +5,7 @@
 //! directions in the stream's length unit. The record grammar types a
 //! face-bound `exp_par_cur` block before the face that names its support is
 //! known, so this pass converts those coordinates once every record is typed.
+#![cfg_attr(not(test), deny(clippy::arithmetic_side_effects))]
 
 use super::{length_cm, Record, Token};
 use crate::brep::geometry::coedge_pcurve_ref;
@@ -154,9 +155,11 @@ fn exp_par_cur_block(
         .tokens
         .iter()
         .position(|token| matches!(token, Token::SubtypeOpen))?;
-    let reference = match pcurve.tokens.get(open + 1)? {
+    let open_next = open.checked_add(1)?;
+    let open_after = open.checked_add(2)?;
+    let reference = match pcurve.tokens.get(open_next)? {
         Token::Ident(name) | Token::SubIdent(name) if name == "ref" => {
-            match pcurve.tokens.get(open + 2)? {
+            match pcurve.tokens.get(open_after)? {
                 Token::Long(definition) => Some(*definition),
                 _ => return None,
             }
@@ -168,11 +171,11 @@ fn exp_par_cur_block(
         Some(definition) => *definitions.get(usize::try_from(definition).ok()?)?,
         None => (index, open),
     };
-    match records[owner].tokens.get(open + 1)? {
+    match records[owner].tokens.get(open.checked_add(1)?)? {
         Token::Ident(name) | Token::SubIdent(name)
             if matches!(name.as_str(), "exp_par_cur" | "exppc") =>
         {
-            Some((owner, open + 2))
+            Some((owner, open.checked_add(2)?))
         }
         _ => None,
     }
@@ -194,37 +197,43 @@ fn pole_coordinates(tokens: &[Token], marker: usize) -> Option<Vec<usize>> {
         _ => return None,
     };
     let (Token::Long(degree), Token::Enum(_), Token::Long(knots)) = (
-        tokens.get(marker + 1)?,
-        tokens.get(marker + 2)?,
-        tokens.get(marker + 3)?,
+        tokens.get(marker.checked_add(1)?)?,
+        tokens.get(marker.checked_add(2)?)?,
+        tokens.get(marker.checked_add(3)?)?,
     ) else {
         return None;
     };
     let knots = usize::try_from(*knots).ok()?;
-    let first_knot = marker + 4;
+    let first_knot = marker.checked_add(4)?;
     let mut multiplicity = 0i64;
     for knot in 0..knots {
+        let knot_offset = first_knot.checked_add(knot.checked_mul(2)?)?;
         let (Token::Double(_), Token::Long(value)) = (
-            tokens.get(first_knot + 2 * knot)?,
-            tokens.get(first_knot + 2 * knot + 1)?,
+            tokens.get(knot_offset)?,
+            tokens.get(knot_offset.checked_add(1)?)?,
         ) else {
             return None;
         };
         multiplicity = multiplicity.checked_add(*value)?;
     }
     let poles = usize::try_from(multiplicity.checked_sub(degree.checked_sub(1)?)?).ok()?;
-    let per_pole = 2 + usize::from(rational);
+    let per_pole = 2_usize.checked_add(usize::from(rational))?;
     let first_pole = first_knot.checked_add(knots.checked_mul(2)?)?;
     let end = first_pole.checked_add(poles.checked_mul(per_pole)?)?;
-    tokens
+    if !tokens
         .get(first_pole..end)?
         .iter()
         .all(|token| matches!(token, Token::Double(_)))
-        .then(|| {
-            (0..poles)
-                .flat_map(|pole| [0, 1].map(|coordinate| first_pole + pole * per_pole + coordinate))
-                .collect()
-        })
+    {
+        return None;
+    }
+    let mut coords = Vec::with_capacity(poles.checked_mul(2)?);
+    for pole in 0..poles {
+        let pole_start = first_pole.checked_add(pole.checked_mul(per_pole)?)?;
+        coords.push(pole_start);
+        coords.push(pole_start.checked_add(1)?);
+    }
+    Some(coords)
 }
 
 #[cfg(test)]

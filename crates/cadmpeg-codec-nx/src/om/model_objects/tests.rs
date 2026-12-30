@@ -755,6 +755,96 @@ fn csys_direction_axis_spline_and_section_sketch_refs_decode_and_refuse_invalid(
 }
 
 #[test]
+fn polynomial_spline_accepts_two_byte_compact_pole_count() {
+    // 260 poles encoded as two-byte compact_u15 (0x81, 0x04), order 4 (one-byte 5),
+    // open form 5, 264 knots (0x81, 0x08), 1040 homogeneous coords (0x84, 0x10).
+    let num_poles = 260usize;
+    let order = 4usize;
+    let knot_count = num_poles + order;
+    let coord_count = num_poles * 4;
+    let mut spline = vec![0x00];
+    spline.extend_from_slice(&SPLINE_HEADER_MARKER);
+    spline.extend_from_slice(&[0x04, 0x81, 0x04, 5, 5]);
+    spline.extend_from_slice(&SPLINE_KNOTS_MARKER);
+    spline.extend_from_slice(&[0x81, 0x08]);
+    for i in 0..knot_count {
+        let t = if i < order {
+            0.0
+        } else if i >= num_poles {
+            1.0
+        } else {
+            f64::from(u32::try_from(i - order + 1).unwrap())
+                / f64::from(u32::try_from(num_poles - order + 1).unwrap())
+        };
+        spline.extend_from_slice(&encode_om_f64(t));
+    }
+    spline.extend_from_slice(&SPLINE_POLES_MARKER);
+    spline.extend_from_slice(&[0x84, 0x10]);
+    assert_eq!(coord_count, 0x0410);
+    for i in 0..num_poles {
+        let x = f64::from(u32::try_from(i).unwrap());
+        for v in [x, 0.0, 0.0, 1.0] {
+            spline.extend_from_slice(&encode_om_f64(v));
+        }
+    }
+    let parsed = parse_model_spline(&spline, 1.0).expect("two-byte pole count spline");
+    assert_eq!(parsed.degree, 3);
+    assert_eq!(parsed.poles.len(), num_poles);
+    assert_eq!(parsed.knots.len(), knot_count);
+
+    // Mismatched knot count must still be refused.
+    let mut bad_knots = spline.clone();
+    let kp = find(&bad_knots, &SPLINE_KNOTS_MARKER).unwrap() + SPLINE_KNOTS_MARKER.len();
+    bad_knots[kp + 1] = 0x07;
+    assert!(parse_model_spline(&bad_knots, 1.0).is_none());
+
+    // Mismatched pole count header must still be refused.
+    let mut bad_poles = spline;
+    let hp = find(&bad_poles, &SPLINE_HEADER_MARKER).unwrap() + 6;
+    bad_poles[hp] = 0x03;
+    assert!(parse_model_spline(&bad_poles, 1.0).is_none());
+}
+
+#[test]
+fn a_chain_row_is_not_the_interval_of_the_row_before_it() {
+    // The references of the second row also read as two scalars and a zero.
+    let row = |source: u8, curve: u8| {
+        [
+            0x80, 0xbd, 0x80, source, 0xff, 0xff, 0x80, curve, 0x03, 0x00,
+        ]
+    };
+    let mut chain = vec![0x00];
+    chain.extend_from_slice(&SECTION_HEADER_MARKER);
+    chain.extend_from_slice(&[0x01, 0x04]);
+    chain.extend_from_slice(&row(0x02, 0x05));
+    chain.extend_from_slice(&row(0x03, 0x06));
+    chain.extend_from_slice(&[0x01, 0x02, 0x00]); // the interval of the second row
+    chain.extend_from_slice(&row(0x04, 0x07));
+    let mut section = vec![0x5d];
+    section.extend_from_slice(&SECTION_HEADER_MARKER);
+    section.extend_from_slice(&[0x01, 0x01, 0x03, 0x02, 0x01, 0x01, 0x02, 0x80, 0x00]);
+    let objects = [vec![0x41; 8], section]
+        .into_iter()
+        .chain((2..8).map(|_| vec![0x41; 8]));
+    let mut objects = objects
+        .zip(10..)
+        .map(|(object, id)| (id, object))
+        .collect::<Vec<_>>();
+    objects[0].1 = chain;
+    let bytes = build_model_section(&objects, false);
+    let spans = scan_om_sections(&bytes, 0);
+    let table = ModelObjectTable::parse(spans[0]).expect("model table");
+    let rows = section_chain_rows(&table, 1);
+    assert_eq!(
+        rows,
+        [(12, 15), (13, 16), (14, 17)].map(|(source, curve)| ChainRow {
+            curve: Some(curve),
+            source: ChainSource::Curve(Some(source)),
+        })
+    );
+}
+
+#[test]
 fn ellipse_periodic_spline_included_arc_direction_v2_and_empty_sketch_decode() {
     use cadmpeg_ir::design::ops::sketch::PlanarCurve;
 
@@ -959,4 +1049,209 @@ fn expression_table_reads_direct_literal_and_evaluated_tail_scalars() {
     );
     assert_eq!(table.index_by_oid(999), None);
     assert_eq!(table.named_expression_scalar(99), None);
+}
+
+#[test]
+fn expression_object_bytes_do_not_overlap_next_object() {
+    let e0 = vec![
+        0x04, 0x04, b'p', b'1', 0x00, 0x04, 0x04, b'1', b'2', 0x00, 0xff,
+    ];
+    let e1 = vec![
+        0x04, 0x04, b'p', b'2', 0x00, 0x04, 0x04, b'3', b'4', 0x00, 0xff,
+    ];
+    let mut sec = Vec::new();
+    sec.extend_from_slice(&OM_SECTION_PREFIX);
+    sec.extend_from_slice(&[0, 0, 0, 0]);
+    sec.extend_from_slice(b"OM\x01\x01");
+    sec.extend_from_slice(b"UGS::EXP_expression\x00");
+    let objs = [(100u32, e0.clone()), (101u32, e1.clone())];
+    let mut offs = Vec::new();
+    for (_, o) in &objs {
+        offs.push(u32::try_from(sec.len() - 14).unwrap());
+        sec.extend_from_slice(o);
+    }
+    sec.extend_from_slice(&0u32.to_le_bytes());
+    for off in offs {
+        sec.extend_from_slice(&off.to_le_bytes());
+    }
+    sec.extend_from_slice(&u32::try_from(objs.len()).unwrap().to_le_bytes());
+    for (oid, _) in &objs {
+        sec.extend_from_slice(&oid.to_le_bytes());
+    }
+    let plen = u32::try_from(sec.len() - 16).unwrap();
+    sec[8..12].copy_from_slice(&plen.to_be_bytes());
+
+    let table = ExpressionObjectTable::parse(OmSectionSpan {
+        file_offset: 0,
+        bytes: &sec,
+    })
+    .expect("expression table");
+    let b0 = table.object_bytes(0).expect("object 0");
+    let b1 = table.object_bytes(1).expect("object 1");
+    assert_eq!(b0, e0.as_slice());
+    assert!(b1.starts_with(e1.as_slice()));
+}
+
+#[test]
+fn fixed_object_table_handles_boundary_crossing_monotone_run() {
+    let mut sec = vec![0u8; 32];
+    sec.extend_from_slice(&0u32.to_le_bytes());
+    for v in [1u32, 1, 0x100, 0x100] {
+        sec.extend_from_slice(&v.to_le_bytes());
+    }
+    for _ in 0..20_000 {
+        sec.extend_from_slice(&0x10000u32.to_le_bytes());
+    }
+    sec.extend_from_slice(&999_999u32.to_le_bytes());
+    assert!(ModelObjectTable::parse(OmSectionSpan {
+        file_offset: 0,
+        bytes: &sec,
+    })
+    .is_none());
+}
+
+#[test]
+fn polynomial_spline_accepts_forms_3_and_7_with_unit_weights() {
+    // Form 3 (clamped piecewise-polynomial quadratic): 3 poles, order 3, 6 knots.
+    let mut form3 = vec![0x00];
+    form3.extend_from_slice(&SPLINE_HEADER_MARKER);
+    form3.extend_from_slice(&[0x04, 4, 4, 3]);
+    form3.extend_from_slice(&SPLINE_KNOTS_MARKER);
+    form3.push(7);
+    for k in [0.0, 0.0, 0.0, 1.0, 1.0, 1.0] {
+        form3.extend_from_slice(&encode_om_f64(k));
+    }
+    form3.extend_from_slice(&SPLINE_POLES_MARKER);
+    form3.push(13);
+    for p in [0.0, 0.0, 0.0, 1.0, 5.0, 10.0, 0.0, 1.0, 10.0, 0.0, 0.0, 1.0] {
+        form3.extend_from_slice(&encode_om_f64(p));
+    }
+    let s3 = parse_model_spline(&form3, 1.0).expect("form 3 polynomial spline");
+    assert_eq!(s3.degree, 2);
+    assert_eq!(s3.poles.len(), 3);
+
+    // Form 7 (piecewise-linear): 3 poles, order 2, 5 knots.
+    let mut form7 = vec![0x00];
+    form7.extend_from_slice(&SPLINE_HEADER_MARKER);
+    form7.extend_from_slice(&[0x04, 4, 3, 7]);
+    form7.extend_from_slice(&SPLINE_KNOTS_MARKER);
+    form7.push(6);
+    for k in [0.0, 0.0, 0.5, 1.0, 1.0] {
+        form7.extend_from_slice(&encode_om_f64(k));
+    }
+    form7.extend_from_slice(&SPLINE_POLES_MARKER);
+    form7.push(13);
+    for p in [0.0, 0.0, 0.0, 1.0, 5.0, 5.0, 0.0, 1.0, 10.0, 0.0, 0.0, 1.0] {
+        form7.extend_from_slice(&encode_om_f64(p));
+    }
+    let s7 = parse_model_spline(&form7, 1.0).expect("form 7 piecewise-linear spline");
+    assert_eq!(s7.degree, 1);
+    assert_eq!(s7.poles.len(), 3);
+
+    // Non-unit weight on form 3 must still be refused.
+    let mut bad_form3 = vec![0x00];
+    bad_form3.extend_from_slice(&SPLINE_HEADER_MARKER);
+    bad_form3.extend_from_slice(&[0x04, 4, 4, 3]);
+    bad_form3.extend_from_slice(&SPLINE_KNOTS_MARKER);
+    bad_form3.push(7);
+    for k in [0.0, 0.0, 0.0, 1.0, 1.0, 1.0] {
+        bad_form3.extend_from_slice(&encode_om_f64(k));
+    }
+    bad_form3.extend_from_slice(&SPLINE_POLES_MARKER);
+    bad_form3.push(13);
+    for p in [0.0, 0.0, 0.0, 1.0, 5.0, 10.0, 0.0, 2.0, 10.0, 0.0, 0.0, 1.0] {
+        bad_form3.extend_from_slice(&encode_om_f64(p));
+    }
+    assert!(parse_model_spline(&bad_form3, 1.0).is_none());
+
+    // Unsupported form 4 must still be refused.
+    let mut bad_form = form3;
+    bad_form[8] = 4;
+    assert!(parse_model_spline(&bad_form, 1.0).is_none());
+}
+
+#[test]
+fn off_plane_external_reference_entities_are_excluded_without_charging_unprojected() {
+    let mat_bytes = encode_matrix(&[0x01], [1.0, 0.0, 0.0], [0.0, 1.0, 0.0]);
+    let make_line = |attr: u8, flag: u8, z: f64| {
+        let mut obj = vec![
+            0x04, 0x01, attr, 0x01, 0xc0, 0x45, flag, 0x00, 0x80, 0x86, 0x02,
+        ];
+        obj.extend_from_slice(&[0x00, 0x01, 0x00]);
+        for s in [0.0, 0.0, z, 10.0, 0.0, z] {
+            obj.extend_from_slice(&encode_om_f64(s));
+        }
+        obj
+    };
+    let make_point = |attr: u8, flag: u8, z: f64| {
+        let mut obj = vec![
+            0x03, 0x01, attr, 0x01, 0xc0, 0x45, flag, 0x00, 0x80, 0x86, 0x02,
+        ];
+        obj.extend_from_slice(&[0x00, 0x01]);
+        for s in [1.0, 2.0, z] {
+            obj.extend_from_slice(&encode_om_f64(s));
+        }
+        obj
+    };
+    let make_arc = |attr: u8, flag: u8, z: f64| {
+        let mut obj = vec![
+            0x06, 0x01, attr, 0x01, 0xc0, 0x43, flag, 0x00, 0x80, 0x86, 0x02,
+        ];
+        obj.extend_from_slice(&[0x00, 0x01, 0x00]);
+        for s in [0.0, 0.0, z, 5.0, 0.0, std::f64::consts::FRAC_PI_2] {
+            obj.extend_from_slice(&encode_om_f64(s));
+        }
+        // Relative reference back to matrix at index 0 from index 3.
+        obj.push(0x40 - 3);
+        obj
+    };
+
+    let section = build_model_section(
+        &[
+            (10, mat_bytes),
+            (11, make_line(0x03, 0x10, 12.0)),
+            (12, make_point(0x03, 0x10, -8.0)),
+            (13, make_arc(0x03, 0x10, 5.0)),
+            (14, make_line(0x03, 0x10, 0.0)),
+            (15, make_line(0x04, 0x04, 12.0)),
+            (16, make_line(0x03, 0x04, 12.0)),
+        ],
+        false,
+    );
+    let table = ModelObjectTable::parse(OmSectionSpan {
+        file_offset: 0,
+        bytes: &section,
+    })
+    .expect("model table");
+    let space = SketchFrame {
+        origin: Point3::new(0.0, 0.0, 0.0),
+        basis: [
+            Vector3::new(1.0, 0.0, 0.0),
+            Vector3::new(0.0, 1.0, 0.0),
+            Vector3::new(0.0, 0.0, 1.0),
+        ],
+        linear_tol: 1.0e-6,
+        plane_tol: 1.0e-2,
+        length_scale: 1.0,
+    };
+
+    // Off-plane external references (`attr = 03`, `flag = 10`) are excluded.
+    for idx in [1, 2, 3] {
+        assert!(matches!(
+            project_entity_to_plane(&table, idx, table.object(idx).unwrap().0, &space),
+            SketchProjection::ExcludedExternalRef
+        ));
+    }
+    // In-plane external reference entities still project.
+    assert!(matches!(
+        project_entity_to_plane(&table, 4, table.object(4).unwrap().0, &space),
+        SketchProjection::Projected(PlanarCurve::Line { .. })
+    ));
+    // Non-external-ref off-plane entities (`attr = 04` or `flag = 04`) remain unprojected.
+    for idx in [5, 6] {
+        assert!(matches!(
+            project_entity_to_plane(&table, idx, table.object(idx).unwrap().0, &space),
+            SketchProjection::Unprojected
+        ));
+    }
 }

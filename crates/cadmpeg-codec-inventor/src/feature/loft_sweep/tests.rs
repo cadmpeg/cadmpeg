@@ -68,6 +68,12 @@ fn retained_features_report_unresolved_construction_controls_by_family() {
         retained_control_losses(nodes(&["LoftSurface"], "other"), &refused).len(),
         1
     );
+    let refused_all = std::collections::HashSet::from(["refused".to_owned()]);
+    assert!(retained_control_losses(
+        nodes(&["Sweep", "Loft", "LoftSurface"], "refused"),
+        &refused_all
+    )
+    .is_empty());
     assert!(retained_control_losses(Nodes::EMPTY, &std::collections::HashSet::new()).is_empty());
     assert!(retained_control_losses(
         nodes(&["Revolve"], "any"),
@@ -163,25 +169,53 @@ fn section_list_dispatch_keeps_order_and_bounds_the_count() {
     for version in [16, 23, 25, 28, 31] {
         let bytes = list_bytes(version, &[0x8000_0003, 2]);
         let parsed = parse(&bytes, |ctx, source| {
-            parser(ctx, source, version).expect("list")
+            parser.parse(ctx, source, version).expect("list")
         });
         assert!(matches!(parsed.kind, PmDcFeaturePropertyKind::References {
             family: PmDcFeatureReferenceFamily::LoftSections, items,
         } if items.references().iter().map(|reference| (reference.index(), reference.qualified())).collect::<Vec<_>>()
             == [(3, true), (2, false)]));
+        let entry_bytes = 2 * 4;
         for length in 0..bytes.len() {
             parse(&bytes[..length], |ctx, source| {
-                assert!(parser(ctx, source, version).is_err());
+                let err = parser
+                    .parse(ctx, source, version)
+                    .expect_err("truncated section list must fail");
+                if length < bytes.len() - entry_bytes {
+                    assert!(
+                        matches!(
+                            err,
+                            cadmpeg_core::CodecError::Truncated { location, .. }
+                                if location.offset <= cadmpeg_core::decode::u64_from_index(length)
+                        ),
+                        "expected CodecError::Truncated for length {length}, got {err:?}"
+                    );
+                } else {
+                    assert!(
+                        matches!(
+                            err,
+                            cadmpeg_core::CodecError::Malformed(ref detail)
+                                if detail.contains("count exceeds remaining payload")
+                        ),
+                        "expected count-overflow CodecError::Malformed for length {length}, got {err:?}"
+                    );
+                }
             });
         }
         let mut trailing = bytes;
         trailing.push(0);
         parse(&trailing, |ctx, source| {
-            assert!(parser(ctx, source, version).is_err());
+            let err = parser
+                .parse(ctx, source, version)
+                .expect_err("trailing byte must fail");
+            assert!(
+                matches!(err, cadmpeg_core::CodecError::Malformed(ref detail) if detail.contains("trailing bytes")),
+                "expected trailing-bytes CodecError::Malformed, got {err:?}"
+            );
         });
         parse(&list_bytes(version, &[]), |ctx, source| {
             assert!(
-                matches!(parser(ctx, source, version).expect("empty list").kind,
+                matches!(parser.parse(ctx, source, version).expect("empty list").kind,
                 PmDcFeaturePropertyKind::References { items, .. } if items.references().is_empty())
             );
         });
@@ -191,14 +225,26 @@ fn section_list_dispatch_keeps_order_and_bounds_the_count() {
         excessive.extend_from_slice(&value.to_le_bytes());
     }
     parse(&excessive, |ctx, source| {
-        assert!(parser(ctx, source, 16).is_err());
+        let err = parser
+            .parse(ctx, source, 16)
+            .expect_err("excessive section list count must fail");
+        assert!(
+            matches!(err, cadmpeg_core::CodecError::Malformed(ref detail) if detail.contains("count exceeds remaining payload")),
+            "expected count-overflow CodecError::Malformed, got {err:?}"
+        );
     });
     let mut wrong_marker = stamped_content(2, 16, 0);
     for value in [0x3000_0007u32, 0] {
         wrong_marker.extend_from_slice(&value.to_le_bytes());
     }
     parse(&wrong_marker, |ctx, source| {
-        assert!(parser(ctx, source, 16).is_err());
+        let err = parser
+            .parse(ctx, source, 16)
+            .expect_err("wrong section list marker must fail");
+        assert!(
+            matches!(err, cadmpeg_core::CodecError::Malformed(ref detail) if detail.contains("marker is")),
+            "expected wrong-marker CodecError::Malformed, got {err:?}"
+        );
     });
 }
 

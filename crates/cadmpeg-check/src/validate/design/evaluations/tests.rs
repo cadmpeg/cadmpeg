@@ -658,6 +658,18 @@ fn ir_is_stateless_agrees_with_validation_on_uncached_suppression() {
 }
 
 #[test]
+fn ir_is_stateless_reads_an_uncached_configuration_override() {
+    let ir = suppressed_by_override(false, true);
+    let large = id("configuration", "large");
+    assert_eq!(ir.is_stateless(&feature("extrude"), Some(&large)), Ok(true));
+    assert_eq!(
+        ir.is_stateless(&feature("extrude"), Some(&id("configuration", "base"))),
+        Ok(false)
+    );
+    assert!(reports_stateless(&ir));
+}
+
+#[test]
 fn ir_is_stateless_agrees_with_validation_on_non_boolean_cached_suppression() {
     let mut ir = document();
     let mut flag = parameter("flag", ValueKind::Boolean);

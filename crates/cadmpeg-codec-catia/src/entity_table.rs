@@ -1,6 +1,8 @@
 // SPDX-License-Identifier: Apache-2.0
 //! Framing and identity decode for outer `7C05` entity-table records.
 
+#![cfg_attr(not(test), deny(clippy::arithmetic_side_effects))]
+
 use cadmpeg_core::decode::{DecodeContext, View};
 use cadmpeg_core::CodecError;
 use serde::{Deserialize, Serialize};
@@ -154,17 +156,23 @@ pub(crate) struct ReferenceSignature {
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub(crate) struct ConsecutiveFields(u32);
+pub(crate) struct ConsecutiveFields {
+    first: u32,
+    second: u32,
+}
 
 impl ConsecutiveFields {
     pub(crate) fn new(first: u32) -> Option<Self> {
-        first.checked_add(1).map(|_| Self(first))
+        Some(Self {
+            first,
+            second: first.checked_add(1)?,
+        })
     }
     pub(crate) fn first(self) -> u32 {
-        self.0
+        self.first
     }
     pub(crate) fn second(self) -> u32 {
-        self.0 + 1
+        self.second
     }
 }
 
@@ -208,8 +216,8 @@ impl ReferenceSignatureToken {
         }
     }
 
-    fn instruction(&self, offset: usize) -> ReferenceSignatureInstruction {
-        match self {
+    fn instruction(&self, offset: usize) -> Option<ReferenceSignatureInstruction> {
+        Some(match self {
             Self::Symbol(symbol) => ReferenceSignatureInstruction::Symbol {
                 symbol: *symbol,
                 offset,
@@ -224,10 +232,10 @@ impl ReferenceSignatureToken {
             Self::Qualifier(selector) => ReferenceSignatureInstruction::Qualifier {
                 selector: *selector,
                 hash_offset: offset,
-                selector_offset: offset + 1,
+                selector_offset: offset.checked_add(1)?,
             },
             Self::Difference => ReferenceSignatureInstruction::Difference { offset },
-        }
+        })
     }
 }
 
@@ -255,24 +263,34 @@ impl ReferenceSignature {
         self.second_field_offset
     }
     pub(crate) fn signature_program(&self) -> Vec<ReferenceSignatureInstruction> {
+        let mut instructions = Vec::with_capacity(self.tokens.len());
         let mut offset = self.signature_offset;
-        self.tokens
-            .iter()
-            .map(|token| {
-                let instruction = token.instruction(offset);
-                offset += token.text().len();
-                instruction
-            })
-            .collect()
+        for token in &self.tokens {
+            let Some(instruction) = token.instruction(offset) else {
+                break;
+            };
+            instructions.push(instruction);
+            let Some(next) = offset.checked_add(token.text().len()) else {
+                break;
+            };
+            offset = next;
+        }
+        instructions
     }
 
     pub(crate) fn instruction_and_token_counts(&self) -> (usize, usize) {
-        let qualifier_count = self
+        let token_count = self
             .tokens
             .iter()
-            .filter(|token| matches!(token, ReferenceSignatureToken::Qualifier(_)))
-            .count();
-        (self.tokens.len(), self.tokens.len() + qualifier_count)
+            .map(|token| {
+                if matches!(token, ReferenceSignatureToken::Qualifier(_)) {
+                    2_usize
+                } else {
+                    1_usize
+                }
+            })
+            .sum();
+        (self.tokens.len(), token_count)
     }
 }
 
@@ -363,66 +381,66 @@ fn reference_signature_program(
                 if !expects_operand {
                     return None;
                 }
-                at += 1;
+                at = at.checked_add(1)?;
                 while bytes.get(at).is_some_and(u8::is_ascii_digit) {
-                    at += 1;
+                    at = at.checked_add(1)?;
                 }
                 program.push(ReferenceSignatureInstruction::Decimal {
                     digits: signature[start..at].to_owned(),
-                    offset: signature_offset + start,
+                    offset: signature_offset.checked_add(start)?,
                 });
                 expects_operand = false;
                 continue;
             }
             b'(' if !expects_operand => {
                 program.push(ReferenceSignatureInstruction::OpenCall {
-                    offset: signature_offset + start,
+                    offset: signature_offset.checked_add(start)?,
                 });
                 let next_depth = call_depth.checked_add(1)?;
                 call_depth = next_depth;
                 expects_operand = true;
-                at += 1;
+                at = at.checked_add(1)?;
                 continue;
             }
             b',' if call_depth != 0 && !expects_operand => {
                 program.push(ReferenceSignatureInstruction::Comma {
-                    offset: signature_offset + start,
+                    offset: signature_offset.checked_add(start)?,
                 });
                 expects_operand = true;
-                at += 1;
+                at = at.checked_add(1)?;
                 continue;
             }
             b')' if call_depth != 0 && !expects_operand => {
                 program.push(ReferenceSignatureInstruction::CloseCall {
-                    offset: signature_offset + start,
+                    offset: signature_offset.checked_add(start)?,
                 });
-                call_depth -= 1;
+                call_depth = call_depth.checked_sub(1)?;
                 expects_operand = false;
-                at += 1;
+                at = at.checked_add(1)?;
                 continue;
             }
             b'#' if !expects_operand => {
                 let selector_offset = start.checked_add(1)?;
                 let &selector_byte = bytes.get(selector_offset)?;
                 let selector = match selector_byte {
-                    byte @ b'0'..=b'9' => byte - b'0',
-                    byte @ b'A'..=b'F' => byte - b'A' + 10,
+                    byte @ b'0'..=b'9' => byte.checked_sub(b'0')?,
+                    byte @ b'A'..=b'F' => byte.checked_sub(b'A')?.checked_add(10)?,
                     _ => return None,
                 };
                 program.push(ReferenceSignatureInstruction::Qualifier {
                     selector,
-                    hash_offset: signature_offset + start,
-                    selector_offset: signature_offset + selector_offset,
+                    hash_offset: signature_offset.checked_add(start)?,
+                    selector_offset: signature_offset.checked_add(selector_offset)?,
                 });
-                at += 2;
+                at = at.checked_add(2)?;
                 continue;
             }
             b'-' if !expects_operand => {
                 program.push(ReferenceSignatureInstruction::Difference {
-                    offset: signature_offset + start,
+                    offset: signature_offset.checked_add(start)?,
                 });
                 expects_operand = true;
-                at += 1;
+                at = at.checked_add(1)?;
                 continue;
             }
             _ => return None,
@@ -432,10 +450,10 @@ fn reference_signature_program(
         }
         program.push(ReferenceSignatureInstruction::Symbol {
             symbol,
-            offset: signature_offset + start,
+            offset: signature_offset.checked_add(start)?,
         });
         expects_operand = false;
-        at += 1;
+        at = at.checked_add(1)?;
     }
     (!expects_operand && call_depth == 0).then_some(program)
 }
@@ -455,13 +473,18 @@ fn reference_signature_has_one_outer_call(program: &[ReferenceSignatureInstructi
     let mut depth = 0_usize;
     for (ordinal, instruction) in program.iter().enumerate().skip(1) {
         match instruction {
-            ReferenceSignatureInstruction::OpenCall { .. } => depth += 1,
+            ReferenceSignatureInstruction::OpenCall { .. } => {
+                let Some(next) = depth.checked_add(1) else {
+                    return false;
+                };
+                depth = next;
+            }
             ReferenceSignatureInstruction::CloseCall { .. } => {
                 let Some(next) = depth.checked_sub(1) else {
                     return false;
                 };
                 depth = next;
-                if depth == 0 && ordinal + 1 != program.len() {
+                if depth == 0 && ordinal.checked_add(1) != Some(program.len()) {
                     return false;
                 }
             }
@@ -583,18 +606,20 @@ pub(crate) fn value_packets(
         numeric_value_packets(payload, &e8_opcode_offsets, &marker_offsets, &atom_offsets);
     packets.extend(e9_scalar_packets(payload, &opcode_offsets, &atom_offsets));
     for packet in opcode_offsets.iter().copied().filter_map(|index| {
-        if let Some([0xe9, _, _, layout, 0x37, 0xfe, 0xfe]) = payload.get(index..index + 7) {
+        if let Some([0xe9, _, _, layout, 0x37, 0xfe, 0xfe]) =
+            payload.get(index..index.checked_add(7)?)
+        {
             return Some(EntityValuePacket::Layout {
                 offset: index,
-                type_selector: View::u16_le_at(payload, index + 1)?,
+                type_selector: View::u16_le_at(payload, index.checked_add(1)?)?,
                 layout: *layout,
-                layout_offset: index + 3,
+                layout_offset: index.checked_add(3)?,
             });
         }
-        match payload.get(index..index + 6) {
+        match payload.get(index..index.checked_add(6)?) {
             Some([0xe8, _, _, 0x37, 0xfe, 0xfe]) => Some(EntityValuePacket::Compact {
                 offset: index,
-                value_selector: View::u16_le_at(payload, index + 1)?,
+                value_selector: View::u16_le_at(payload, index.checked_add(1)?)?,
             }),
             _ => None,
         }
@@ -631,10 +656,10 @@ fn e9_scalar_packets<'a>(
             let scalar_offset = offset.checked_add(6)?;
             let scalar_end = scalar_offset.checked_add(9)?;
             let packet_end = offset.checked_add(25)?;
-            (payload.get(offset..scalar_offset + 1) == Some(PREFIX.as_slice())
+            (payload.get(offset..scalar_offset.checked_add(1)?) == Some(PREFIX.as_slice())
                 && payload.get(scalar_end..packet_end) == Some(TRAILER.as_slice()))
             .then_some(())?;
-            let bits = View::u64_le_at(payload, scalar_offset + 1)?;
+            let bits = View::u64_le_at(payload, scalar_offset.checked_add(1)?)?;
             f64::from_bits(bits)
                 .is_finite()
                 .then_some(EntityValuePacket::E9Scalar {
@@ -669,11 +694,12 @@ fn numeric_value_packets(
         }
     }
     let mut isolated = Vec::new();
-    let mut earlier_end = 0usize;
+    let mut earlier_end = 0_usize;
     for (index, (_, range)) in candidates.iter().enumerate() {
         let overlaps = earlier_end > range.start
-            || candidates
-                .get(index + 1)
+            || index
+                .checked_add(1)
+                .and_then(|next| candidates.get(next))
                 .is_some_and(|(_, next)| next.start < range.end);
         earlier_end = earlier_end.max(range.end);
         isolated.push(!overlaps);
@@ -693,35 +719,35 @@ fn parse_numeric_value_packet(
         let (prefix0, at) = compact_atom(payload, offset)?;
         let (prefix1, at) = compact_atom(payload, at)?;
         (payload.get(at) == Some(&0xe8)).then_some(())?;
-        let selector = View::u16_le_at(payload, at + 1)?;
-        (payload.get(at + 3) == Some(&0x37)).then_some(())?;
-        let (layout_atom, at) = one_byte_atom(payload, at + 4)?;
+        let selector = View::u16_le_at(payload, at.checked_add(1)?)?;
+        (payload.get(at.checked_add(3)?) == Some(&0x37)).then_some(())?;
+        let (layout_atom, at) = one_byte_atom(payload, at.checked_add(4)?)?;
         let (value_atom, at) = one_byte_atom(payload, at)?;
         Some((prefix0, prefix1, selector, layout_atom, value_atom, at))
     })()?;
     let mut items = Vec::new();
-    let mut binary64_count = 0usize;
+    let mut binary64_count = 0_usize;
     loop {
         let &code = payload.get(at)?;
         match code {
             0xe6 => {
                 let end = at.checked_add(9)?;
-                let bits = finite_bits_at(payload, at + 1)?;
+                let bits = finite_bits_at(payload, at.checked_add(1)?)?;
                 items.push(NumericPacketItem::Binary64 { bits, offset: at });
-                binary64_count += 1;
+                binary64_count = binary64_count.checked_add(1)?;
                 at = end;
             }
             0xe7 => {
                 items.push(NumericPacketItem::UnitLiteral { offset: at });
-                at += 1;
+                at = at.checked_add(1)?;
             }
             0xe8 => {
                 items.push(NumericPacketItem::ZeroLiteral { offset: at });
-                at += 1;
+                at = at.checked_add(1)?;
             }
             code @ 0xe9 => {
                 items.push(NumericPacketItem::Control { code, offset: at });
-                at += 1;
+                at = at.checked_add(1)?;
             }
             0xfe => break,
             _ => return None,
@@ -732,9 +758,9 @@ fn parse_numeric_value_packet(
     }
     let terminator_start = at;
     while payload.get(at) == Some(&0xfe) {
-        at += 1;
+        at = at.checked_add(1)?;
     }
-    let terminator_count = at - terminator_start;
+    let terminator_count = at.checked_sub(terminator_start)?;
     if offset == 0 && at == payload.len() && terminator_count >= 2 {
         return None;
     }
@@ -777,13 +803,21 @@ pub(crate) enum EntityBody {
 impl EntityRecord {
     pub(crate) fn total_len(&self) -> usize {
         match &self.body {
-            EntityBody::Inline(bytes) => 6 + bytes.len(),
+            EntityBody::Inline(bytes) => [6_usize, bytes.len()].into_iter().sum(),
             EntityBody::Nested {
                 prefix,
                 suffix,
                 value_payload,
                 record_suffix,
-            } => 24 + prefix.len() + suffix.len() + value_payload.len() + record_suffix.len(),
+            } => [
+                24_usize,
+                prefix.len(),
+                suffix.len(),
+                value_payload.len(),
+                record_suffix.len(),
+            ]
+            .into_iter()
+            .sum(),
         }
     }
 
@@ -804,11 +838,13 @@ pub(crate) struct EntityRuns {
 
 pub(crate) fn parse_runs(ctx: &DecodeContext<'_>, data: &[u8]) -> Result<EntityRuns, CodecError> {
     let mut runs = Vec::new();
-    let mut unread = 0;
+    let mut unread = 0_usize;
     for candidates in parse_candidate_runs(data) {
         let before_graph = graph_root_after(data, &candidates).is_some();
         let Some(identities) = unique_monotone_run(&candidates) else {
-            unread += usize::from(before_graph);
+            unread = unread
+                .checked_add(usize::from(before_graph))
+                .ok_or_else(|| CodecError::malformed("CATIA unread entity run count overflow"))?;
             continue;
         };
         let mut records = Vec::new();
@@ -825,7 +861,9 @@ pub(crate) fn parse_runs(ctx: &DecodeContext<'_>, data: &[u8]) -> Result<EntityR
         if complete {
             runs.push(records);
         } else {
-            unread += usize::from(before_graph);
+            unread = unread
+                .checked_add(usize::from(before_graph))
+                .ok_or_else(|| CodecError::malformed("CATIA unread entity run count overflow"))?;
         }
     }
     Ok(EntityRuns { runs, unread })
@@ -835,42 +873,13 @@ pub(crate) fn parse_runs(ctx: &DecodeContext<'_>, data: &[u8]) -> Result<EntityR
 fn graph_root_after(data: &[u8], run: &[EntityRecordCandidates]) -> Option<usize> {
     let last = run.last()?;
     let end = last.pos.checked_add(last.total_len)?;
-    (data.get(end) == Some(&0xde)).then_some(end + 1)
-}
-
-pub(crate) fn paired_object_graph_roots(data: &[u8]) -> std::collections::HashMap<usize, usize> {
-    let mut roots = std::collections::HashMap::new();
-    for candidates in parse_candidate_runs(data) {
-        if unique_monotone_run(&candidates).is_none() {
-            continue;
-        }
-        if let Some(root) = graph_root_after(data, &candidates) {
-            roots.insert(root, candidates.len());
-        }
-    }
-    roots
+    (data.get(end) == Some(&0xde)).then_some(end.checked_add(1)?)
 }
 
 fn parse_candidate_runs(data: &[u8]) -> Vec<Vec<EntityRecordCandidates>> {
-    let mut roots = Vec::new();
-    let mut enclosing_end = 0usize;
-    for pos in memchr::memmem::find_iter(data, &[0x7c, 0x05]) {
-        let Some(total_len) =
-            View::u32_le_at(data, pos + 2).and_then(|len| usize::try_from(len).ok())
-        else {
-            continue;
-        };
-        let Some(end) = pos.checked_add(total_len).filter(|end| *end <= data.len()) else {
-            continue;
-        };
-        if end <= enclosing_end {
-            continue;
-        }
-        if let Some(candidate) = parse_candidate_variants(data, pos) {
-            enclosing_end = enclosing_end.max(end);
-            roots.push(candidate);
-        }
-    }
+    let roots = crate::wire::source_frame::blocks(data, 0x05, 0, |frame| {
+        parse_candidate_variants(data, frame.start)
+    });
     let mut candidate_runs = Vec::<Vec<EntityRecordCandidates>>::new();
     for candidate in roots {
         if let Some(run) = candidate_runs.last_mut().filter(|run| {
@@ -1015,10 +1024,13 @@ fn parse_candidate_variants(data: &[u8], pos: usize) -> Option<EntityRecordCandi
         return None;
     }
 
-    let lead = *data.get(pos + 6)?;
-    if lead == 0x03 && data.get(pos + 7..pos + 9) != Some(&[0x7c, 0x06]) {
-        let identities = inline_prefix_identity(data, pos + 7, end).map_or_else(
-            || identity_candidates(data, pos + 7, end, true),
+    let p6 = pos.checked_add(6)?;
+    let p7 = pos.checked_add(7)?;
+    let p9 = pos.checked_add(9)?;
+    let lead = *data.get(p6)?;
+    if lead == 0x03 && data.get(p7..p9) != Some(&[0x7c, 0x06]) {
+        let identities = inline_prefix_identity(data, p7, end).map_or_else(
+            || identity_candidates(data, p7, end, true),
             |identity| vec![identity],
         );
         return (!identities.is_empty()).then_some(EntityRecordCandidates {
@@ -1030,32 +1042,32 @@ fn parse_candidate_variants(data: &[u8], pos: usize) -> Option<EntityRecordCandi
         });
     }
     if lead == PROXY_LEAD {
-        let (entity_id, body_end) = proxy_identity(data.get(pos + 6..end)?, ProxyForm::COMPACT)?;
+        let (entity_id, body_end) = proxy_identity(data.get(p6..end)?, ProxyForm::COMPACT)?;
         return Some(EntityRecordCandidates {
             pos,
             total_len,
             lead,
             layout: EntityRecordLayout::Inline,
             identities: vec![EntityIdentityCandidate {
-                delimiter: pos + 6 + body_end - 5,
+                delimiter: p6.checked_add(body_end)?.checked_sub(5)?,
                 entity_id,
             }],
         });
     }
     if total_len < 19
         || !matches!(lead, 0x00 | 0x01 | 0x02 | 0x07)
-        || data.get(pos.checked_add(7)?..pos.checked_add(9)?)? != [0x7c, 0x06]
+        || data.get(p7..p9)? != [0x7c, 0x06]
     {
         return None;
     }
-    let definition_len = View::u32_le_at(data, pos + 9)?;
+    let definition_len = View::u32_le_at(data, p9)?;
     let definition_len_usize = usize::try_from(definition_len).ok()?;
-    let definition_end = pos.checked_add(7)?.checked_add(definition_len_usize)?;
+    let definition_end = p7.checked_add(definition_len_usize)?;
     if definition_len_usize < 11 || definition_end > end {
         return None;
     }
-    let definition_start = pos + 13;
-    let value_len = View::u32_le_at(data, definition_end + 2)?;
+    let definition_start = pos.checked_add(13)?;
+    let value_len = View::u32_le_at(data, definition_end.checked_add(2)?)?;
     let value_len_usize = usize::try_from(value_len).ok()?;
     let value_end = definition_end.checked_add(value_len_usize)?;
     if value_len_usize < 6 || value_end > end {
@@ -1084,7 +1096,7 @@ fn ea_entity_identity(data: &[u8], at: usize, end: usize) -> Option<EntityIdenti
     if data.get(at) != Some(&0xea) || at.checked_add(5)? > end {
         return None;
     }
-    let entity_id = View::u32_le_at(data, at + 1)?;
+    let entity_id = View::u32_le_at(data, at.checked_add(1)?)?;
     (entity_id != 0).then_some(EntityIdentityCandidate {
         delimiter: at,
         entity_id,
@@ -1130,7 +1142,10 @@ fn identity_candidates(
                     .checked_add(5)
                     .is_some_and(|candidate_end| candidate_end <= end)
                 {
-                    let Some(entity_id) = View::u32_le_at(data, at + 1) else {
+                    let Some(id_at) = at.checked_add(1) else {
+                        break;
+                    };
+                    let Some(entity_id) = View::u32_le_at(data, id_at) else {
                         break;
                     };
                     if entity_id != 0 {
@@ -1140,21 +1155,35 @@ fn identity_candidates(
                         });
                     }
                 }
-                at += 1;
+                let Some(next) = at.checked_add(1) else {
+                    break;
+                };
+                at = next;
             }
             0x32 if at
                 .checked_add(5)
                 .is_some_and(|candidate_end| candidate_end <= end) =>
             {
-                at += 5;
+                let Some(next) = at.checked_add(5) else {
+                    break;
+                };
+                at = next;
             }
             0xfe if skip_fixed_fields
                 && at.checked_add(1).and_then(|next| data.get(next)) == Some(&0xf6)
                 && at.checked_add(18).is_some_and(|frame_end| frame_end <= end) =>
             {
-                at += 18;
+                let Some(next) = at.checked_add(18) else {
+                    break;
+                };
+                at = next;
             }
-            _ => at += 1,
+            _ => {
+                let Some(next) = at.checked_add(1) else {
+                    break;
+                };
+                at = next;
+            }
         }
     }
     identities
@@ -1168,7 +1197,7 @@ fn materialize_record(
     let record_end = candidate.pos.checked_add(candidate.total_len)?;
     let body = match candidate.layout {
         EntityRecordLayout::Inline => {
-            let bytes = data.get(candidate.pos + 6..record_end)?;
+            let bytes = data.get(candidate.pos.checked_add(6)?..record_end)?;
             EntityBody::Inline(bytes.to_vec())
         }
         EntityRecordLayout::Nested {
@@ -1177,7 +1206,7 @@ fn materialize_record(
         } => {
             let definition_start = candidate.pos.checked_add(13)?;
             let identity_end = identity.delimiter.checked_add(5)?;
-            let value_payload = data.get(definition_end + 6..value_end)?;
+            let value_payload = data.get(definition_end.checked_add(6)?..value_end)?;
             let prefix = data.get(definition_start..identity.delimiter)?;
             EntityBody::Nested {
                 prefix: prefix.to_vec(),
@@ -1200,14 +1229,22 @@ pub(crate) fn parse_definition_schema_selectors(prefix: &[u8]) -> Vec<Definition
     let mut at = 0;
     while at < prefix.len() {
         let selector = match prefix.get(at) {
-            Some(0x32) => View::u32_le_at(prefix, at + 1),
+            Some(0x32) => at
+                .checked_add(1)
+                .and_then(|next| View::u32_le_at(prefix, next)),
             _ => None,
         };
         if let Some(value) = selector {
             selectors.push(DefinitionSchemaSelector { value, offset: at });
-            at += 5;
+            let Some(next) = at.checked_add(5) else {
+                break;
+            };
+            at = next;
         } else {
-            at += 1;
+            let Some(next) = at.checked_add(1) else {
+                break;
+            };
+            at = next;
         }
     }
     selectors
@@ -1220,7 +1257,7 @@ pub(crate) fn parse_numeric_pair(payload: &[u8]) -> Option<NumericPair> {
     if payload.get(at) != Some(&0xe8) {
         return None;
     }
-    at += 1;
+    at = at.checked_add(1)?;
     let (type_atom, next) = compact_atom(payload, at)?;
     if type_atom != 4872 {
         return None;
@@ -1229,7 +1266,7 @@ pub(crate) fn parse_numeric_pair(payload: &[u8]) -> Option<NumericPair> {
     if payload.get(at) != Some(&0x37) {
         return None;
     }
-    at += 1;
+    at = at.checked_add(1)?;
     let (layout_atom, next) = one_byte_atom(payload, at)?;
     let (value_atom, next) = one_byte_atom(payload, next)?;
     if layout_atom != 3 || value_atom != 1 {
@@ -1242,12 +1279,12 @@ pub(crate) fn parse_numeric_pair(payload: &[u8]) -> Option<NumericPair> {
         match *payload.get(at)? {
             0xe6 => {
                 let end = at.checked_add(9)?;
-                let bits = finite_bits_at(payload, at + 1)?;
+                let bits = finite_bits_at(payload, at.checked_add(1)?)?;
                 at = end;
                 Some(NumericPairSlot::Binary64 { bits, offset })
             }
             0xe8 => {
-                at += 1;
+                at = at.checked_add(1)?;
                 Some(NumericPairSlot::ZeroLiteral { offset })
             }
             _ => None,
@@ -1283,7 +1320,7 @@ pub(crate) fn parse_reference_signature(payload: &[u8]) -> Option<ReferenceSigna
         if payload.get(at) != Some(&0xe8) {
             return None;
         }
-        at += 1;
+        at = at.checked_add(1)?;
         let (type_atom, next) = compact_atom(payload, at)?;
         if type_atom != 3851 {
             return None;
@@ -1292,13 +1329,17 @@ pub(crate) fn parse_reference_signature(payload: &[u8]) -> Option<ReferenceSigna
         if payload.get(at) != Some(&0x37) {
             return None;
         }
-        let (layout_atom, next) = one_byte_atom(payload, at + 1)?;
+        let (layout_atom, next) = one_byte_atom(payload, at.checked_add(1)?)?;
         at = next;
         if payload.get(at) != Some(&0x81) {
             return None;
         }
-        at += 1;
-        let signature_end = payload.get(at..)?.iter().position(|byte| *byte == 0xfe)? + at;
+        at = at.checked_add(1)?;
+        let signature_end = payload
+            .get(at..)?
+            .iter()
+            .position(|byte| *byte == 0xfe)?
+            .checked_add(at)?;
         let signature_offset = at;
         let signature_bytes = payload.get(signature_offset..signature_end)?;
         if signature_bytes.is_empty()
@@ -1315,17 +1356,17 @@ pub(crate) fn parse_reference_signature(payload: &[u8]) -> Option<ReferenceSigna
         {
             return None;
         }
-        at = signature_end + 1;
+        at = signature_end.checked_add(1)?;
         let second_field_offset = at;
         if payload.get(at) != Some(&0x32) {
             return None;
         }
-        let second_field = View::u32_le_at(payload, at + 1)?;
+        let second_field = View::u32_le_at(payload, at.checked_add(1)?)?;
         let fields = ConsecutiveFields::new(first_field)?;
         if fields.second() != second_field {
             return None;
         }
-        let (closing_atom, next) = one_byte_atom(payload, at + 5)?;
+        let (closing_atom, next) = one_byte_atom(payload, at.checked_add(5)?)?;
         let entity_instruction_count = signature_program
             .iter()
             .filter(|instruction| {
@@ -1345,15 +1386,16 @@ pub(crate) fn parse_reference_signature(payload: &[u8]) -> Option<ReferenceSigna
         if payload.get(at) != Some(&0xe9) {
             return None;
         }
-        let (closing_type_atom, next) = compact_atom(payload, at + 1)?;
+        let (closing_type_atom, next) = compact_atom(payload, at.checked_add(1)?)?;
         if closing_type_atom != 3864 {
             return None;
         }
         at = next;
-        if payload.get(at..at + 5) != Some(&[0x08, 0x37, 0xfe, 0xfe, 0xfe]) {
+        let end = at.checked_add(5)?;
+        if payload.get(at..end) != Some(&[0x08, 0x37, 0xfe, 0xfe, 0xfe]) {
             return None;
         }
-        if at + 5 != payload.len() {
+        if end != payload.len() {
             return None;
         }
         let tokens = signature_program
@@ -1373,7 +1415,7 @@ pub(crate) fn parse_reference_signature(payload: &[u8]) -> Option<ReferenceSigna
 fn one_byte_atom(data: &[u8], at: usize) -> Option<(u32, usize)> {
     let byte = *data.get(at)?;
     match byte {
-        0x80..=0xd0 => Some((u32::from(byte - 0x80), at + 1)),
+        0x80..=0xd0 => Some((u32::from(byte.checked_sub(0x80)?), at.checked_add(1)?)),
         _ => None,
     }
 }

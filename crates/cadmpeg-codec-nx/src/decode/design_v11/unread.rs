@@ -1,6 +1,8 @@
 // SPDX-License-Identifier: Apache-2.0
 //! What the design layer of an NX part leaves unread, charged once per part.
 
+#![cfg_attr(not(test), deny(clippy::arithmetic_side_effects))]
+
 use std::collections::BTreeMap;
 
 use cadmpeg_ir::design::feature::FeatureOperation;
@@ -18,7 +20,10 @@ struct Labels<'a>(BTreeMap<&'a str, usize>);
 
 impl<'a> Labels<'a> {
     fn add(&mut self, operation: &'a Operation) {
-        *self.0.entry(operation.label.as_str()).or_default() += 1;
+        let count: &mut usize = self.0.entry(operation.label.as_str()).or_default();
+        if let Some(next) = count.checked_add(1_usize) {
+            *count = next;
+        }
     }
 
     fn charge(&self, code: NxLossCode, unread: &str, losses: &mut Vec<LossNote>) {
@@ -41,6 +46,7 @@ pub(super) struct Unread<'a> {
     unresolved: Labels<'a>,
     incomplete: Labels<'a>,
     sketch_entities: usize,
+    sketches: usize,
 }
 
 impl<'a> Unread<'a> {
@@ -56,11 +62,17 @@ impl<'a> Unread<'a> {
             _ => {}
         }
         if let Definition::Sketch(sketch) = &operation.definition {
-            self.sketch_entities += sketch
+            if let Some(next) = self.sketches.checked_add(1_usize) {
+                self.sketches = next;
+            }
+            let entity_count = sketch
                 .entities
                 .iter()
                 .filter(|entity| matches!(entity.content, SketchEntityContent::Native(_)))
                 .count();
+            if let Some(next) = self.sketch_entities.checked_add(entity_count) {
+                self.sketch_entities = next;
+            }
         }
     }
 
@@ -89,7 +101,7 @@ impl<'a> Unread<'a> {
         };
         let failed = counted(OperationState::failed);
         let following = counted(OperationState::follows_current_feature);
-        if failed + following != 0 {
+        if failed != 0 || following != 0 {
             losses.push(NxLossCode::FeatureStateOmitted.note(format!(
                 "{failed} NX feature operation(s) failed or give a warning, and {following} follow \
                  the current feature. The decoder states neither."
@@ -134,6 +146,12 @@ impl<'a> Unread<'a> {
             losses.push(NxLossCode::SketchNativeSemantics.note(format!(
                 "{} NX sketch entit(ies) state their native class and no solved curve.",
                 self.sketch_entities
+            )));
+        }
+        if self.sketches != 0 {
+            losses.push(NxLossCode::SketchConstraintsUnread.note(format!(
+                "The decoder reads no constraint and no dimension of the {} NX sketch(es).",
+                self.sketches
             )));
         }
     }

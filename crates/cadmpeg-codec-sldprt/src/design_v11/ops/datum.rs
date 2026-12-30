@@ -48,6 +48,7 @@ type Named = (FeatureId, Option<String>);
 #[derive(Default)]
 pub(super) struct Losses {
     pub(super) unread: Vec<Named>,
+    disagreed: Vec<Named>,
     constructed_axis: Vec<Named>,
     angled_axis: Vec<Named>,
     support_assumed: Vec<Named>,
@@ -61,6 +62,11 @@ impl Losses {
                 "user datums state neither what they follow nor their geometry: the decoder \
                  reads neither from their records",
                 &self.unread,
+            ),
+            (
+                SldprtLossCode::DesignDatumUnresolved,
+                "user datums read frame records that disagreed or could not be settled",
+                &self.disagreed,
             ),
             (
                 SldprtLossCode::DesignDatumPlaneAxisConstructed,
@@ -136,8 +142,15 @@ pub(super) fn read(mut reader: Reader<'_>) -> Option<FeatureOperation> {
     let datum = || (reader.feature.id.clone(), reader.feature.name.clone());
     let losses = &mut reader.out.datums;
     let silent = states_nothing(&element);
+    let frame_disagreed = read.datums.planes.get(&record.id).is_some_and(|plane| {
+        plane.frame_form == crate::resolved_features::datums::PlaneDataForm::Disagreed
+    });
     if silent {
-        losses.unread.push(datum());
+        if frame_disagreed {
+            losses.disagreed.push(datum());
+        } else {
+            losses.unread.push(datum());
+        }
     }
     if let Some(plane) = read
         .datums

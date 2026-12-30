@@ -6,7 +6,7 @@ use cadmpeg_ir::scalar::reference::ReferenceRule;
 use cadmpeg_ir::scalar::FinitePoint3;
 use cadmpeg_ir::scalar::UnitVector3;
 
-#[derive(Debug, Clone, Copy)]
+#[derive(Debug, Clone, Copy, PartialEq)]
 pub(super) struct Frame {
     pub(super) origin: Point3,
     pub(super) x: Vector3,
@@ -69,5 +69,11 @@ pub(super) fn rotate_about(point: Point3, center: Point3, axis: Vector3, angle: 
 /// `axis` (Rodrigues' rotation formula).
 pub(super) fn turn(vector: Vector3, axis: Vector3, angle: f64) -> Vector3 {
     let (sin, cos) = angle.sin_cos();
-    vector.scale(cos) + axis.cross(vector).scale(sin) + axis.scale(axis.dot(vector) * (1.0 - cos))
+    let cross = axis.cross(vector);
+    let along = axis.dot(vector) * (1.0 - cos);
+    Vector3::new(
+        vector.x * cos + cross.x * sin + axis.x * along,
+        vector.y * cos + cross.y * sin + axis.y * along,
+        vector.z * cos + cross.z * sin + axis.z * along,
+    )
 }

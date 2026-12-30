@@ -87,6 +87,9 @@ pub(crate) enum InventorLossCode {
     FeatureProfileBodyUndecoded,
     /// Splitting a composite loop region exceeded `SPLIT_LOOP_LIMIT`.
     FeatureProfileSplitLoopLimitReached,
+    /// Splitting a composite loop region was refused because an unselected
+    /// or incomplete curve touched or lay inside the selected material.
+    FeatureProfileSplitRefused,
     /// A feature label name stores unpaired UTF-16 surrogates, which the
     /// neutral name replaces.
     FeatureLabelNameReplaced,
@@ -193,6 +196,7 @@ pub(crate) enum InventorLossCode {
     FeatureHoleOperandsNative,
     FeatureShellOperandsNative,
     FeatureCombineOperandsNative,
+    FeatureMotionOperandsNative,
     FeatureStitchOperandsNative,
     FeatureSheetMetalStyleVersionUnread,
     FeatureRevolveOperandsNative,
@@ -300,8 +304,39 @@ pub(crate) enum InventorLossCode {
     AssemblyDesignViewUnmatched,
     AssemblyInstanceStateUnlinked,
     AssemblyOccurrenceRecordUnread,
-    AssemblyOccurrenceNameBlockUnattributed,
+    /// A `UFRxDoc` record that stands for a document has an `AmDc` occurrence.
+    AssemblyOccurrenceKindConflict,
+    /// A `UFRxDoc` occurrence names no external reference.
+    AssemblyOccurrenceWithoutReference,
+    /// A family-member reference names no factory, or the factory flag of a
+    /// reference does not agree with the members that name it.
+    AssemblyFamilyMemberUnlinked,
     AssemblyLodTableUnattributed,
+    /// The occurrence patterns of a `UFRxDoc` model state stay in the native
+    /// records without a component pattern (AS-03).
+    AssemblyOccurrencePatternNative,
+    /// A `UFRxDoc` model state stores an occurrence-pattern count that is not
+    /// zero, and the stream is read without a pattern table (AS-03).
+    AssemblyOccurrencePatternCountAssumed,
+    /// A retained occurrence pattern names a source or a copy that the read
+    /// occurrence table does not have exactly once (AS-03).
+    AssemblyOccurrencePatternIdUnlinked,
+    /// The copies of a retained occurrence pattern do not fill the grid of its
+    /// extents, the pattern has no source, or it names an occurrence more than
+    /// once (AS-03).
+    AssemblyOccurrencePatternGridUnmatched,
+    /// A source of a retained occurrence pattern and its copies instantiate
+    /// more than one external reference (AS-03).
+    AssemblyOccurrencePatternPrototypeMismatch,
+    /// Occurrence patterns are read in the layout of section-version entry 2
+    /// of 17, and the entry has another value (AS-03).
+    AssemblyOccurrencePatternVersionAssumed,
+    /// A copy of a retained occurrence pattern stores a state word other than
+    /// 1, whose meaning is unknown (AS-03).
+    AssemblyOccurrencePatternStateUnattributed,
+    /// The model-state count does not settle the form of the level-of-detail
+    /// table, and a form that fits is assumed.
+    AssemblyLodTableFormAssumed,
     /// An occurrence is read as suppressed from the occurrence state record's
     /// suppression bit, which no stored state of the document confirms.
     AssemblySuppressionAssumed,
@@ -463,6 +498,7 @@ impl InventorLossCode {
             }
             Self::FeatureProfileBodyUndecoded => "feature.profile-body-undecoded",
             Self::FeatureProfileSplitLoopLimitReached => "feature.profile-split-loop-limit-reached",
+            Self::FeatureProfileSplitRefused => "feature.profile-split-refused",
             Self::FeatureLabelNameReplaced => "feature.label-name-replaced",
             Self::FeatureRectangularPatternOperandsNative => {
                 "feature.rectangular-pattern-operands-native"
@@ -610,6 +646,7 @@ impl InventorLossCode {
             Self::FeatureHoleOperandsNative => "feature.hole-operands-native",
             Self::FeatureShellOperandsNative => "feature.shell-operands-native",
             Self::FeatureCombineOperandsNative => "feature.combine-operands-native",
+            Self::FeatureMotionOperandsNative => "feature.motion-operands-native",
             Self::FeatureStitchOperandsNative => "feature.stitch-operands-native",
             Self::FeatureNativeClassUnrecognized => "feature.native-class-unrecognized",
             Self::FeatureFaceDraftOperandsNative => "feature.face-draft-operands-native",
@@ -723,10 +760,28 @@ impl InventorLossCode {
             Self::AssemblyDesignViewUnmatched => "assembly.design-view-unmatched",
             Self::AssemblyInstanceStateUnlinked => "assembly.instance-state-unlinked",
             Self::AssemblyLodTableUnattributed => "assembly.lod-table-unattributed",
-            Self::AssemblyOccurrenceRecordUnread => "assembly.occurrence-record-unread",
-            Self::AssemblyOccurrenceNameBlockUnattributed => {
-                "assembly.occurrence-name-block-unattributed"
+            Self::AssemblyOccurrencePatternNative => "assembly.occurrence-pattern-native",
+            Self::AssemblyOccurrencePatternCountAssumed => {
+                "assembly.occurrence-pattern-count-assumed"
             }
+            Self::AssemblyOccurrencePatternIdUnlinked => "assembly.occurrence-pattern-id-unlinked",
+            Self::AssemblyOccurrencePatternGridUnmatched => {
+                "assembly.occurrence-pattern-grid-unmatched"
+            }
+            Self::AssemblyOccurrencePatternPrototypeMismatch => {
+                "assembly.occurrence-pattern-prototype-mismatch"
+            }
+            Self::AssemblyOccurrencePatternVersionAssumed => {
+                "assembly.occurrence-pattern-version-assumed"
+            }
+            Self::AssemblyOccurrencePatternStateUnattributed => {
+                "assembly.occurrence-pattern-state-unattributed"
+            }
+            Self::AssemblyLodTableFormAssumed => "assembly.lod-table-form-assumed",
+            Self::AssemblyOccurrenceRecordUnread => "assembly.occurrence-record-unread",
+            Self::AssemblyOccurrenceKindConflict => "assembly.occurrence-kind-conflict",
+            Self::AssemblyOccurrenceWithoutReference => "assembly.occurrence-without-reference",
+            Self::AssemblyFamilyMemberUnlinked => "assembly.family-member-unlinked",
             Self::AssemblySuppressionAssumed => "assembly.suppression-assumed",
             Self::AssemblyOccurrenceWithoutBlock => "assembly.occurrence-without-block",
             Self::AssemblyConstraintKindNative => "assembly.constraint-kind-native",
@@ -827,7 +882,7 @@ impl InventorLossCode {
             | Self::RseSegmentPairUntyped
             | Self::RseAuxiliarySectionUntyped
             | Self::AssemblyLodTableUnattributed
-            | Self::AssemblyOccurrenceNameBlockUnattributed
+            | Self::AssemblyOccurrencePatternStateUnattributed
             | Self::RsePmDcRecordUnread
             | Self::RsePmDcVersionUnread => LossTaxonomy::RecordNotTyped,
             Self::FeatureRecordMalformed
@@ -944,6 +999,7 @@ impl InventorLossCode {
             | Self::FeatureHoleOperandsNative
             | Self::FeatureShellOperandsNative
             | Self::FeatureCombineOperandsNative
+            | Self::FeatureMotionOperandsNative
             | Self::FeatureStitchOperandsNative
             | Self::FeatureNativeClassUnrecognized
             | Self::FeatureFaceDraftOperandsNative
@@ -994,6 +1050,7 @@ impl InventorLossCode {
             | Self::FeatureLoftFinalModelContradicts
             | Self::FeatureProfileBodyUndecoded
             | Self::FeatureProfileSplitLoopLimitReached
+            | Self::FeatureProfileSplitRefused
             | Self::SketchConstructionUnresolved
             | Self::SketchConstructionCarrierConflict
             | Self::SketchDegenerateLineNative
@@ -1086,18 +1143,28 @@ impl InventorLossCode {
             | Self::AssemblyVisibilityUnread
             | Self::AssemblyDesignViewUnmatched
             | Self::AssemblyInstanceStateUnlinked
-            | Self::AssemblyOccurrenceWithoutBlock => LossTaxonomy::AssemblyComponentsExternal,
+            | Self::AssemblyOccurrenceWithoutBlock
+            | Self::AssemblyOccurrenceKindConflict
+            | Self::AssemblyOccurrenceWithoutReference => LossTaxonomy::AssemblyComponentsExternal,
             Self::AssemblyConstraintPathNative => LossTaxonomy::AssemblyComponentsExternal,
             Self::AssemblyConstraintKindNative
             | Self::AssemblyConstraintProjectionNative
             | Self::AssemblyConstraintOperandsNative
             | Self::AssemblyConstraintLimitsNative
             | Self::AssemblyFeatureNative
+            | Self::AssemblyOccurrencePatternNative
             | Self::AssemblyFeatureOperandsNative
             | Self::AssemblySketchFaceNative => LossTaxonomy::FeatureHistoryRetained,
             Self::AssemblyConstraintGeometryNative => LossTaxonomy::RecordNotTyped,
             Self::AssemblyConstraintNotSatisfied => LossTaxonomy::DecodeDiagnostic,
-            Self::AssemblySuppressionAssumed => LossTaxonomy::DecodeDiagnostic,
+            Self::AssemblySuppressionAssumed
+            | Self::AssemblyLodTableFormAssumed
+            | Self::AssemblyOccurrencePatternCountAssumed
+            | Self::AssemblyOccurrencePatternIdUnlinked
+            | Self::AssemblyFamilyMemberUnlinked
+            | Self::AssemblyOccurrencePatternPrototypeMismatch
+            | Self::AssemblyOccurrencePatternVersionAssumed
+            | Self::AssemblyOccurrencePatternGridUnmatched => LossTaxonomy::DecodeDiagnostic,
             Self::AssemblyPlacementNotTransferred => LossTaxonomy::AssemblyPlacementsNotTransferred,
             Self::SourceDialectUnverified | Self::KernelDialectUnverified => {
                 LossTaxonomy::SourceDialectUnverified
@@ -1135,7 +1202,10 @@ impl InventorLossCode {
         count: usize,
         message: impl FnOnce(usize) -> String,
     ) -> Option<LossNote> {
-        (count != 0).then(|| self.note(message(count)))
+        (count != 0).then(|| {
+            self.note(message(count))
+                .with_count(cadmpeg_core::decode::u64_from_index(count))
+        })
     }
 }
 
@@ -1208,6 +1278,7 @@ mod tests {
                 "sketch.spatial-constraint-curve-unevaluated",
                 "feature.profile-body-undecoded",
                 "feature.profile-split-loop-limit-reached",
+                "feature.profile-split-refused",
                 "feature.label-name-replaced",
                 "feature.operation-graph-open",
                 "feature.edge-selection-empty-items-native",
@@ -1303,6 +1374,7 @@ mod tests {
                 "feature.hole-operands-native",
                 "feature.shell-operands-native",
                 "feature.combine-operands-native",
+                "feature.motion-operands-native",
                 "feature.stitch-operands-native",
                 "feature.sheet-metal-style-version-unread",
                 "feature.revolve-operands-native",
@@ -1402,8 +1474,18 @@ mod tests {
                 "assembly.design-view-unmatched",
                 "assembly.instance-state-unlinked",
                 "assembly.occurrence-record-unread",
-                "assembly.occurrence-name-block-unattributed",
+                "assembly.occurrence-kind-conflict",
+                "assembly.occurrence-without-reference",
+                "assembly.family-member-unlinked",
                 "assembly.lod-table-unattributed",
+                "assembly.occurrence-pattern-native",
+                "assembly.occurrence-pattern-count-assumed",
+                "assembly.occurrence-pattern-id-unlinked",
+                "assembly.occurrence-pattern-grid-unmatched",
+                "assembly.occurrence-pattern-prototype-mismatch",
+                "assembly.occurrence-pattern-version-assumed",
+                "assembly.occurrence-pattern-state-unattributed",
+                "assembly.lod-table-form-assumed",
                 "assembly.suppression-assumed",
                 "assembly.occurrence-without-block",
                 "assembly.constraint-kind-native",

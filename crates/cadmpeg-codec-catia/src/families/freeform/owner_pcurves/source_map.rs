@@ -1,11 +1,14 @@
 // SPDX-License-Identifier: Apache-2.0
 //! Model-space fit bounds selected by an edge's complete parameter map.
+#![cfg_attr(not(test), deny(clippy::arithmetic_side_effects))]
 
 use crate::families::b2::records::B2EdgeNode;
 use crate::families::consolidated::allocation::AllocationJournal;
 use crate::families::consolidated::parameter_representation::class25_representations;
 use crate::families::consolidated::records::class25::{self, Class25Accuracy};
 use crate::wire::bytes::AllocationReference;
+
+use cadmpeg_ir::geometry::legacy_cache::FitTolerance;
 
 #[derive(Clone, Copy)]
 pub(super) struct Selection {
@@ -20,7 +23,7 @@ pub(super) fn fit_tolerance(
     node_index: usize,
     node: &B2EdgeNode,
     selection: Selection,
-) -> Option<f64> {
+) -> Option<FitTolerance> {
     let curve = AllocationReference {
         value: node.curve_ref,
         encoding: node.reference_encodings[0],
@@ -55,5 +58,7 @@ pub(super) fn fit_tolerance(
     expected.sort_unstable();
     resolved.sort_unstable();
     let range = [map.target_range, map.source.range()?][selected];
-    (resolved == expected && range.endpoints() == selection.range).then_some(fit_tolerance.get())
+    (resolved == expected && range.endpoints() == selection.range)
+        .then(|| FitTolerance::try_new(fit_tolerance.get()).ok())
+        .flatten()
 }

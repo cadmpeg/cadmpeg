@@ -135,7 +135,7 @@ enum SurfacePlan {
 
 const VERTEX_LOOP_SENSE: u8 = b'?';
 
-const NULL_REAL: f64 = crate::xt::driver::MISSING_TOLERANCE;
+use crate::records::fields::NULL_REAL;
 
 const UNCHECKED_OFFSET: u8 = b'U';
 
@@ -313,11 +313,7 @@ fn fin_positions(
     coedge: &cadmpeg_ir::topology::Coedge,
 ) -> Option<[Point3; 2]> {
     let edge = index.edges(coedge.edge.as_str(), StandardIndex)?;
-    let [start, end] = edge_positions(index, edge)?;
-    Some(match coedge.sense {
-        Sense::Forward => [start, end],
-        Sense::Reversed => [end, start],
-    })
+    Some(coedge.sense.along(edge_positions(index, edge)?))
 }
 
 struct Sources<'a> {
@@ -935,9 +931,10 @@ fn allocate_indices(sources: &mut Sources<'_>) -> Result<(), CodecError> {
         let definition = sources.take()?;
         sources.indices.colour_definition = Some(definition);
     }
+    let child_lists = sources.ir.geometry.child_lists();
     for body in &sources.ir.geometry.bodies {
-        let mut body_regions = sources.ir.geometry.stated_body_regions(&body.id).peekable();
-        if body_regions.peek().is_none() {
+        let body_regions = child_lists.stated_body_regions(&body.id);
+        if body_regions.is_empty() {
             Err(CodecError::NotImplemented(format!(
                 "{} cannot write the region-free XT body {} as a solid lump",
                 sources.profile.product_label, body.id
@@ -2129,6 +2126,7 @@ fn write_faces(out: &mut Sink, sources: &mut Sources<'_>) -> Result<(), CodecErr
 
 fn write_shells(out: &mut Sink, sources: &mut Sources<'_>) -> Result<(), CodecError> {
     let owners = sources.ir.geometry.body_owners();
+    let child_lists = sources.ir.geometry.child_lists();
     for shell in &sources.ir.geometry.shells {
         let xmt = need(&sources.indices.shells, &shell.id, "shell")?;
         let body = owners
@@ -2137,11 +2135,9 @@ fn write_shells(out: &mut Sink, sources: &mut Sources<'_>) -> Result<(), CodecEr
             .transpose()?
             .unwrap_or(1);
         let region = need(&sources.indices.regions, &shell.region, "region")?;
-        let face = sources
-            .ir
-            .geometry
+        let face = child_lists
             .stated_shell_faces(&shell.id)
-            .next()
+            .first()
             .map(|face| need(&sources.indices.faces, &face.id, "face"))
             .transpose()?
             .unwrap_or(1);
@@ -2266,12 +2262,12 @@ fn write_bodies(out: &mut Sink, sources: &mut Sources<'_>) -> Result<(), CodecEr
         .next
         .checked_sub(1)
         .ok_or_else(|| CodecError::malformed("XT transmit stream holds no node identity"))?;
+    let child_lists = sources.ir.geometry.child_lists();
     for body in &sources.ir.geometry.bodies {
         let xmt = need(&sources.indices.bodies, &body.id, "body")?;
-        let first_shell = sources
-            .ir
-            .geometry
+        let first_shell = child_lists
             .stated_body_regions(&body.id)
+            .iter()
             .find_map(|region| region.stated_shells().next())
             .map(|shell| need(&sources.indices.shells, shell, "shell"))
             .transpose()?

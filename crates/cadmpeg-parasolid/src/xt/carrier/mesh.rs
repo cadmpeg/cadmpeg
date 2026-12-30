@@ -34,7 +34,6 @@ const DOUBLE_PRECISION: u8 = 1;
 const VERTEX_NORMALS: u8 = 2;
 const POSITION_COMPONENTS: usize = 3;
 const TRIANGLE_INDICES: usize = 3;
-const MILLIMETRES_PER_METRE: f64 = 1000.0;
 const IDENTITY_ROTATION: [f64; 9] = [1.0, 0.0, 0.0, 0.0, 1.0, 0.0, 0.0, 0.0, 1.0];
 
 pub(crate) const SOURCE_CHORDAL_DEFLECTION: f64 = 0.0;
@@ -210,19 +209,25 @@ fn surface(
         INTEGER_COMB,
         "names no position indices",
     )?;
-    let components = vector_pool(&position_pool, pools)?;
-    let indices = integer_pool(&position_indices, pools)?;
+    let components = read_pool(&position_pool, pools, &CombPool::Vectors, |tooth| {
+        tooth.reals("values")
+    })?;
+    let indices = read_pool(&position_indices, pools, &CombPool::Integers, |tooth| {
+        tooth.integers("values")
+    })?;
     let placement = placement(mesh, nodes)?;
     let mut vertices = Vec::new();
     vertices
         .try_reserve_exact(components.len() / POSITION_COMPONENTS)
         .map_err(|_| "states more positions than memory admits")?;
     for point in components.chunks_exact(POSITION_COMPONENTS) {
-        let placed = placement.apply([point[0], point[1], point[2]]);
+        let placed = placement
+            .apply([point[0], point[1], point[2]])
+            .ok_or("states a non-finite position")?;
         let vertex = FinitePoint3::new(Point3::new(
-            placed[0] * MILLIMETRES_PER_METRE,
-            placed[1] * MILLIMETRES_PER_METRE,
-            placed[2] * MILLIMETRES_PER_METRE,
+            placed[0] * crate::precision::MM_PER_METRE,
+            placed[1] * crate::precision::MM_PER_METRE,
+            placed[2] * crate::precision::MM_PER_METRE,
         ))
         .ok_or("states a non-finite position")?;
         vertices.push(vertex);
@@ -269,9 +274,16 @@ fn vertex_normals(
         "names no normal indices",
     )
     .ok()?;
-    let components = vector_pool(&pool, pools).ok()?;
+    let components = read_pool(&pool, pools, &CombPool::Vectors, |tooth| {
+        tooth.reals("values")
+    })
+    .ok()?;
     if components.len() / POSITION_COMPONENTS != vertex_count
-        || integer_pool(&indices, pools).ok()? != position_indices
+        || read_pool(&indices, pools, &CombPool::Integers, |tooth| {
+            tooth.integers("values")
+        })
+        .ok()?
+            != position_indices
     {
         return None;
     }
@@ -306,61 +318,55 @@ fn triangles(indices: &[u32], vertex_count: u32) -> Result<Vec<[u32; 3]>, &'stat
     Ok(triangles)
 }
 
-fn vector_pool(comb: &Node<'_>, nodes: &BTreeMap<u32, Node<'_>>) -> Result<Vec<f64>, &'static str> {
-    let count = comb
-        .integer("n_vectors")
-        .and_then(|count| usize::try_from(count).ok())
-        .ok_or("states no position count")?;
-    let mut values = Vec::new();
-    for index in teeth(comb)? {
-        let tooth = linked(
-            nodes,
-            Some(index),
-            VECTOR_TOOTH,
-            "names a missing vector tooth",
-        )?;
-        values.extend(
-            tooth
-                .reals("values")
-                .ok_or("states a vector tooth without values")?,
-        );
-    }
-    let needed = count
-        .checked_mul(POSITION_COMPONENTS)
-        .ok_or("states a position count that overflows")?;
-    if values.len() < needed {
-        return Err("states more positions than its teeth carry");
-    }
-    values.truncate(needed);
-    Ok(values)
+enum CombPool {
+    Vectors,
+    Integers,
 }
 
-fn integer_pool(
+fn read_pool<T>(
     comb: &Node<'_>,
     nodes: &BTreeMap<u32, Node<'_>>,
-) -> Result<Vec<u32>, &'static str> {
+    pool: &CombPool,
+    values_of: impl Fn(&Node<'_>) -> Option<Vec<T>>,
+) -> Result<Vec<T>, &'static str> {
+    let (count_field, tooth_kind, missing_count, missing_tooth, missing_values, short) = match pool
+    {
+        CombPool::Vectors => (
+            "n_vectors",
+            VECTOR_TOOTH,
+            "states no position count",
+            "names a missing vector tooth",
+            "states a vector tooth without values",
+            "states more positions than its teeth carry",
+        ),
+        CombPool::Integers => (
+            "n_integers",
+            INTEGER_TOOTH,
+            "states no index count",
+            "names a missing integer tooth",
+            "states an integer tooth without values",
+            "states more indices than its teeth carry",
+        ),
+    };
     let count = comb
-        .integer("n_integers")
+        .integer(count_field)
         .and_then(|count| usize::try_from(count).ok())
-        .ok_or("states no index count")?;
+        .ok_or(missing_count)?;
     let mut values = Vec::new();
     for index in teeth(comb)? {
-        let tooth = linked(
-            nodes,
-            Some(index),
-            INTEGER_TOOTH,
-            "names a missing integer tooth",
-        )?;
-        values.extend(
-            tooth
-                .integers("values")
-                .ok_or("states an integer tooth without values")?,
-        );
+        let tooth = linked(nodes, Some(index), tooth_kind, missing_tooth)?;
+        values.extend(values_of(&tooth).ok_or(missing_values)?);
     }
-    if values.len() < count {
-        return Err("states more indices than its teeth carry");
+    let needed = match pool {
+        CombPool::Vectors => count
+            .checked_mul(POSITION_COMPONENTS)
+            .ok_or("states a position count that overflows")?,
+        CombPool::Integers => count,
+    };
+    if values.len() < needed {
+        return Err(short);
     }
-    values.truncate(count);
+    values.truncate(needed);
     Ok(values)
 }
 
@@ -371,40 +377,31 @@ fn teeth(comb: &Node<'_>) -> Result<Vec<u32>, &'static str> {
 }
 
 struct Placement {
-    rotation: [f64; 9],
-    translation: [f64; 3],
-    scale: f64,
+    identity_positive: bool,
     transform: Transform,
 }
 
 impl Placement {
     fn new(rotation: [f64; 9], translation: [f64; 3], scale: f64) -> Result<Self, &'static str> {
-        let [m0, m1, m2, m3, m4, m5, m6, m7, m8] = rotation;
-        let [tx, ty, tz] = translation;
-        let transform = Transform::affine([
-            [scale * m0, scale * m1, scale * m2, scale * tx],
-            [scale * m3, scale * m4, scale * m5, scale * ty],
-            [scale * m6, scale * m7, scale * m8, scale * tz],
-        ])
-        .ok_or("states a transform with a non-finite entry")?;
+        let fact = crate::xt::transfer::assembly::TransformFact {
+            rotation,
+            translation,
+            scale,
+            perspective: None,
+        };
+        let transform = fact.affine(1.0, true)?;
         if transform.orientation().is_none() {
             return Err("states a transform with a singular rotation matrix");
         }
         Ok(Self {
-            rotation,
-            translation,
-            scale,
+            identity_positive: rotation == IDENTITY_ROTATION && scale > 0.0,
             transform,
         })
     }
 
-    fn apply(&self, point: [f64; 3]) -> [f64; 3] {
-        let [m0, m1, m2, m3, m4, m5, m6, m7, m8] = self.rotation;
-        [
-            self.scale * (m0 * point[0] + m1 * point[1] + m2 * point[2] + self.translation[0]),
-            self.scale * (m3 * point[0] + m4 * point[1] + m5 * point[2] + self.translation[1]),
-            self.scale * (m6 * point[0] + m7 * point[1] + m8 * point[2] + self.translation[2]),
-        ]
+    fn apply(&self, point: [f64; 3]) -> Option<[f64; 3]> {
+        let out = self.transform.apply_point(Point3::from(point))?.get();
+        Some([out.x, out.y, out.z])
     }
 
     fn turns_triangles(&self) -> bool {
@@ -412,7 +409,7 @@ impl Placement {
     }
 
     fn orient(&self, normal: [f64; 3]) -> Option<[f64; 3]> {
-        if self.rotation == IDENTITY_ROTATION && self.scale > 0.0 || normal == [0.0; 3] {
+        if self.identity_positive || normal == [0.0; 3] {
             return Some(normal);
         }
         let unit = self.transform.apply_normal(Vector3::from(normal))?;
@@ -431,19 +428,8 @@ fn placement(mesh: &Node<'_>, nodes: &BTreeMap<u32, Node<'_>>) -> Result<Placeme
         TRANSFORM,
         "names a missing transform",
     )?;
-    let rotation = node
-        .real_array::<9>("rotation_matrix")
-        .ok_or("states a transform without a rotation matrix")?;
-    let translation = node
-        .vector("translation_vector")
-        .ok_or("states a transform without a translation")?;
-    let scale = node
-        .real("scale")
-        .ok_or("states a transform without a scale")?;
-    if !scale.is_finite() || scale == 0.0 {
-        return Err("states a transform with a non-finite or zero scale");
-    }
-    Placement::new(rotation, translation, scale)
+    let fact = crate::xt::transfer::assembly::transform(&node)?;
+    Placement::new(fact.rotation, fact.translation, fact.scale)
 }
 
 #[cfg(test)]

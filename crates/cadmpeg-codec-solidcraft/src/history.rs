@@ -14,14 +14,23 @@
 //! the retained document. A feature that made a body of the final cached
 //! state names that body; a body no feature made is unproduced.
 
+#![cfg_attr(not(test), deny(clippy::arithmetic_side_effects))]
+
 mod assembly;
 mod bind;
 mod constraints;
 mod expr;
+mod fabrication;
+mod fields;
 pub(crate) mod make;
+mod motion;
 pub(crate) mod names;
 mod operations;
+mod records;
+mod routes;
+mod rules;
 mod sketch;
+mod welds;
 
 pub(crate) fn is_reserved_name(name: &str) -> bool {
     expr::is_reserved_name(name)
@@ -47,7 +56,7 @@ use cadmpeg_ir::design::dimension::{Dimension, ParameterRef, RefTarget};
 use cadmpeg_ir::design::evaluation::{CurrentState, EvaluationStatus};
 use cadmpeg_ir::design::expr::{Expression, ExpressionDialect, Neutral, Node};
 use cadmpeg_ir::design::feature::{Feature, FeatureDefinition, FeatureOperation};
-use cadmpeg_ir::design::ids::{ParameterId, SketchEntityId, SketchId};
+use cadmpeg_ir::design::ids::{SketchEntityId, SketchId};
 use cadmpeg_ir::design::names::{NameEntry, NameTable, TopoName};
 use cadmpeg_ir::design::ops::shared::{Limit, RadialDimension, Span};
 use cadmpeg_ir::design::ops::sketch::{
@@ -81,6 +90,7 @@ use crate::document::{is_list, list};
 use crate::loss::SolidcraftLossCode;
 use constraints::DimensionParameter;
 use expr::{Kind, Scope};
+use records::{Decoded, Records};
 use sketch::{Frame, V3};
 
 fn malformed(error: impl std::fmt::Display) -> CodecError {
@@ -103,6 +113,7 @@ struct Tally {
     rounded_counts: usize,
     unit_param_assumed: bool,
     power_sign_assumed: bool,
+    revolve_side_assumed: bool,
     omitted: Vec<Omitted>,
 }
 
@@ -130,7 +141,7 @@ struct Walk<'w, 'c> {
     axes: assembly::ResolvedAxes,
     owners: BTreeMap<String, u64>,
     dimension_parameters: Vec<(u64, DimensionParameter)>,
-    formulas: Vec<(u64, BTreeMap<ParameterId, expr::Formula>)>,
+    formulas: Vec<expr::Owned>,
     features: Vec<(u64, u64, Feature)>,
     faces: BTreeMap<u64, names::ExtrudeFace>,
     order: BTreeMap<u64, usize>,
@@ -151,9 +162,14 @@ pub(crate) struct History {
     /// Whether the `assembly` section holds content that no neutral record
     /// states.
     pub(crate) unread_joints: bool,
+    /// The sections of the design's other records that hold content that no
+    /// neutral record states.
+    pub(crate) unread_sections: BTreeSet<&'static str>,
     /// Whether the `timeline_groups` section holds content that no neutral
     /// folder states.
     pub(crate) unread_timeline_groups: bool,
+    /// Persistent face-name catalog from the decoded timeline.
+    pub(crate) face_names: names::FaceNameCatalog,
 }
 
 /// Decodes the product structure of `document` into `ir` and, at design depth,
@@ -190,8 +206,11 @@ pub(crate) fn decode(
         history.unread.insert(ArenaClass::Model);
     }
     if ctx.depth() < DecodeDepth::Design {
-        let mut assembled = assembly::Assembly { ctx, ir }
-            .decode_joints(document, &assembly::ResolvedAxes::default())?;
+        let mut assembled = assembly::Assembly { ctx, ir }.decode_joints(
+            document,
+            &assembly::ResolvedAxes::default(),
+            None,
+        )?;
         losses.append(&mut assembled.losses);
         history.unread_joints = assembled.unread_joints || !assembled.joints.is_empty();
         if !(features.is_empty() && params.is_empty()) {
@@ -231,17 +250,86 @@ pub(crate) fn decode(
         for record in features {
             let feature_id = record.get("id").and_then(Value::as_u64);
             let Some(feature_id) = feature_id.filter(|id| seen.insert(*id)) else {
-                walk.tally.nameless += 1;
+                walk.tally.nameless = walk
+                    .tally
+                    .nameless
+                    .checked_add(1)
+                    .ok_or_else(|| malformed("nameless feature count overflow"))?;
                 walk.bodies.read(None, record);
                 continue;
             };
             walk.feature(feature_id, record)?;
             walk.bodies.read(Some(feature_id), record);
         }
-        let mut assembled =
-            assembly::Assembly { ctx, ir: walk.ir }.decode_joints(document, &walk.axes)?;
+        let records = Records {
+            root: make::product_id("0"),
+            scope: &walk.scope,
+            faces: names::FaceCatalog {
+                faces: &walk.faces,
+                order: &walk.order,
+                bodies: &walk.bodies,
+            },
+            sketches: &walk.sketches,
+            bodies: &walk.bodies,
+            occurrences: walk
+                .ir
+                .model
+                .occurrences
+                .iter()
+                .map(|occurrence| occurrence.id.clone())
+                .collect(),
+        };
+        let mut assembled = assembly::Assembly { ctx, ir: walk.ir }.decode_joints(
+            document,
+            &walk.axes,
+            Some(&records),
+        )?;
         losses.append(&mut assembled.losses);
-        let unread_joints = assembled.unread_joints;
+        let mut unread_sections = BTreeSet::new();
+        let mut kept = Kept {
+            losses,
+            omitted: &mut walk.tally.omitted,
+            unread_sections: &mut unread_sections,
+        };
+        let motions = std::mem::take(&mut assembled.motions);
+        let motion = SolidcraftLossCode::MotionUndecoded;
+        walk.formulas.extend(motions.formulas);
+        assembled
+            .joints
+            .extend(kept.keep(motion, motions.couplings, |link| link.id.as_str()));
+        let design = &mut walk.ir.design;
+        design.motion_studies = kept.keep(motion, motions.studies, |study| study.id.as_str());
+        design.motion_traces = kept.keep(motion, motions.traces, |trace| trace.id.as_str());
+        design.contact_sets = kept.keep(motion, motions.contacts, |set| set.id.as_str());
+        design.welds = kept.keep(
+            SolidcraftLossCode::WeldUndecoded,
+            welds::decode(&records, document),
+            |weld| weld.id.as_str(),
+        );
+        design.cable_routes = kept.keep(
+            SolidcraftLossCode::CableRouteUndecoded,
+            routes::decode(&records, document),
+            |route| route.id.as_str(),
+        );
+        let (rules, unread_rules) = rules::decode(&records, document);
+        design.configuration_rules.extend(rules);
+        kept.keep(
+            SolidcraftLossCode::ConfigurationUndecoded,
+            unread_rules,
+            |()| "a configuration rule",
+        );
+        let design_records = [
+            design.welds.len(),
+            design.cable_routes.len(),
+            design.motion_studies.len(),
+            design.motion_traces.len(),
+            design.contact_sets.len(),
+        ]
+        .into_iter()
+        .try_fold(0_u64, |acc, len| acc.checked_add(u64_from_index(len)))
+        .ok_or_else(|| malformed("solidcraft design record count overflow"))?;
+        ctx.charge_entities(design_records, "solidcraft design records")?;
+        let unread_joints = assembled.unread_joints || unread_sections.remove("assembly");
         let (folders, unread_timeline_groups) = timeline_folders(document, &walk.order);
         if unread_timeline_groups {
             losses.push(SolidcraftLossCode::DocumentSectionUndecoded.note(
@@ -252,18 +340,29 @@ pub(crate) fn decode(
         walk.design(params, outputs, assembled, folders)?;
         losses.extend(walk.tally.losses());
         let unread = walk.tally.unread();
-        Ok((annotations, unread, unread_joints, unread_timeline_groups))
+        let face_names = names::FaceNameCatalog::new(walk.faces, walk.order, walk.bodies);
+        Ok(Projected {
+            annotations,
+            unread,
+            unread_joints,
+            unread_timeline_groups,
+            unread_sections,
+            face_names,
+        })
     })?;
     let unread = match projected {
-        Some((annotations, unread, unread_joints, unread_timeline_groups)) => {
-            history.annotations = annotations;
-            history.unread_joints = unread_joints;
-            history.unread_timeline_groups = unread_timeline_groups;
-            unread
+        Some(projected) => {
+            history.annotations = projected.annotations;
+            history.unread_joints = projected.unread_joints;
+            history.unread_timeline_groups = projected.unread_timeline_groups;
+            history.unread_sections = projected.unread_sections;
+            history.face_names = projected.face_names;
+            projected.unread
         }
         None => {
             history.unread_joints |= has_joints;
             history.unread_timeline_groups |= document.contains_key("timeline_groups");
+            history.unread_sections.extend(RECORD_SECTIONS);
             true
         }
     };
@@ -273,18 +372,73 @@ pub(crate) fn decode(
     Ok(history)
 }
 
+/// The sections whose records decode only at design depth, beside the
+/// timeline.
+pub(crate) const RECORD_SECTIONS: &[&str] = &[
+    "welds",
+    "weld_bodies",
+    "weld_sequence",
+    "cable_routes",
+    "configs",
+];
+
+/// What the feature history gave where it decoded.
+struct Projected {
+    annotations: AnnotationBuilder,
+    unread: bool,
+    unread_joints: bool,
+    unread_timeline_groups: bool,
+    unread_sections: BTreeSet<&'static str>,
+    face_names: names::FaceNameCatalog,
+}
+
+/// Where the parts of design records that no neutral record states go.
+struct Kept<'a> {
+    losses: &'a mut Vec<LossNote>,
+    omitted: &'a mut Vec<Omitted>,
+    unread_sections: &'a mut BTreeSet<&'static str>,
+}
+
+impl Kept<'_> {
+    /// The records of `decoded`, with a loss of `code` for the rest.
+    fn keep<T>(
+        &mut self,
+        code: SolidcraftLossCode,
+        decoded: Decoded<T>,
+        owner: impl Fn(&T) -> &str,
+    ) -> Vec<T> {
+        self.unread_sections.extend(decoded.unread_sections);
+        if !decoded.dropped.is_empty() {
+            self.losses.push(code.note(format!(
+                "{} have no neutral form and stay in the retained section",
+                decoded.dropped.join(", ")
+            )));
+        }
+        let mut records = Vec::new();
+        for (record, fields) in decoded.records {
+            if !fields.is_empty() {
+                self.omitted.push(Omitted {
+                    owner: owner(&record).to_owned(),
+                    fields,
+                });
+            }
+            records.push(record);
+        }
+        records
+    }
+}
+
 impl Tally {
     /// Whether the document holds history content that no record of the design
     /// states.
     fn unread(&self) -> bool {
-        self.nameless
-            + self.omitted.len()
-            + self.curves
-            + self.dropped_constraints
-            + self.planes
-            + self.parameters_undecoded
-            + self.unlinked_parameters
-            > 0
+        self.nameless > 0
+            || !self.omitted.is_empty()
+            || self.curves > 0
+            || self.dropped_constraints > 0
+            || self.planes > 0
+            || self.parameters_undecoded > 0
+            || self.unlinked_parameters > 0
     }
 
     fn losses(&self) -> Vec<LossNote> {
@@ -334,7 +488,7 @@ impl Tally {
                 self.selections
             )));
         }
-        if self.native_constraints + self.dropped_constraints > 0 {
+        if self.native_constraints > 0 || self.dropped_constraints > 0 {
             losses.push(SolidcraftLossCode::SketchConstraintNative.note(format!(
                 "{} sketch constraints have no neutral family and are native relations{}",
                 self.native_constraints,
@@ -387,6 +541,12 @@ impl Tally {
                 SolidcraftLossCode::HistoryPowerSignAssumed
                     .note("an unparenthesized minus before a power operator was read as (-a)^b"),
             );
+        }
+        if self.revolve_side_assumed {
+            losses.push(SolidcraftLossCode::HistoryRevolveSideAssumed.note(
+                "a partial revolve profile spanned the axis, so its side was chosen from the \
+                 mean of its bounding curve endpoints",
+            ));
         }
         losses
     }
@@ -504,12 +664,16 @@ const TYPED: &[&str] = &[
     "split_face",
     "draft",
     "thread",
+    "cell_grid",
+    "living_hinge",
+    "finger_joint",
+    "tab_slot",
 ];
 
 impl Walk<'_, '_> {
     fn feature(&mut self, feature_id: u64, record: &Value) -> Result<(), CodecError> {
         self.order.insert(feature_id, self.order.len());
-        self.scope.enter(feature_id);
+        self.scope.enter(feature_id.to_string());
         let kind = record
             .get("type")
             .and_then(Value::as_str)
@@ -568,6 +732,7 @@ impl Walk<'_, '_> {
                 &self.sketches,
                 &self.bodies,
                 &self.ir.design.sketch_entities,
+                &mut self.tally.revolve_side_assumed,
             ),
             "box" | "cylinder" | "cone" | "sphere" | "torus" => {
                 primitive(kind, record, &self.scope, &self.bodies)
@@ -580,6 +745,7 @@ impl Walk<'_, '_> {
                     faces: names::FaceCatalog {
                         faces: &self.faces,
                         order: &self.order,
+                        bodies: &self.bodies,
                     },
                     integers: &self.integers,
                     replays: &self.replays,
@@ -589,7 +755,11 @@ impl Walk<'_, '_> {
                 };
                 let operation = inputs.operation(kind, record);
                 if operation.is_some() {
-                    self.tally.selections += inputs.unread.get();
+                    self.tally.selections = self
+                        .tally
+                        .selections
+                        .checked_add(inputs.unread.get())
+                        .ok_or_else(|| malformed("selection count overflow"))?;
                     let omitted = inputs.omitted.into_inner();
                     if !omitted.is_empty() {
                         self.tally.omitted.push(Omitted {
@@ -602,7 +772,11 @@ impl Walk<'_, '_> {
             }
         };
         let (rounded, unit_param, power_sign) = self.scope.take_assumptions();
-        self.tally.rounded_counts += rounded;
+        self.tally.rounded_counts = self
+            .tally
+            .rounded_counts
+            .checked_add(rounded)
+            .ok_or_else(|| malformed("rounded count overflow"))?;
         self.tally.unit_param_assumed |= unit_param;
         self.tally.power_sign_assumed |= power_sign;
         let formulas = self.scope.take_formulas();
@@ -633,15 +807,27 @@ impl Walk<'_, '_> {
                         .count(),
                     _ => 0,
                 });
-                self.tally.selections += unread_bodies + unread_profile;
-                self.formulas.push((feature_id, formulas));
+                self.tally.selections = self
+                    .tally
+                    .selections
+                    .checked_add(unread_bodies)
+                    .and_then(|total| total.checked_add(unread_profile))
+                    .ok_or_else(|| malformed("selection count overflow"))?;
+                self.formulas.push((key.clone(), formulas));
                 operation
             }
             None => {
                 if TYPED.contains(&kind) {
-                    self.tally.unresolved += 1;
+                    self.tally.unresolved = self
+                        .tally
+                        .unresolved
+                        .checked_add(1)
+                        .ok_or_else(|| malformed("unresolved feature count overflow"))?;
                 }
-                *self.tally.native.entry(kind.to_owned()).or_default() += 1;
+                let entry = self.tally.native.entry(kind.to_owned()).or_default();
+                *entry = entry
+                    .checked_add(1)
+                    .ok_or_else(|| malformed("native feature count overflow"))?;
                 let make::Stated { options, omitted } =
                     make::options(record, &["id", "name", "type", "suppressed"]);
                 if !omitted.is_empty() {
@@ -695,7 +881,11 @@ impl Walk<'_, '_> {
             .and_then(|plane| plane.get("migrated"))
             .is_some();
         if frame.is_none() {
-            self.tally.planes += 1;
+            self.tally.planes = self
+                .tally
+                .planes
+                .checked_add(1)
+                .ok_or_else(|| malformed("plane count overflow"))?;
         }
         let mut placed: Construction<kinds::Frame> = Construction::default();
         match frame.as_ref().and_then(make::frame_value) {
@@ -715,6 +905,7 @@ impl Walk<'_, '_> {
                     names::FaceCatalog {
                         faces: &self.faces,
                         order: &self.order,
+                        bodies: &self.bodies,
                     },
                 )
             }) {
@@ -726,10 +917,11 @@ impl Walk<'_, '_> {
             .get("curves")
             .and_then(Value::as_array)
             .map_or(&[][..], Vec::as_slice);
-        self.ctx.charge_entities(
-            u64_from_index(curves.len() + points.len()),
-            "solidcraft sketch",
-        )?;
+        let sketch_records = u64_from_index(curves.len())
+            .checked_add(u64_from_index(points.len()))
+            .ok_or_else(|| malformed("solidcraft sketch record count overflow"))?;
+        self.ctx
+            .charge_entities(sketch_records, "solidcraft sketch")?;
         self.ir.design.sketches.push(Sketch::new(
             sketch_id.clone(),
             make::feature_id(key),
@@ -750,7 +942,11 @@ impl Walk<'_, '_> {
                 .and_then(Value::as_str)
                 .zip(sketch::curve_geometry(curve, &points));
             let Some((curve_id, geometry)) = entity else {
-                self.tally.curves += 1;
+                self.tally.curves = self
+                    .tally
+                    .curves
+                    .checked_add(1)
+                    .ok_or_else(|| malformed("curve count overflow"))?;
                 continue;
             };
             let flag = |name: &str| curve.get(name).and_then(Value::as_bool) == Some(true);
@@ -824,7 +1020,11 @@ impl Walk<'_, '_> {
                 continue;
             }
             let Some(position) = make::point2(point.pos) else {
-                self.tally.curves += 1;
+                self.tally.curves = self
+                    .tally
+                    .curves
+                    .checked_add(1)
+                    .ok_or_else(|| malformed("curve count overflow"))?;
                 continue;
             };
             let entity_id = make::entity_id(&format!("{key}:{}", point.id));
@@ -873,9 +1073,21 @@ impl Walk<'_, '_> {
         for name in relations.driven {
             self.owners.entry(name).or_insert(feature_id);
         }
-        self.tally.native_constraints += relations.native;
-        self.tally.dropped_constraints += relations.dropped;
-        self.tally.unlinked_parameters += relations.unlinked_params;
+        self.tally.native_constraints = self
+            .tally
+            .native_constraints
+            .checked_add(relations.native)
+            .ok_or_else(|| malformed("native constraint count overflow"))?;
+        self.tally.dropped_constraints = self
+            .tally
+            .dropped_constraints
+            .checked_add(relations.dropped)
+            .ok_or_else(|| malformed("dropped constraint count overflow"))?;
+        self.tally.unlinked_parameters = self
+            .tally
+            .unlinked_parameters
+            .checked_add(relations.unlinked_params)
+            .ok_or_else(|| malformed("unlinked parameter count overflow"))?;
         self.tally
             .omitted
             .extend(relations.omitted.into_iter().map(|(name, fields)| Omitted {
@@ -966,13 +1178,25 @@ fn source_expression(text: &str, references: &BTreeSet<String>) -> Expression {
     let reference = |name: &str| ParameterRef::new(RefTarget::Parameter(make::parameter_id(name)));
     let word = |c: char| c.is_alphanumeric() || c == '_';
     let mut placed = Vec::new();
-    let mut at = 0;
-    while let Some(start) = text[at..].find(word).map(|offset| at + offset) {
-        at = text[start..]
+    let mut at = 0_usize;
+    while let Some(tail) = text.get(at..) {
+        let Some(offset) = tail.find(word) else {
+            break;
+        };
+        let Some(start) = at.checked_add(offset) else {
+            break;
+        };
+        let Some(after_start) = text.get(start..) else {
+            break;
+        };
+        at = after_start
             .find(|c| !word(c))
-            .map_or(text.len(), |offset| start + offset);
-        if references.contains(&text[start..at]) {
-            placed.push((start..at, reference(&text[start..at])));
+            .and_then(|end_off| start.checked_add(end_off))
+            .unwrap_or(text.len());
+        if let Some(span) = text.get(start..at) {
+            if references.contains(span) {
+                placed.push((start..at, reference(span)));
+            }
         }
     }
     Expression::source(
@@ -1024,14 +1248,20 @@ impl Walk<'_, '_> {
         let dimensions = std::mem::take(&mut self.dimension_parameters);
         let formulas: Vec<_> = std::mem::take(&mut self.formulas)
             .into_iter()
-            .flat_map(|(feature, formulas)| formulas.into_iter().map(move |held| (feature, held)))
+            .flat_map(|(feature, formulas)| {
+                formulas
+                    .into_iter()
+                    .map(move |held| (feature.clone(), held))
+            })
             .collect();
-        self.ctx.charge_entities(
-            u64_from_index(records.len() + dimensions.len() + formulas.len()),
-            "solidcraft parameters",
-        )?;
-        let mut positions: BTreeMap<Option<u64>, u32> = BTreeMap::new();
-        let mut position = |owner: Option<u64>| -> Result<u32, CodecError> {
+        let parameter_records = [records.len(), dimensions.len(), formulas.len()]
+            .into_iter()
+            .try_fold(0_u64, |acc, len| acc.checked_add(u64_from_index(len)))
+            .ok_or_else(|| malformed("solidcraft parameter record count overflow"))?;
+        self.ctx
+            .charge_entities(parameter_records, "solidcraft parameters")?;
+        let mut positions: BTreeMap<Option<String>, u32> = BTreeMap::new();
+        let mut position = |owner: Option<String>| -> Result<u32, CodecError> {
             let next = positions.entry(owner).or_insert(0);
             let current = *next;
             *next = current
@@ -1051,7 +1281,11 @@ impl Walk<'_, '_> {
             let (value, node) = match self.scope.definition(name) {
                 Some((value, kind, node)) => (Some((value, kind)), node),
                 None => {
-                    self.tally.parameters_undecoded += 1;
+                    self.tally.parameters_undecoded = self
+                        .tally
+                        .parameters_undecoded
+                        .checked_add(1)
+                        .ok_or_else(|| malformed("undecoded parameter count overflow"))?;
                     (None, None)
                 }
             };
@@ -1084,7 +1318,7 @@ impl Walk<'_, '_> {
             self.ir.design.parameters.push(DesignParameter {
                 owner: owner
                     .map(|feature| ParameterOwner::Feature(make::feature_id(&feature.to_string()))),
-                position: Some(position(owner)?),
+                position: Some(position(owner.map(|owner| owner.to_string()))?),
                 name: make::text(name),
                 kind: if integer.is_some() {
                     Some(ValueKind::Integer)
@@ -1120,7 +1354,11 @@ impl Walk<'_, '_> {
             });
         }
         let (rounded, unit_param, power_sign) = self.scope.take_assumptions();
-        self.tally.rounded_counts += rounded;
+        self.tally.rounded_counts = self
+            .tally
+            .rounded_counts
+            .checked_add(rounded)
+            .ok_or_else(|| malformed("rounded count overflow"))?;
         self.tally.unit_param_assumed |= unit_param;
         self.tally.power_sign_assumed |= power_sign;
         for (feature, (id, formula)) in formulas {
@@ -1129,9 +1367,7 @@ impl Walk<'_, '_> {
             let number = FiniteReal::new(formula.value).map(ParameterValue::Number);
             let count = formula.count.then(|| bind::whole_count(formula.value));
             self.ir.design.parameters.push(DesignParameter {
-                owner: Some(ParameterOwner::Feature(make::feature_id(
-                    &feature.to_string(),
-                ))),
+                owner: Some(ParameterOwner::Feature(make::feature_id(&feature))),
                 position: Some(position(Some(feature))?),
                 name: make::text(&formula.name()),
                 kind: Some(if formula.count {
@@ -1178,7 +1414,7 @@ impl Walk<'_, '_> {
                 owner: Some(ParameterOwner::Feature(make::feature_id(
                     &feature.to_string(),
                 ))),
-                position: Some(position(Some(feature))?),
+                position: Some(position(Some(feature.to_string()))?),
                 name: make::text(&parameter.name),
                 kind: Some(value_kind(kind)),
                 unit: Some(unit),
@@ -1187,6 +1423,17 @@ impl Walk<'_, '_> {
             });
         }
         Ok(())
+    }
+
+    /// Whether the design states a record that is no feature or parameter.
+    fn states_records(&self) -> bool {
+        let design = &self.ir.design;
+        !(design.welds.is_empty()
+            && design.cable_routes.is_empty()
+            && design.configuration_rules.is_empty()
+            && design.motion_studies.is_empty()
+            && design.motion_traces.is_empty()
+            && design.contact_sets.is_empty())
     }
 
     fn design(
@@ -1198,14 +1445,13 @@ impl Walk<'_, '_> {
     ) -> Result<(), CodecError> {
         let root = make::product_id("0");
         self.parameters(params, &root)?;
-        let known: BTreeSet<ProductDefinitionId> = self
+        let span: BTreeSet<String> = self
             .ir
-            .model
-            .product_definitions
-            .iter()
-            .map(|definition| definition.id.clone())
+            .spanned_definitions(&root)
+            .into_iter()
+            .map(str::to_owned)
             .collect();
-        let spanned = known.len() > 1;
+        let several = span.len() > 1;
         let owned: BTreeSet<BodyId> = self
             .ir
             .model
@@ -1219,7 +1465,7 @@ impl Walk<'_, '_> {
         for (record, component, mut feature) in std::mem::take(&mut self.features) {
             let made = outputs.get(&record).map_or(&[][..], Vec::as_slice);
             let definition = make::product_id(&component.to_string());
-            if spanned && known.contains(&definition) {
+            if several && span.contains(definition.as_str()) {
                 feature.component = Some(definition);
             }
             for (index, body) in (0_u32..).zip(made.iter().filter(|body| owned.contains(*body))) {
@@ -1235,7 +1481,7 @@ impl Walk<'_, '_> {
             features.push(feature);
         }
         let mut joints = assembled.joints;
-        if spanned {
+        if several {
             for joint in &mut joints {
                 joint.component = Some(root.clone());
             }
@@ -1244,6 +1490,7 @@ impl Walk<'_, '_> {
             && joints.is_empty()
             && assembled.grounded.is_empty()
             && self.ir.design.parameters.is_empty()
+            && !self.states_records()
         {
             return Ok(());
         }
@@ -1351,7 +1598,11 @@ fn timeline_folders(
             unread = true;
             continue;
         };
-        if usize::try_from(last - first).ok() != Some(indices.len() - 1) {
+        if last
+            .checked_sub(first)
+            .and_then(|span| usize::try_from(span).ok())
+            != indices.len().checked_sub(1)
+        {
             unread = true;
             continue;
         }
@@ -1436,6 +1687,72 @@ fn region_targets(
     Some(targets)
 }
 
+/// How far apart (in mm) two line endpoints may lie to count as the same
+/// segment when ignoring an unselected duplicate copy of a selected curve.
+const DUPLICATE_LINE_TOLERANCE: f64 = 1.0e-9;
+
+fn line_endpoints(
+    entity: &SketchEntity<Planar>,
+) -> Option<(cadmpeg_ir::math::Point2, cadmpeg_ir::math::Point2)> {
+    let geometry = match &entity.definition {
+        EntityDefinition::Free(curve) => Some(curve),
+        EntityDefinition::Defined { solved, .. } => solved.as_ref(),
+    }?;
+    match geometry {
+        PlanarCurve::Line { start, end } => Some((start.get(), end.get())),
+        _ => None,
+    }
+}
+
+fn without_duplicate_lines(
+    sketch_entities: &[SketchEntity<Planar>],
+    selected: &BTreeSet<&str>,
+) -> Option<Vec<SketchEntity<Planar>>> {
+    let close = |a: cadmpeg_ir::math::Point2, b: cadmpeg_ir::math::Point2| {
+        (a.u - b.u).hypot(a.v - b.v) <= DUPLICATE_LINE_TOLERANCE
+    };
+    let selected_lines: Vec<_> = sketch_entities
+        .iter()
+        .filter(|entity| {
+            entity
+                .id
+                .as_str()
+                .rsplit_once("%3A")
+                .is_some_and(|(_, name)| selected.contains(name))
+        })
+        .filter_map(line_endpoints)
+        .collect();
+    if selected_lines.is_empty() {
+        return None;
+    }
+    let mut dropped = false;
+    let filtered: Vec<_> = sketch_entities
+        .iter()
+        .filter(|entity| {
+            let is_selected = entity
+                .id
+                .as_str()
+                .rsplit_once("%3A")
+                .is_some_and(|(_, name)| selected.contains(name));
+            if is_selected {
+                return true;
+            }
+            if let Some((a, b)) = line_endpoints(entity) {
+                let duplicate = selected_lines.iter().any(|&(sa, sb)| {
+                    (close(a, sa) && close(b, sb)) || (close(a, sb) && close(b, sa))
+                });
+                if duplicate {
+                    dropped = true;
+                    return false;
+                }
+            }
+            true
+        })
+        .cloned()
+        .collect();
+    dropped.then_some(filtered)
+}
+
 fn decode_profile(
     record: &Value,
     sketch: u64,
@@ -1517,61 +1834,67 @@ fn decode_profile(
                 .and_then(|p| p.get("sides"))
                 .filter(|v| !v.is_null())
                 .and_then(Value::as_array);
-            let decoded_loops = region_targets(
-                profiles,
-                &sketch_id,
-                sketch_entities,
-                |loop_index, face_refs, entities| {
-                    let loop_curves = loops?.get(loop_index)?.as_array()?;
-                    let mut want_curves = BTreeSet::new();
-                    for entry in loop_curves {
-                        want_curves.insert(entry.as_str()?);
-                    }
-                    if want_curves.is_empty() {
+            let match_curves = |loop_index: usize,
+                                face_refs: &[&cadmpeg_ir::design::regions::Face],
+                                entities: &SketchEntityMap<'_>| {
+                let loop_curves = loops?.get(loop_index)?.as_array()?;
+                let mut want_curves = BTreeSet::new();
+                for entry in loop_curves {
+                    want_curves.insert(entry.as_str()?);
+                }
+                if want_curves.is_empty() {
+                    return None;
+                }
+                if let Some(sides) = sides {
+                    if sides.len() != loops?.len() {
                         return None;
                     }
-                    if let Some(sides) = sides {
-                        if sides.len() != loops?.len() {
-                            return None;
-                        }
-                        let entries = sides.get(loop_index)?.as_array()?;
-                        let mut want_sides = BTreeMap::new();
-                        for entry in entries {
-                            want_sides.insert(
-                                entry.get("curve")?.as_str()?,
-                                entry.get("side")?.as_str()?,
-                            );
-                        }
-                        if want_sides.is_empty() {
-                            return None;
-                        }
-                        return match_sided(&want_sides, Some(&want_curves), face_refs, entities);
+                    let entries = sides.get(loop_index)?.as_array()?;
+                    let mut want_sides = BTreeMap::new();
+                    for entry in entries {
+                        want_sides
+                            .insert(entry.get("curve")?.as_str()?, entry.get("side")?.as_str()?);
                     }
-                    let mut matched_index = None;
-                    for (index, face) in face_refs.iter().enumerate() {
-                        if face.pinched || face.outer.iter().any(|usage| usage.doubled) {
-                            continue;
-                        }
-                        let mut got_curves = BTreeSet::new();
-                        let mut valid = true;
-                        for usage in &face.outer {
-                            let Some((_, name)) = usage.entity.as_str().rsplit_once("%3A") else {
-                                valid = false;
-                                break;
-                            };
-                            got_curves.insert(name);
-                        }
-                        if !valid || got_curves != want_curves {
-                            continue;
-                        }
-                        if matched_index.is_some() {
-                            return None;
-                        }
-                        matched_index = Some(index);
+                    if want_sides.is_empty() {
+                        return None;
                     }
-                    matched_index
-                },
-            );
+                    return match_sided(&want_sides, Some(&want_curves), face_refs, entities);
+                }
+                let mut matched_index = None;
+                for (index, face) in face_refs.iter().enumerate() {
+                    if face.pinched || face.outer.iter().any(|usage| usage.doubled) {
+                        continue;
+                    }
+                    let mut got_curves = BTreeSet::new();
+                    let mut valid = true;
+                    for usage in &face.outer {
+                        let Some((_, name)) = usage.entity.as_str().rsplit_once("%3A") else {
+                            valid = false;
+                            break;
+                        };
+                        got_curves.insert(name);
+                    }
+                    if !valid || got_curves != want_curves {
+                        continue;
+                    }
+                    if matched_index.is_some() {
+                        return None;
+                    }
+                    matched_index = Some(index);
+                }
+                matched_index
+            };
+            let decoded_loops = region_targets(profiles, &sketch_id, sketch_entities, match_curves)
+                .or_else(|| {
+                    let mut selected = BTreeSet::new();
+                    for loop_val in loops? {
+                        for entry in loop_val.as_array()? {
+                            selected.insert(entry.as_str()?);
+                        }
+                    }
+                    let filtered = without_duplicate_lines(sketch_entities, &selected)?;
+                    region_targets(profiles, &sketch_id, &filtered, match_curves)
+                });
             if let Some(targets) = decoded_loops {
                 return make::named(targets);
             }
@@ -1878,6 +2201,7 @@ fn revolve(
     sketches: &BTreeMap<u64, SketchUse>,
     bodies: &bind::BodyNames,
     sketch_entities: &[SketchEntity<Planar>],
+    revolve_side_assumed: &mut bool,
 ) -> Option<FeatureOperation> {
     let sketch = record.get("sketch")?.as_u64()?;
     let SketchUse {
@@ -1909,28 +2233,45 @@ fn revolve(
         let angle = rounded_turn(angle);
         (angle > 0.0 && angle <= TAU).then(|| linked_angle(scope, expr, angle))?
     };
-    let span = if record.get("symmetric").and_then(Value::as_bool) == Some(true) {
-        Span::symmetric(turn(angle_expr, angle)?, SymmetricMeasure::Total)
+    let (span, total_turn) = if record.get("symmetric").and_then(Value::as_bool) == Some(true) {
+        (
+            Span::symmetric(turn(angle_expr, angle)?, SymmetricMeasure::Total),
+            rounded_turn(angle),
+        )
     } else if let Some(second) = second {
-        let start = turn(second, scope.eval_json(second, Kind::Angle)?)?;
-        Span::between(
-            Limit::Amount(start),
-            Limit::Amount(turn(angle_expr, angle)?),
+        let start_angle = scope.eval_json(second, Kind::Angle)?;
+        let start = turn(second, start_angle)?;
+        (
+            Span::between(
+                Limit::Amount(start),
+                Limit::Amount(turn(angle_expr, angle)?),
+            ),
+            rounded_turn(start_angle + angle),
         )
     } else {
-        Span::one_side(Limit::Amount(turn(angle_expr, angle)?))
+        (
+            Span::one_side(Limit::Amount(turn(angle_expr, angle)?)),
+            rounded_turn(angle),
+        )
     };
+    let spans_axis = ranges
+        .iter()
+        .flatten()
+        .any(|&value| value < -PROFILE_ON_AXIS_MM)
+        && ranges
+            .iter()
+            .flatten()
+            .any(|&value| value > PROFILE_ON_AXIS_MM);
+    let profile = decode_profile(record, sketch, sketch_entities)?;
+    let axis = make::axis(origin, if reversed { axis.map(|c| -c) } else { axis })?;
+    if spans_axis && total_turn < TAU {
+        *revolve_side_assumed = true;
+    }
     Some(FeatureOperation::Revolve(Box::new(Revolve {
         loops: operations::loop_nesting(record),
-        axis: Some(make::axis(
-            origin,
-            if reversed { axis.map(|c| -c) } else { axis },
-        )?),
+        axis: Some(axis),
         span: Some(span),
-        ..Revolve::new(
-            decode_profile(record, sketch, sketch_entities)?,
-            make::output(record, bodies),
-        )
+        ..Revolve::new(profile, make::output(record, bodies))
     })))
 }
 
@@ -2097,6 +2438,7 @@ fn native(kind: &str, native_options: NativeOptions) -> Result<FeatureOperation,
             .or_else(|| make::codec_name("unknown"))
             .ok_or_else(|| malformed("a feature type has no name"))?,
         marker: None,
+        geometry: None,
         native_options,
         source_settings: NativeOptions::new(),
     })

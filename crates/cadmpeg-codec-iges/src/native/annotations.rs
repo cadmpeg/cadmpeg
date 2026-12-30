@@ -4,14 +4,17 @@
 //! builder, and the pass that fills the `annotations` arena while recording
 //! counted-tail verdicts.
 
+#![cfg_attr(not(test), deny(clippy::arithmetic_side_effects))]
+
 use cadmpeg_ir::native::bytes::NativeBytes;
 
-use super::{collect_native_items, directory_entity, OverdeclaredCounts};
+use super::{collect_native_items, directory_entity, field_at, stride_at, OverdeclaredCounts};
 
 use crate::directory::{DirectoryEntry, UseFlag};
 use crate::entities::annotation::{
-    annotation_layout, classify, dimension_enclosure_type_allowed, is_leader, is_witness_line,
-    parameterized_curve_type, section_boundary_type, AnnotationKind, Child,
+    annotation_layout, classify, dimension_enclosure_type_allowed, is_leader,
+    is_v5_general_note_null_string, is_witness_line, parameterized_curve_type,
+    section_boundary_type, AnnotationKind, Child,
 };
 use crate::global::GlobalTable;
 use crate::graph::expectation::{ExpectationLabel, ReferenceExpectation};
@@ -203,9 +206,9 @@ struct Subject<'a> {
     form: i64,
     record: Option<&'a ParameterRecord>,
     primary_end: usize,
-    entries: &'a BTreeMap<u32, &'a DirectoryEntry>,
+    entries: &'a crate::directory::SeqIndex<&'a DirectoryEntry>,
     parameter_resolver: &'a ParameterResolver<'a>,
-    v5_null_string_rule: bool,
+    general_note_global: Option<GlobalTable>,
 }
 
 impl Subject<'_> {
@@ -223,18 +226,34 @@ impl Subject<'_> {
 
     fn text_run(&self, start: usize) -> NativeTextRun {
         let record = self.record;
-        let font_code = record.and_then(|record| record.integer(start + 3));
-        let text = record.and_then(|record| record.string(start + 11));
-        let v5_null_string = self.v5_null_string_rule
-            && record.and_then(|record| record.integer(1)) == Some(1)
-            && record.and_then(|record| record.integer(start)) == Some(1)
-            && text.is_some_and(|value| value == b" ");
-        let font_definition = match font_code.filter(|value| *value < 0) {
-            Some(value) => self
+        let font_index = field_at(start, 3);
+        let font_code = font_index
+            .zip(record)
+            .and_then(|(index, record)| record.integer(index));
+        let text = field_at(start, 11)
+            .zip(record)
+            .and_then(|(index, record)| record.string(index));
+        let v5_null_string = self.general_note_global.zip(record).zip(text).is_some_and(
+            |((global_table, record), value)| {
+                is_v5_general_note_null_string(record, start, value, global_table)
+            },
+        );
+        let font_definition = match font_index.zip(font_code.filter(|value| *value < 0)) {
+            Some((index, value)) => self
                 .parameter_resolver
-                .resolve_type(self.sequence, start + 3, Pointer::Negated(value), 310, &[0])
+                .resolve_type(self.sequence, index, Pointer::Negated(value), 310, &[0])
                 .map(|sequence| format!("iges:presentation:text-font#D{sequence}")),
             None => None,
+        };
+        let integer = |offset| {
+            field_at(start, offset)
+                .zip(record)
+                .and_then(|(index, record)| record.integer(index))
+        };
+        let number = |offset| {
+            field_at(start, offset)
+                .zip(record)
+                .and_then(|(index, record)| record.number(index))
         };
         NativeTextRun {
             declared_character_count: record.and_then(|record| record.integer(start)),
@@ -242,21 +261,14 @@ impl Subject<'_> {
                 .then_some(text)
                 .flatten()
                 .map(|bytes| NativeBytes::from(bytes.to_vec())),
-            box_size: [
-                record.and_then(|record| record.number(start + 1)),
-                record.and_then(|record| record.number(start + 2)),
-            ],
+            box_size: [number(1), number(2)],
             font_code,
             font_definition,
-            slant_angle: record.and_then(|record| record.number(start + 4)),
-            rotation_angle: record.and_then(|record| record.number(start + 5)),
-            mirror: record.and_then(|record| record.integer(start + 6)),
-            vertical: record.and_then(|record| record.integer(start + 7)),
-            start: [
-                record.and_then(|record| record.number(start + 8)),
-                record.and_then(|record| record.number(start + 9)),
-                record.and_then(|record| record.number(start + 10)),
-            ],
+            slant_angle: number(4),
+            rotation_angle: number(5),
+            mirror: integer(6),
+            vertical: integer(7),
+            start: [number(8), number(9), number(10)],
         }
     }
 
@@ -299,7 +311,7 @@ impl Subject<'_> {
             overdeclared,
         );
         (0..count)
-            .map(|offset| self.leader_link(leader_start + offset))
+            .map(|offset| field_at(leader_start, offset).and_then(|index| self.leader_link(index)))
             .collect::<Vec<_>>()
     }
 
@@ -334,7 +346,7 @@ impl Subject<'_> {
         })
         .map(|sequence| {
             self.entries
-                .get(&sequence)
+                .get(sequence)
                 .filter(|target| target.entity_type == 214)
                 .map_or_else(
                     || directory_entity(sequence),
@@ -357,29 +369,33 @@ fn general_note(
     subject: &Subject<'_>,
     transformation: Option<String>,
     overdeclared: &mut OverdeclaredCounts,
-) -> NativeAnnotation {
+) -> Result<NativeAnnotation, CodecError> {
     let record = subject.record;
     let count = subject.counted(CountedList::after(1, 12), overdeclared);
-    NativeAnnotation::GeneralNote {
+    Ok(NativeAnnotation::GeneralNote {
         id: subject.id(),
         source_entity: subject.source_entity(),
         form: subject.form,
         declared_string_count: record.and_then(|record| record.integer(1)),
         strings: (0..count)
-            .map(|index| subject.text_run(2 + index * 12))
-            .collect::<Vec<_>>(),
+            .map(|index| {
+                let start = stride_at(2_usize, index, 12_usize)
+                    .ok_or_else(|| CodecError::malformed("IGES general note index overflow"))?;
+                Ok(subject.text_run(start))
+            })
+            .collect::<Result<Vec<_>, CodecError>>()?,
         transformation,
-    }
+    })
 }
 
 fn new_general_note(
     subject: &Subject<'_>,
     transformation: Option<String>,
     overdeclared: &mut OverdeclaredCounts,
-) -> NativeAnnotation {
+) -> Result<NativeAnnotation, CodecError> {
     let record = subject.record;
     let count = subject.counted(CountedList::after(12, 20), overdeclared);
-    NativeAnnotation::NewGeneralNote {
+    Ok(NativeAnnotation::NewGeneralNote {
         id: subject.id(),
         source_entity: subject.source_entity(),
         containment_size: [
@@ -402,39 +418,51 @@ fn new_general_note(
         declared_string_count: record.and_then(|record| record.integer(12)),
         strings: (0..count)
             .map(|index| {
-                let start = 13 + index * 20;
-                NativeNewTextRun {
+                let start = stride_at(13_usize, index, 20_usize)
+                    .ok_or_else(|| CodecError::malformed("IGES new general note index overflow"))?;
+                let integer = |offset| {
+                    field_at(start, offset)
+                        .zip(record)
+                        .and_then(|(index, record)| record.integer(index))
+                };
+                let number = |offset| {
+                    field_at(start, offset)
+                        .zip(record)
+                        .and_then(|(index, record)| record.number(index))
+                };
+                let text_start = field_at(start, 8).ok_or_else(|| {
+                    CodecError::malformed("IGES new general note text index overflow")
+                })?;
+                Ok(NativeNewTextRun {
                     fixed_or_variable: record.and_then(|record| record.integer(start)),
-                    character_size: [
-                        record.and_then(|record| record.number(start + 1)),
-                        record.and_then(|record| record.number(start + 2)),
-                    ],
-                    character_spacing: record.and_then(|record| record.number(start + 3)),
-                    line_spacing: record.and_then(|record| record.number(start + 4)),
-                    font_style: record.and_then(|record| record.integer(start + 5)),
-                    character_angle: record.and_then(|record| record.number(start + 6)),
-                    control_codes: record
-                        .and_then(|record| record.string(start + 7))
+                    character_size: [number(1), number(2)],
+                    character_spacing: number(3),
+                    line_spacing: number(4),
+                    font_style: integer(5),
+                    character_angle: number(6),
+                    control_codes: field_at(start, 7)
+                        .zip(record)
+                        .and_then(|(index, record)| record.string(index))
                         .map(|bytes| bytes.to_vec().into()),
                     // A 213 text block is the 212 layout shifted by its
                     // eight-token prefix.
-                    text: subject.text_run(start + 8),
-                }
+                    text: subject.text_run(text_start),
+                })
             })
-            .collect(),
+            .collect::<Result<Vec<_>, CodecError>>()?,
         transformation,
-    }
+    })
 }
 
 fn leader(
     subject: &Subject<'_>,
     transformation: Option<String>,
     overdeclared: &mut OverdeclaredCounts,
-) -> NativeAnnotation {
+) -> Result<NativeAnnotation, CodecError> {
     let record = subject.record;
     let count = subject.counted(CountedList::after(1, 2).at(7), overdeclared);
     let z = record.and_then(|record| record.number(4));
-    NativeAnnotation::Leader {
+    Ok(NativeAnnotation::Leader {
         id: subject.id(),
         source_entity: subject.source_entity(),
         form: subject.form,
@@ -450,15 +478,19 @@ fn leader(
         ],
         segment_tails: (0..count)
             .map(|index| {
-                [
-                    record.and_then(|record| record.number(7 + index * 2)),
-                    record.and_then(|record| record.number(8 + index * 2)),
+                let x_index = stride_at(7_usize, index, 2_usize)
+                    .ok_or_else(|| CodecError::malformed("IGES leader segment index overflow"))?;
+                let y_index = field_at(x_index, 1)
+                    .ok_or_else(|| CodecError::malformed("IGES leader segment index overflow"))?;
+                Ok([
+                    record.and_then(|record| record.number(x_index)),
+                    record.and_then(|record| record.number(y_index)),
                     z,
-                ]
+                ])
             })
-            .collect::<Vec<_>>(),
+            .collect::<Result<Vec<_>, CodecError>>()?,
         transformation,
-    }
+    })
 }
 
 fn flag_note(
@@ -521,11 +553,15 @@ fn general_symbol(
     let declared_leader_count = declared_leader_count_index
         .and_then(|index| record.and_then(|record| record.integer(index)));
     let geometry_count = subject.counted(CountedList::after(2, 1), overdeclared);
-    let leader_count_index = 3 + geometry_count;
-    let leader_count = if declared_leader_count_index == Some(leader_count_index) {
-        subject.counted(CountedList::after(leader_count_index, 1), overdeclared)
-    } else {
-        0
+    let (leader_count_index, leader_count) = match (
+        declared_leader_count_index,
+        field_at(3_usize, geometry_count),
+    ) {
+        (Some(declared_index), Some(index)) if declared_index == index => (
+            Some(index),
+            subject.counted(CountedList::after(index, 1), overdeclared),
+        ),
+        _ => (None, 0),
     };
     NativeAnnotation::GeneralSymbol {
         id: subject.id(),
@@ -535,18 +571,28 @@ fn general_symbol(
         declared_geometry_count,
         geometry: (0..geometry_count)
             .map(|offset| {
-                subject.annotation_entity_link(
-                    3 + offset,
-                    global_table,
-                    ExpectationLabel::SubordinateAnnotationGeometry,
-                    |_| true,
-                )
+                field_at(3_usize, offset).and_then(|index| {
+                    subject.annotation_entity_link(
+                        index,
+                        global_table,
+                        ExpectationLabel::SubordinateAnnotationGeometry,
+                        |_| true,
+                    )
+                })
             })
             .collect::<Vec<_>>(),
         declared_leader_count,
-        leaders: (0..leader_count)
-            .map(|offset| subject.leader_link(leader_count_index + 1 + offset))
-            .collect::<Vec<_>>(),
+        leaders: if let Some(index) = leader_count_index {
+            (0..leader_count)
+                .map(|offset| {
+                    field_at(index, 1)
+                        .and_then(|start| field_at(start, offset))
+                        .and_then(|leader_index| subject.leader_link(leader_index))
+                })
+                .collect::<Vec<_>>()
+        } else {
+            Vec::new()
+        },
         transformation,
     }
 }
@@ -573,7 +619,9 @@ fn sectioned_area(
         pattern_angle: record.and_then(|record| record.number(7)),
         declared_island_count: record.and_then(|record| record.integer(8)),
         islands: (0..island_count)
-            .map(|offset| subject.section_boundary_link(9 + offset))
+            .map(|offset| {
+                field_at(9_usize, offset).and_then(|index| subject.section_boundary_link(index))
+            })
             .collect::<Vec<_>>(),
         transformation,
     }
@@ -583,7 +631,7 @@ pub(super) fn build(
     directory: &[DirectoryEntry],
     indexes: (
         &BTreeMap<u32, &ParameterRecord>,
-        &BTreeMap<u32, &DirectoryEntry>,
+        &crate::directory::SeqIndex<&DirectoryEntry>,
     ),
     parameter_resolver: &ParameterResolver<'_>,
     clamped_primary_end: &impl Fn(u32, &ParameterRecord) -> usize,
@@ -604,19 +652,19 @@ pub(super) fn build(
                 primary_end: record.map_or(0, |record| clamped_primary_end(entry.sequence, record)),
                 entries,
                 parameter_resolver,
-                v5_null_string_rule: global_table == GlobalTable::V5_0
-                    && matches!(kind, AnnotationKind::GeneralNote),
+                general_note_global: matches!(kind, AnnotationKind::GeneralNote)
+                    .then_some(global_table),
             };
             let transformation = (entry.transform > 0)
                 .then(|| format!("iges:native:transformation#D{}", entry.transform));
             Ok(match kind {
                 AnnotationKind::GeneralNote => {
-                    general_note(&subject, transformation, overdeclared_counts)
+                    general_note(&subject, transformation, overdeclared_counts)?
                 }
                 AnnotationKind::NewGeneralNote => {
-                    new_general_note(&subject, transformation, overdeclared_counts)
+                    new_general_note(&subject, transformation, overdeclared_counts)?
                 }
-                AnnotationKind::Leader => leader(&subject, transformation, overdeclared_counts),
+                AnnotationKind::Leader => leader(&subject, transformation, overdeclared_counts)?,
                 AnnotationKind::FlagNote => {
                     flag_note(&subject, transformation, overdeclared_counts)
                 }

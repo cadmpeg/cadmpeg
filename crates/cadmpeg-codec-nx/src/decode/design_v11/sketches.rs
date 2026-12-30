@@ -9,6 +9,7 @@
 
 use cadmpeg_core::text::NonBlankString;
 use cadmpeg_core::CodecError;
+use cadmpeg_ir::design::construction::{kinds, Construction};
 use cadmpeg_ir::design::evaluation::EvaluationStatus;
 use cadmpeg_ir::design::ids::FeatureId;
 use cadmpeg_ir::design::ops::sketch::{
@@ -17,8 +18,17 @@ use cadmpeg_ir::design::ops::sketch::{
 };
 use cadmpeg_ir::native::native_record_id;
 
-use super::operation::resolved_construction;
+use super::operation::{resolved_construction, taken_frame};
 use crate::native::operation::{SketchEntityContent, SketchRecord};
+
+/// The plane of the sketch, from the coordinate system that places it.
+fn plane(record: &SketchRecord) -> Construction<kinds::Frame> {
+    let resolved = record.plane.clone();
+    match &record.frame {
+        Some(datum) => taken_frame(datum, resolved),
+        None => resolved_construction(resolved),
+    }
+}
 
 pub(super) fn state(
     owner: &FeatureId,
@@ -31,7 +41,7 @@ pub(super) fn state(
         ..Sketch::new(
             record.id.clone(),
             owner.clone(),
-            SketchPlane::Placed(Box::new(resolved_construction(record.plane.clone()))),
+            SketchPlane::Placed(Box::new(plane(record))),
             SketchSolve::new(EvaluationStatus::Current),
         )
     };

@@ -1,5 +1,6 @@
 // SPDX-License-Identifier: Apache-2.0
 //! Current-model identities of persistent surface-body wrappers.
+#![cfg_attr(not(test), deny(clippy::arithmetic_side_effects))]
 
 use std::collections::{HashMap, HashSet};
 
@@ -125,10 +126,7 @@ pub(crate) fn links(
                 base::external_link(source, scope.target, reference, counts, &links_by_header)?
             {
                 joined.push(WrapperLink {
-                    id: format!(
-                        "inventor:pmdc:body-wrapper-link#{}-{}",
-                        wrapper.identity.segment_token, wrapper.identity.record_ordinal
-                    ),
+                    id: wrapper.identity.id("body-wrapper-link"),
                     wrapper: wrapper.id(),
                     link: link.id(),
                     reference,
@@ -490,7 +488,6 @@ pub(crate) fn bodies_outside_final_solid(
     else {
         return None;
     };
-    let source = format!("B{segment_token}:record:{record_ordinal}");
     let solid: HashSet<&BodyId> = geometry
         .bodies
         .iter()
@@ -499,20 +496,13 @@ pub(crate) fn bodies_outside_final_solid(
         .collect();
     let mut outside: HashSet<&BodyId> = HashSet::new();
     for link in links {
-        if link.identity.segment_token.as_str() != segment_token.as_str()
-            || link.header_value != 0
-            || link.state != OUTSIDE_FINAL_SOLID
-            || !link.body.qualified()
-            || link.body.record_ordinal() != Some(*record_ordinal)
+        if link.state != OUTSIDE_FINAL_SOLID
+            || !link.targets_carrier(segment_token.as_str(), *record_ordinal)
         {
             continue;
         }
-        let entity = u64::from(link.entity_id);
-        for key in keys {
-            if key.source_brep.as_deref() == Some(source.as_str())
-                && key.asm_body_key == Some(entity)
-                && solid.contains(&key.body)
-            {
+        for key in super::base::keyed_bodies(link, segment_token.as_str(), *record_ordinal, keys) {
+            if solid.contains(&key.body) {
                 outside.insert(&key.body);
             }
         }
@@ -545,13 +535,19 @@ pub(crate) fn native_losses(
         results.iter().map(|result| (&result.output_of, result)),
     );
     let ambiguous_results = owners.values().filter(|owner| owner.is_none()).count();
-    let count = result_count + selection_count + ambiguous_results;
-    if count == 0 {
+    if result_count == 0 && selection_count == 0 && ambiguous_results == 0 {
         Vec::new()
     } else {
-        vec![crate::loss::InventorLossCode::FeatureBodySelectionNative.note(format!(
-            "Retained {count} feature result body wrapper(s) or selection(s) without a complete distinct current-model body join."
-        ))]
+        let message = match result_count
+            .checked_add(selection_count)
+            .and_then(|sum| sum.checked_add(ambiguous_results))
+        {
+            Some(count) => format!(
+                "Retained {count} feature result body wrapper(s) or selection(s) without a complete distinct current-model body join."
+            ),
+            None => "Retained feature result body wrapper(s) or selection(s) (count overflows usize) without a complete distinct current-model body join.".to_owned(),
+        };
+        vec![crate::loss::InventorLossCode::FeatureBodySelectionNative.note(message)]
     }
 }
 

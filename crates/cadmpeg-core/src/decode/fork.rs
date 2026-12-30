@@ -9,16 +9,17 @@
 //! first item whose operations the session does not accept, the items run
 //! again on the session itself, so refusals, their operations and every
 //! charge are those of running the items in order on the session.
+#![cfg_attr(not(test), deny(clippy::arithmetic_side_effects))]
 
 use std::cell::Cell;
 use std::cmp::Reverse;
 use std::convert::Infallible;
 use std::rc::Rc;
 use std::sync::atomic::{AtomicUsize, Ordering};
-use std::sync::{Arc, Condvar, Mutex, MutexGuard, PoisonError};
+use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
 
 use crate::parallelism::pool::WorkerPool;
-use crate::parallelism::Schedule;
+use crate::parallelism::{Inflight, Schedule};
 
 use super::budget::{AtomicWorkPool, SharedPool, WorkBudget};
 use super::transaction::{DecodeCheckpoint, DecodeTrace};
@@ -329,9 +330,10 @@ impl DecodeContext<'_> {
     ) -> (Vec<Forked<T>>, Option<Forked<B>>) {
         let schedule = options.into();
         let options = schedule.options;
-        let workers = options
-            .workers
-            .min(items.len() + usize::from(beside.is_some()));
+        let workers = items
+            .len()
+            .checked_add(usize::from(beside.is_some()))
+            .map_or(options.workers, |total| options.workers.min(total));
         if workers < 2 || self.resource_refusal().is_some() {
             return (Vec::new(), None);
         }
@@ -420,8 +422,10 @@ impl DecodeContext<'_> {
                 }
                 lock(&ran).append(&mut forks);
             };
-            let tasks = heavy_slots + normal.len().min(workers - heavy_slots);
-            workers_pool.join(tasks - usize::from(beside.is_none()), &run, || {
+            let tasks = heavy_slots
+                .checked_add(normal.len().min(workers.abs_diff(heavy_slots)))
+                .unwrap_or(workers);
+            workers_pool.join(tasks.abs_diff(usize::from(beside.is_none())), &run, || {
                 let beside = beside.and_then(|task| origin.run(&fan_out(1), 0, task));
                 run();
                 beside
@@ -433,7 +437,9 @@ impl DecodeContext<'_> {
                 let next = AtomicUsize::new(0);
                 let inflight = options.max_inflight_weight.map(Inflight::new);
                 let run = || work(normal, &next, inflight.as_ref());
-                let helpers = normal.len().min(workers - usize::from(beside.is_none()));
+                let helpers = normal
+                    .len()
+                    .min(workers.abs_diff(usize::from(beside.is_none())));
                 workers_pool.join(helpers, &run, || {
                     let beside = beside.and_then(|task| origin.run(&fan_out(1), 0, task));
                     run();
@@ -443,7 +449,7 @@ impl DecodeContext<'_> {
             if !heavy.is_empty() {
                 let next = AtomicUsize::new(0);
                 let run = || work(heavy, &next, None);
-                workers_pool.join(heavy_slots - 1, &run, run);
+                workers_pool.join(heavy_slots.abs_diff(1), &run, run);
             }
             beside
         };
@@ -489,12 +495,15 @@ pub fn wave_ranges<'a, I>(
     let mut start = 0;
     std::iter::from_fn(move || {
         let mut weight = weigh(items.get(start)?);
-        let mut end = start + 1;
-        while end < items.len() && end - start < max_items {
+        let mut end = start.checked_add(1)?;
+        while end < items.len() && end.abs_diff(start) < max_items {
             match weight.checked_add(weigh(&items[end])) {
                 Some(sum) if sum <= max_weight => {
                     weight = sum;
-                    end += 1;
+                    let Some(next) = end.checked_add(1) else {
+                        break;
+                    };
+                    end = next;
                 }
                 _ => break,
             }
@@ -573,64 +582,6 @@ impl From<ForkOptions> for ForkSchedule {
 
 fn lock<T>(mutex: &Mutex<T>) -> MutexGuard<'_, T> {
     mutex.lock().unwrap_or_else(PoisonError::into_inner)
-}
-
-struct Inflight {
-    limit: u64,
-    running: Mutex<(u64, usize)>,
-    released: Condvar,
-}
-
-struct Admitted<'a> {
-    inflight: &'a Inflight,
-    weight: u64,
-}
-
-impl Inflight {
-    fn new(limit: u64) -> Self {
-        Self {
-            limit,
-            running: Mutex::new((0, 0)),
-            released: Condvar::new(),
-        }
-    }
-
-    fn admit(&self, weight: u64, gone: impl Fn() -> bool) -> Option<Admitted<'_>> {
-        let mut running = lock(&self.running);
-        loop {
-            if gone() {
-                return None;
-            }
-            let (held, count) = *running;
-            let total = match count {
-                0 => Some(weight),
-                _ => held
-                    .checked_add(weight)
-                    .filter(|total| *total <= self.limit),
-            };
-            if let Some(total) = total {
-                *running = (total, count + 1);
-                return Some(Admitted {
-                    inflight: self,
-                    weight,
-                });
-            }
-            running = self
-                .released
-                .wait(running)
-                .unwrap_or_else(PoisonError::into_inner);
-        }
-    }
-}
-
-impl Drop for Admitted<'_> {
-    fn drop(&mut self) {
-        let mut running = lock(&self.inflight.running);
-        running.0 -= self.weight;
-        running.1 -= 1;
-        drop(running);
-        self.inflight.released.notify_all();
-    }
 }
 
 struct Origin {

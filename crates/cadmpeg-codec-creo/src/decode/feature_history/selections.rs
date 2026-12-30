@@ -10,6 +10,7 @@ use super::outputs::CommaList;
 use crate::container::ContainerScan;
 use crate::decode::operation::Edges;
 use crate::feature::rows::AffectedIdKind;
+use crate::feature::schema::SchemaClass;
 use cadmpeg_core::text::NonBlankString;
 use cadmpeg_core::CodecError;
 use cadmpeg_ir::design::ids::FeatureId as IrFeatureId;
@@ -26,31 +27,42 @@ pub(in super::super) fn feature_edge_selection(
     scan: &ContainerScan,
     ir: &CadIr,
     feature_id: u32,
+    schema_class: Option<SchemaClass>,
 ) -> Result<Option<Edges>, CodecError> {
-    let affected = agreed_else_replay(
-        &scan.features.affected_ids,
-        feature_id,
-        AffectedIdKind::Edges,
-        || {
-            agreed_feature_record_ids(
-                &scan.features.replay_affected_ids,
-                feature_id,
-                |record| record.feature_id,
-                |record| record.edge_ids.as_slice(),
-            )
-        },
+    let blend = matches!(
+        schema_class,
+        Some(SchemaClass::Round | SchemaClass::Chamfer)
     );
+    let affected = if blend {
+        None
+    } else {
+        agreed_else_replay(
+            &scan.features.affected_ids,
+            feature_id,
+            AffectedIdKind::Edges,
+            || {
+                agreed_feature_record_ids(
+                    &scan.features.replay_affected_ids,
+                    feature_id,
+                    |record| record.feature_id,
+                    |record| record.edge_ids.as_slice(),
+                )
+            },
+        )
+    };
     let (ids, namespace) = if let Some((ids, source)) = affected {
         let namespace = match source {
             AffectedSource::Named => "creo:allfeatur:edgs_affected",
             AffectedSource::Replay => "creo:allfeatur:replay_edgs_affected",
         };
         (ids, namespace)
-    } else if has_named_ids(
-        &scan.features.affected_ids,
-        feature_id,
-        AffectedIdKind::Edges,
-    ) {
+    } else if !blend
+        && has_named_ids(
+            &scan.features.affected_ids,
+            feature_id,
+            AffectedIdKind::Edges,
+        )
+    {
         return Ok(None);
     } else {
         let Some(ids) = scan
@@ -245,6 +257,31 @@ mod tests {
         feature_result_edge_ids_by_feature, generated_entity_refs, BTreeMap, IrFeatureId, NameKind,
     };
     use crate::test_support::curve_topology_row;
+
+    #[test]
+    fn only_rounds_and_chamfers_withhold_affected_rosters_as_input_edges() {
+        use crate::feature::rows::{AffectedIdKind, FeatureAffectedIds};
+        use crate::feature::schema::SchemaClass;
+        let mut scan = crate::test_support::empty_container_scan();
+        scan.features.affected_ids.push(FeatureAffectedIds {
+            feature_id: 7,
+            kind: AffectedIdKind::Edges,
+            ids: vec![12],
+            offset: 0,
+        });
+        let ir = cadmpeg_ir::document::CadIr::empty();
+        for class in [SchemaClass::Round, SchemaClass::Chamfer] {
+            assert_eq!(
+                super::feature_edge_selection(&scan, &ir, 7, Some(class)).expect("selection"),
+                None
+            );
+        }
+        assert!(matches!(
+            super::feature_edge_selection(&scan, &ir, 7, Some(SchemaClass::Draft))
+                .expect("selection"),
+            Some(crate::decode::operation::Edges::Native(_))
+        ));
+    }
 
     #[test]
     fn duplicate_edge_id_poisons_only_that_edge_not_whole_feature() {

@@ -3,7 +3,8 @@
 mod free_analytic;
 mod wire;
 
-use super::{assert_lossless_and_valid, write_at};
+use super::assert_lossless_and_valid;
+use crate::test_support::write_at;
 use cadmpeg_test_support::{edit, EditableDecodeResult};
 
 use super::{accepts_non_manifold_write_loss, accepts_procedural_reduction_loss};
@@ -132,12 +133,7 @@ fn encode_emits_the_legacy_plane_target_for_4_0_and_5_0() {
                 .unwrap(),
             )),
         ));
-        let plan =
-            plan_at(version, &ir, None).unwrap_or_else(|error| panic!("{version:?}: {error}"));
-        let mut written = Vec::new();
-        let report = plan
-            .write_to(&mut written)
-            .unwrap_or_else(|error| panic!("{version:?}: {error}"));
+        let (report, written) = write_at(&ir, version);
         assert!(
             report.losses.is_empty(),
             "{version:?}: {:#?}",
@@ -418,11 +414,7 @@ fn encode_regenerates_supported_analytic_and_spline_curves() {
     ];
     for (name, bytes) in fixtures {
         let decoded = decode(bytes);
-        let plan = plan_at(IgesVersion::V5_3, decoded.ir(), None)
-            .unwrap_or_else(|error| panic!("{name}: {error}"));
-        let mut written = Vec::new();
-        plan.write_to(&mut written)
-            .unwrap_or_else(|error| panic!("{name}: {error}"));
+        let (_, written) = write_at(decoded.ir(), IgesVersion::V5_3);
         let round_trip = IgesCodec
             .decode(
                 &mut Cursor::new(written.as_slice()),
@@ -1500,9 +1492,7 @@ fn faceless_document_with_unowned_pcurve_writes_free_point() {
             None,
         ),
     });
-    let plan = plan_at(IgesVersion::V5_3, &ir, None).expect("plan");
-    let mut output = Vec::new();
-    plan.write_to(&mut output).expect("write");
+    let (_, output) = write_at(&ir, IgesVersion::V5_3);
     let round_trip = decode(output);
     let entities = &round_trip
         .ir()
@@ -1558,9 +1548,7 @@ fn global_maximum_coordinate_survives_conic_and_spline_entities() {
             CurveGeometry::Solved(SolvedCurveGeometry::Nurbs(spline)),
         )
     });
-    let plan = plan_at(IgesVersion::V5_3, &ir, None).expect("plan");
-    let mut output = Vec::new();
-    plan.write_to(&mut output).expect("write");
+    let (_, output) = write_at(&ir, IgesVersion::V5_3);
     let global_text = output
         .split(|&b| b == b'\n')
         .filter(|line| line.len() >= 73 && line[72] == b'G')
@@ -1677,9 +1665,7 @@ fn procedural_revolution_writes_composite_generatrix_as_type_102() {
             cache: None,
         },
     ));
-    let plan = plan_at(IgesVersion::V5_3, &ir, None).expect("plan");
-    let mut output = Vec::new();
-    let report = plan.write_to(&mut output).expect("write");
+    let (report, output) = write_at(&ir, IgesVersion::V5_3);
     assert!(
         !report
             .losses

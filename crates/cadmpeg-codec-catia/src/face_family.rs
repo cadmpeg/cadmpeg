@@ -82,7 +82,15 @@ pub(crate) struct FaceFamilies {
     copied: HashSet<FaceId>,
     /// The population that states each standard body.
     bodies: HashMap<BodyId, u32>,
+    /// The `cgm_allocation_end` linking each E5 body to its `3DRep` span.
+    e5_allocations: HashMap<BodyId, u32>,
     pub(crate) population_starts: Vec<usize>,
+}
+
+fn face_ordinal(value: usize, family: &'static str) -> Result<u32, CodecError> {
+    u32::try_from(value).map_err(|_| {
+        CodecError::malformed(format_args!("{family} face ordinal does not fit in u32"))
+    })
 }
 
 impl FaceFamilies {
@@ -106,6 +114,14 @@ impl FaceFamilies {
         usize::try_from(*self.bodies.get(id)?).ok()
     }
 
+    pub(crate) fn record_e5_allocation(&mut self, id: BodyId, allocation_end: u32) {
+        self.e5_allocations.insert(id, allocation_end);
+    }
+
+    pub(crate) fn e5_allocation(&self, id: &BodyId) -> Option<u32> {
+        self.e5_allocations.get(id).copied()
+    }
+
     pub(crate) fn record_copied(&mut self, id: FaceId) {
         self.copied.insert(id);
     }
@@ -121,8 +137,7 @@ impl FaceFamilies {
     }
 
     pub(crate) fn record_standard(&mut self, id: FaceId, ordinal: usize) -> Result<(), CodecError> {
-        let ordinal = u32::try_from(ordinal)
-            .map_err(|_| CodecError::malformed("standard face ordinal does not fit in u32"))?;
+        let ordinal = face_ordinal(ordinal, "standard")?;
         self.record(
             id,
             FaceFamily::Standard {
@@ -138,8 +153,7 @@ impl FaceFamilies {
         id: FaceId,
         ordinal: usize,
     ) -> Result<(), CodecError> {
-        let ordinal = u32::try_from(ordinal)
-            .map_err(|_| CodecError::malformed("point-run face ordinal does not fit in u32"))?;
+        let ordinal = face_ordinal(ordinal, "point-run")?;
         self.record(id, FaceFamily::PointRun { ordinal });
         Ok(())
     }
@@ -151,11 +165,8 @@ impl FaceFamilies {
         ordinal: usize,
         row: usize,
     ) -> Result<(), CodecError> {
-        let number = |value: usize| {
-            u32::try_from(value)
-                .map_err(|_| CodecError::malformed("point-run face ordinal does not fit in u32"))
-        };
-        let (ordinal, row) = (number(ordinal)?, number(row)?);
+        let ordinal = face_ordinal(ordinal, "mesh-bound")?;
+        let row = face_ordinal(row, "mesh-bound")?;
         self.record(
             id,
             FaceFamily::MeshBound {
@@ -173,6 +184,14 @@ impl FaceFamilies {
         rewrite: impl Fn(&str) -> String,
     ) -> Result<(), CodecError> {
         let face = |id: &FaceId| FaceId::mint(rewrite(id.as_str())).map_err(CodecError::malformed);
+        self.copied = self
+            .copied
+            .iter()
+            .map(|id| match self.families.get(id) {
+                Some(FaceFamily::Standard { .. }) => face(id),
+                _ => Ok(id.clone()),
+            })
+            .collect::<Result<_, CodecError>>()?;
         let mut rewritten = HashMap::with_capacity(self.families.len());
         for (id, family) in self.families.drain() {
             let FaceFamily::Standard { ordinal, .. } = family else {
@@ -188,11 +207,6 @@ impl FaceFamilies {
             );
         }
         self.families = rewritten;
-        self.copied = self
-            .copied
-            .iter()
-            .map(face)
-            .collect::<Result<_, CodecError>>()?;
         self.bodies = self
             .bodies
             .keys()
@@ -238,5 +252,51 @@ mod tests {
         ] {
             assert_eq!(first.body_population(&body(id)), population, "{id}");
         }
+    }
+
+    #[test]
+    fn an_ordinal_past_u32_names_the_family_that_recorded_it() {
+        let face = |id: &str| FaceId::mint(id.to_owned()).expect("a face id");
+        let past = usize::try_from(u64::from(u32::MAX) + 1).expect("a face ordinal past u32");
+        let mut families = FaceFamilies::default();
+        let mesh = families.record_mesh_bound(face("catia:mesh:face#0"), 0, past, 0);
+        let point = families.record_point_run(face("catia:point-run:face#0"), past);
+        let message = |result: Result<(), CodecError>| match result {
+            Err(CodecError::Malformed(message)) => message,
+            other => panic!("expected a malformed ordinal, got {other:?}"),
+        };
+        assert_eq!(message(mesh), "mesh-bound face ordinal does not fit in u32");
+        assert_eq!(message(point), "point-run face ordinal does not fit in u32");
+    }
+
+    #[test]
+    fn rescope_keeps_a_copied_mark_on_a_face_outside_the_standard_population() {
+        let face = |id: &str| FaceId::mint(id.to_owned()).expect("a face id");
+        let mut families = FaceFamilies::default();
+        let point_run = face("catia:point-run:face#1");
+        families.record(point_run.clone(), FaceFamily::PointRun { ordinal: 1 });
+        families.record_copied(point_run.clone());
+        let standard = face("catia:standard:face#3");
+        families
+            .record_standard(standard.clone(), 3)
+            .expect("a row");
+        families.record_copied(standard.clone());
+        families
+            .rescope_standard_population(2, |id| id.replacen(':', ":population-2/", 1))
+            .expect("the ids hold");
+        assert!(
+            families.has_copied_surface(&point_run),
+            "a face that is not standard keeps its copied mark"
+        );
+        assert!(
+            !families.has_copied_surface(&face("catia:population-2/point-run:face#1")),
+            "the mark does not move onto a new id"
+        );
+        assert!(families.has_copied_surface(&face("catia:population-2/standard:face#3")));
+        assert!(!families.has_copied_surface(&standard));
+        assert_eq!(
+            families.get(&point_run),
+            Some(FaceFamily::PointRun { ordinal: 1 })
+        );
     }
 }

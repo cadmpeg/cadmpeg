@@ -46,7 +46,7 @@ This document uses ASD-STE100 Simplified Technical English.
 
 **Question.** What neutral form do these have: a mirror that joins its copies, a path pattern whose copies turn with the path, a sweep held by a direction or by rails, a loft whose rails stretch it, and a coil on a sketch profile?
 
-**Known.** Each is a native operation. A pattern about a model face, edge, or construction axis uses the axis stored with it; a path pattern with `flip` or `orient` true stays native. A sweep carries its orientation (perpendicular or parallel), twist, and end scale; a sweep with `guide`, `taper`, `thin`, or non-empty `rails` stays native. A loft carries its rails with the default fit; a loft with `guides`, `centerline`, `start`, `end`, or `rail_fit` other than `scale` stays native.
+**Known.** Each is a native operation. A pattern about a model face, edge, or construction axis uses the axis stored with it; a path pattern with `flip` or `orient` true stays native. A sweep carries its orientation (perpendicular or parallel), twist, and end scale; a sweep with `guide`, `taper`, `thin`, or non-empty `rails` stays native and reports `solidcraft/history.undecoded` until real files settle the JSON schema and direction conventions for those fields. A loft carries its rails with the default fit; a loft with `guides`, `centerline`, `start`, `end`, or `rail_fit` other than `scale` stays native.
 
 **Need.** A design for each form, read against the neutral operation, to fix the operand and direction conventions.
 
@@ -78,19 +78,19 @@ This document uses ASD-STE100 Simplified Technical English.
 
 ### SC-06. Application data without a neutral record
 
-**Question.** Which neutral records hold the look of a whole component, the named views, the render setups, the metadata, the plugin data, the browser groups, and the placement of a canvas?
+**Question.** Which neutral records hold the look of a whole component, the render setups, the metadata, the plugin data, the browser groups, and the placement of a canvas?
 
-**Known.** A note is a PMI note, a canvas image is an embedded asset, and a point cloud is a neutral cloud placed in the design. Each other section is a retained record with identity and digest, and a rewrite keeps it.
+**Known.** A note is a PMI note, a canvas image is an embedded asset, and a point cloud is a neutral cloud placed in the design. A named view or a saved section is a saved view. Each other section is a retained record with identity and digest, and a rewrite keeps it.
 
-**Need.** Neutral records for a placed image, a camera view, and the application settings.
+**Need.** Neutral records for a placed image and the application settings.
 
 ## 4. Assembly
 
-### SC-07. Joints and motion without a neutral form
+### SC-07. Joints without a neutral form
 
-**Question.** What neutral form do these have: a joint whose snap is on geometry, a joint of the pin-slot, planar, point-on-plane, point-on-line, or line-on-plane kind, the joint links, and the motion studies?
+**Question.** What neutral form do these have: a joint whose snap is on geometry, or a joint of the pin-slot, planar, point-on-plane, point-on-line, or line-on-plane kind?
 
-**Known.** A rigid, revolute, slider, cylindrical, ball, parallel, perpendicular, or angle joint maps to its neutral family. The angle of an angle joint is a tilt that the kind carries. An `axis` snap that names a decoded construction axis of the occurrence's component (by feature id or unique name) resolves to its connector frame; where both snaps name a datum plane or axis, `flip` false gives aligned z axes and `flip` true gives opposed z axes. A snap on a face or a circular edge needs the frame of that geometry in the evaluated model. The neutral point-on-axis family states the origin of the first connector against the axis of the second, the reverse of the SolidCraft point-on-line. The other kinds, the links, and the studies stay in the retained document (`solidcraft/assembly.joint-unresolved`, `solidcraft/assembly.links-undecoded`).
+**Known.** A rigid, revolute, slider, cylindrical, ball, parallel, perpendicular, or angle joint maps to its neutral family. The angle of an angle joint is a tilt that the kind carries. An `axis` snap that names a decoded construction axis of the occurrence's component (by feature id or unique name) resolves to its connector frame; where both snaps name a datum plane or axis, `flip` false gives aligned z axes and `flip` true gives opposed z axes. A snap on a face or a circular edge needs the frame of that geometry in the evaluated model. The neutral point-on-axis family states the origin of the first connector against the axis of the second, the reverse of the SolidCraft point-on-line. The other kinds stay in the retained document (`solidcraft/assembly.joint-unresolved`). A joint link, a contact, a motion study, or a trace that names such a joint stays there also (`solidcraft/assembly.motion-undecoded`).
 
 **Need.** The frame of a named face or edge from the cache decoder (SC-02), and a design for each other kind to fix its connector frames.
 
@@ -163,3 +163,11 @@ This document uses ASD-STE100 Simplified Technical English.
 **Known.** The decoder groups unary minus inside the power base (`(-2)^2 = +4`) and charges `solidcraft/history.power-sign-assumed` when an unparenthesized minus precedes `^`.
 
 **Need.** A design defining a parameter with expression `-2^2`, evaluated to compare its stored value against `+4` and `-4`.
+
+### SC-14. Revolve side of a profile spanning the axis
+
+**Question.** When a partial revolve's profile crosses the revolution axis, does `SolidCraft` determine the side from the mean of the bounding curve endpoints or from the profile's area centroid?
+
+**Known.** The decoder uses the mean of the endpoints of the curves bounding the chosen profiles (`docs/formats/solidcraft.md`) and charges `solidcraft/history.revolve-side-assumed` when a partial revolve's profile spans the axis.
+
+**Need.** A partial-turn design whose profile spans the revolution axis with one side subdivided into many short edges, saved after evaluation, to compare against the endpoint mean and the area centroid.

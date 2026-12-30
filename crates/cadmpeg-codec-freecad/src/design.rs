@@ -92,7 +92,6 @@ mod feature;
 mod first_feature;
 mod helical_sweep;
 mod hole;
-pub(crate) use hole::freecad_program_version;
 mod loft;
 pub(crate) mod names;
 pub(crate) mod neutral;
@@ -132,6 +131,8 @@ pub(crate) struct DesignObjects<'a> {
     pub(crate) extensions: &'a [crate::native::ExtensionRecord],
     pub(crate) products: &'a [crate::native::ProductNodeRecord],
     pub(crate) topology: &'a [cadmpeg_brep::topology_transfer::TopologyOccurrence],
+    pub(crate) dropped: &'a crate::persistence::DroppedGeometry,
+    pub(crate) consumed_path_arrays: &'a HashSet<String>,
 }
 
 #[derive(Clone, Copy)]
@@ -172,6 +173,8 @@ pub(crate) fn transfer(
         extensions,
         products,
         topology,
+        dropped,
+        consumed_path_arrays,
     } = graph;
     let attachment_owners = extensions
         .iter()
@@ -217,7 +220,7 @@ pub(crate) fn transfer(
     }
     let mut feature_ids = HashMap::new();
     for object in objects.iter().filter(|object| {
-        is_feature_object(object, &properties_by_owner)
+        is_feature_object(object, &properties_by_owner, consumed_path_arrays)
             || parent_by_member.contains_key(object.id().as_str())
     }) {
         feature_ids.insert(object.id().as_str(), feature_id(object)?);
@@ -248,6 +251,7 @@ pub(crate) fn transfer(
     let (feature_ordinals, in_cycle) = feature_ordinals(
         objects,
         &properties_by_owner,
+        consumed_path_arrays,
         &names,
         &parent_by_member,
         &attachment_owners,
@@ -296,6 +300,7 @@ pub(crate) fn transfer(
         parent_map: &parent_map,
         entries: &entries,
         program_version,
+        consumed_path_arrays,
     };
     let mut features = Vec::new();
     let mut sketch_losses = SketchLosses::default();
@@ -448,6 +453,7 @@ pub(crate) fn transfer(
             suppressed: bool_property(ctx, &owned, "Suppressed")?,
             refine: cleanup.refine,
             fuzzy: cleanup.fuzzy,
+            geometry: native_geometry(object, &owned, dropped, &payloads_by_property, payloads),
             operation,
             state: feature_state(ctx, object.id(), &owned)?,
             outputs,
@@ -478,6 +484,7 @@ pub(crate) fn transfer(
         objects,
         &properties_by_owner,
         &parent_by_member,
+        consumed_path_arrays,
         &names,
     )?;
     let read = FileParameters {
@@ -548,6 +555,7 @@ struct OperationSources<'a, 'b> {
     parent_map: &'a crate::product::ParentMap<'a>,
     entries: &'a HashMap<&'a str, &'a [u8]>,
     program_version: Option<&'a str>,
+    consumed_path_arrays: &'a HashSet<String>,
 }
 
 fn read_operation(
@@ -564,6 +572,7 @@ fn read_operation(
         parent_map,
         entries,
         program_version,
+        consumed_path_arrays,
     } = *sources;
     let (id, kind) = (object.id().as_str(), object.type_name.as_str());
     Ok(match kind {
@@ -649,12 +658,12 @@ fn read_operation(
         "PartDesign::Draft" => dressup::read_draft(ctx, owned, links, references)?.map(Read::Draft),
         kind if is_fillet(kind) => match dressup::read_fillet(ctx, kind, owned, entries, links)? {
             Some(read) => Some(Read::Fillet(read)),
-            None => edge_sizes::read(ctx, kind, owned, entries, links)?.map(Read::SizedFillet),
+            None => edge_sizes::read(kind, owned, entries, links)?.map(Read::SizedFillet),
         },
         kind if is_chamfer(kind) => {
             match dressup::read_chamfer(ctx, kind, owned, entries, program_version, links)? {
                 Some(read) => Some(Read::Chamfer(read)),
-                None => edge_sizes::read(ctx, kind, owned, entries, links)?.map(Read::SizedChamfer),
+                None => edge_sizes::read(kind, owned, entries, links)?.map(Read::SizedChamfer),
             }
         }
         "Part::Scale" => shape_copy::read_scale(ctx, owned, links)?.map(Read::Scale),
@@ -668,17 +677,22 @@ fn read_operation(
             property(owned, "Shape").map(|_| Read::Stored)
         }
         "Part::Compound" | "Part::Compound2" => {
-            combine::read_compound(owned, links).map(Read::Compound)
+            combine::read_selection(owned, links, "Links", 1..).map(Read::Compound)
         }
-        "Part::Refine" => combine::read_source(owned, links).map(Read::Refine),
-        "Part::Reverse" => combine::read_source(owned, links).map(Read::Reverse),
-        "Part::RuledSurface" => surface::read_ruled(ctx, owned, links)?.map(Read::Ruled),
+        "Part::Refine" => combine::read_selection(owned, links, "Source", 1..=1).map(Read::Refine),
+        "Part::Reverse" => {
+            combine::read_selection(owned, links, "Source", 1..=1).map(Read::Reverse)
+        }
+        "Part::RuledSurface" => surface::read_ruled(owned, links)?.map(Read::Ruled),
         "Part::Section" => curve::read_section(ctx, owned, links)?.map(Read::Section),
         "Part::ProjectOnSurface" => {
             curve::read_projection(ctx, owned, links)?.map(Read::Projection)
         }
         _ if draft::is_legacy_array(object, owned) => {
             pattern::read_legacy_draft_array(ctx, owned, pattern)?.map(Read::Pattern)
+        }
+        _ if consumed_path_arrays.contains(object.id().as_str()) => {
+            pattern::read_consumed_path_array(ctx, owned, pattern)?.map(Read::Pattern)
         }
         "PartDesign::FeaturePython" | "Part::FeaturePython" => {
             sheet_metal::read(ctx, owned, links)?
@@ -698,6 +712,7 @@ fn body_membership_carrier_is_valid(properties: &[&PropertyRecord]) -> bool {
 fn feature_ordinals<'a>(
     objects: &'a [ObjectRecord],
     properties_by_owner: &HashMap<&'a str, Vec<&'a PropertyRecord>>,
+    consumed_path_arrays: &HashSet<String>,
     names: &Names<'a>,
     parent_by_member: &HashMap<&'a str, FeatureId>,
     attachment_owners: &HashSet<&str>,
@@ -705,7 +720,7 @@ fn feature_ordinals<'a>(
     let design_objects = objects
         .iter()
         .filter(|object| {
-            is_feature_object(object, properties_by_owner)
+            is_feature_object(object, properties_by_owner, consumed_path_arrays)
                 || parent_by_member.contains_key(object.id().as_str())
         })
         .collect::<Vec<_>>();
@@ -1356,9 +1371,9 @@ fn append_operation_parameters(
             continue;
         }
         if property.name == "MapPathParameter"
-            && crate::native::property(properties, "MapMode")
-                .and_then(crate::attachment::map_mode_name)
-                != Some("NormalToEdge")
+            && crate::attachment::effective_map_mode_name(|name| {
+                crate::native::property(properties, name)
+            }) != Some("NormalToEdge")
         {
             continue;
         }
@@ -1468,9 +1483,57 @@ fn stored_expression(
 }
 
 fn is_property_bag(object: &ObjectRecord, properties: &[&PropertyRecord]) -> bool {
-    object.type_name == "App::FeaturePython"
-        && property(properties, "Proxy")
-            .is_some_and(|proxy| proxy.is_python_class("Path.Base.PropertyBag", "PropertyBag"))
+    crate::native::is_python_proxy(
+        object,
+        properties,
+        &["App::FeaturePython"],
+        "Path.Base.PropertyBag",
+        "PropertyBag",
+    )
+}
+
+fn native_geometry(
+    object: &ObjectRecord,
+    properties: &[&PropertyRecord],
+    dropped: &crate::persistence::DroppedGeometry,
+    payloads_by_property: &HashMap<&str, Vec<usize>>,
+    payloads: &[ShapePayloadMeta],
+) -> Option<cadmpeg_ir::design::feature::NativeGeometry> {
+    use cadmpeg_ir::design::feature::NativeGeometry;
+
+    use crate::native::PropertyFamily;
+
+    if dropped.shape_owners.contains(object.id().as_str()) {
+        return Some(NativeGeometry::Unread);
+    }
+    let mut shapes = properties
+        .iter()
+        .filter(|property| property.type_name == "Part::PropertyPartShape")
+        .peekable();
+    if shapes.peek().is_some() {
+        return shapes
+            .any(|shape| {
+                !payloads_by_property
+                    .get(shape.id.as_str())
+                    .is_some_and(|indices| {
+                        indices
+                            .iter()
+                            .any(|index| payloads[*index].root_count.is_some())
+                    })
+            })
+            .then_some(NativeGeometry::Unread);
+    }
+    (is_property_bag(object, properties)
+        && !dropped.other_owners.contains(object.id().as_str())
+        && properties.iter().all(|property| {
+            !matches!(
+                property.family,
+                PropertyFamily::Geometry | PropertyFamily::Link | PropertyFamily::Unknown
+            ) && !matches!(property.name.as_str(), "Shape" | "Geometry")
+                && property.type_name != "Part::PropertyTopoShapeList"
+                && !matches!(property.body, PropertyBody::Unreadable(_))
+        }))
+    .then_some(NativeGeometry::None)
 }
 
 /// Appends one scope-level parameter (`owner: None`) for each dynamic scalar
@@ -1916,6 +1979,7 @@ fn parse_sketch(
             Ok(())
         })?;
     }
+    let own_count = read_entities.len();
     if let Some(external_geometry) = property(properties, "ExternalGeo") {
         match sketch_cache::project(
             ctx,
@@ -2044,7 +2108,7 @@ fn parse_sketch(
             Some(object.id().to_owned()),
         ));
     }
-    let index = EntityIndex::new(&read_entities);
+    let index = EntityIndex::new(&read_entities, own_count);
     let ParsedConstraints {
         stored: constraints,
         parameters,
@@ -2066,11 +2130,12 @@ fn parse_sketch(
 
 struct EntityIndex<'a> {
     ordered: &'a [ReadEntity],
+    own_count: usize,
     by_id: HashMap<&'a SketchEntityId, &'a ReadEntity>,
     references: HashMap<&'a str, &'a ReadEntity>,
 }
 impl<'a> EntityIndex<'a> {
-    fn new(ordered: &'a [ReadEntity]) -> Self {
+    fn new(ordered: &'a [ReadEntity], own_count: usize) -> Self {
         let mut by_id = HashMap::new();
         let mut references = HashMap::new();
         for entity in ordered {
@@ -2082,6 +2147,7 @@ impl<'a> EntityIndex<'a> {
         }
         Self {
             ordered,
+            own_count,
             by_id,
             references,
         }
@@ -2410,19 +2476,7 @@ fn sketch_nurbs_lanes(kind: &str, node: roxmltree::Node<'_, '_>) -> Option<Sketc
     let periodic = crate::native::parse_bool(node.attribute("IsPeriodic")?)?;
     let pole_count = node.attribute("PolesCount")?.parse::<usize>().ok()?;
     let knot_count = node.attribute("KnotsCount")?.parse::<usize>().ok()?;
-    if pole_count == 0
-        || knot_count == 0
-        || pole_count > MAX_SKETCH_RECORDS
-        || knot_count > MAX_SKETCH_RECORDS
-    {
-        return None;
-    }
-    if node
-        .children()
-        .filter(|child| child.has_tag_name("Pole"))
-        .count()
-        != pole_count
-    {
+    if pole_count > MAX_SKETCH_RECORDS || knot_count > MAX_SKETCH_RECORDS {
         return None;
     }
     let mut poles = Vec::new();
@@ -2438,14 +2492,6 @@ fn sketch_nurbs_lanes(kind: &str, node: roxmltree::Node<'_, '_>) -> Option<Sketc
         let weight = PositiveReal::new(pole.attribute("Weight")?.parse::<f64>().ok()?)?;
         poles.push((point, weight));
     }
-    if node
-        .children()
-        .filter(|child| child.has_tag_name("Knot"))
-        .count()
-        != knot_count
-    {
-        return None;
-    }
     let mut knots = Vec::new();
     for knot in node.children().filter(|child| child.has_tag_name("Knot")) {
         knots.push((
@@ -2453,15 +2499,13 @@ fn sketch_nurbs_lanes(kind: &str, node: roxmltree::Node<'_, '_>) -> Option<Sketc
             knot.attribute("Mult")?.parse::<usize>().ok()?,
         ));
     }
-    if poles.len() != pole_count
-        || knots.len() != knot_count
-        || degree == 0
+    if degree == 0
         || usize::try_from(degree)
             .ok()
             .is_none_or(|degree| degree >= pole_count)
         || knots
             .iter()
-            .any(|(_, multiplicity)| *multiplicity == 0 || *multiplicity > MAX_SKETCH_RECORDS)
+            .any(|(_, multiplicity)| *multiplicity > MAX_SKETCH_RECORDS)
         || knots
             .windows(2)
             .any(|pair| pair[0].0.get() >= pair[1].0.get())
@@ -2607,6 +2651,24 @@ fn enumeration_selector(
     u64::try_from(Enumeration::of(property)?.index?).ok()
 }
 
+fn property_selector<T>(
+    ctx: &DecodeContext<'_>,
+    properties: &[&PropertyRecord],
+    name: &str,
+    runtime_types: &[&str],
+    tag: &str,
+    absent_default: T,
+    parse: impl FnOnce(&str) -> Option<T>,
+) -> Result<Option<T>, CodecError> {
+    let Some(property) = property(properties, name) else {
+        return Ok(Some(absent_default));
+    };
+    if !runtime_types.contains(&property.type_name.as_str()) {
+        return Ok(None);
+    }
+    direct_parsed_value(ctx, property, tag, parse)
+}
+
 fn unsigned_selector(
     ctx: &DecodeContext<'_>,
     properties: &[&PropertyRecord],
@@ -2614,21 +2676,15 @@ fn unsigned_selector(
     runtime_types: &[&str],
     absent_default: u64,
 ) -> Result<Option<u64>, CodecError> {
-    let Some(property) = property(properties, name) else {
-        return Ok(Some(absent_default));
-    };
-    if !runtime_types.contains(&property.type_name.as_str()) {
-        return Ok(None);
-    }
-    let value = required!(required!(direct_root_value(
+    property_selector(
         ctx,
-        property,
+        properties,
+        name,
+        runtime_types,
         "Integer",
-        "value",
-        str::parse::<i64>
-    )?)
-    .ok());
-    Ok(u64::try_from(value).ok())
+        absent_default,
+        |text| text.parse::<i64>().ok().and_then(|v| u64::try_from(v).ok()),
+    )
 }
 
 fn bool_selector(
@@ -2650,21 +2706,15 @@ fn finite_float_selector(
     runtime_type: &str,
     absent_default: FiniteReal,
 ) -> Result<Option<FiniteReal>, CodecError> {
-    let Some(property) = property(properties, name) else {
-        return Ok(Some(absent_default));
-    };
-    if property.type_name != runtime_type {
-        return Ok(None);
-    }
-    let value = required!(required!(direct_root_value(
+    property_selector(
         ctx,
-        property,
+        properties,
+        name,
+        &[runtime_type],
         "Float",
-        "value",
-        str::parse::<f64>
-    )?)
-    .ok());
-    Ok(FiniteReal::new(value))
+        absent_default,
+        |text| text.parse::<f64>().ok().and_then(FiniteReal::new),
+    )
 }
 
 fn direct_bool_value(
@@ -2674,13 +2724,7 @@ fn direct_bool_value(
     if property.type_name != "App::PropertyBool" {
         return Ok(None);
     }
-    Ok(required!(direct_root_value(
-        ctx,
-        property,
-        "Bool",
-        "value",
-        crate::native::parse_bool
-    )?))
+    direct_parsed_value(ctx, property, "Bool", crate::native::parse_bool)
 }
 
 struct ParsedConstraints {
@@ -3137,7 +3181,7 @@ fn resolve_operand(
     }
     let Some(entity) = usize::try_from(entity)
         .ok()
-        .and_then(|index| entities.ordered.get(index))
+        .and_then(|index| entities.ordered[..entities.own_count].get(index))
     else {
         return Ok(None);
     };
@@ -3172,7 +3216,7 @@ fn constraint_kind(kind: i64) -> &'static str {
     }
 }
 
-const SKETCH_NORMAL_AXIAL_TOLERANCE: f64 = 1e-9;
+use crate::native::PERPENDICULAR_TOLERANCE as SKETCH_NORMAL_AXIAL_TOLERANCE;
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 enum ConicSense {
@@ -3381,31 +3425,14 @@ fn sketch_geometry(
                 kind,
                 "Part::GeomHyperbola" | "Part::GeomArcOfHyperbola" | "Hyperbola" | "ArcOfHyperbola"
             ) {
-                let sense = ConicSense::read_reported(attributes, losses);
-                let bounds = if matches!(kind, "Part::GeomArcOfHyperbola" | "ArcOfHyperbola") {
-                    number("StartAngle")
-                        .or_else(|| number("FirstParameter"))
-                        .zip(number("EndAngle").or_else(|| number("LastParameter")))
-                        .map(|(start, end)| Some(sense.parameter_range([start, end])))
-                } else {
-                    Some(None)
-                };
-                match (
-                    number("CenterX"),
-                    number("CenterY"),
-                    match number("AngleXU") {
-                        Some(angle) => Some(sense.axis_angle(angle)),
-                        None => number("MajorAngle").inspect(|_| {
-                            sense.report_unreflected("MajorAngle", losses);
-                        }),
-                    },
-                    number("MajorRadius"),
-                    number("MinorRadius"),
-                    bounds,
-                ) {
-                    (Some(x), Some(y), Some(angle), Some(major), Some(minor), Some(bounds))
-                        if major > 0.0 && minor > 0.0 =>
-                    {
+                let (x, y, angle, bounds) = read_open_conic_frame(
+                    attributes,
+                    matches!(kind, "Part::GeomArcOfHyperbola" | "ArcOfHyperbola"),
+                    "MajorAngle",
+                    losses,
+                )?;
+                match (number("MajorRadius"), number("MinorRadius")) {
+                    (Some(major), Some(minor)) if major > 0.0 && minor > 0.0 => {
                         SketchCurve::Hyperbola {
                             center: Point2::new(x, y),
                             major_angle: cadmpeg_ir::scalar::Angle::new(angle)?,
@@ -3420,35 +3447,19 @@ fn sketch_geometry(
                 kind,
                 "Part::GeomParabola" | "Part::GeomArcOfParabola" | "Parabola" | "ArcOfParabola"
             ) {
-                let sense = ConicSense::read_reported(attributes, losses);
-                let bounds = if matches!(kind, "Part::GeomArcOfParabola" | "ArcOfParabola") {
-                    number("StartAngle")
-                        .or_else(|| number("FirstParameter"))
-                        .zip(number("EndAngle").or_else(|| number("LastParameter")))
-                        .map(|(start, end)| Some(sense.parameter_range([start, end])))
-                } else {
-                    Some(None)
-                };
-                match (
-                    number("CenterX"),
-                    number("CenterY"),
-                    match number("AngleXU") {
-                        Some(angle) => Some(sense.axis_angle(angle)),
-                        None => number("AxisAngle").inspect(|_| {
-                            sense.report_unreflected("AxisAngle", losses);
-                        }),
+                let (x, y, angle, bounds) = read_open_conic_frame(
+                    attributes,
+                    matches!(kind, "Part::GeomArcOfParabola" | "ArcOfParabola"),
+                    "AxisAngle",
+                    losses,
+                )?;
+                match number("Focal") {
+                    Some(focal) if focal > 0.0 => SketchCurve::Parabola {
+                        vertex: Point2::new(x, y),
+                        axis_angle: cadmpeg_ir::scalar::Angle::new(angle)?,
+                        focal_length: Length::new(focal)?,
+                        bounds,
                     },
-                    number("Focal"),
-                    bounds,
-                ) {
-                    (Some(x), Some(y), Some(angle), Some(focal), Some(bounds)) if focal > 0.0 => {
-                        SketchCurve::Parabola {
-                            vertex: Point2::new(x, y),
-                            axis_angle: cadmpeg_ir::scalar::Angle::new(angle)?,
-                            focal_length: Length::new(focal)?,
-                            bounds,
-                        }
-                    }
                     _ => return None,
                 }
             } else if matches!(kind, "Part::GeomCircle" | "Circle") {
@@ -3656,7 +3667,7 @@ fn vector_property(
     name: &str,
 ) -> Result<Option<cadmpeg_ir::scalar::FiniteVector3>, CodecError> {
     let property = required!(property(properties, name));
-    if !is_vector_property_type(&property.type_name) {
+    if !crate::property_type::is_vector_type(&property.type_name) {
         return Ok(None);
     }
     Ok(required!(direct_root(
@@ -3664,17 +3675,8 @@ fn vector_property(
         property,
         "PropertyVector",
         |root| {
-            let component = |name: &str| {
-                root.attribute(name)?
-                    .parse::<f64>()
-                    .ok()
-                    .and_then(FiniteReal::new)
-            };
-            Some(cadmpeg_ir::scalar::FiniteVector3::from_components(
-                component("valueX")?,
-                component("valueY")?,
-                component("valueZ")?,
-            ))
+            let [x, y, z] = crate::facts::vector_components(|name| root.attribute(name))?.get();
+            cadmpeg_ir::scalar::FiniteVector3::new(cadmpeg_ir::math::Vector3::new(x, y, z))
         }
     )?))
 }
@@ -3688,11 +3690,14 @@ fn vector_list_property(
     let Some(property) = property(properties, name) else {
         return Ok(None);
     };
-    if property.type_name != "App::PropertyVectorList" {
-        return Ok(None);
-    }
-    Ok(side_entry_list::<3>(ctx, property, entries, "VectorList")?
-        .map(|points| points.into_iter().map(Into::into).collect()))
+    Ok(side_entry_list::<3>(
+        ctx,
+        property,
+        "App::PropertyVectorList",
+        entries,
+        "VectorList",
+    )?
+    .map(|points| points.into_iter().map(Into::into).collect()))
 }
 
 fn nonempty_link(link: Option<&crate::native::LinkTarget>) -> bool {
@@ -3712,16 +3717,6 @@ fn singular_operand<'a>(
     link.object().map(|_| property)
 }
 
-fn is_vector_property_type(type_name: &str) -> bool {
-    matches!(
-        type_name,
-        "App::PropertyVector"
-            | "App::PropertyVectorDistance"
-            | "App::PropertyPosition"
-            | "App::PropertyDirection"
-    )
-}
-
 fn value_tag(type_name: &str, tags: &[&str]) -> Option<&'static str> {
     property_type(type_name)?
         .root
@@ -3733,15 +3728,18 @@ fn scalar_value(
     property: &PropertyRecord,
 ) -> Result<Option<FiniteReal>, CodecError> {
     let tag = required!(value_tag(&property.type_name, &["Integer", "Float"]));
-    let value = required!(required!(direct_root_value(
-        ctx,
-        property,
-        tag,
-        "value",
-        str::parse::<f64>
-    )?)
-    .ok());
-    Ok(FiniteReal::new(value))
+    direct_parsed_value(ctx, property, tag, |text| {
+        text.parse::<f64>().ok().and_then(FiniteReal::new)
+    })
+}
+
+fn direct_parsed_value<T>(
+    ctx: &DecodeContext<'_>,
+    property: &PropertyRecord,
+    expected_tag: &str,
+    parse: impl FnOnce(&str) -> Option<T>,
+) -> Result<Option<T>, CodecError> {
+    Ok(direct_root_value(ctx, property, expected_tag, "value", parse)?.flatten())
 }
 
 fn scalar_text<T>(
@@ -4034,26 +4032,32 @@ fn numeric_list(
     property: &PropertyRecord,
     entries: &HashMap<&str, &[u8]>,
 ) -> Result<Option<Vec<FiniteReal>>, CodecError> {
-    if property.type_name != "App::PropertyFloatList" {
-        return Ok(None);
-    }
-    Ok(
-        side_entry_list::<1>(ctx, property, entries, "FloatList")?.map(|values| {
-            values
-                .into_iter()
-                .flatten()
-                .filter_map(FiniteReal::new)
-                .collect()
-        }),
-    )
+    Ok(side_entry_list::<1>(
+        ctx,
+        property,
+        "App::PropertyFloatList",
+        entries,
+        "FloatList",
+    )?
+    .map(|values| {
+        values
+            .into_iter()
+            .flatten()
+            .filter_map(FiniteReal::new)
+            .collect()
+    }))
 }
 
 fn side_entry_list<const N: usize>(
     ctx: &DecodeContext<'_>,
     property: &PropertyRecord,
+    expected_type: &str,
     entries: &HashMap<&str, &[u8]>,
     root_tag: &str,
 ) -> Result<Option<Vec<FiniteVector<N>>>, CodecError> {
+    if property.type_name != expected_type {
+        return Ok(None);
+    }
     let read = |root: roxmltree::Node<'_, '_>| {
         let file = root.attribute("file")?;
         if file.is_empty() {
@@ -4068,6 +4072,83 @@ fn side_entry_list<const N: usize>(
             .filter(|groups| groups.len() <= MAX_SKETCH_RECORDS)
     };
     Ok(direct_root(ctx, property, root_tag, read)?.flatten())
+}
+
+pub(super) fn indexed_subelement(name: &str) -> Option<(&str, usize)> {
+    let indexed = match name.rsplit_once('.') {
+        Some((path, indexed)) => path
+            .rsplit('.')
+            .next()
+            .is_some_and(|segment| segment.starts_with(';'))
+            .then_some(indexed)?,
+        None => name,
+    };
+    let split = indexed
+        .bytes()
+        .rposition(|byte| !byte.is_ascii_digit())
+        .map_or(0, |index| index + 1);
+    let (prefix, digits) = indexed.split_at(split);
+    (!digits.is_empty()).then_some((prefix, digits.parse::<usize>().ok()?))
+}
+
+pub(super) fn body_placements_by_property<'a>(
+    bodies: &'a [cadmpeg_ir::topology::Body],
+    payloads: &'a [crate::brep::ShapePayloadMeta],
+) -> HashMap<&'a str, Option<cadmpeg_ir::transform::Transform>> {
+    let keys = payloads
+        .iter()
+        .map(|payload| {
+            (
+                crate::native::id_key(&payload.id),
+                payload.property.as_str(),
+            )
+        })
+        .collect::<HashMap<_, _>>();
+    let mut placements = HashMap::new();
+    for body in bodies {
+        let Some(property) =
+            crate::native::payload_of(body.id.as_str(), |key| keys.contains_key(key))
+                .and_then(|key| keys.get(key))
+        else {
+            continue;
+        };
+        let placement = body
+            .transform
+            .unwrap_or_else(cadmpeg_ir::transform::Transform::identity);
+        cadmpeg_core::collections::insert_consistent(&mut placements, *property, placement);
+    }
+    placements
+}
+
+fn read_open_conic_frame(
+    attributes: &BTreeMap<String, String>,
+    is_arc: bool,
+    fallback_angle_attr: &str,
+    losses: &mut Vec<LossNote>,
+) -> Option<(f64, f64, f64, Option<[f64; 2]>)> {
+    let number = |name: &str| {
+        attributes
+            .get(name)?
+            .parse::<f64>()
+            .ok()
+            .filter(|v| v.is_finite())
+    };
+    let sense = ConicSense::read_reported(attributes, losses);
+    let bounds = if is_arc {
+        number("StartAngle")
+            .or_else(|| number("FirstParameter"))
+            .zip(number("EndAngle").or_else(|| number("LastParameter")))
+            .map(|(start, end)| Some(sense.parameter_range([start, end])))
+    } else {
+        Some(None)
+    };
+    let angle = match number("AngleXU") {
+        Some(angle) => Some(sense.axis_angle(angle)),
+        None => number(fallback_angle_attr).inspect(|_| {
+            sense.report_unreflected(fallback_angle_attr, losses);
+        }),
+    };
+    Some((number("CenterX")?, number("CenterY")?, angle?, bounds?))
 }
 
 fn feature_id(object: &ObjectRecord) -> Result<FeatureId, CodecError> {
@@ -4386,8 +4467,10 @@ fn is_spreadsheet(kind: &str) -> bool {
 fn is_feature_object(
     object: &ObjectRecord,
     properties_by_owner: &HashMap<&str, Vec<&PropertyRecord>>,
+    consumed_path_arrays: &HashSet<String>,
 ) -> bool {
     is_design_object(&object.type_name)
+        || consumed_path_arrays.contains(object.id().as_str())
         || properties_by_owner
             .get(object.id().as_str())
             .is_some_and(|owned| draft::is_feature(object, owned))

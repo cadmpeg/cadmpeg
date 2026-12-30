@@ -29,3 +29,25 @@ fn reference_and_preview_carriers_stay_unchecked() {
         assert!(report.unchecked.iter().any(|entry| entry.starts_with(name)));
     }
 }
+
+#[test]
+fn scrub_with_policy_enforces_caller_input_limit() {
+    let source =
+        crate::test_support::container::compound_with_stream("Preview", b"C:/models/part.sldprt");
+    let policy = cadmpeg_core::decode::DecodePolicy {
+        limits: cadmpeg_core::decode::ResourceLimits {
+            max_input_bytes: 8,
+            ..cadmpeg_core::decode::ResourceLimits::service()
+        },
+    };
+    let err = crate::scrub::scrub_with_policy(&source, &policy).unwrap_err();
+    assert!(
+        matches!(
+            err,
+            cadmpeg_core::CodecError::ResourceLimit(info)
+                if info.dimension == cadmpeg_core::decode::ResourceDimension::InputBytes
+                    && info.limit == 8
+        ),
+        "{err}"
+    );
+}

@@ -390,6 +390,49 @@ fn edge_picks_preserve_matching_monikers_verbatim() {
     assert_eq!(stored, vec![m0, m1]);
 }
 
+/// Replace the variant byte of the node that starts at `at`.
+fn with_variant(mut node: Vec<u8>, at: usize, variant: u8) -> Vec<u8> {
+    node[at + 1] = variant;
+    node
+}
+
+#[test]
+fn moniker_nodes_frame_for_every_variant_with_the_high_bit() {
+    let g0 = [0x11_u8; 16];
+    let framed = |list_variant: u8, leaf_variant: u8| {
+        let leaf = with_variant(
+            edge_moniker(0x42, &[g0], &[(0, 3)], &[(0, 4)]),
+            0,
+            leaf_variant,
+        );
+        let mut seq = vec![0x08, list_variant, 0x20, 0x00];
+        seq.extend(with_variant(
+            wrap_list(std::slice::from_ref(&leaf)),
+            0,
+            list_variant,
+        ));
+        let geometry = proxy(185, [0.0; 3], [1.0, 0.0, 0.0], 0.010)[104..].to_vec();
+        (framed_edge_proxy(false, &seq, 1, &geometry), leaf)
+    };
+    for (list_variant, leaf_variant) in [(0x80, 0x80), (0x80, 0x81), (0x8f, 0x8f), (0x93, 0x93)] {
+        let (bytes, leaf) = framed(list_variant, leaf_variant);
+        let (picks, read) = picks_of(&bytes);
+        assert!(read);
+        assert_eq!(
+            picks[0].native.as_ref().unwrap().value,
+            cadmpeg_ir::design::names::NativeNameValue::Bytes(
+                cadmpeg_ir::design::names::Base64Bytes(leaf.clone())
+            )
+        );
+        let parsed = super::monikers::parse_edge_moniker(&leaf).unwrap();
+        assert_eq!(parsed.sides, [vec![(0, 3)], vec![(0, 4)]]);
+    }
+    for (list_variant, leaf_variant) in [(0x02, 0x93), (0x93, 0x02)] {
+        let (bytes, _) = framed(list_variant, leaf_variant);
+        assert!(picks_of(&bytes).0.iter().all(|pick| pick.native.is_none()));
+    }
+}
+
 #[test]
 fn edge_picks_omit_monikers_when_counts_tags_or_indices_disagree() {
     let g0 = [0x33_u8; 16];
@@ -619,6 +662,40 @@ fn dressup_edge_selection_emits_g1_rule_for_smooth_edge_seq_and_keeps_others_nam
     }
 }
 
+#[test]
+fn whole_body_lists_refuse_bad_counts_members_and_repeated_identifiers() {
+    use crate::test_support::bodies::body_proxy;
+
+    for ids in [&[1][..], &[101, 1][..]] {
+        assert_eq!(
+            super::picked_bodies(&body_proxy(ids)),
+            Some(ids.iter().copied().collect())
+        );
+    }
+    let good = body_proxy(&[1, 101]);
+    for length in 0..good.len() {
+        assert_eq!(super::picked_bodies(&good[..length]), None);
+    }
+    for (at, value) in [(16, 0), (17, 2), (29, 1), (46, 2)] {
+        let mut bytes = good.clone();
+        bytes[at] = value;
+        assert_eq!(super::picked_bodies(&bytes), None);
+    }
+    for count in [0_u32, 1, 3, u32::MAX] {
+        let mut bytes = good.clone();
+        bytes[25..29].copy_from_slice(&count.to_le_bytes());
+        if count == 1 {
+            assert_eq!(super::picked_bodies(&bytes), Some([1].into()));
+        } else {
+            assert_eq!(super::picked_bodies(&bytes), None);
+        }
+    }
+    assert_eq!(super::picked_bodies(&body_proxy(&[1, 1])), None);
+    let mut named_face = body_proxy(&[1]);
+    named_face[30..34].copy_from_slice(&1_u32.to_le_bytes());
+    assert_eq!(super::picked_bodies(&named_face), None);
+}
+
 /// A `SEGetSmoothEdgeSeq` proxy with one start edge and two straight edges,
 /// where the second has the length `second` in metres.
 fn smooth_edge_seq_proxy(second: f64) -> Vec<u8> {
@@ -753,4 +830,42 @@ fn vertex_and_key_point_require_one_record() {
     let stated_one_two_present = vertex_proxy(key_class, 1, &[first, second]);
     assert!(super::vertex_point(&stated_one_two_present).is_none());
     assert!(super::key_point(&stated_one_two_present).is_none());
+}
+
+mod shared_records {
+    use super::super::*;
+
+    #[test]
+    fn indexed_edge_picks_keep_order_and_merge_both_zeros() {
+        let line = |x: f64| {
+            let mut bytes = vec![0; GEOMETRY_CLASS_BYTES + LINE_LENGTH + REAL];
+            bytes[GEOMETRY_CLASS_BYTES - GEOMETRY_TAIL.len()..GEOMETRY_CLASS_BYTES]
+                .copy_from_slice(&GEOMETRY_TAIL);
+            let at = GEOMETRY_CLASS_BYTES;
+            bytes[at] = GEOMETRY_LINE;
+            for (offset, value) in [(LINE_START, x), (LINE_DIRECTION, 1.0), (LINE_LENGTH, 0.01)] {
+                bytes[at + offset..at + offset + REAL].copy_from_slice(&value.to_le_bytes());
+            }
+            bytes
+        };
+        let records = [line(0.0), line(0.02), line(-0.0)].concat();
+        let bytes = crate::test_support::topology_proxy(6, 1, 3, &records);
+        let object = Object {
+            id: 1,
+            form: 0,
+            flags: 0,
+            bytes: &bytes,
+        };
+        let (selection, complete) =
+            edge_selection::<cadmpeg_ir::design::selection::Ordered>(&object);
+        assert!(complete);
+        let Picks::Named(picks) = selection.picks else {
+            panic!("named edge picks");
+        };
+        assert_eq!(picks.as_slice().len(), 2);
+        for (pick, x) in picks.as_slice().iter().zip([0.0, 20.0]) {
+            let start = pick.witness.as_ref().unwrap().endpoints.unwrap()[0].get();
+            assert_eq!(start.x, x);
+        }
+    }
 }

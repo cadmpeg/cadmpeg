@@ -3,6 +3,8 @@
 //! `UsdUVTexture` network of the universal render context, the `MaterialX`
 //! image nodes, and the texture inputs of an `OmniPBR` material.
 
+#![cfg_attr(not(test), deny(clippy::arithmetic_side_effects))]
+
 use cadmpeg_ir::math::portable::Portable;
 
 use crate::schema::shading::{source, Source, MAX_CONNECTION_HOPS};
@@ -106,6 +108,8 @@ pub(crate) struct Texture {
     unstated_wraps: Vec<String>,
     scale: [f64; 4],
     bias: [f64; 4],
+    pub(crate) normal_scale: Option<f64>,
+    normal_scale_unread: bool,
 }
 
 impl Texture {
@@ -122,6 +126,8 @@ impl Texture {
             unstated_wraps: Vec::new(),
             scale: [1.0; 4],
             bias: [0.0; 4],
+            normal_scale: None,
+            normal_scale_unread: false,
         }
     }
 
@@ -152,6 +158,9 @@ impl Texture {
         };
         let (scale, bias) = (&self.scale[read.clone()], &self.bias[read]);
         let is = |values: &[f64], stated: f64| values.iter().all(|value| *value == stated);
+        if self.normal_scale_unread || (kind != SlotKind::Normal && self.normal_scale.is_some()) {
+            out.push("inputs:scale".to_owned());
+        }
         if kind == SlotKind::Normal && is(scale, 2.0) && is(bias, -1.0) {
             return out;
         }
@@ -239,9 +248,24 @@ pub(crate) fn connected(
 ) -> Option<Texture> {
     let (mut node, mut output) = driver(stage, shader, name)?;
     let mut extracted = None;
+    let mut normal_scale = None;
+    let mut normal_scale_unread = false;
     for _ in 0..MAX_CONNECTION_HOPS {
         let id = shader_id(node, issues)?;
         if id.starts_with("ND_normalmap") {
+            if let Some((value, _)) = value(stage, node, "inputs:scale", issues) {
+                let scale = match value.numbers().as_deref() {
+                    Some([s]) if s.is_finite() => Some(*s),
+                    Some([x, y]) if x.is_finite() && x == y => Some(*x),
+                    _ => None,
+                };
+                match scale.map(|s| normal_scale.unwrap_or(1.0) * s) {
+                    Some(combined) if combined.is_finite() => {
+                        normal_scale = (combined != 1.0).then_some(combined);
+                    }
+                    _ => normal_scale_unread = true,
+                }
+            }
             (node, output) = driver(stage, node, "inputs:in")?;
         } else if id.starts_with("ND_extract_") {
             let index = reals::<1>(stage, node, "inputs:index", issues).map_or(0.0, |[i]| i);
@@ -255,10 +279,15 @@ pub(crate) fn connected(
         }
     }
     let id = shader_id(node, issues)?;
-    if id == "UsdUVTexture" {
+    if matches!(
+        id.as_str(),
+        "UsdUVTexture" | "ND_UsdUVTexture" | "ND_UsdUVTexture_22" | "ND_UsdUVTexture_23"
+    ) {
         let (file, layer) = asset(stage, node, "inputs:file", issues)?;
         let mut texture = Texture::new(id, file, layer);
         texture.channel = channel(&output);
+        texture.normal_scale = normal_scale;
+        texture.normal_scale_unread = normal_scale_unread;
         texture.wrap(stage, node, ["inputs:wrapS", "inputs:wrapT"], issues);
         if let Some(scale) = reals(stage, node, "inputs:scale", issues) {
             texture.scale = scale;
@@ -274,6 +303,8 @@ pub(crate) fn connected(
         let tiled = id.starts_with("ND_tiledimage_");
         let mut texture = Texture::new(id, file, layer);
         texture.channel = extracted;
+        texture.normal_scale = normal_scale;
+        texture.normal_scale_unread = normal_scale_unread;
         texture.wrap(
             stage,
             node,

@@ -1,6 +1,8 @@
 // SPDX-License-Identifier: Apache-2.0
 //! Views, drawings, and view-dependent presentation relationships.
 
+#![cfg_attr(not(test), deny(clippy::arithmetic_side_effects))]
+
 use super::geometry::{entry_transform, ProjectionOutcome};
 use super::properties::{
     attached_properties, attached_property, property_value, PropertyRead, PropertyValue,
@@ -29,8 +31,8 @@ use std::collections::{BTreeMap, BTreeSet};
 fn finite_vector(record: &ParameterRecord, start: usize) -> Option<FiniteVector<3>> {
     let values = [
         record.number_or(start, 0.0)?,
-        record.number_or(start + 1, 0.0)?,
-        record.number_or(start + 2, 0.0)?,
+        record.number_or(start.checked_add(1_usize)?, 0.0)?,
+        record.number_or(start.checked_add(2_usize)?, 0.0)?,
     ];
     FiniteVector::new(values)
 }
@@ -175,7 +177,7 @@ pub(super) fn project(
     pending: &mut Vec<PendingDrawing>,
 ) -> Result<ProjectionOutcome, CodecError> {
     let records = crate::parameter::by_directory(parameters);
-    let entries = crate::directory::by_sequence(directory);
+    let entries = crate::directory::seq_index(directory);
     let mut decoded = BTreeSet::new();
     let mut losses = Vec::new();
     let mut view_transforms = BTreeMap::new();
@@ -224,33 +226,50 @@ pub(super) fn project(
             }
         }
         let view_count = drawing_view_count(record);
-        let width = if entry.form == 0 { 3 } else { 4 };
+        let width: usize = if entry.form == 0 { 3 } else { 4 };
         let views_valid = view_count.is_some_and(|count| {
             (0..count).all(|index| {
-                let start = 2 + index * width;
-                super::pointer(record, start)
-                    .and_then(|sequence| entries.get(&sequence).copied())
-                    .is_some_and(|view| {
-                        view.entity_type == 410 && view.status.is_logically_dependent()
-                    })
-                    && (start + 1..=start + 2).all(|index| record.number(index).is_some())
-                    && (entry.form == 0
-                        || match record.value(start + 3) {
-                            None | Some(crate::parameter::TokenValue::Omitted) => true,
-                            _ => record.number(start + 3).is_some(),
-                        })
+                (|| -> Option<()> {
+                    let start: usize = index.checked_mul(width)?.checked_add(2_usize)?;
+                    let view = super::pointer(record, start)
+                        .and_then(|sequence| entries.get(sequence).copied())?;
+                    if view.entity_type != 410 || !view.status.is_logically_dependent() {
+                        return None;
+                    }
+                    record.number(start.checked_add(1_usize)?)?;
+                    record.number(start.checked_add(2_usize)?)?;
+                    if entry.form != 0 {
+                        let angle_index = start.checked_add(3_usize)?;
+                        match record.value(angle_index) {
+                            None | Some(crate::parameter::TokenValue::Omitted) => {}
+                            _ => {
+                                record.number(angle_index)?;
+                            }
+                        }
+                    }
+                    Some(())
+                })()
+                .is_some()
             })
         });
-        let annotation_count_index = 2 + view_count.unwrap_or_default() * width;
-        let annotation_count = record.count(annotation_count_index);
-        let annotations_valid = annotation_count.is_some_and(|count| {
-            (0..count).all(|index| {
-                super::pointer(record, annotation_count_index + 1 + index)
-                    .and_then(|sequence| entries.get(&sequence).copied())
-                    .is_some_and(|annotation| {
-                        annotation.status.use_flag(global.global_table())
-                            == Some(UseFlag::Annotation)
-                            && annotation.status.is_physically_dependent()
+        let annotation_count_index = view_count
+            .and_then(|count| count.checked_mul(width))
+            .and_then(|span| span.checked_add(2_usize));
+        let annotations_valid = annotation_count_index.is_some_and(|annotation_count_index| {
+            record.count(annotation_count_index).is_some_and(|count| {
+                annotation_count_index
+                    .checked_add(1_usize)
+                    .and_then(|start| start.checked_add(count).map(|end| (start, end)))
+                    .is_some_and(|(start, end)| {
+                        (start..end).all(|index| {
+                            super::pointer(record, index)
+                                .and_then(|sequence| entries.get(sequence).copied())
+                                .is_some_and(|annotation| {
+                                    annotation.status.use_flag(global.global_table())
+                                        == Some(UseFlag::Annotation)
+                                        && annotation.status.is_physically_dependent()
+                                })
+                        })
                     })
             })
         });
@@ -409,10 +428,26 @@ pub(super) fn project(
         let blocks_valid = if let Some(count) = count {
             let mut valid = true;
             for index in 0..count {
-                let start = 2 + index * 6;
+                let Some(start) = index
+                    .checked_mul(6_usize)
+                    .and_then(|offset| offset.checked_add(2_usize))
+                else {
+                    valid = false;
+                    break;
+                };
+                let (Some(i1), Some(i2), Some(i3), Some(i4), Some(i5)) = (
+                    start.checked_add(1_usize),
+                    start.checked_add(2_usize),
+                    start.checked_add(3_usize),
+                    start.checked_add(4_usize),
+                    start.checked_add(5_usize),
+                ) else {
+                    valid = false;
+                    break;
+                };
                 let view = super::pointer(record, start).filter(|sequence| {
                     entries
-                        .get(sequence)
+                        .get(*sequence)
                         .is_some_and(|target| target.entity_type == 410)
                 });
                 if view != last_view {
@@ -422,25 +457,25 @@ pub(super) fn project(
                     last_breakpoint = None;
                 }
                 let view_order_valid = view.is_some_and(|view| !closed_views.contains(&view));
-                let breakpoint = record.number(start + 1).and_then(FiniteReal::new);
+                let breakpoint = record.number(i1).and_then(FiniteReal::new);
                 let breakpoint_order_valid = breakpoint.is_some_and(|value| {
                     last_breakpoint.is_none_or(|previous| value.get() > previous.get())
                 });
                 last_view = view;
                 last_breakpoint = breakpoint;
-                let display_valid = record.integer(start + 2).is_some_and(display_flag_valid);
-                let color_valid = match record.value(start + 3) {
+                let display_valid = record.integer(i2).is_some_and(display_flag_valid);
+                let color_valid = match record.value(i3) {
                     None | Some(crate::parameter::TokenValue::Omitted) => true,
-                    _ => record.integer(start + 3).is_some_and(|value| {
+                    _ => record.integer(i3).is_some_and(|value| {
                         standard_color_valid(value)
                             || negated_target(value, &entries).is_some_and(|target| {
                                 color_definition_type(target.entity_type, target.form)
                             })
                     }),
                 };
-                let font_valid = match record.value(start + 4) {
+                let font_valid = match record.value(i4) {
                     None | Some(crate::parameter::TokenValue::Omitted) => true,
-                    _ => record.integer(start + 4).is_some_and(|value| {
+                    _ => record.integer(i4).is_some_and(|value| {
                         value == 0
                             || standard_line_font_valid(value)
                             || negated_target(value, &entries).is_some_and(|target| {
@@ -448,9 +483,9 @@ pub(super) fn project(
                             })
                     }),
                 };
-                let weight_valid = match record.value(start + 5) {
+                let weight_valid = match record.value(i5) {
                     None | Some(crate::parameter::TokenValue::Omitted) => true,
-                    _ => record.integer(start + 5).is_some_and(|value| value >= 0),
+                    _ => record.integer(i5).is_some_and(|value| value >= 0),
                 };
                 if !(view_order_valid
                     && breakpoint_order_valid
@@ -491,53 +526,63 @@ pub(super) fn project(
         let view_count = record.count(1).filter(|count| *count > 0);
         let entity_count =
             crate::parameter::view_visibility_entity_count(record, global.global_table());
-        let block_width = if entry.form == 3 { 1 } else { 5 };
+        let block_width: usize = if entry.form == 3 { 1 } else { 5 };
         let views_valid = view_count.is_some_and(|count| {
             (0..count).all(|index| {
-                let start = 3 + index * block_width;
-                super::pointer(record, start)
-                    .and_then(|sequence| entries.get(&sequence).copied())
-                    .is_some_and(|view| {
-                        view.entity_type == 410
-                            && records.get(&view.sequence).is_some_and(|view_record| {
-                                has_association_back_pointer(
-                                    view_record,
-                                    entry.sequence,
-                                    trailing_pointer_analysis,
-                                )
+                (|| -> Option<()> {
+                    let start: usize = index.checked_mul(block_width)?.checked_add(3_usize)?;
+                    let view = super::pointer(record, start)
+                        .and_then(|sequence| entries.get(sequence).copied())?;
+                    if view.entity_type != 410
+                        || !records.get(&view.sequence).is_some_and(|view_record| {
+                            has_association_back_pointer(
+                                view_record,
+                                entry.sequence,
+                                trailing_pointer_analysis,
+                            )
+                        })
+                    {
+                        return None;
+                    }
+                    if entry.form != 3 {
+                        let line_font = record.integer(start.checked_add(1_usize)?)?;
+                        let definition = record.integer(start.checked_add(2_usize)?)?;
+                        let color = record.integer_or(start.checked_add(3_usize)?, 0)?;
+                        let weight = record.integer(start.checked_add(4_usize)?)?;
+                        let font_ok = line_font == 0 || standard_line_font_valid(line_font);
+                        let definition_ok = if line_font == 0 {
+                            stated_target(definition, &entries).is_some_and(|target| {
+                                line_font_definition_type(target.entity_type, target.form)
                             })
-                    })
-                    && (entry.form == 3 || {
-                        let line_font = record.integer(start + 1);
-                        let definition = record.integer(start + 2);
-                        let color = record.integer_or(start + 3, 0);
-                        let weight = record.integer(start + 4);
-                        line_font.is_some_and(|value| value == 0 || standard_line_font_valid(value))
-                            && definition.is_some_and(|value| {
-                                if line_font == Some(0) {
-                                    stated_target(value, &entries).is_some_and(|target| {
-                                        line_font_definition_type(target.entity_type, target.form)
-                                    })
-                                } else {
-                                    value == 0
-                                }
-                            })
-                            && color.is_some_and(|value| {
-                                standard_color_valid(value)
-                                    || negated_target(value, &entries).is_some_and(|target| {
-                                        color_definition_type(target.entity_type, target.form)
-                                    })
-                            })
-                            && weight.is_some_and(|value| value >= 0)
-                    })
+                        } else {
+                            definition == 0
+                        };
+                        let color_ok = standard_color_valid(color)
+                            || negated_target(color, &entries).is_some_and(|target| {
+                                color_definition_type(target.entity_type, target.form)
+                            });
+                        if !(font_ok && definition_ok && color_ok && weight >= 0) {
+                            return None;
+                        }
+                    }
+                    Some(())
+                })()
+                .is_some()
             })
         });
-        let entities_valid = view_count.zip(entity_count).is_some_and(|(views, count)| {
-            (0..count).all(|index| {
-                super::pointer(record, 3 + views * block_width + index)
-                    .is_some_and(|sequence| entries.contains_key(&sequence))
+        let entities_valid = view_count
+            .zip(entity_count)
+            .and_then(|(views, count)| {
+                let start = views.checked_mul(block_width)?.checked_add(3_usize)?;
+                let end = start.checked_add(count)?;
+                Some(start..end)
             })
-        });
+            .is_some_and(|range| {
+                range.into_iter().all(|index| {
+                    super::pointer(record, index)
+                        .is_some_and(|sequence| entries.contains_key(sequence))
+                })
+            });
         if views_visible_directory_valid(entry, global.global_table())
             && views_valid
             && entities_valid
@@ -701,8 +746,17 @@ pub(super) fn listed_annotations(record: &ParameterRecord, form: i64) -> Vec<u32
     else {
         return Vec::new();
     };
-    (1..=record.count(count_index).unwrap_or_default())
-        .filter_map(|offset| super::pointer(record, count_index.checked_add(offset)?))
+    let Some(count) = record.count(count_index) else {
+        return Vec::new();
+    };
+    let Some(start) = count_index.checked_add(1_usize) else {
+        return Vec::new();
+    };
+    let Some(end) = start.checked_add(count) else {
+        return Vec::new();
+    };
+    (start..end)
+        .filter_map(|index| super::pointer(record, index))
         .collect()
 }
 
@@ -725,21 +779,13 @@ pub(crate) fn admit(
         if !crate::depth::delivers_native_arenas(ctx) {
             drawing.native_ref = None;
         }
-        if ctx
-            .admit_optional(0, 1, "admit IGES drawing record")
-            .is_err()
-        {
-            losses.push(
-                IgesLossCode::DrawingRecordNotProjected
-                    .note(
-                        "the record is not stated: the entities budget left by the model cannot \
-                         hold it",
-                    )
-                    .with_provenance(provenance),
-            );
-            continue;
+        if super::admit_last(ctx, losses, 1, "admit IGES drawing record", |reason| {
+            IgesLossCode::DrawingRecordNotProjected
+                .note(format!("the record {reason}"))
+                .with_provenance(provenance)
+        }) {
+            ir.model.drawings.push(drawing);
         }
-        ir.model.drawings.push(drawing);
     }
 }
 
@@ -786,9 +832,15 @@ fn view_units(
         else {
             continue;
         };
-        let width = if entry.form == 0 { 3 } else { 4 };
+        let width: usize = if entry.form == 0 { 3 } else { 4 };
         for index in 0..drawing_view_count(record).unwrap_or_default() {
-            if let Some(view) = super::pointer(record, 2 + index * width) {
+            let Some(field) = index
+                .checked_mul(width)
+                .and_then(|offset| offset.checked_add(2_usize))
+            else {
+                break;
+            };
+            if let Some(view) = super::pointer(record, field) {
                 placing.entry(view).or_default().push(unit);
             }
         }
@@ -961,7 +1013,7 @@ fn view_scale(
 
 struct Drawings<'a> {
     records: &'a BTreeMap<u32, &'a ParameterRecord>,
-    entries: &'a BTreeMap<u32, &'a DirectoryEntry>,
+    entries: &'a crate::directory::SeqIndex<&'a DirectoryEntry>,
     trailing_pointer_analysis: &'a BTreeMap<u32, TrailingPointerAnalysis>,
 }
 
@@ -976,7 +1028,7 @@ impl Drawings<'_> {
             Some(TrailingPointerAnalysis::Ambiguous { candidates: 0, .. }) => {
                 let form = self
                     .entries
-                    .get(&record.directory_sequence)
+                    .get(record.directory_sequence)
                     .map_or(0, |entry| entry.form);
                 (record.tokens().len() <= crate::parameter::drawing_primary_end(record, form))
                     .then_some(&[][..])
@@ -1056,11 +1108,21 @@ fn project_sheets(
         };
         let unit = units.get(&entry.sequence).copied().flatten();
         let mut unstated = false;
-        let width = if entry.form == 0 { 3 } else { 4 };
+        let width: usize = if entry.form == 0 { 3 } else { 4 };
         let view_count = drawing_view_count(record).unwrap_or_default();
         let mut items = Vec::with_capacity(view_count);
         for index in 0..view_count {
-            let start = 2 + index * width;
+            let Some(start) = index
+                .checked_mul(width)
+                .and_then(|offset| offset.checked_add(2_usize))
+            else {
+                break;
+            };
+            let (Some(x_index), Some(y_index)) =
+                (start.checked_add(1_usize), start.checked_add(2_usize))
+            else {
+                break;
+            };
             let Some(sequence) = super::pointer(record, start) else {
                 continue;
             };
@@ -1077,7 +1139,7 @@ fn project_sheets(
                 continue;
             };
             let position = unit
-                .zip(record.number(start + 1).zip(record.number(start + 2)))
+                .zip(record.number(x_index).zip(record.number(y_index)))
                 .and_then(|(factor, (x, y))| {
                     let position = FiniteVector::new([x * factor, y * factor]);
                     if position.is_none() {
@@ -1093,7 +1155,9 @@ fn project_sheets(
                     position
                 });
             let rotation = if entry.form == 1 {
-                record.number_or(start + 3, 0.0)
+                start
+                    .checked_add(3_usize)
+                    .and_then(|angle_index| record.number_or(angle_index, 0.0))
             } else {
                 Some(0.0)
             }

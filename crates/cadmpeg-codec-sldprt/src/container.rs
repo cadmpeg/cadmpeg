@@ -399,11 +399,12 @@ fn completed_scan<'a>(
         directory,
         cache_cells,
         given_up,
+        noncanonical,
     } = native;
     let CompoundStreams {
         streams: compound_streams,
         given_up: compound_given_up,
-        noncanonical,
+        noncanonical: compound_noncanonical,
         configuration_bodies,
     } = compound;
     let mut scan = ContainerScan {
@@ -415,7 +416,10 @@ fn completed_scan<'a>(
         compound_streams,
         solidworks: SolidWorksEnvelopeScan::default(),
         given_up: given_up.into_iter().chain(compound_given_up).collect(),
-        noncanonical,
+        noncanonical: noncanonical
+            .into_iter()
+            .chain(compound_noncanonical)
+            .collect(),
         configuration_bodies,
     };
     let solidworks = scan_solidworks_envelopes(
@@ -439,6 +443,7 @@ struct NativeMarkers {
     directory: Vec<DirectoryEntry>,
     cache_cells: Vec<CacheCell>,
     given_up: Vec<GivenUpPart>,
+    noncanonical: Vec<String>,
 }
 
 pub(crate) const COMPOUND_STREAM_PART: &str = "compound-stream";
@@ -453,7 +458,16 @@ const SECTION_HOLDS: [ArenaClass; 2] = [ArenaClass::Model, ArenaClass::Design];
 
 enum ForkedBlock {
     Ready(RawBlock),
+    Mismatched(Vec<u8>),
     Skip,
+}
+
+/// What a local frame holds.
+enum LocalFrame {
+    Valid(RawBlock),
+    /// A payload of the declared size that does not have the declared CRC-32.
+    Mismatched(Vec<u8>),
+    Unread,
 }
 
 fn try_block_fork(ctx: &DecodeContext<'_>, root: View<'_>, off: usize) -> Option<ForkedBlock> {
@@ -474,9 +488,11 @@ fn try_block_fork(ctx: &DecodeContext<'_>, root: View<'_>, off: usize) -> Option
         Err(CodecError::ResourceLimit(_)) => return None,
         Err(_) => return Some(ForkedBlock::Skip),
     };
-    if inflated.len() != index_from_u32(frame.uncomp_sz) || crc32fast::hash(&inflated) != frame.crc
-    {
+    if inflated.len() != index_from_u32(frame.uncomp_sz) {
         return Some(ForkedBlock::Skip);
+    }
+    if crc32fast::hash(&inflated) != frame.crc {
+        return Some(ForkedBlock::Mismatched(inflated));
     }
     let preamble_len = index_from_u32(frame.pre_sz);
     let preamble = bytes
@@ -546,6 +562,9 @@ fn walk_native_markers_with_workers(
     let mut given_up = Vec::new();
     let mut unreadable_frames = Vec::new();
     let mut oversized_frames = Vec::new();
+    // The payloads that differ from their checksum, and the frame of each part in `given_up`.
+    let mut mismatched = BTreeMap::new();
+    let mut given_up_in = Vec::new();
     let offsets: Vec<usize> = if bytes.len() > outer_hdr::LEN {
         memchr::memmem::find_iter(&bytes[outer_hdr::LEN..], &MARKER)
             .map(|rel| outer_hdr::LEN + rel)
@@ -593,8 +612,9 @@ fn walk_native_markers_with_workers(
         }
         let block = match fork {
             Some(fork) => match fork.value {
-                ForkedBlock::Ready(block) => Some(block),
-                ForkedBlock::Skip => None,
+                ForkedBlock::Ready(block) => LocalFrame::Valid(block),
+                ForkedBlock::Mismatched(payload) => LocalFrame::Mismatched(payload),
+                ForkedBlock::Skip => LocalFrame::Unread,
             },
             None => match ctx.run_part(|| try_block(ctx, root, off, &mut given_up))? {
                 Ok(block) => block,
@@ -605,16 +625,26 @@ fn walk_native_markers_with_workers(
                     let cause = Cause::Unreadable.of(&error);
                     let part = native_block_part(bytes, off, end);
                     given_up.push(ctx.give_up_part(part, cause, error)?);
+                    given_up_in.resize(given_up.len(), off);
                     cursor = end;
                     continue;
                 }
             },
         };
-        if let Some(block) = block {
-            cursor =
-                block.offset + block_hdr::LEN + block.preamble_len + index_from_u32(block.comp_sz);
-            blocks.push(block.into_block());
-            continue;
+        given_up_in.resize(given_up.len(), off);
+        match block {
+            LocalFrame::Valid(block) => {
+                cursor = block.offset
+                    + block_hdr::LEN
+                    + block.preamble_len
+                    + index_from_u32(block.comp_sz);
+                blocks.push(block.into_block());
+                continue;
+            }
+            LocalFrame::Mismatched(payload) => {
+                mismatched.insert(off, payload);
+            }
+            LocalFrame::Unread => {}
         }
         if let Some(cell) = try_cache_cell(bytes, off) {
             cache_cells.push(cell);
@@ -631,14 +661,26 @@ fn walk_native_markers_with_workers(
         }
         cursor = off + 1;
     }
+    let tail = native_layout::envelope(bytes, &blocks, &unreadable_frames, &oversized_frames);
+    let mut noncanonical = Vec::new();
+    if let Ok(Some(envelope)) = &tail {
+        let mut walk = Walk {
+            blocks: &mut blocks,
+            unreadable: &mut unreadable_frames,
+            cells: &mut cache_cells,
+            given_up: &mut given_up,
+            given_up_in,
+        };
+        noncanonical.extend(walk.read_without_checksums(ctx, bytes, envelope, mismatched)?);
+    }
     let tail_start = native_layout::validate(
         ctx,
         bytes,
         per_expand,
+        tail,
         &mut native_layout::LayoutState {
             blocks: &mut blocks,
             unreadable: &mut unreadable_frames,
-            oversized: &oversized_frames,
             cells: &mut cache_cells,
             directory: &mut directory,
             given_up: &mut given_up,
@@ -669,7 +711,83 @@ fn walk_native_markers_with_workers(
         directory,
         cache_cells,
         given_up,
+        noncanonical,
     })
+}
+
+/// What the walk over the markers of a native file found.
+struct Walk<'a> {
+    blocks: &'a mut Vec<Block>,
+    unreadable: &'a mut Vec<native_layout::UnreadableFrame>,
+    cells: &'a mut Vec<CacheCell>,
+    given_up: &'a mut Vec<GivenUpPart>,
+    /// The frame that each part in `given_up` belongs to.
+    given_up_in: Vec<usize>,
+}
+
+impl Walk<'_> {
+    /// Reads the members of a directory whose writer does not store payload checksums (spec
+    /// §1.1): no member that holds bytes matches its `crc32` field, and at least two of them
+    /// inflate to their declared size. `mismatched` has the payloads that differ from their
+    /// checksum. Gives the message of the loss, or `None` where the rule does not hold.
+    fn read_without_checksums(
+        &mut self,
+        ctx: &DecodeContext<'_>,
+        bytes: &[u8],
+        envelope: &native_layout::Envelope,
+        mut mismatched: BTreeMap<usize, Vec<u8>>,
+    ) -> Result<Option<String>, CodecError> {
+        let members = &envelope.members;
+        mismatched.retain(|offset, _| members.contains(offset));
+        let holds_bytes = mismatched.values().filter(|payload| !payload.is_empty());
+        let valid = |block: &Block| members.contains(&block.offset) && !block.payload.is_empty();
+        if envelope.is_oversized() || holds_bytes.count() < 2 || self.blocks.iter().any(valid) {
+            return Ok(None);
+        }
+        let mut ends = BTreeMap::new();
+        let mut read = Vec::new();
+        let mut unread = Vec::new();
+        for (offset, payload) in mismatched {
+            let Some((frame, _, end)) = read_block_frame(bytes, offset) else {
+                continue;
+            };
+            ends.insert(offset, end);
+            let mut parts = Vec::new();
+            let block =
+                ctx.run_part(|| admit_block(ctx, bytes, offset, &frame, payload, &mut parts))?;
+            match block {
+                Ok(block) => {
+                    read.push(block.into_block());
+                    unread.append(&mut parts);
+                }
+                Err(error) => {
+                    let part = native_block_part(bytes, offset, end);
+                    let cause = Cause::Unreadable.of(&error);
+                    unread.push(ctx.give_up_part(part, cause, error)?);
+                }
+            }
+        }
+        // Marker-shaped bytes in a payload are payload bytes.
+        let in_payload = |at: usize| {
+            let before = ends.range(..at).next_back();
+            before.is_some_and(|(_, end)| at < *end)
+        };
+        self.blocks.retain(|block| !in_payload(block.offset));
+        self.blocks.append(&mut read);
+        self.blocks.sort_by_key(|block| block.offset);
+        self.unreadable
+            .retain(|(offset, _)| !ends.contains_key(offset) && !in_payload(*offset));
+        self.cells.retain(|cell| !in_payload(cell.offset));
+        let mut frames = self.given_up_in.iter();
+        self.given_up
+            .retain(|_| !frames.next().is_some_and(|frame| in_payload(*frame)));
+        self.given_up.append(&mut unread);
+        Ok(Some(format!(
+            "native ZIP directory of {} members: no member that holds bytes matches its crc32 \
+             field; each member that inflates to its declared size is read without the checksum",
+            members.len()
+        )))
+    }
 }
 
 fn native_block_part(bytes: &[u8], offset: usize, end: usize) -> Part<'_> {
@@ -1171,21 +1289,14 @@ fn read_block_frame(bytes: &[u8], off: usize) -> Option<(BlockFrame, usize, usiz
     ))
 }
 
-fn block_from_inflated(
+fn admit_block(
     ctx: &DecodeContext<'_>,
     bytes: &[u8],
     off: usize,
     frame: &BlockFrame,
     inflated: Vec<u8>,
     given_up: &mut Vec<GivenUpPart>,
-) -> Result<Option<RawBlock>, CodecError> {
-    if inflated.len() != index_from_u32(frame.uncomp_sz) {
-        return Ok(None);
-    }
-    if crc32fast::hash(&inflated) != frame.crc {
-        return Ok(None);
-    }
-
+) -> Result<RawBlock, CodecError> {
     let payload_start = off + block_hdr::LEN + index_from_u32(frame.pre_sz);
     let preamble = bytes
         .get(off + block_hdr::LEN..payload_start)
@@ -1215,7 +1326,7 @@ fn block_from_inflated(
         PayloadFamily::Parasolid
     };
 
-    Ok(Some(RawBlock {
+    Ok(RawBlock {
         offset: off,
         type_id: frame.type_id,
         comp_sz: frame.comp_sz,
@@ -1225,7 +1336,7 @@ fn block_from_inflated(
         payload: inflated,
         ps_streams: extracted.streams,
         ps_probe_capped: extracted.probe_capped,
-    }))
+    })
 }
 
 fn try_block(
@@ -1233,22 +1344,22 @@ fn try_block(
     root: View<'_>,
     off: usize,
     given_up: &mut Vec<GivenUpPart>,
-) -> Result<Option<RawBlock>, CodecError> {
+) -> Result<LocalFrame, CodecError> {
     let bytes = root.window();
     let Some((frame, payload_start, payload_end)) = read_block_frame(bytes, off) else {
-        return Ok(None);
+        return Ok(LocalFrame::Unread);
     };
     if u64::from(frame.uncomp_sz) > ctx.per_expand_allowance() {
-        return Ok(None);
+        return Ok(LocalFrame::Unread);
     }
     let Some(abs_start) = root.start().checked_add(payload_start) else {
-        return Ok(None);
+        return Ok(LocalFrame::Unread);
     };
     let Some(abs_end) = root.start().checked_add(payload_end) else {
-        return Ok(None);
+        return Ok(LocalFrame::Unread);
     };
     let Some(payload_view) = root.child(abs_start, abs_end) else {
-        return Ok(None);
+        return Ok(LocalFrame::Unread);
     };
     let Some(inflated) = readable(inflate_deflate_owned(
         ctx,
@@ -1256,9 +1367,15 @@ fn try_block(
         ExpandSpec::Exact(u64::from(frame.uncomp_sz)),
     ))?
     else {
-        return Ok(None);
+        return Ok(LocalFrame::Unread);
     };
-    block_from_inflated(ctx, bytes, off, &frame, inflated, given_up)
+    if inflated.len() != index_from_u32(frame.uncomp_sz) {
+        return Ok(LocalFrame::Unread);
+    }
+    if crc32fast::hash(&inflated) != frame.crc {
+        return Ok(LocalFrame::Mismatched(inflated));
+    }
+    admit_block(ctx, bytes, off, &frame, inflated, given_up).map(LocalFrame::Valid)
 }
 
 fn try_cache_cell(bytes: &[u8], off: usize) -> Option<CacheCell> {
@@ -2204,7 +2321,7 @@ pub(crate) fn active_configuration_position(
     if attribute("sldprt_active_partition_unresolved").map(String::as_str) == Some("true") {
         return None;
     }
-    (configurations.len() == 1).then_some(0)
+    sole(0..configurations.len())
 }
 
 pub(crate) fn order_partition_streams(streams: &mut [ActiveParasolidSite<'_>]) {

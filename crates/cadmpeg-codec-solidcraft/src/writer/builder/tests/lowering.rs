@@ -452,6 +452,7 @@ fn canvas_prefix_ir() -> CadIr {
     canvas.definition.operation = FeatureOperation::Native {
         kind: cadmpeg_ir::codec_name!("f3d:Canvas"),
         marker: Some(TimelineMarker::ReferenceImage),
+        geometry: None,
         native_options: BTreeMap::default(),
         source_settings: BTreeMap::default(),
     };
@@ -503,6 +504,7 @@ fn native_kind_alone_never_authorizes_marker_omission() {
         ir.design.features[0].definition.operation = FeatureOperation::Native {
             kind,
             marker: None,
+            geometry: None,
             native_options: BTreeMap::new(),
             source_settings: BTreeMap::new(),
         };

@@ -647,7 +647,7 @@ note = "Type tag, XMT index, and the `node_id:u32` at record offset +4."
 name = "shell_node"
 kind = "byte"
 section = "5.1"
-anchor = "| SHELL (13)  | `node_id +4`, `attributes +8`, `body_ref +10`, `next_shell +12`, `first_face +14`, sentinels `+16/+18` (=1), `region_ref +20`, `face_anchor +22` (`1` or `first_face`) |"
+anchor = "| SHELL (13)  | `node_id +4`, `attributes +8`, `body_ref +10`, `next_shell +12`, `first_face +14`, sentinels `+16/+18` (=1), `region_ref +20`, `face_anchor +22` (`1` or a FACE) |"
 size = 24
 endianness = "big"
 
@@ -712,7 +712,7 @@ name = "face_anchor"
 offset = 22
 type = "xmt_ref"
 source = "spec"
-anchor = "`face_anchor +22` (`1` or `first_face`)"
+anchor = "`face_anchor +22` (`1` or a FACE)"
 
 [[record.gap]]
 offset = 0
@@ -1466,8 +1466,8 @@ anchor = "parameter_error[2]:f64 (sentinel pair -31415800000000.0)"
 note = "Offset derived by laying the stated ordered field list out from `pre`; it closes the stated `pre+52` Hvec block start exactly."
 
 [[record.code]]
-path = "crates/cadmpeg-parasolid/src/xt/carrier/intersection/chart_samples.rs"
-contains = "const MISSING_PARAMETER: f64 = -31_415_800_000_000.0;"
+path = "crates/cadmpeg-parasolid/src/records/fields.rs"
+contains = "pub const NULL_REAL: f64 = -31_415_800_000_000.0;"
 note = "The parser's sentinel matches the stated absent-parameter pair."
 
 [[record]]

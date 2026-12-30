@@ -435,12 +435,7 @@ fn query(dir: &Path, args: &[&str]) -> String {
 }
 
 fn entry<'a>(entries: &'a serde_json::Value, field: &str, id: &str) -> &'a serde_json::Value {
-    entries
-        .as_array()
-        .unwrap_or_else(|| panic!("{field} is an array"))
-        .iter()
-        .find(|entry| entry[field].as_str() == Some(id))
-        .unwrap_or_else(|| panic!("no {field} {id} in {entries}"))
+    cadmpeg_test_support::wire::row(entries, field, id)
 }
 
 fn number(value: &serde_json::Value) -> f64 {

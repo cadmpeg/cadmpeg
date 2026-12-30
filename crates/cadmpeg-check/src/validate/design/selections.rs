@@ -36,7 +36,8 @@ use super::matching::Matchers;
 use super::ops::sketches::check_region_pick;
 use super::states::{Extent, States};
 use super::walk::{with_limits, PicksView, SelectionView, TermView};
-use super::{error, record_finding, warning, Held, Holder};
+use super::{error, warning, Held, Holder};
+use crate::validate::record_finding;
 use cadmpeg_ir::queries::design::{DesignRecords, MemberKey, PositionKey};
 
 #[derive(Clone, Copy)]
@@ -234,10 +235,7 @@ pub(super) fn resolving_definition<'a>(
     pick: &'a Picked,
 ) -> Option<&'a str> {
     let last = |path: &'a OccurrencePath| -> Option<&'a str> {
-        match &path.0.last()?.occurrence {
-            StepRef::Occurrence(occurrence) => index.records.prototype(occurrence.as_str()),
-            StepRef::Native(_) => None,
-        }
+        crate::validate::products::definitions::last_prototype(&index.records, path)
     };
     match &pick.context {
         None => owner.map(ProductDefinitionId::as_str),
@@ -645,7 +643,7 @@ pub(in crate::validate) fn check_process_picks<'a>(
                     continue;
                 }
                 for id in matcher.picked(pick.pick).unwrap_or_default() {
-                    if of_workpiece(topology, &bodies, id) == Some(false) {
+                    if of_workpiece(&topology, &bodies, id) == Some(false) {
                         super::error(
                             findings,
                             pick.record,
@@ -1170,9 +1168,9 @@ fn check_target_order<'a>(
     );
 }
 
-/// Whether `target` is a stateless feature (§5.4), in every configuration
-/// of its scope, that `holder`, a member of an unordered container, picks
-/// from a selection anchored `Current`: the attachment depend-orders
+/// Whether `target` is a joint, or a stateless feature (§5.4) in every
+/// configuration of its scope, that `holder`, a member of an unordered
+/// container, picks from a selection anchored `Current`: the attachment depend-orders
 /// `target` before the member's `Current` selections (§5.3). The pick itself
 /// makes `holder` depend on `target`.
 fn attached(index: &DesignIndex<'_>, site: Site<'_>, holder: &str, target: &str) -> bool {
@@ -1182,7 +1180,8 @@ fn attached(index: &DesignIndex<'_>, site: Site<'_>, holder: &str, target: &str)
             index.place(MemberKey::Feature(holder)),
             Some((Container::Unordered { .. }, _))
         )
-        && stateless_everywhere(index, target)
+        && (matches!(index.operation(target), Some(FeatureOperation::Joint(_)))
+            || stateless_everywhere(index, target))
 }
 
 /// Whether `feature` is stateless (§5.4) in every configuration of its

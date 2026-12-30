@@ -1,6 +1,8 @@
 // SPDX-License-Identifier: Apache-2.0
 //! Checked shifted scalar atoms and their decoded values.
 
+#![cfg_attr(not(test), deny(clippy::arithmetic_side_effects))]
+
 use cadmpeg_ir::scalar::FiniteReal;
 use serde::{Deserialize, Serialize};
 
@@ -33,11 +35,12 @@ impl ShiftedBinary64 {
     }
 
     pub(crate) fn from_wire(value: f64, raw: [u8; 8]) -> Result<Self, &'static str> {
-        let atom = Self::try_from(raw)?;
-        if value != atom.value().get() {
-            return Err("scalars must match raw_scalars");
-        }
-        Ok(atom)
+        super::check_wire(
+            Self::try_from(raw).ok(),
+            |a| a.value().get() == value,
+            "raw_scalars must contain shifted binary64 markers",
+            "scalars must match raw_scalars",
+        )
     }
 }
 
@@ -49,7 +52,9 @@ impl TryFrom<[u8; 8]> for ShiftedBinary64 {
             return Err("raw_scalars must contain shifted binary64 markers");
         }
         let mut decoded = bytes;
-        decoded[0] += 0x10;
+        decoded[0] = decoded[0]
+            .checked_add(0x10_u8)
+            .ok_or("raw_scalars must contain shifted binary64 markers")?;
         // endian-exception: reconstructed-scalar
         let value = f64::from_be_bytes(decoded);
         let value =
@@ -76,9 +81,10 @@ pub(super) fn shifted_four_bytes(bytes: &[u8]) -> Option<ShiftedFourBytes> {
     if !is_shifted_ieee_f32_marker(raw[0]) {
         return None;
     }
+    let decoded0 = raw[0].checked_sub(0x10_u8)?;
     Some(ShiftedFourBytes {
         raw,
-        decoded: [raw[0] - 0x10, raw[1], raw[2], raw[3]],
+        decoded: [decoded0, raw[1], raw[2], raw[3]],
     })
 }
 
@@ -89,11 +95,12 @@ impl Eq for ShiftedBinary32 {}
 
 impl ShiftedBinary32 {
     pub(crate) fn from_wire(value: f64, raw: [u8; 4]) -> Result<Self, &'static str> {
-        let scalar = Self::read(&raw).ok_or("raw_values must contain shifted binary32 atoms")?;
-        if scalar.value().get() != value {
-            return Err("values must match raw_values atoms");
-        }
-        Ok(scalar)
+        super::check_wire(
+            Self::read(&raw),
+            |s| s.value().get() == value,
+            "raw_values must contain shifted binary32 atoms",
+            "values must match raw_values atoms",
+        )
     }
 
     pub(super) fn read(bytes: &[u8]) -> Option<Self> {
@@ -124,11 +131,12 @@ pub(crate) enum ShiftedScalar {
 
 impl ShiftedScalar {
     pub(crate) fn from_wire(value: f64, raw: &[u8]) -> Result<Self, &'static str> {
-        let scalar = Self::read(raw).ok_or("raw_values must contain shifted scalar atoms")?;
-        if scalar.raw().len() != raw.len() || scalar.value().get() != value {
-            return Err("values must match exact raw_values atoms");
-        }
-        Ok(scalar)
+        super::check_wire(
+            Self::read(raw),
+            |s| s.raw().len() == raw.len() && s.value().get() == value,
+            "raw_values must contain shifted scalar atoms",
+            "values must match exact raw_values atoms",
+        )
     }
 
     pub(crate) fn read(bytes: &[u8]) -> Option<Self> {

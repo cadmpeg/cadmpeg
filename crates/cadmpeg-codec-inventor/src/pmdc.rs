@@ -1,26 +1,47 @@
 // SPDX-License-Identifier: Apache-2.0
 //! Common `PmDc` scalar, reference, content-header, and typed-list grammar.
+#![cfg_attr(not(test), deny(clippy::arithmetic_side_effects))]
 
 use cadmpeg_core::decode::{DecodeContext, View};
 use cadmpeg_core::text::lower_hex;
 use cadmpeg_core::CodecError;
-use serde::{Deserialize, Serialize};
+use serde::{ser::SerializeStruct, Deserialize, Serialize};
 
 use crate::reader::{Cursor, ListWords};
 
 pub(crate) mod class_offsets;
 
-/// Builds an Inventor type identifier from the `time_low` field of its GUID.
-pub(crate) const fn inventor_id(time_low: u32) -> [u8; 16] {
+/// An Inventor GUID whose first four bytes are `time_low` and whose last twelve
+/// bytes are `tail`.
+pub(crate) const fn guid_with_tail(time_low: u32, tail: [u8; 12]) -> [u8; 16] {
     let first = time_low.to_le_bytes();
     [
-        first[0], first[1], first[2], first[3], 0xd0, 0x11, 0xf8, 0xd1, 0x00, 0x08, 0xca, 0xbc,
-        0x06, 0x63, 0xdc, 0x09,
+        first[0], first[1], first[2], first[3], tail[0], tail[1], tail[2], tail[3], tail[4],
+        tail[5], tail[6], tail[7], tail[8], tail[9], tail[10], tail[11],
     ]
+}
+
+/// Builds an Inventor type identifier from the `time_low` field of its GUID.
+pub(crate) const fn inventor_id(time_low: u32) -> [u8; 16] {
+    guid_with_tail(
+        time_low,
+        [
+            0xd0, 0x11, 0xf8, 0xd1, 0x00, 0x08, 0xca, 0xbc, 0x06, 0x63, 0xdc, 0x09,
+        ],
+    )
 }
 
 pub(crate) fn type_id_string(value: [u8; 16]) -> String {
     lower_hex(&value)
+}
+
+pub(crate) fn type_id_eq(hex: &str, value: [u8; 16]) -> bool {
+    const DIGITS: &[u8; 16] = b"0123456789abcdef";
+    let bytes = hex.as_bytes();
+    bytes.len() == 32
+        && value.iter().zip(bytes.chunks_exact(2)).all(|(&b, pair)| {
+            pair[0] == DIGITS[usize::from(b >> 4)] && pair[1] == DIGITS[usize::from(b & 0xf)]
+        })
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize, Deserialize)]
@@ -144,44 +165,47 @@ pub(crate) fn flags_extension(
     }
 }
 
-/// A reference list with metadata, carrying the marker its format prefixes it with.
-#[derive(Debug, Clone, PartialEq, Eq, Deserialize)]
-#[serde(try_from = "PmDcReferenceListWire")]
-pub(crate) struct PmDcReferenceList {
-    marker: u16,
-    items: Option<(PmDcListMetadata, Vec<PmDcReference>)>,
+/// One entry of a counted `PmDc` list: its JSON field, the cursor label, and the
+/// text used when the metadata does not match the entries.
+pub(crate) trait PmDcListItem: Sized {
+    const FIELD: &'static str;
+    const LABEL: &'static str;
+    const DISAGREE: &'static str;
+
+    fn read(cursor: &mut Cursor<'_>) -> Result<Self, CodecError>;
 }
 
-#[derive(Serialize)]
-struct PmDcReferenceListRef<'a> {
-    marker: u16,
-    metadata: Option<&'a PmDcListMetadata>,
-    references: &'a [PmDcReference],
-}
+impl PmDcListItem for PmDcReference {
+    const FIELD: &'static str = "references";
+    const LABEL: &'static str = "reference-list entry";
+    const DISAGREE: &'static str = "PmDc reference list metadata disagrees with length";
 
-impl Serialize for PmDcReferenceList {
-    fn serialize<S: serde::Serializer>(&self, serializer: S) -> Result<S::Ok, S::Error> {
-        let (metadata, references) = match self.items.as_ref() {
-            None => (None, &[][..]),
-            Some((metadata, references)) => (Some(metadata), references.as_slice()),
-        };
-        PmDcReferenceListRef {
-            marker: self.marker,
-            metadata,
-            references,
-        }
-        .serialize(serializer)
+    fn read(cursor: &mut Cursor<'_>) -> Result<Self, CodecError> {
+        cursor.reference(Self::LABEL)
     }
 }
 
-#[derive(Serialize, Deserialize)]
-struct PmDcReferenceListWire {
-    marker: u16,
-    metadata: Option<PmDcListMetadata>,
-    references: Vec<PmDcReference>,
+impl PmDcListItem for u32 {
+    const FIELD: &'static str = "values";
+    const LABEL: &'static str = "integer-list value";
+    const DISAGREE: &'static str = "PmDc integer list metadata disagrees with length";
+
+    fn read(cursor: &mut Cursor<'_>) -> Result<Self, CodecError> {
+        cursor.u32(Self::LABEL)
+    }
 }
 
-impl PmDcReferenceList {
+/// A counted list of `T`, carrying the marker its format prefixes it with.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub(crate) struct PmDcTypedList<T> {
+    marker: u16,
+    items: Option<(PmDcListMetadata, Vec<T>)>,
+}
+
+pub(crate) type PmDcReferenceList = PmDcTypedList<PmDcReference>;
+pub(crate) type PmDcU32List = PmDcTypedList<u32>;
+
+impl<T> PmDcTypedList<T> {
     pub(crate) fn marker(&self) -> u16 {
         self.marker
     }
@@ -193,7 +217,7 @@ impl PmDcReferenceList {
     pub(crate) fn new(
         marker: u16,
         metadata: Option<PmDcListMetadata>,
-        references: Vec<PmDcReference>,
+        entries: Vec<T>,
     ) -> Option<Self> {
         if metadata
             .as_ref()
@@ -201,16 +225,24 @@ impl PmDcReferenceList {
         {
             return None;
         }
-        let items = paired_items(metadata, references).ok()?;
+        let items = paired_items(metadata, entries).ok()?;
         Some(Self { marker, items })
     }
 
+    fn stored(&self) -> &[T] {
+        match self.items.as_ref() {
+            None => &[][..],
+            Some((_, entries)) => entries.as_slice(),
+        }
+    }
+}
+
+impl PmDcTypedList<PmDcReference> {
     pub(crate) fn references(&self) -> &[PmDcReference] {
-        self.items
-            .as_ref()
-            .map_or(&[], |(_, references)| references.as_slice())
+        self.stored()
     }
 
+    #[cfg(test)]
     pub(crate) fn into_parts(self) -> (u16, Option<PmDcListMetadata>, Vec<PmDcReference>) {
         match self.items {
             None => (self.marker, None, Vec::new()),
@@ -219,23 +251,83 @@ impl PmDcReferenceList {
     }
 }
 
-impl From<PmDcReferenceList> for PmDcReferenceListWire {
-    fn from(value: PmDcReferenceList) -> Self {
-        let (marker, metadata, references) = value.into_parts();
-        Self {
-            marker,
-            metadata,
-            references,
-        }
+impl PmDcTypedList<u32> {
+    pub(crate) fn values(&self) -> &[u32] {
+        self.stored()
+    }
+
+    pub(crate) fn retained_values(
+        &self,
+        ctx: &DecodeContext<'_>,
+        operation: &'static str,
+    ) -> Result<Vec<u32>, CodecError> {
+        let mut values = ctx.alloc_filled(self.values().len(), 0, operation)?;
+        values.copy_from_slice(self.values());
+        Ok(values)
     }
 }
 
-impl TryFrom<PmDcReferenceListWire> for PmDcReferenceList {
-    type Error = String;
+impl<T: PmDcListItem + Serialize> Serialize for PmDcTypedList<T> {
+    fn serialize<S: serde::Serializer>(&self, serializer: S) -> Result<S::Ok, S::Error> {
+        let (metadata, entries) = match self.items.as_ref() {
+            None => (None, &[][..]),
+            Some((metadata, entries)) => (Some(metadata), entries.as_slice()),
+        };
+        let mut fields = serializer.serialize_struct("PmDcTypedList", 3)?;
+        fields.serialize_field("marker", &self.marker)?;
+        fields.serialize_field("metadata", &metadata)?;
+        fields.serialize_field(T::FIELD, &entries)?;
+        fields.end()
+    }
+}
 
-    fn try_from(wire: PmDcReferenceListWire) -> Result<Self, Self::Error> {
-        Self::new(wire.marker, wire.metadata, wire.references)
-            .ok_or_else(|| "PmDc reference list metadata disagrees with length".to_owned())
+const LIST_FIELDS: &[&str] = &["marker", "metadata", "references", "values"];
+
+impl<'de, T> Deserialize<'de> for PmDcTypedList<T>
+where
+    T: PmDcListItem + Deserialize<'de>,
+{
+    fn deserialize<D: serde::Deserializer<'de>>(deserializer: D) -> Result<Self, D::Error> {
+        use serde::de::{Error, IgnoredAny, MapAccess, Visitor};
+
+        struct ListVisitor<T>(std::marker::PhantomData<T>);
+
+        impl<'de, T> Visitor<'de> for ListVisitor<T>
+        where
+            T: PmDcListItem + Deserialize<'de>,
+        {
+            type Value = PmDcTypedList<T>;
+
+            fn expecting(&self, formatter: &mut std::fmt::Formatter) -> std::fmt::Result {
+                formatter.write_str("PmDc typed list")
+            }
+
+            fn visit_map<A: MapAccess<'de>>(self, mut map: A) -> Result<Self::Value, A::Error> {
+                let mut marker = None;
+                let mut metadata = None;
+                let mut entries = None;
+                while let Some(key) = map.next_key::<String>()? {
+                    match key.as_str() {
+                        "marker" => marker = Some(map.next_value()?),
+                        "metadata" => metadata = map.next_value()?,
+                        field if field == T::FIELD => entries = Some(map.next_value()?),
+                        _ => {
+                            map.next_value::<IgnoredAny>()?;
+                        }
+                    }
+                }
+                let marker = marker.ok_or_else(|| Error::missing_field("marker"))?;
+                let entries = entries.ok_or_else(|| Error::missing_field(T::FIELD))?;
+                PmDcTypedList::new(marker, metadata, entries)
+                    .ok_or_else(|| Error::custom(T::DISAGREE))
+            }
+        }
+
+        deserializer.deserialize_struct(
+            "PmDcTypedList",
+            LIST_FIELDS,
+            ListVisitor(std::marker::PhantomData),
+        )
     }
 }
 
@@ -270,109 +362,6 @@ impl<M> PmDcPairedReferenceList<M> {
 impl<M> Default for PmDcPairedReferenceList<M> {
     fn default() -> Self {
         Self { items: None }
-    }
-}
-
-#[derive(Debug, Clone, PartialEq, Eq, Deserialize)]
-#[serde(try_from = "PmDcU32ListWire")]
-pub(crate) struct PmDcU32List {
-    marker: u16,
-    items: Option<(PmDcListMetadata, Vec<u32>)>,
-}
-
-#[derive(Serialize)]
-struct PmDcU32ListRef<'a> {
-    marker: u16,
-    metadata: Option<&'a PmDcListMetadata>,
-    values: &'a [u32],
-}
-
-impl Serialize for PmDcU32List {
-    fn serialize<S: serde::Serializer>(&self, serializer: S) -> Result<S::Ok, S::Error> {
-        let (metadata, values) = match self.items.as_ref() {
-            None => (None, &[][..]),
-            Some((metadata, values)) => (Some(metadata), values.as_slice()),
-        };
-        PmDcU32ListRef {
-            marker: self.marker,
-            metadata,
-            values,
-        }
-        .serialize(serializer)
-    }
-}
-
-#[derive(Serialize, Deserialize)]
-struct PmDcU32ListWire {
-    marker: u16,
-    metadata: Option<PmDcListMetadata>,
-    values: Vec<u32>,
-}
-
-impl PmDcU32List {
-    pub(crate) fn marker(&self) -> u16 {
-        self.marker
-    }
-
-    pub(crate) fn metadata(&self) -> Option<&PmDcListMetadata> {
-        self.items.as_ref().map(|(metadata, _)| metadata)
-    }
-
-    pub(crate) fn new(
-        marker: u16,
-        metadata: Option<PmDcListMetadata>,
-        values: Vec<u32>,
-    ) -> Option<Self> {
-        if metadata
-            .as_ref()
-            .is_some_and(|value| !value.matches_marker(marker))
-        {
-            return None;
-        }
-        let items = paired_items(metadata, values).ok()?;
-        Some(Self { marker, items })
-    }
-
-    pub(crate) fn values(&self) -> &[u32] {
-        self.items
-            .as_ref()
-            .map_or(&[][..], |(_, values)| values.as_slice())
-    }
-
-    pub(crate) fn retained_values(
-        &self,
-        ctx: &DecodeContext<'_>,
-        operation: &'static str,
-    ) -> Result<Vec<u32>, CodecError> {
-        let mut values = ctx.alloc_filled(self.values().len(), 0, operation)?;
-        values.copy_from_slice(self.values());
-        Ok(values)
-    }
-}
-
-impl From<PmDcU32List> for PmDcU32ListWire {
-    fn from(value: PmDcU32List) -> Self {
-        match value.items {
-            None => Self {
-                marker: value.marker,
-                metadata: None,
-                values: Vec::new(),
-            },
-            Some((metadata, values)) => Self {
-                marker: value.marker,
-                metadata: Some(metadata),
-                values,
-            },
-        }
-    }
-}
-
-impl TryFrom<PmDcU32ListWire> for PmDcU32List {
-    type Error = String;
-
-    fn try_from(wire: PmDcU32ListWire) -> Result<Self, Self::Error> {
-        Self::new(wire.marker, wire.metadata, wire.values)
-            .ok_or_else(|| "PmDc integer list metadata disagrees with length".to_owned())
     }
 }
 
@@ -432,6 +421,23 @@ pub(crate) fn state_content_header(
     header_with_stamps(cursor, version, 0)
 }
 
+/// A record that starts with a state content header and a signed state word,
+/// then `body`, and ends when `label` has no trailing bytes.
+pub(crate) fn parse_state_record<T>(
+    source: View<'_>,
+    version: u8,
+    state_field: &'static str,
+    label: &'static str,
+    body: impl FnOnce(&mut Cursor<'_>, PmDcContentHeader, i32) -> Result<T, CodecError>,
+) -> Result<T, CodecError> {
+    let mut cursor = Cursor::new(source);
+    let header = state_content_header(&mut cursor, version)?;
+    let state = cursor.u32(state_field)?.cast_signed();
+    let value = body(&mut cursor, header, state)?;
+    cursor.finish(label)?;
+    Ok(value)
+}
+
 pub(crate) fn header_with_stamps(
     cursor: &mut Cursor<'_>,
     version: u8,
@@ -466,18 +472,25 @@ pub(crate) fn header_with_stamps(
     })
 }
 
+fn typed_list<T: PmDcListItem>(
+    cursor: &mut Cursor<'_>,
+    marker: u16,
+    field: &str,
+) -> Result<PmDcTypedList<T>, CodecError> {
+    let (count, metadata) = list_preamble(cursor, marker, field)?;
+    let entries = (0..count)
+        .map(|_| T::read(cursor))
+        .collect::<Result<Vec<_>, _>>()?;
+    PmDcTypedList::new(marker, metadata, entries)
+        .ok_or_else(|| CodecError::malformed(format_args!("Inventor {}", T::DISAGREE)))
+}
+
 pub(crate) fn reference_list(
     cursor: &mut Cursor<'_>,
     marker: u16,
     field: &str,
 ) -> Result<PmDcReferenceList, CodecError> {
-    let (count, metadata) = list_preamble(cursor, marker, field)?;
-    let references = (0..count)
-        .map(|_| cursor.reference("reference-list entry"))
-        .collect::<Result<_, _>>()?;
-    PmDcReferenceList::new(marker, metadata, references).ok_or_else(|| {
-        CodecError::malformed("Inventor PmDc reference list metadata disagrees with length")
-    })
+    typed_list(cursor, marker, field)
 }
 
 pub(crate) fn u32_list(
@@ -485,13 +498,7 @@ pub(crate) fn u32_list(
     marker: u16,
     field: &str,
 ) -> Result<PmDcU32List, CodecError> {
-    let (count, metadata) = list_preamble(cursor, marker, field)?;
-    let values = (0..count)
-        .map(|_| cursor.u32("integer-list value"))
-        .collect::<Result<_, _>>()?;
-    PmDcU32List::new(marker, metadata, values).ok_or_else(|| {
-        CodecError::malformed("Inventor PmDc integer list metadata disagrees with length")
-    })
+    typed_list(cursor, marker, field)
 }
 
 /// The head of a list of 4-byte entries.
@@ -509,6 +516,23 @@ fn list_preamble(
             cursor.u32_array(field).map(PmDcListMetadata::U32)
         })
     }
+}
+
+pub(crate) fn paired_map<V>(
+    cursor: &mut Cursor<'_>,
+    entry_bytes: usize,
+    label: &'static str,
+    key_label: &'static str,
+    mut read_value: impl FnMut(&mut Cursor<'_>) -> Result<V, CodecError>,
+    disagree: &'static str,
+) -> Result<PmDcPairedMap<V>, CodecError> {
+    let (count, metadata) = cursor.list_head(6, entry_bytes, label, Cursor::u32_array)?;
+    let mut entries = Vec::new();
+    for _ in 0..count {
+        let key = cursor.reference(key_label)?;
+        entries.push((key, read_value(cursor)?));
+    }
+    PmDcPairedMap::new(metadata, entries).ok_or_else(|| CodecError::malformed(disagree))
 }
 
 type PairedMapItems<V> = ([u32; 2], Vec<(PmDcReference, V)>);
@@ -622,6 +646,17 @@ impl<'a> Cursor<'a> {
         pmdc_reference(&mut self.view, field)
     }
 
+    pub(crate) fn references<const N: usize>(
+        &mut self,
+        field: &'static str,
+    ) -> Result<[PmDcReference; N], CodecError> {
+        let mut items = [PmDcReference::from_packed(0); N];
+        for item in &mut items {
+            *item = self.reference(field)?;
+        }
+        Ok(items)
+    }
+
     pub(crate) fn paired_reference_list<M>(
         &mut self,
         kind: u16,
@@ -648,6 +683,17 @@ mod tests {
     use cadmpeg_core::serde_erase::json;
 
     #[test]
+    fn a_guid_is_its_time_low_then_one_tail() {
+        assert_eq!(
+            super::inventor_id(0x9087_4d26),
+            [
+                0x26, 0x4d, 0x87, 0x90, 0xd0, 0x11, 0xf8, 0xd1, 0x00, 0x08, 0xca, 0xbc, 0x06, 0x63,
+                0xdc, 0x09,
+            ]
+        );
+    }
+
+    #[test]
     fn typed_lists_reject_marker_metadata_width_disagreement() {
         let reference = super::PmDcReference::from_packed(1);
         for (marker, metadata) in [
@@ -664,6 +710,49 @@ mod tests {
             let wire = cadmpeg_core::json!({"marker": marker, "metadata": metadata, "values": [1]});
             assert!(json::from_value::<super::PmDcU32List>(wire).is_err());
         }
+    }
+
+    #[test]
+    fn typed_list_wires_name_entries_and_allow_absent_metadata() {
+        let reference = super::PmDcReference::from_packed(1);
+        let references = super::PmDcReferenceList::new(
+            2,
+            Some(super::PmDcListMetadata::U32([1, 2])),
+            vec![reference],
+        )
+        .expect("reference list");
+        let reference_wire = json::to_value(&references).expect("reference wire");
+        assert_eq!(
+            reference_wire["references"],
+            cadmpeg_core::json!([reference])
+        );
+        assert!(reference_wire.get("values").is_none());
+        let values =
+            super::PmDcU32List::new(2, Some(super::PmDcListMetadata::U32([1, 2])), vec![7])
+                .expect("integer list");
+        let value_wire = json::to_value(&values).expect("integer wire");
+        assert_eq!(value_wire["values"], cadmpeg_core::json!([7]));
+        assert!(value_wire.get("references").is_none());
+        let missing = json::from_value::<super::PmDcReferenceList>(
+            cadmpeg_core::json!({"marker": 2, "references": []}),
+        )
+        .expect("absent reference metadata defaults to None");
+        assert!(missing.metadata().is_none() && missing.references().is_empty());
+        let missing = json::from_value::<super::PmDcU32List>(
+            cadmpeg_core::json!({"marker": 2, "values": []}),
+        )
+        .expect("absent integer metadata defaults to None");
+        assert!(missing.metadata().is_none() && missing.values().is_empty());
+        let empty = json::from_value::<super::PmDcReferenceList>(
+            cadmpeg_core::json!({"marker": 2, "metadata": null, "references": []}),
+        )
+        .expect("null reference metadata");
+        assert!(empty.metadata().is_none() && empty.references().is_empty());
+        let empty = json::from_value::<super::PmDcU32List>(
+            cadmpeg_core::json!({"marker": 2, "metadata": null, "values": []}),
+        )
+        .expect("null integer metadata");
+        assert!(empty.metadata().is_none() && empty.values().is_empty());
     }
 
     #[test]

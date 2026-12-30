@@ -11,8 +11,9 @@ use cadmpeg_brep::{
     TextLocation, TextOrientation, TextShapeKind,
 };
 
-const EPS_COPY_ROTATION: f64 = 1.0e-9;
-const EPS_COPY_POSITION: f64 = 1.0e-7;
+use crate::native::{
+    CONFUSION_MM as EPS_COPY_POSITION, PERPENDICULAR_TOLERANCE as EPS_COPY_ROTATION,
+};
 
 #[derive(Debug)]
 pub(crate) struct StoredCopies {

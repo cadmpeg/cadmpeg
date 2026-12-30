@@ -1,12 +1,14 @@
 // SPDX-License-Identifier: Apache-2.0
 //! Bounded hatch payload decoding.
 
+#![cfg_attr(not(test), deny(clippy::arithmetic_side_effects))]
+
 use crate::loss::Diagnostics;
 use std::ops::Range;
 
 use crate::mesh::MeshExpand;
 
-use crate::chunks::{checked_count_bytes, chunk_at, ArchiveVersion, BoundedReader, FramingError};
+use crate::chunks::{chunk_at, open_long_chunk, ArchiveVersion, BoundedReader, FramingError};
 use crate::class_wrapper::{
     parse_class_wrapper, userdata_records, ClassUserdata, UserdataDescriptor, UserdataSource,
 };
@@ -125,10 +127,15 @@ pub(crate) fn decode(
             message: format!("unsupported hatch version {major}.{minor}"),
         });
     }
-    let mut reader = BoundedReader::new(data, body.position(), range.end)?;
+    let plane_start = body.position();
+    let mut reader = BoundedReader::new(data, plane_start, range.end)?;
     let plane = crate::settings::plane(&mut reader)?;
-    body.skip(reader.position() - body.position())
-        .ok_or_else(|| GeometryError::malformed(body.position(), "hatch plane overruns body"))?;
+    let plane_len = reader
+        .position()
+        .checked_sub(plane_start)
+        .ok_or_else(|| GeometryError::malformed(plane_start, "hatch plane overruns body"))?;
+    body.skip(plane_len)
+        .ok_or_else(|| GeometryError::malformed(plane_start, "hatch plane overruns body"))?;
     let scale_offset = body.position();
     let pattern_scale = FiniteReal::new(body.req_f64_le()?).ok_or_else(|| {
         GeometryError::malformed(scale_offset, "hatch pattern scale is not finite")
@@ -176,12 +183,13 @@ pub(crate) fn decode(
                 ),
             });
         }
+        let loop_type_offset = body.position();
         let kind = match body.req_i32_le()? {
             0 => LoopKind::Outer,
             1 => LoopKind::Inner,
             _ => {
                 return Err(GeometryError::malformed(
-                    loop_offset + 1,
+                    loop_type_offset,
                     "invalid hatch loop type",
                 ))
             }
@@ -195,13 +203,18 @@ pub(crate) fn decode(
             archive,
             &mut loop_warnings,
         )?;
-        body.skip(wrapper.next_offset() - wrapper_offset)
-            .ok_or_else(|| GeometryError::malformed(body.position(), "hatch loop overruns body"))?;
-        let decoded = crate::curves::decode_2d(
+        let loop_len = wrapper
+            .next_offset()
+            .checked_sub(wrapper_offset)
+            .ok_or_else(|| GeometryError::malformed(wrapper_offset, "hatch loop overruns body"))?;
+        body.skip(loop_len)
+            .ok_or_else(|| GeometryError::malformed(wrapper_offset, "hatch loop overruns body"))?;
+        let decoded = crate::curves::decode(
             expand.ctx(),
             data,
             class.class_uuid,
             class.class_data_range,
+            crate::curves::CurveSpace::Parameter2d,
             archive,
         )?;
         let DecodedGeometry::Curve { curve } = decoded else {
@@ -317,20 +330,14 @@ fn parse_gradient_userdata(
     scale: MillimeterScale,
     archive: ArchiveVersion,
 ) -> Result<Gradient, GeometryError> {
-    let outer = chunk_at(
+    let (outer, mut reader) = open_long_chunk(
         data,
         extra.payload_range.start,
         extra.payload_range.end,
         archive,
-        false,
+        ANONYMOUS,
+        "gradient userdata payload is not an anonymous chunk",
     )?;
-    if outer.typecode != ANONYMOUS || outer.short() {
-        return Err(GeometryError::malformed(
-            outer.header_start,
-            "gradient userdata payload is not an anonymous chunk",
-        ));
-    }
-    let mut reader = crate::chunks::BoundedReader::new(data, outer.body().start, outer.body().end)?;
     let version_offset = reader.position();
     let major = reader.i32()?;
     let minor = reader.i32()?;
@@ -348,30 +355,18 @@ fn parse_gradient_userdata(
     let repeat_offset = reader.position();
     let repeat = FiniteReal::new(reader.f64()?)
         .ok_or_else(|| GeometryError::malformed(repeat_offset, "gradient repeat is not finite"))?;
-    let count_offset = reader.position();
-    let count = reader.i32()?;
-    checked_count_bytes(
-        count,
-        1,
-        reader.remaining(),
-        MAX_GRADIENT_STOPS,
-        count_offset,
-    )?;
-    let count = usize::try_from(count).map_err(|_| FramingError::Overflow {
-        offset: count_offset,
-    })?;
+    let count = reader.checked_count(1, MAX_GRADIENT_STOPS)?;
     let mut colors = Vec::new();
     for index in 0..count {
         let stop_offset = reader.position();
-        let stop = chunk_at(data, stop_offset, outer.body().end, archive, false)?;
-        if stop.typecode != ANONYMOUS || stop.short() {
-            return Err(GeometryError::malformed(
-                stop_offset,
-                format!("gradient color stop {index} is not an anonymous chunk"),
-            ));
-        }
-        let mut stop_reader =
-            crate::chunks::BoundedReader::new(data, stop.body().start, stop.body().end)?;
+        let (stop, mut stop_reader) = open_long_chunk(
+            data,
+            stop_offset,
+            outer.body().end,
+            archive,
+            ANONYMOUS,
+            format!("gradient color stop {index} is not an anonymous chunk"),
+        )?;
         let stop_version_offset = stop_reader.position();
         let stop_major = stop_reader.i32()?;
         let stop_minor = stop_reader.i32()?;
@@ -392,7 +387,7 @@ fn parse_gradient_userdata(
             )
         })?;
         stop_reader.skip_remaining()?;
-        reader.skip(stop.next_offset() - reader.position())?;
+        reader.advance_past(&stop)?;
         colors.push(GradientColorStop { color, position });
     }
     reader.skip_remaining()?;
@@ -430,21 +425,14 @@ fn parse_userdata(
     archive: ArchiveVersion,
     scale: MillimeterScale,
 ) -> Result<[FiniteReal; 2], GeometryError> {
-    let payload = chunk_at(
+    let (payload, mut reader) = open_long_chunk(
         data,
         extra.payload_range.start,
         extra.payload_range.end,
         archive,
-        false,
+        ANONYMOUS,
+        "V5 hatch userdata payload is not an anonymous chunk",
     )?;
-    if payload.typecode != ANONYMOUS || payload.short() {
-        return Err(GeometryError::malformed(
-            payload.header_start,
-            "V5 hatch userdata payload is not an anonymous chunk",
-        ));
-    }
-    let mut reader =
-        crate::chunks::BoundedReader::new(data, payload.body().start, payload.body().end)?;
     let major = reader.i32()?;
     let minor = reader.i32()?;
     if major != 1 || minor < 0 {
@@ -454,20 +442,21 @@ fn parse_userdata(
         });
     }
     reader.take(16)?;
-    let basepoint = [
-        crate::settings::scaled_coordinate(reader.f64()?, scale).map_err(|unscaled| {
-            unscaled.charge(GeometryError::malformed(
-                reader.position() - 8,
-                "invalid V5 hatch base point",
-            ))
-        })?,
-        crate::settings::scaled_coordinate(reader.f64()?, scale).map_err(|unscaled| {
-            unscaled.charge(GeometryError::malformed(
-                reader.position() - 8,
-                "invalid V5 hatch base point",
-            ))
-        })?,
-    ];
+    let x_offset = reader.position();
+    let x = crate::settings::scaled_coordinate(reader.f64()?, scale).map_err(|unscaled| {
+        unscaled.charge(GeometryError::malformed(
+            x_offset,
+            "invalid V5 hatch base point",
+        ))
+    })?;
+    let y_offset = reader.position();
+    let y = crate::settings::scaled_coordinate(reader.f64()?, scale).map_err(|unscaled| {
+        unscaled.charge(GeometryError::malformed(
+            y_offset,
+            "invalid V5 hatch base point",
+        ))
+    })?;
+    let basepoint = [x, y];
     reader.skip_remaining()?;
     Ok(basepoint)
 }

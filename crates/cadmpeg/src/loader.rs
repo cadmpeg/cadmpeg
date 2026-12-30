@@ -11,9 +11,7 @@ use cadmpeg_ir::ids::FormatId;
 use cadmpeg_ir::report::strictness::Strictness;
 use cadmpeg_ir::{CadIr, DecodeSidecar, ReadFailure, ReadOptions};
 
-use cadmpeg_registry::{
-    ForcedInput, InputCatalog, ResolveSourceError, ResolvedSource, Selection, DETECTION_PREFIX_LEN,
-};
+use cadmpeg_registry::{ForcedInput, InputCatalog, ResolveSourceError, ResolvedSource, Selection};
 
 use crate::application::artifact_store::{self, PayloadSpool, SidecarLoad};
 use crate::application::document::{LoadOrigin, LoadedDocument};
@@ -159,17 +157,14 @@ fn load(
         None => ctx,
     };
     let mut file = File::open(path).with_context(|| format!("opening {}", path.display()))?;
-    let prefix =
-        cadmpeg_container::compound::read_detection_prefix(&ctx, &mut file, DETECTION_PREFIX_LEN)
-            .map_err(|error| artifact_store::read_error(path, error))?;
-    let resolved = catalog
-        .resolve_seekable_source(&ctx, View::over_retained(&prefix), &mut file, forced)
-        .map_err(|error| match error {
-            ResolveSourceError::Codec(error) => {
-                ApplicationError::from(artifact_store::read_error(path, error))
-            }
-            error => ApplicationError::from(detection_failure(&error)),
-        })?;
+    let (prefix, resolved) =
+        cadmpeg_registry::read_and_resolve_seekable_source(catalog, &ctx, &mut file, forced)
+            .map_err(|error| match error {
+                ResolveSourceError::Codec(error) => {
+                    ApplicationError::from(artifact_store::read_error(path, error))
+                }
+                error => ApplicationError::from(detection_failure(&error)),
+            })?;
     load_with_resolved(
         catalog,
         path,

@@ -1,6 +1,8 @@
 // SPDX-License-Identifier: Apache-2.0
 //! Native topology records in the E5 `0D 03` stream family.
 
+#![cfg_attr(not(test), deny(clippy::arithmetic_side_effects))]
+
 use std::collections::{BTreeMap, BTreeSet, HashMap, HashSet};
 use std::ops::ControlFlow;
 
@@ -185,7 +187,7 @@ impl E5Topology {
         let mut reached = vec![self.edges.get(&edge_ref)?.support];
         let mut next = 0;
         while let Some(&reference) = reached.get(next) {
-            next += 1;
+            next = next.checked_add(1_usize)?;
             let Some(support) = self.curve_supports.get(&reference) else {
                 continue;
             };
@@ -694,7 +696,13 @@ impl<'a> E5Graph<'a> {
                 pcurve.resolve_center(by_id.get(&surface)?)?;
             }
         }
-        if raw_faces.is_empty() || loops.is_empty() || edges.is_empty() {
+        let has_whole_face = raw_faces.iter().any(|face| {
+            face.loops.is_empty()
+                && carrier_of(by_id, aliases, face.surface)
+                    .and_then(|id| by_id.get(&id))
+                    .is_some_and(|record| matches!(record.class, 0xcb | 0xcc))
+        });
+        if raw_faces.is_empty() || ((loops.is_empty() || edges.is_empty()) && !has_whole_face) {
             return None;
         }
 
@@ -787,9 +795,13 @@ impl<'a> E5Graph<'a> {
                     reachable_edges.insert(*edge_id);
                 }
                 let root_sign = *root_orientation.get(&face.id)?;
-                let signs = (0..directions.len())
+                let signs = (0_usize..directions.len())
                     .map(|index| {
-                        View::i16_le_at(raw.signs, 2 * (3 + 3 * index)).and_then(Sign::from_i16)
+                        let at = index
+                            .checked_mul(3_usize)?
+                            .checked_add(3_usize)?
+                            .checked_mul(2_usize)?;
+                        View::i16_le_at(raw.signs, at).and_then(Sign::from_i16)
                     })
                     .collect::<Option<Vec<_>>>()?;
                 let anchor = ends
@@ -1190,7 +1202,7 @@ fn referenced_carrier(record: &Record<'_>, by_id: &HashMap<u32, Record<'_>>) -> 
             let [plane] = references.as_slice() else {
                 return None;
             };
-            (record.payload.len() == position + PLANE_WRAPPER_TAIL_LEN
+            (record.payload.len() == position.checked_add(PLANE_WRAPPER_TAIL_LEN)?
                 && by_id.get(plane)?.class == 0xc8)
                 .then_some(*plane)
         }
@@ -1218,7 +1230,7 @@ fn referenced_carrier(record: &Record<'_>, by_id: &HashMap<u32, Record<'_>>) -> 
             for reference in &mut references {
                 *reference = e5_object_ref(record.payload, &mut position)?;
             }
-            if record.payload.len() != position + 9 {
+            if Some(record.payload.len()) != position.checked_add(9_usize) {
                 return None;
             }
             Some(references[0])
@@ -1340,7 +1352,7 @@ fn parse_bounds(record: &Record<'_>) -> Option<E5Bounds> {
     let head = *record.payload.get(position)?;
     let mut view = View::over_retained(record.payload);
     if head == byte_head {
-        position += 1;
+        position = position.checked_add(1_usize)?;
         view.seek(position)?;
     } else if head < 0x80 {
         view.seek(position)?;
@@ -1553,7 +1565,7 @@ fn parse_nurbs_pcurve(payload: &[u8], position: usize, surface: u32) -> Option<E
     let max_control_count = view
         .remaining()
         .checked_sub(E5_NURBS_PCURVE_TAIL_BYTES)
-        .map(|remaining| remaining / if rational { 24 } else { 16 })?;
+        .and_then(|remaining| remaining.checked_div(if rational { 24_usize } else { 16_usize }))?;
     let (expanded_knots, control_count) =
         expand_knots(degree, &knots, &multiplicities, |_, control_count| {
             control_count <= max_control_count
@@ -1646,10 +1658,12 @@ fn parse_jet_pcurve(payload: &[u8], position: usize, surface: u32) -> Option<E5P
     let range_values = (|| Some([finite_f64_le(&mut view)?, finite_f64_le(&mut view)?]))()?;
     let first_knot = knots.first()?.get();
     let final_knot = knots.last()?.get();
+    let end_multiplicity = degree.checked_add(1_u32)?;
+    let last_site = site_count.checked_sub(1_usize)?;
     let expected_sum = u32::try_from(site_count)
         .ok()
-        .and_then(|count| count.checked_mul(3))
-        .and_then(|interior| (degree + 1).checked_add(interior));
+        .and_then(|count| count.checked_mul(3_u32))
+        .and_then(|interior| end_multiplicity.checked_add(interior))?;
     if !view.is_empty()
         || knots.windows(2).any(|pair| pair[0] >= pair[1])
         || multiplicities
@@ -1657,8 +1671,8 @@ fn parse_jet_pcurve(payload: &[u8], position: usize, surface: u32) -> Option<E5P
             .enumerate()
             .any(|(index, multiplicity)| {
                 *multiplicity
-                    != if site_count == 1 || index == 0 || index == site_count - 1 {
-                        degree + 1
+                    != if site_count == 1 || index == 0 || index == last_site {
+                        end_multiplicity
                     } else {
                         3
                     }
@@ -1666,7 +1680,7 @@ fn parse_jet_pcurve(payload: &[u8], position: usize, surface: u32) -> Option<E5P
         || multiplicities
             .iter()
             .try_fold(0_u32, |sum, multiplicity| sum.checked_add(*multiplicity))
-            != expected_sum
+            != Some(expected_sum)
         || !crate::math::range_in_knots(range_values.map(FiniteReal::get), [first_knot, final_knot])
     {
         return None;
@@ -1736,13 +1750,14 @@ fn contradictory_faces(faces: &[E5Face]) -> Vec<u32> {
         if old > 0 {
             ranked.remove(&(old, face));
         }
-        let new = if delta > 0 {
-            old + 1
+        let next = if delta > 0 {
+            debug_assert!(old < usize::MAX);
+            old.checked_add(1_usize)
         } else {
-            let Some(next) = old.checked_sub(1) else {
-                return;
-            };
-            next
+            old.checked_sub(1_usize)
+        };
+        let Some(new) = next else {
+            return;
         };
         if new > 0 {
             contradictions.insert(face, new);
@@ -1792,17 +1807,17 @@ fn orient_loops(faces: &mut [E5Face]) {
     for face in faces {
         for loop_ in &mut face.loops {
             let flip = loop_.absolute_orientation == Sign::Negative;
-            let mut oriented = Vec::new();
-            for index in 0..loop_.members.len() {
-                let serialized_index = if flip {
-                    loop_.members.len() - 1 - index
-                } else {
-                    index
-                };
-                oriented.push(E5OrientedMember {
+            let mut oriented: Vec<E5OrientedMember> = loop_
+                .members
+                .iter()
+                .enumerate()
+                .map(|(serialized_index, member)| E5OrientedMember {
                     serialized_index,
-                    reversed: loop_.members[serialized_index].reversed ^ flip,
-                });
+                    reversed: member.reversed ^ flip,
+                })
+                .collect();
+            if flip {
+                oriented.reverse();
             }
             loop_.oriented_members = Some(oriented);
         }
@@ -1841,6 +1856,26 @@ fn parse_bodies(records: &[Record<'_>], by_id: &HashMap<u32, Record<'_>>) -> Opt
     Some(bodies)
 }
 
+/// Maps each class-`0x01` body record ID to the `cgm_allocation_end` immediately
+/// preceding its unique class-`0x0d` body-allocation bundle (`0x81 <body_ref> 01 00 00 00 03 00`).
+pub(super) fn body_allocations(bytes: &[u8]) -> HashMap<u32, u32> {
+    const TAIL: [u8; 6] = [1, 0, 0, 0, 3, 0];
+    let pairs = records(bytes)
+        .filter(|record| record.class == 0x0d)
+        .filter_map(|record| {
+            let payload = record.payload.strip_prefix(&[0x81])?.strip_suffix(&TAIL)?;
+            let mut position = 0;
+            let body_id = e5_object_ref(payload, &mut position)?;
+            (position == payload.len()).then_some(())?;
+            let allocation_end = record.id.checked_sub(1)?;
+            (record.id.checked_add(1) == Some(body_id)).then_some((body_id, allocation_end))
+        });
+    cadmpeg_core::decode::unique_index(pairs)
+        .into_iter()
+        .filter_map(|(body_id, allocation_end)| Some((body_id, allocation_end?)))
+        .collect()
+}
+
 fn parse_unbound_roots(records: &[Record<'_>], by_id: &HashMap<u32, Record<'_>>) -> Vec<E5Body> {
     records
         .iter()
@@ -1876,12 +1911,11 @@ fn is_axis_system(faces: &[E5BodyFace], by_id: &HashMap<u32, Record<'_>>) -> boo
             .filter(|carrier| carrier.class == 0xc8 && face.loops.len() == 1)?;
         let (u_axis, v_axis) = super::records::stored_plane_axes(carrier.payload)?;
         let bounds = carrier.payload.len().checked_sub(32)?;
-        let mut extents = (0..4).map(|index| {
-            Some(
-                crate::wire::bytes::f64_le(carrier.payload, bounds + 8 * index)?
-                    .get()
-                    .abs(),
-            )
+        let mut extents = (0_usize..4_usize).map(|index| {
+            let at = index
+                .checked_mul(8_usize)
+                .and_then(|offset| bounds.checked_add(offset))?;
+            Some(crate::wire::bytes::f64_le(carrier.payload, at)?.get().abs())
         });
         let extent = extents.next()??;
         extents.all(|other| other == Some(extent)).then_some((
@@ -1931,19 +1965,22 @@ fn parse_root_with_head(payload: &[u8], head: i16) -> Option<Vec<E5BodyFace>> {
     if !sign_marker.starts_with(count_token) {
         return None;
     }
-    position += count_token.len();
+    position = position.checked_add(count_token.len())?;
     let sign_bytes = payload.get(position..)?;
-    if sign_bytes.len() != (faces.len() + 2) * 2 {
+    let expected_sign_len = faces.len().checked_add(2_usize)?.checked_mul(2_usize)?;
+    if sign_bytes.len() != expected_sign_len {
         return None;
     }
+    let end_at = faces.len().checked_add(1_usize)?.checked_mul(2_usize)?;
     if View::i16_le_at(sign_bytes, 0) != Some(head)
-        || View::i16_le_at(sign_bytes, 2 * (faces.len() + 1)) != Some(-1)
+        || View::i16_le_at(sign_bytes, end_at) != Some(-1)
     {
         return None;
     }
     let mut occurrences = Vec::new();
     for (index, record_id) in faces.into_iter().enumerate() {
-        let sign = View::i16_le_at(sign_bytes, 2 * (index + 1)).and_then(Sign::from_i16)?;
+        let sign_at = index.checked_add(1_usize)?.checked_mul(2_usize)?;
+        let sign = View::i16_le_at(sign_bytes, sign_at).and_then(Sign::from_i16)?;
         occurrences.push(E5BodyFace {
             record_id,
             orientation: sign.flipped(),
@@ -1964,10 +2001,13 @@ pub(crate) fn face_record_ids(bytes: &[u8]) -> std::collections::BTreeSet<u32> {
 fn records(bytes: &[u8]) -> impl Iterator<Item = Record<'_>> + '_ {
     crate::container::all_e5_record_spans(bytes).filter_map(|span| {
         let start = span.start;
+        let class_at = start.checked_add(3_usize)?;
+        let id_at = start.checked_add(9_usize)?;
+        let payload_at = start.checked_add(13_usize)?;
         Some(Record {
-            class: bytes[start + 3],
-            id: View::u32_le_at(bytes, start + 9)?,
-            payload: &bytes[start + 13..span.end],
+            class: *bytes.get(class_at)?,
+            id: View::u32_le_at(bytes, id_at)?,
+            payload: bytes.get(payload_at..span.end)?,
         })
     })
 }
@@ -1989,7 +2029,7 @@ fn parse_face(record: &Record<'_>) -> Option<RawFace> {
         loops.push(loop_id);
     }
     let trailer_sign = View::i16_le_at(record.payload, position).and_then(Sign::from_i16)?;
-    let datum = match record.payload.get(position + 2..)? {
+    let datum = match record.payload.get(position.checked_add(2_usize)?..)? {
         [] | [0] => false,
         [1] => true,
         _ => return None,
@@ -2014,7 +2054,7 @@ fn e5_count(payload: &[u8], position: &mut usize) -> Option<usize> {
 fn parse_loop<'a>(record: &Record<'a>) -> Option<RawLoop<'a>> {
     let mut position = 0;
     let member_count = e5_count(record.payload, &mut position)?;
-    let edge_count = member_count / 2;
+    let edge_count = member_count.checked_div(2_usize)?;
     if edge_count == 0 {
         return None;
     }
@@ -2024,7 +2064,7 @@ fn parse_loop<'a>(record: &Record<'a>) -> Option<RawLoop<'a>> {
         pcurves.push(e5_object_ref(record.payload, &mut position)?);
         edges.push(e5_object_ref(record.payload, &mut position)?);
     }
-    let surface = if member_count % 2 == 1 {
+    let surface = if member_count.checked_rem(2_usize) == Some(1) {
         Some(e5_object_ref(record.payload, &mut position)?)
     } else {
         None
@@ -2066,18 +2106,20 @@ fn loop_signs(signs: &[u8], edge_count: usize) -> Option<bool> {
         return None;
     }
     let terminal = if long { E5_LOOP_LONG_TERMINAL } else { 0 };
-    if View::i16_le_at(signs, frame - 2) != Some(terminal) {
+    let sign_end = frame.checked_sub(2_usize)?;
+    if View::i16_le_at(signs, sign_end) != Some(terminal) {
         return None;
     }
-    loop_role(signs.get(..frame - 2)?)
+    loop_role(signs.get(..sign_end)?)
 }
 
 fn loop_role(signs: &[u8]) -> Option<bool> {
-    let word = |index: usize| View::i16_le_at(signs, 2 * index);
+    let word = |index: usize| View::i16_le_at(signs, index.checked_mul(2_usize)?);
     Sign::from_i16(word(0)?)?;
     let role = Sign::from_i16(word(1)?)?;
+    let word_count = signs.len().checked_div(2_usize)?;
     let valid = word(2) == Some(-1)
-        && (0..signs.len() / 2).all(|index| matches!(word(index), Some(-1..=1)));
+        && (0_usize..word_count).all(|index| matches!(word(index), Some(-1..=1)));
     valid.then_some(role == Sign::Positive)
 }
 
@@ -2181,7 +2223,7 @@ pub(super) fn assumed_forms(bytes: &[u8], topology: &E5Topology) -> usize {
             E5PcurveKind::Ellipse { .. } | E5PcurveKind::Functions { .. }
         )
     });
-    faces.count() + pcurves.count()
+    faces.map(|_| ()).chain(pcurves.map(|_| ())).count()
 }
 
 /// Class-`0xe7` surfaces and class-`0xaa` p-curves of the result body in a
@@ -2200,7 +2242,7 @@ pub(super) fn assumed_nurbs_forms(surfaces: &[E5Surface], topology: &E5Topology)
             }
         )
     });
-    assumed.count() + rational.count()
+    assumed.map(|_| ()).chain(rational.map(|_| ())).count()
 }
 
 pub(super) fn topology_uses_wide_sample_count(bytes: &[u8], topology: &E5Topology) -> bool {
@@ -2281,13 +2323,22 @@ impl E5EdgeTail {
 
 fn is_edge_attribute(packed: u8, bytes: &[u8]) -> bool {
     let length_at = match packed & (EDGE_ATTRIBUTE | TYPED_EDGE_ATTRIBUTE) {
-        EDGE_ATTRIBUTE => 1,
-        TYPED_EDGE_ATTRIBUTE => 3,
+        EDGE_ATTRIBUTE => 1_usize,
+        TYPED_EDGE_ATTRIBUTE => 3_usize,
         _ => return false,
     };
-    bytes.first() == Some(&0x81)
-        && View::u32_le_at(bytes, length_at).and_then(|length| usize::try_from(length).ok())
-            == bytes.len().checked_sub(length_at + 4)
+    if bytes.first() != Some(&0x81) {
+        return false;
+    }
+    let Some(length) =
+        View::u32_le_at(bytes, length_at).and_then(|length| usize::try_from(length).ok())
+    else {
+        return false;
+    };
+    let Some(header) = length_at.checked_add(4_usize) else {
+        return false;
+    };
+    bytes.len().checked_sub(header) == Some(length)
 }
 
 impl From<E5EdgeTail> for E5EdgeTailWire {

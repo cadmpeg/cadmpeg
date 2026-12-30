@@ -50,21 +50,22 @@ impl OperationPose {
             .map(|record| record.pose)
     }
 
-    /// Whether the table has a form whose final entry is settled as the pose in the root
+    /// Whether the table has a form whose current entry is settled as the pose in the root
     /// component frame (spec §1.4).
     pub(crate) fn has_settled_form(&self) -> bool {
         parse(&self.frame).is_some_and(|table| {
-            table.final_flags == [1, 0]
+            table.current_flags == [1, 0]
                 && matches!(
                     (
                         self.table_version,
                         table.path_record_indices.len(),
-                        table.entry_count,
+                        table.applied_count,
+                        table.rolled_back,
                     ),
-                    (Some(1), 1..=2, 2..)
-                        | (Some(2), 1..=3, 2..)
-                        | (Some(4), 2, _)
-                        | (Some(4), 3, 1)
+                    (Some(1), 1..=2, 2.., _)
+                        | (Some(2), 1..=3, 2.., _)
+                        | (Some(4), 2, _, _)
+                        | (Some(4), 3, 1, false)
                 )
                 && (self.table_version != Some(4)
                     || self.path_ordinal.is_some() && table.crosses_segment)
@@ -81,8 +82,11 @@ pub(super) struct DirectPose {
     outer_record_index: Option<u64>,
     pub(super) path_ordinal: Option<u32>,
     crosses_segment: bool,
-    entry_count: u32,
-    final_flags: [u8; 2],
+    /// The number of entries up to the cursor.
+    applied_count: u32,
+    /// Whether entries of rolled-back items follow the cursor.
+    rolled_back: bool,
+    current_flags: [u8; 2],
 }
 
 #[derive(Debug, Clone, PartialEq)]
@@ -266,31 +270,31 @@ fn parse_header(body: &[u8], form: TableForm) -> Option<TableHeader> {
 fn parse_form(body: &[u8], form: TableForm) -> Option<ParsedTable> {
     let header = parse_header(body, form)?;
     let (cursor, entries) = parse_entries(body, header.next_offset)?;
-    let entry_count = u32::try_from(entries.len()).ok()?;
-    let Some(last) = entries.last() else {
+    if entries.is_empty() {
         // A table that names an occurrence, by record or by number, and has no entry
         // for it stays native.
         return (header.path_record_indices.is_empty() && header.path_numbers.is_empty())
             .then_some(ParsedTable::Empty);
-    };
-    let target_record_index = *header.path_record_indices.last()?;
-    if cursor != entries.len().checked_sub(1) {
-        return None;
     }
-    Some(if last.removed() {
+    let target_record_index = *header.path_record_indices.last()?;
+    // Entries after the cursor belong to rolled-back items.
+    let cursor = cursor?;
+    let current = entries.get(cursor)?;
+    Some(if current.removed() {
         ParsedTable::Removed
     } else {
         ParsedTable::Pose(DirectPose {
             target_record_index,
-            matrix: last.matrix,
+            matrix: current.matrix,
             source_root_record_index: header.source_root_record_index,
             outer_record_index: (header.path_record_indices.len() >= 2)
                 .then(|| header.path_record_indices[0]),
             path_record_indices: header.path_record_indices,
             path_ordinal: header.path_numbers.first().copied(),
             crosses_segment: header.crosses_segment,
-            entry_count,
-            final_flags: last.flags,
+            applied_count: u32::try_from(cursor).ok()?.checked_add(1)?,
+            rolled_back: cursor + 1 < entries.len(),
+            current_flags: current.flags,
         })
     })
 }
@@ -417,7 +421,7 @@ fn parse_entries(body: &[u8], mut at: usize) -> Option<(Option<usize>, Vec<PoseE
 
 /// The pose history of a table of type version `version`, where exactly one
 /// form of that version reads it.
-fn parse_history(body: &[u8], version: u32) -> Option<PoseHistory> {
+pub(crate) fn parse_history(body: &[u8], version: u32) -> Option<PoseHistory> {
     let mut matches = TableForm::of_version(version).iter().filter_map(|form| {
         let header = parse_header(body, *form)?;
         let (cursor, entries) = parse_entries(body, header.next_offset)?;

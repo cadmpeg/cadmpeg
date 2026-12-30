@@ -63,11 +63,12 @@ struct ItemSelection {
 impl clap::Args for ItemSelection {
     fn augment_args(command: clap::Command) -> clap::Command {
         ArenaSelection::augment_args(command).arg(
-            clap::Arg::new("all")
-                .long("all")
-                .help("Print every record in the arena (conflicts with --head and record IDs).")
-                .action(clap::ArgAction::SetTrue)
-                .conflicts_with("head"),
+            crate::application::artifact_store::bool_flag(
+                "all",
+                "all",
+                "Print every record in the arena (conflicts with --head and record IDs).",
+            )
+            .conflicts_with("head"),
         )
     }
 

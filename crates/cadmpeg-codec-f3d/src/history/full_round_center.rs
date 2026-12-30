@@ -17,7 +17,9 @@ const CENTER_POINT_TOLERANCE: f64 = 1.0e-6;
 const MILLIMETRES_PER_CENTIMETRE: f64 = 10.0;
 
 /// Selects the one deleted face that the center point of a full-round member
-/// gives, where the recipe of the member resolves to no face or to several.
+/// gives, where the recipe of the member resolves to no face or to several, else
+/// the deleted face that the names of the recipe give. The names go before a
+/// point that lies on the carrier of the face alone.
 pub(super) fn bind_full_round_center(
     operand: &mut DesignFaceOperand,
     transition: &FaceOperandTransition<'_>,
@@ -37,20 +39,27 @@ pub(super) fn bind_full_round_center(
     )?;
     let bounds = transition
         .held
-        .face_envelopes(transition.history, transition.previous)?;
+        .face_envelopes(transition.history, transition.previous);
     let others = listed
         .rounds
         .iter()
         .filter(|other| other.group_record_index != round.group_record_index)
         .map(|other| center_point(&other.selection.center))
         .collect::<Vec<_>>();
-    let face = deleted_face_at(
-        transition.topology,
-        &bounds,
-        &deleted,
-        center_point(&round.selection.center),
-        &others,
-    )?;
+    let point = center_point(&round.selection.center);
+    let at_point = bounds
+        .and_then(|bounds| deleted_face_at(transition.topology, &bounds, &deleted, point, &others));
+    let face = match at_point {
+        Some(CenterFace::Within(face)) => Some(face),
+        Some(CenterFace::OnCarrier(face)) => {
+            let named = super::deleted_named_face::named(operand, transition);
+            (!matches!(named, Ok(Some(named)) if named != face)).then_some(face)
+        }
+        None => None,
+    };
+    let Some(face) = face else {
+        return super::deleted_named_face::select(operand, transition);
+    };
     operand.resolved_face_slots = vec![face];
     operand.recipe_face_bindings = None;
     Some(
@@ -74,6 +83,16 @@ fn tolerance_at(point: Point3) -> f64 {
     CENTER_POINT_TOLERANCE + largest * f64::from(f32::EPSILON)
 }
 
+/// How a center point gives its face.
+#[derive(Debug, PartialEq)]
+enum CenterFace {
+    /// The bounds of the face hold the point.
+    Within(i64),
+    /// The carrier of the face holds the point, and no bounds show that the
+    /// face does.
+    OnCarrier(i64),
+}
+
 /// The one face of `deleted` whose plane or cylinder and whose `bounds` hold
 /// `point`. The point is as old as the pick, and an earlier step can have moved
 /// the ends of the face since. Where no face on such a carrier can hold the
@@ -86,7 +105,7 @@ fn deleted_face_at<S: BuildHasher>(
     deleted: &HashSet<i64, S>,
     point: Point3,
     others: &[Point3],
-) -> Option<i64> {
+) -> Option<CenterFace> {
     let faces_at = |point: Point3| {
         let carriers = carriers_at(topology, point);
         topology
@@ -107,14 +126,14 @@ fn deleted_face_at<S: BuildHasher>(
             return None;
         }
         if holds(face) == Some(true) {
-            return Some(face);
+            return Some(CenterFace::Within(face));
         }
     }
     let [face] = gone[..] else {
         return None;
     };
     let shared = others.iter().any(|other| faces_at(*other).contains(&face));
-    (!shared && !kept.iter().any(can_hold)).then_some(face)
+    (!shared && !kept.iter().any(can_hold)).then_some(CenterFace::OnCarrier(face))
 }
 
 /// The planes and cylinders of `topology` that hold `point`.
@@ -149,7 +168,7 @@ fn bounds_hold(bounds: &AsmHistoricalEnvelopeCache, face: i64, point: Point3) ->
 
 #[cfg(test)]
 mod tests {
-    use super::deleted_face_at;
+    use super::{deleted_face_at, CenterFace};
     use cadmpeg_f3d_native::history_records::{
         AsmHistoricalCarrierBinding, AsmHistoricalCylinder, AsmHistoricalEnvelope,
         AsmHistoricalPlane, AsmHistoricalTopology,
@@ -203,7 +222,7 @@ mod tests {
         topology
     }
 
-    fn selected(deleted: &[i64], point: [f64; 3]) -> Option<i64> {
+    fn selected(deleted: &[i64], point: [f64; 3]) -> Option<CenterFace> {
         let topology = topology();
         let deleted = deleted.iter().copied().collect::<HashSet<_>>();
         let bounds = &topology.face_envelopes;
@@ -212,9 +231,18 @@ mod tests {
 
     #[test]
     fn a_center_point_selects_the_deleted_face_that_holds_it() {
-        assert_eq!(selected(&[1, 3], [1.0, 1.0, 3.0]), Some(1));
-        assert_eq!(selected(&[1, 3], [0.0, 2.0, 0.5]), Some(3));
-        assert_eq!(selected(&[1, 2], [6.0, 1.0, 3.0]), Some(2));
+        assert_eq!(
+            selected(&[1, 3], [1.0, 1.0, 3.0]),
+            Some(CenterFace::Within(1))
+        );
+        assert_eq!(
+            selected(&[1, 3], [0.0, 2.0, 0.5]),
+            Some(CenterFace::Within(3))
+        );
+        assert_eq!(
+            selected(&[1, 2], [6.0, 1.0, 3.0]),
+            Some(CenterFace::Within(2))
+        );
     }
 
     #[test]
@@ -225,8 +253,14 @@ mod tests {
 
     #[test]
     fn a_center_point_past_the_ends_of_the_faces_selects_the_one_on_its_carrier() {
-        assert_eq!(selected(&[1, 3], [0.0, 2.0, 5.0]), Some(3));
-        assert_eq!(selected(&[1, 3], [1.0, 9.0, 3.0]), Some(1));
+        assert_eq!(
+            selected(&[1, 3], [0.0, 2.0, 5.0]),
+            Some(CenterFace::OnCarrier(3))
+        );
+        assert_eq!(
+            selected(&[1, 3], [1.0, 9.0, 3.0]),
+            Some(CenterFace::OnCarrier(1))
+        );
         assert_eq!(selected(&[1, 2], [1.0, 9.0, 3.0]), None);
     }
 
@@ -246,9 +280,9 @@ mod tests {
         };
         let past = [1.0, 9.0, 3.0];
         assert_eq!(at(2, &[1, 3], past), None, "the kept face");
-        assert_eq!(at(1, &[1, 3], past), Some(1));
+        assert_eq!(at(1, &[1, 3], past), Some(CenterFace::OnCarrier(1)));
         assert_eq!(at(2, &[1, 2], [1.0, 1.0, 3.0]), None);
-        assert_eq!(at(2, &[1, 3], [1.0, 1.0, 3.0]), Some(1));
+        assert_eq!(at(2, &[1, 3], [1.0, 1.0, 3.0]), Some(CenterFace::Within(1)));
     }
 
     #[test]
@@ -260,9 +294,9 @@ mod tests {
             deleted_face_at(&topology, bounds, &deleted, point.into(), &[other.into()])
         };
         let (within, past) = ([1.0, 1.0, 3.0], [1.0, 9.0, 3.0]);
-        assert_eq!(at(within, past), Some(1));
+        assert_eq!(at(within, past), Some(CenterFace::Within(1)));
         assert_eq!(at(past, within), None);
-        assert_eq!(at(past, [1.0, 1.0, 4.0]), Some(1));
+        assert_eq!(at(past, [1.0, 1.0, 4.0]), Some(CenterFace::OnCarrier(1)));
     }
 
     #[test]
@@ -277,7 +311,7 @@ mod tests {
             let point = Point3::new(1.0, 1.0, height);
             deleted_face_at(&topology, bounds, &deleted, point, &[])
         };
-        assert_eq!(at(700.00005), Some(1));
+        assert_eq!(at(700.00005), Some(CenterFace::OnCarrier(1)));
         assert_eq!(at(700.0005), None);
     }
 }

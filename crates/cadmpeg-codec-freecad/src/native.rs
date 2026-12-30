@@ -24,6 +24,17 @@ use serde::{Deserialize, Serialize};
 use std::collections::{BTreeMap, HashMap};
 use std::num::NonZeroU64;
 
+/// Geometric tolerances shared across the `FreeCAD` codec.
+pub(crate) const POSITION_TOLERANCE_MM: f64 = 1.0e-5;
+pub(crate) const COINCIDENT_MM: f64 = 1.0e-6;
+pub(crate) const DIRECTION_TOLERANCE: f64 = 1.0e-6;
+/// OCCT `Precision::Confusion()`.
+pub(crate) const CONFUSION_MM: f64 = 1.0e-7;
+pub(crate) const PERPENDICULAR_TOLERANCE: f64 = 1.0e-9;
+pub(crate) const FULL_TURN_RAD: f64 = 1.0e-9;
+/// Cap used when rejecting revolutions whose stored sweep exceeds a full turn.
+pub(crate) const FULL_TURN_CAP_RAD: f64 = 1.0e-12;
+
 pub(crate) fn keeps_native(ctx: &cadmpeg_core::decode::DecodeContext<'_>) -> bool {
     ctx.depth() != cadmpeg_core::decode::DecodeDepth::Geometry && ctx.wants_native("fcstd")
 }
@@ -2080,6 +2091,20 @@ pub(crate) fn stored_property<'a>(
         .filter(|property| matches!(property.body, PropertyBody::Persisted { .. }))
 }
 
+pub(crate) fn unique_child_element<'a, 'input>(
+    parent: roxmltree::Node<'a, 'input>,
+    tag: &str,
+    duplicate_error: impl std::fmt::Display,
+) -> Result<Option<roxmltree::Node<'a, 'input>>, CodecError> {
+    let mut children = parent.children().filter(|node| node.has_tag_name(tag));
+    let first = children.next();
+    if children.next().is_some() {
+        Err(CodecError::malformed(duplicate_error))
+    } else {
+        Ok(first)
+    }
+}
+
 pub(crate) fn malformed(message: impl Into<String>) -> CodecError {
     CodecError::Malformed(message.into())
 }
@@ -2096,6 +2121,32 @@ pub(crate) fn parse_bool(value: &str) -> Option<bool> {
 
 pub(crate) fn parse_finite(text: &str) -> Option<f64> {
     text.parse::<f64>().ok().filter(|value| value.is_finite())
+}
+
+pub(crate) fn freecad_program_version(value: &str) -> Option<(u64, u64)> {
+    value
+        .split(|character: char| !character.is_ascii_digit() && character != '.')
+        .filter(|part| part.contains('.'))
+        .find_map(|part| {
+            let mut components = part.split('.');
+            Some((
+                components.next()?.parse().ok()?,
+                components.next()?.parse().ok()?,
+            ))
+        })
+}
+
+pub(crate) fn is_python_proxy(
+    object: &ObjectRecord,
+    properties: &[&PropertyRecord],
+    type_names: &[&str],
+    module: &str,
+    class: &str,
+) -> bool {
+    type_names.contains(&object.type_name.as_str())
+        && properties
+            .iter()
+            .any(|property| property.name == "Proxy" && property.is_python_class(module, class))
 }
 
 #[derive(Clone, Copy)]
@@ -2184,7 +2235,7 @@ impl PropertyRecord {
         }
     }
 
-    fn dynamic(&self) -> Option<&DynamicPropertyMeta> {
+    pub(crate) fn dynamic(&self) -> Option<&DynamicPropertyMeta> {
         match &self.body {
             PropertyBody::Persisted { dynamic, .. } => dynamic.as_ref(),
             PropertyBody::Transient | PropertyBody::Unreadable(_) => None,

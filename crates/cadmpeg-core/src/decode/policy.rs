@@ -1,5 +1,6 @@
 // SPDX-License-Identifier: Apache-2.0
 //! Decode resource ceilings and input-proportional allowances.
+#![cfg_attr(not(test), deny(clippy::arithmetic_side_effects))]
 
 #[cfg(feature = "schema")]
 use schemars::JsonSchema;
@@ -7,6 +8,13 @@ use serde::{Deserialize, Serialize};
 
 const MIB: u64 = 1024 * 1024;
 const GIB: u64 = 1024 * MIB;
+const DESKTOP_MAX_INPUT_BYTES: u64 = 4 * GIB;
+const DESKTOP_MAX_DECOMPRESSED_TOTAL: u64 = 8 * GIB;
+const DESKTOP_MAX_DECOMPRESSED_PER_EXPAND: u64 = 2 * GIB;
+const DESKTOP_MAX_RETAINED_BYTES: u64 = 4 * GIB;
+const SERVICE_MAX_INPUT_BYTES: u64 = 256 * MIB;
+const SERVICE_MAX_DECOMPRESSED_PER_EXPAND: u64 = 256 * MIB;
+const SERVICE_MAX_RETAINED_BYTES: u64 = 512 * MIB;
 
 /// Absolute resource ceilings.
 ///
@@ -44,10 +52,10 @@ impl ResourceLimits {
     /// Generous ceilings for interactive desktop use; the default profile.
     pub const fn desktop() -> Self {
         Self {
-            max_input_bytes: 4 * GIB,
-            max_decompressed_bytes_total: 8 * GIB,
-            max_decompressed_bytes_per_expand: 2 * GIB,
-            max_retained_bytes: 4 * GIB,
+            max_input_bytes: DESKTOP_MAX_INPUT_BYTES,
+            max_decompressed_bytes_total: DESKTOP_MAX_DECOMPRESSED_TOTAL,
+            max_decompressed_bytes_per_expand: DESKTOP_MAX_DECOMPRESSED_PER_EXPAND,
+            max_retained_bytes: DESKTOP_MAX_RETAINED_BYTES,
             max_entities: 64_000_000,
             max_recursion_depth: 256,
             max_state_chain_depth: 4096,
@@ -57,10 +65,10 @@ impl ResourceLimits {
     /// Tight ceilings for unattended service use.
     pub const fn service() -> Self {
         Self {
-            max_input_bytes: 256 * MIB,
+            max_input_bytes: SERVICE_MAX_INPUT_BYTES,
             max_decompressed_bytes_total: GIB,
-            max_decompressed_bytes_per_expand: 256 * MIB,
-            max_retained_bytes: 512 * MIB,
+            max_decompressed_bytes_per_expand: SERVICE_MAX_DECOMPRESSED_PER_EXPAND,
+            max_retained_bytes: SERVICE_MAX_RETAINED_BYTES,
             max_entities: 8_000_000,
             max_recursion_depth: 128,
             max_state_chain_depth: 2048,

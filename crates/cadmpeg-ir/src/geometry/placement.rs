@@ -100,6 +100,20 @@ impl SolvedCurveGeometry {
         carrier_unplaced(self)
     }
 
+    /// `Some(true)` when the carrier under every placement is a line,
+    /// `Some(false)` when it is a circle, ellipse, parabola or hyperbola,
+    /// and `None` for every other kind, a NURBS curve among them.
+    #[must_use]
+    pub fn stated_line(&self) -> Option<bool> {
+        match self.unplaced() {
+            Self::Line(_) => Some(true),
+            Self::Circle(_) | Self::Ellipse(_) | Self::Parabola(_) | Self::Hyperbola(_) => {
+                Some(false)
+            }
+            _ => None,
+        }
+    }
+
     /// This carrier with its placements applied, as [`placed_curve`] applies
     /// them.
     #[must_use]

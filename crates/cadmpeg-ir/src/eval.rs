@@ -127,6 +127,8 @@ pub mod swept;
 mod test_support;
 /// Boundary-based spindle torus sheet selection.
 pub mod torus_sheet;
+/// Transfinite evaluation of native vertex-blend patches.
+pub mod vertex_blend;
 mod witness;
 use admission::EvaluationRefusal;
 use analytic_partials::{analytic_surface_partials, analytic_surface_second_partials};
@@ -497,15 +499,29 @@ fn rational_surface_residual_patches_near(
     let u_order = usize::try_from(surface.u_degree()).ok()? + 1;
     let v_order = usize::try_from(surface.v_degree()).ok()? + 1;
     let mut patches = Vec::new();
-    for [u, v] in pole_hull_bounds::spans_near(surface, point, reach, budget)? {
-        if !budget.charge_by(u_order * v_order) {
-            return None;
-        }
-        patches.extend(rational_surface_patches_of_poles(
-            surface,
-            u..u + u_order,
-            v..v + v_order,
-        )?);
+    let mut missing = false;
+    pole_hull_bounds::visit_spans_near(
+        surface,
+        point,
+        reach,
+        |count| budget.charge_by(count).then_some(()).ok_or(()),
+        |[u, v], _| {
+            if !budget.charge_by(u_order * v_order) {
+                return Err(());
+            }
+            let Some(found) =
+                rational_surface_patches_of_poles(surface, u..u + u_order, v..v + v_order)
+            else {
+                missing = true;
+                return Err(());
+            };
+            patches.extend(found);
+            Ok(())
+        },
+    )
+    .ok()??;
+    if missing {
+        return None;
     }
     for patch in &mut patches {
         patch.make_relative_to(point);
@@ -551,9 +567,9 @@ fn rational_patch_parameter_segment(
         for (v, control) in row.iter().enumerate() {
             let index = u + v;
             let (Some(u_factor), Some(v_factor), Some(denominator)) = (
-                bezier::binomial_coefficient(patch.u_degree, u),
-                bezier::binomial_coefficient(patch.v_degree, v),
-                bezier::binomial_coefficient(degree, index),
+                crate::geometry::nurbs::bezier::binomial(patch.u_degree, u),
+                crate::geometry::nurbs::bezier::binomial(patch.v_degree, v),
+                crate::geometry::nurbs::bezier::binomial(degree, index),
             ) else {
                 return None;
             };
@@ -741,12 +757,51 @@ fn rational_patch_distance_bounds_with_budget(
     } else {
         0.0
     };
-    let lower = lx.abs().portable_hypot(ly).portable_hypot(lz);
+    let mut lower = lx.abs().portable_hypot(ly).portable_hypot(lz);
     let dx = maximum[0] - minimum[0];
     let dy = maximum[1] - minimum[1];
     let dz = maximum[2] - minimum[2];
     let diameter = dx.abs().portable_hypot(dy).portable_hypot(dz);
-    (lower.is_finite() && diameter.is_finite()).then_some((lower, diameter))
+    if !lower.is_finite() {
+        return None;
+    }
+    // Every rational Bezier point with positive weights lies in the convex hull
+    // of its projected controls, so for any unit direction n,
+    // ||S(u, v)|| >= n . S(u, v) >= min_i (n . c_i). Using the AABB midpoint
+    // direction tightens the lower bound from O(diameter) to O(diameter^2 / d)
+    // on curved patches grazing a sphere of radius d.
+    let mx = 0.5 * minimum[0] + 0.5 * maximum[0];
+    let my = 0.5 * minimum[1] + 0.5 * maximum[1];
+    let mz = 0.5 * minimum[2] + 0.5 * maximum[2];
+    let m_norm = mx.abs().portable_hypot(my).portable_hypot(mz);
+    if m_norm.is_finite() && m_norm >= f64::MIN_POSITIVE {
+        let nx = mx / m_norm;
+        let ny = my / m_norm;
+        let nz = mz / m_norm;
+        let mut min_dot = f64::INFINITY;
+        let mut max_coord = 0.0_f64;
+        let mut all_finite = true;
+        for control in &patch.controls {
+            let cx = control[0] / control[3];
+            let cy = control[1] / control[3];
+            let cz = control[2] / control[3];
+            let dot = nx * cx + ny * cy + nz * cz;
+            if !dot.is_finite() {
+                all_finite = false;
+                break;
+            }
+            min_dot = min_dot.min(dot);
+            max_coord = max_coord.max(cx.abs()).max(cy.abs()).max(cz.abs());
+        }
+        if all_finite && min_dot.is_finite() {
+            let slack = 64.0 * f64::EPSILON * max_coord;
+            let plane_lower = min_dot - slack;
+            if plane_lower > lower {
+                lower = plane_lower;
+            }
+        }
+    }
+    Some((lower, diameter))
 }
 
 fn split_rational_surface_patch(
@@ -1522,7 +1577,9 @@ fn plain_offset(base: Point3, terms: &[(f64, Vector3)]) -> [Option<f64>; 3] {
     }
     std::array::from_fn(|axis| {
         let (sum, largest) = (sum[axis], largest[axis]);
-        let cancelled = largest != 0.0 && sum.abs() / largest < f64::EPSILON;
+        let cancelled = largest != 0.0
+            && sum.abs() < largest * (2.0 * f64::EPSILON)
+            && sum.abs() / largest < f64::EPSILON;
         (settled[axis] && !cancelled).then_some(if sum == 0.0 { 0.0 } else { sum })
     })
 }
@@ -1957,12 +2014,12 @@ fn nurbs_curve_witness(
                 return Ok(Some(middle));
             }
             let (start_value, middle_value, end_value) = (start.get(), middle.get(), end.get());
-            if middle_distance
-                - speed_bound * (end_value - middle_value).max(middle_value - start_value)
-                > tolerance
-                || middle == start
-                || middle == end
-            {
+            if should_prune_with_margin(
+                middle_distance,
+                prune_interval_margin(speed_bound, [start_value, middle_value, end_value]),
+                [start_value, middle_value, end_value],
+                tolerance,
+            ) {
                 continue;
             }
             let halves = [[start, middle], [middle, end]];
@@ -2815,11 +2872,12 @@ pub fn nurbs_contains_point<const D: usize>(
         if distance <= tolerance {
             return Some(true);
         }
-        let travel_bound = speed_bound * (end - middle).max(middle - start);
-        if distance - travel_bound > tolerance {
-            continue;
-        }
-        if middle == start || middle == end {
+        if should_prune_with_margin(
+            distance,
+            prune_interval_margin(speed_bound, [start, middle, end]),
+            [start, middle, end],
+            tolerance,
+        ) {
             continue;
         }
 
@@ -2827,6 +2885,19 @@ pub fn nurbs_contains_point<const D: usize>(
         search.intervals.push([middle, end]);
     }
     (!search.truncated).then_some(false)
+}
+
+/// Lipschitz travel margin from the midpoint of `[s, m, e]` to either end.
+#[must_use]
+pub fn prune_interval_margin(speed: f64, [s, m, e]: [f64; 3]) -> f64 {
+    speed * (e - m).max(m - s)
+}
+
+/// Whether the interval `[s, m, e]` cannot hold a point within `tol` given its
+/// midpoint distance and precomputed Lipschitz `margin`.
+#[must_use]
+pub fn should_prune_with_margin(distance: f64, margin: f64, [s, m, e]: [f64; 3], tol: f64) -> bool {
+    distance - margin > tol || m == s || m == e
 }
 
 fn pay_at_once(scratch: &decode::Scratch<'_, '_>, work: usize) -> Option<()> {
@@ -3723,6 +3794,7 @@ impl CurvePoles<'_> {
         }
     }
 
+    #[inline]
     fn point_at(self, index: usize) -> Option<FinitePoint3> {
         match self {
             Self::Slice { points, .. } => points.get(index).copied(),
@@ -4462,6 +4534,19 @@ fn construction_curve_parameter(
     })
 }
 
+fn eval_linear_sweep_point(
+    admission: admission::EvaluationAdmission<'_, '_>,
+    index: &crate::index::ModelIndex<'_>,
+    directrix: &crate::ids::CurveId,
+    direction: Vector3,
+    u: f64,
+    v: f64,
+) -> Result<FinitePoint3, EvaluationFailure<Point3>> {
+    eval_directrix_point(admission, index, directrix, u, |point| {
+        offset(point, &[(v, direction)])
+    })
+}
+
 fn model_native_extrusion_point(
     admission: admission::EvaluationAdmission<'_, '_>,
     index: &crate::index::ModelIndex<'_>,
@@ -4472,13 +4557,13 @@ fn model_native_extrusion_point(
 ) -> Result<FinitePoint3, EvaluationFailure<Point3>> {
     let carrier =
         extrusion_carrier_parameter(admission, index, construction, carrier_interval, u, v)?;
-    let direction = construction.direction().get();
-    eval_directrix_point(
+    eval_linear_sweep_point(
         admission,
         index,
         construction.directrix(),
+        construction.direction().get(),
         carrier.parameter.get(),
-        |point| offset(point, &[(v, direction)]),
+        v,
     )
 }
 
@@ -4722,14 +4807,14 @@ fn model_native_revolution_point(
         directrix_parameter,
     )?;
     let (angle, _) = native_revolution_angle(construction, angular_parameter)?;
-    let axis_origin = construction.axis_origin().get();
-    let turn = Turn::new(construction.axis_direction(), angle);
-    eval_directrix_point(
+    model_axis_revolution_point(
         admission,
         index,
         construction.directrix(),
+        construction.axis_origin().get(),
+        construction.axis_direction(),
+        angle,
         carrier.parameter.get(),
-        |point| turn.point(axis_origin, point),
     )
 }
 
@@ -6271,10 +6356,14 @@ fn model_linear_sweep_point(
     if !v.is_finite() {
         return Err(EvaluationFailure::NoValue);
     }
-    let direction = construction.direction().get();
-    eval_directrix_point(admission, index, construction.directrix(), u, |point| {
-        offset(point, &[(v, direction)])
-    })
+    eval_linear_sweep_point(
+        admission,
+        index,
+        construction.directrix(),
+        construction.direction().get(),
+        u,
+        v,
+    )
 }
 
 fn model_linear_sweep_jet(
@@ -6429,11 +6518,11 @@ fn sweep_tail_interval_contains(interval: [Option<FiniteReal>; 2], parameter: Fi
         && interval[1].is_none_or(|upper| parameter <= upper)
 }
 
-fn unit_vector_with_derivative(
+fn unit_vector_derivative_with(
     vector: FiniteVector3,
+    cubed_length: [crate::scalar::NonZeroReal; 4],
     derivative: Result<FiniteVector3, EvaluationFailure<()>>,
-) -> Option<(Vector3, Result<Vector3, EvaluationFailure<()>>)> {
-    let (unit, cubed_length) = vector.unit_with_cubed_length()?;
+) -> Option<Result<Vector3, EvaluationFailure<()>>> {
     let vector = vector.get();
     let components = [vector.x, vector.y, vector.z];
     let denominator = crate::scalar::sum::ScaledValue::product_of_nonzero(cubed_length)?;
@@ -6468,6 +6557,15 @@ fn unit_vector_with_derivative(
         };
         Ok(Vector3::new(component(0)?, component(1)?, component(2)?))
     });
+    Some(unit_derivative)
+}
+
+fn unit_vector_with_derivative(
+    vector: FiniteVector3,
+    derivative: Result<FiniteVector3, EvaluationFailure<()>>,
+) -> Option<(Vector3, Result<Vector3, EvaluationFailure<()>>)> {
+    let (unit, cubed_length) = vector.unit_with_cubed_length()?;
+    let unit_derivative = unit_vector_derivative_with(vector, cubed_length, derivative)?;
     Some((unit, unit_derivative))
 }
 
@@ -6953,6 +7051,24 @@ fn variable_blend_radius_eval(
     }
 }
 
+pub(super) fn section_rounding(points: &[Point3], least: f64) -> f64 {
+    let scale = points
+        .iter()
+        .flat_map(|p| [p.x.abs(), p.y.abs(), p.z.abs()])
+        .fold(least.max(1.0), f64::max);
+    256.0 * f64::EPSILON * scale
+}
+
+fn arc_point(center: Point3, ends: [Point3; 2], radius: f64, radial: Vector3, u: f64) -> Point3 {
+    if u == 0.0 {
+        ends[0]
+    } else if u == 1.0 {
+        ends[1]
+    } else {
+        offset(center, &[(radius, radial)])
+    }
+}
+
 fn minor_circular_arc_point(
     center: Point3,
     first: Point3,
@@ -6981,12 +7097,12 @@ fn minor_circular_arc_point(
         .cross(second_radius)
         .norm()
         .portable_atan2(first_radius.dot(second_radius));
-    let section_angle = u * angle;
+    let (section_sine, section_cosine) = (u * angle).portable_sin_cos();
     let radial = vector_sum(&[
-        (section_angle.portable_cos(), first_radius),
-        (section_angle.portable_sin(), axis.cross(first_radius)),
+        (section_cosine, first_radius),
+        (section_sine, axis.cross(first_radius)),
     ]);
-    Ok(offset(center, &[(radius, radial)]))
+    Ok(arc_point(center, [first, second], radius, radial, u))
 }
 
 fn circular_variable_blend_applies(
@@ -7090,19 +7206,12 @@ fn cacheless_circular_variable_blend_section(
     }
     let normals = [first.normal()?, second.normal()?];
     let [first_point, second_point] = [first.point(), second.point()];
-    let scale = radius
-        .max(first_point.x.abs())
-        .max(first_point.y.abs())
-        .max(first_point.z.abs())
-        .max(second_point.x.abs())
-        .max(second_point.y.abs())
-        .max(second_point.z.abs());
     let tolerance = index
         .ir()
         .tolerances
         .linear
         .get()
-        .max(256.0 * f64::EPSILON * scale.max(1.0));
+        .max(section_rounding(&[first_point, second_point], radius));
 
     let candidate = |first_sign: f64, second_sign: f64| {
         let first_center = offset(first_point, &[(first_sign * radius, normals[0])]);
@@ -7241,18 +7350,12 @@ fn cacheless_constant_rolling_ball_section(
         return Err(refusal.into());
     }
     let [first_point, second_point] = [first.point(), second.point()];
-    let tolerance = index.ir().tolerances.linear.get().max(
-        256.0
-            * f64::EPSILON
-            * radius
-                .max(first_point.x.abs())
-                .max(first_point.y.abs())
-                .max(first_point.z.abs())
-                .max(second_point.x.abs())
-                .max(second_point.y.abs())
-                .max(second_point.z.abs())
-                .max(1.0),
-    );
+    let tolerance = index
+        .ir()
+        .tolerances
+        .linear
+        .get()
+        .max(section_rounding(&[first_point, second_point], radius));
     let radius_error = |point: Point3| {
         (Vector3::new(point.x - center.x, point.y - center.y, point.z - center.z).norm() - radius)
             .abs()
@@ -7393,7 +7496,7 @@ fn circular_arc_first_order(
     let radial = vector_sum(&[(section_cosine, first_radius), (section_sine, transverse)]);
     let angular_direction =
         vector_sum(&[(-section_sine, first_radius), (section_cosine, transverse)]);
-    let point = admit_point(offset(center, &[(radius, radial)]))?;
+    let point = admit_point(arc_point(center, [first.0, second.0], radius, radial, u))?;
     let first_order = (|| {
         let first_radius_v = first_radius_v?;
         let second_radius_v = second_radius_v?;
@@ -8163,16 +8266,15 @@ fn offset_pcurve_evaluation(
         basis_point.u - distance * unit.v,
         basis_point.v + distance * unit.u,
     );
-    let tangent = basis.acceleration.map(|acceleration| {
-        let tangential_acceleration = unit.u * acceleration.u + unit.v * acceleration.v;
-        let unit_derivative = Point2::new(
-            (acceleration.u - tangential_acceleration * unit.u) / speed,
-            (acceleration.v - tangential_acceleration * unit.v) / speed,
-        );
-        Point2::new(
-            tangent.u - distance * unit_derivative.v,
-            tangent.v + distance * unit_derivative.u,
-        )
+    let tangent = basis.acceleration.and_then(|acceleration| {
+        let lifted_tangent = FiniteVector3::new(Vector3::new(tangent.u, tangent.v, 0.0))?;
+        let lifted_accel = admit_derivative(Vector3::new(acceleration.u, acceleration.v, 0.0));
+        let (_, unit_derivative) = unit_vector_with_derivative(lifted_tangent, lifted_accel)?;
+        let unit_derivative = unit_derivative.ok()?;
+        Some(Point2::new(
+            tangent.u - distance * unit_derivative.y,
+            tangent.v + distance * unit_derivative.x,
+        ))
     });
     let tangent = match tangent {
         Some(tangent) => admit_parameter_point(tangent),
@@ -8649,10 +8751,11 @@ fn pcurve_uv_unsettled(
             if fast_nurbs::enabled() {
                 let charged = scratch.admission.counted_work().is_some();
                 if point_only {
-                    if let Some(([u, v], work)) =
-                        fast_nurbs::pcurve_point_fast(nurbs, parameter.get(), charged)
+                    if let Some(fast) =
+                        fast_nurbs::pcurve_lanes::<0, 1>(nurbs, parameter.get(), charged)
                     {
-                        if pay_at_once(scratch, work).is_some() {
+                        if pay_at_once(scratch, fast.work).is_some() {
+                            let [u, v] = fast.point;
                             return Some(PcurveEvaluation::from(PcurveDifferential {
                                 point: FinitePoint2::from_coordinates(u, v),
                                 tangent: Err(EvaluationFailure::NoValue),
@@ -8661,7 +8764,7 @@ fn pcurve_uv_unsettled(
                         }
                     }
                 } else if let Some(fast) =
-                    fast_nurbs::pcurve_differential_fast(nurbs, parameter.get(), charged)
+                    fast_nurbs::pcurve_lanes::<2, 3>(nurbs, parameter.get(), charged)
                 {
                     if let (Some([du, dv]), Some(())) =
                         (fast.tangent, pay_at_once(scratch, fast.work))

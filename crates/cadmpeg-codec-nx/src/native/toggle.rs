@@ -1,6 +1,8 @@
 // SPDX-License-Identifier: Apache-2.0
 //! Typed records from the saved toggle-information stream.
 
+#![cfg_attr(not(test), deny(clippy::arithmetic_side_effects))]
+
 use cadmpeg_ir::native::bytes::NativeBytes;
 use serde::{Deserialize, Serialize};
 
@@ -45,13 +47,14 @@ fn is_canonical_entry_id(id: &str, ordinal: usize) -> bool {
     let Some(decimal) = id.strip_prefix(PREFIX) else {
         return false;
     };
-    let mut value = ordinal;
-    let mut digits = 1;
-    while value >= 10 {
-        value /= 10;
-        digits += 1;
+    let bytes = decimal.as_bytes();
+    if bytes.is_empty()
+        || !bytes.iter().all(u8::is_ascii_digit)
+        || (bytes.len() > 1 && bytes.first() == Some(&b'0'))
+    {
+        return false;
     }
-    decimal.len() == digits && decimal.parse::<usize>() == Ok(ordinal)
+    decimal.parse::<usize>() == Ok(ordinal)
 }
 
 impl std::fmt::Display for EntryId {
@@ -89,6 +92,9 @@ struct SavedToggleEntryRef<'a> {
 
 impl Serialize for SavedToggleEntry {
     fn serialize<S: serde::Serializer>(&self, serializer: S) -> Result<S::Ok, S::Error> {
+        let value_source_offset = self.source_offset.checked_add(2).ok_or_else(|| {
+            serde::ser::Error::custom("SavedToggleEntry.value_source_offset overflows u64")
+        })?;
         SavedToggleEntryRef {
             id: &self.id,
             ordinal: self.ordinal,
@@ -97,7 +103,7 @@ impl Serialize for SavedToggleEntry {
             state: self.state,
             raw_byte_len: (self.state.byte_len().to_le_bytes()).into(),
             source_offset: self.source_offset,
-            value_source_offset: self.source_offset + 2,
+            value_source_offset,
         }
         .serialize(serializer)
     }
@@ -308,12 +314,13 @@ pub(super) fn saved_toggle_records(
 }
 
 fn saved_toggle_bytes<'a>(container: &'a Container<'_>) -> Option<(&'a [u8], u64)> {
-    let mut candidates = container
-        .entries
-        .iter()
-        .filter(|entry| entry.content() == EntryContent::SaveToggleInfo);
-    let entry = candidates.next()?;
-    if candidates.next().is_some() || entry.name != ENTRY_NAME {
+    let entry = crate::om::unique_candidate(
+        container
+            .entries
+            .iter()
+            .filter(|entry| entry.content() == EntryContent::SaveToggleInfo),
+    )?;
+    if entry.name != ENTRY_NAME {
         return None;
     }
     let (source_offset, payload) = entry.payload_in(&container.data)?;
@@ -331,14 +338,15 @@ type ToggleMember = (usize, ToggleId, SavedToggleState);
 fn read_saved_toggle_stream(bytes: &[u8]) -> Option<(Vec<ToggleMember>, usize, [u8; 4])> {
     let mut view = View::over_retained(bytes);
     let version = view.u8()?;
-    if version != 1 || bytes.len() < 9 {
+    if version != 1 {
         return None;
     }
+    let body_len = bytes.len().checked_sub(9)?;
     let entry_count = view.u32_le()?;
     let count = usize::try_from(entry_count).ok()?;
     // The shortest canonical member is a two-byte length plus 32 hex digits,
     // a colon, and `On`. Bound allocation before reading any member lengths.
-    if count > (bytes.len() - 9) / 37 {
+    if count > body_len.checked_div(37)? {
         return None;
     }
     let mut members = Vec::with_capacity(count);

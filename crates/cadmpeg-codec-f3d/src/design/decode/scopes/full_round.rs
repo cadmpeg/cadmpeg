@@ -3,6 +3,7 @@
 
 use super::fillet_set::fillet_scope_prefix;
 use super::shared_frames::marked_record_reference;
+use crate::design::decode::meta::StreamTypes;
 use crate::layout::fillet_set_full_round as set_frame;
 use crate::layout::full_round_face_list as face_list;
 use crate::layout::full_round_face_pick as face_pick;
@@ -32,11 +33,14 @@ pub(super) fn full_round_list(
     bytes: &[u8],
     records: &IndexedRecordOffsets,
     scope: &DesignParameterScope,
+    types: &StreamTypes<'_>,
 ) -> Option<DesignFullRoundList> {
-    let stored = fillet_scope_prefix(bytes, scope)?;
+    let stored = fillet_scope_prefix(bytes, scope, types)?;
     if stored.compatibility != FULL_ROUND_COMPATIBILITY
         || stored.form != DesignFilletSetListForm::Compact
         || stored.notes.padding_assumed
+        || stored.notes.run_flag_clear
+        || stored.notes.earlier_form_assumed
     {
         return None;
     }

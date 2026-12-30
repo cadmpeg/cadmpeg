@@ -60,7 +60,12 @@ fn topology(faces: &[PlaneFace]) -> AsmHistoricalTopology {
 /// `named`.
 fn selected(named: &[i64], before: &[PlaneFace], added: &[PlaneFace]) -> Option<Vector3> {
     let after = [before, added].concat();
-    plane(named, &topology(before), &topology(&after)).map(|plane| plane.normal)
+    let work = cadmpeg_core::decode::WorkBudget::new(
+        crate::history::face_recipe::MAX_FACE_RECIPE_MATCH_WORK,
+    );
+    plane(named, &topology(before), &topology(&after), &work)
+        .unwrap()
+        .map(|plane| plane.normal)
 }
 
 #[test]
@@ -204,4 +209,16 @@ fn a_mirror_plane_from_the_result_is_charged() {
     assert_eq!(bound(&[1, 2]), (along_x, vec![assumed]));
     assert_eq!(bound(&[1]), (along_x, Vec::new()));
     assert_eq!(bound(&[2, 3]), (None, Vec::new()));
+}
+
+#[test]
+fn exhausted_work_budget_reports_err_instead_of_none() {
+    let after = [&BEFORE[..], &ADDED[..]].concat();
+    let result = plane(
+        &[1, 2],
+        &topology(&BEFORE),
+        &topology(&after),
+        &cadmpeg_core::decode::WorkBudget::new(1),
+    );
+    assert!(matches!(result, Err(cadmpeg_core::decode::BudgetExhausted)));
 }

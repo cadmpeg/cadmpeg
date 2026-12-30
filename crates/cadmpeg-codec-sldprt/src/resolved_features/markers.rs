@@ -25,8 +25,9 @@ use super::relation_records::unique_relation_declaration_candidates;
 use super::scalars::{operand_kind, FeatureObjects};
 use super::selections::{marker_local_links, operand_accepts_marker};
 use super::sketch_lists::{
-    curve_form, kind_offset, point_coordinates, shorter_head_marker, spatial_form, CurveForm,
-    FramedCurve, ListedRecord, SketchRecordLists, SpatialForm, SPATIAL_POINT_MASKS,
+    curve_form, kind_offset, point_coordinates, record_selector, shorter_head_marker, spatial_form,
+    CurveForm, FramedCurve, ListedRecord, SketchRecordLists, SpatialForm, SELECTOR_OPEN_BIT,
+    SPATIAL_POINT_MASKS,
 };
 use crate::sole::{sole, unanimous_by};
 use crate::stored::{self, triple};
@@ -36,6 +37,7 @@ use super::{
     SPATIAL_VERTEX_PREFIX,
 };
 use crate::design_read::nodes::{Node, Role};
+use crate::design_read::sketches::ListRecord;
 use crate::design_read::spatial_sketches::{
     SpatialArc, SpatialSketch, SpatialSketchEntity, SpatialSketchGeometry,
     SpatialSketchGeometryDefinition,
@@ -51,7 +53,7 @@ use cadmpeg_ir::design::ids::{SpatialSketchEntityId, SpatialSketchId};
 use cadmpeg_ir::math::Point3;
 use cadmpeg_ir::scalar::FinitePoint3;
 use cadmpeg_ir::scalar::FiniteVector;
-use std::collections::{BTreeMap, HashMap};
+use std::collections::{BTreeMap, BTreeSet, HashMap};
 
 use crate::layout::compact_current_spatial_marker_point as compact_spatial;
 use crate::layout::compact_legacy_142_profile_curve as legacy_142;
@@ -162,9 +164,23 @@ pub(crate) fn spatial_sketches(
                             })
                             .flatten()
                     });
+                let listed = || {
+                    let lists = lane_lists.as_ref()?.get(lane_index)?;
+                    stated_point(&lane.native_payload, lists, offset)
+                };
+                let point = point.or_else(|| declared_spatial.then(listed).flatten());
                 if let Some(point) = point {
-                    points.push((marker.id(), point, offset));
+                    points.push((Some(marker.id()), point, offset));
                 }
+            }
+            let lists = lane_lists.as_ref().and_then(|lists| lists.get(lane_index));
+            if let Some(lists) = lists.filter(|_| declared_spatial) {
+                let unmarked = unmarked_points(lane, lists, owned);
+                points.extend(
+                    unmarked
+                        .into_iter()
+                        .map(|(point, offset)| (None, point, offset)),
+                );
             }
             if !points.is_empty() {
                 point_candidates.push((lane_index, lane, objects, points));
@@ -196,7 +212,11 @@ pub(crate) fn spatial_sketches(
                 };
                 projected.push(ProjectedSpatialEntity {
                     offset: *offset,
-                    native_ref: Some((*native_ref).to_owned()),
+                    native_ref: native_ref.map(str::to_owned),
+                    list_record: native_ref.is_none().then(|| ListRecord {
+                        lane: lane.key().to_owned(),
+                        offset: *offset,
+                    }),
                     geometry,
                     endpoints: None,
                 });
@@ -224,7 +244,8 @@ pub(crate) fn spatial_sketches(
                         for line in framed {
                             projected.push(ProjectedSpatialEntity {
                                 offset: line.offset,
-                                native_ref: Some(line.marker_id),
+                                native_ref: line.marker_id,
+                                list_record: line.list_record,
                                 geometry: line.geometry,
                                 endpoints: Some((line.start_offset, line.end_offset)),
                             });
@@ -245,6 +266,7 @@ pub(crate) fn spatial_sketches(
                 projected_lines.push(ProjectedSpatialEntity {
                     offset: lines.0 + offsets[0],
                     native_ref: None,
+                    list_record: None,
                     geometry,
                     endpoints: None,
                 });
@@ -318,6 +340,7 @@ pub(crate) fn spatial_sketches(
                                 entity.with_endpoint_refs(vec![start_id.clone(), end_id.clone()]);
                         }
                     }
+                    entity.list_record = item.list_record;
                     entity.with_native_ref(item.native_ref)
                 });
             }
@@ -426,7 +449,8 @@ pub(crate) fn spatial_sketches(
             let mut entity =
                 SpatialSketchEntity::new(entity_id, sketch_id.clone(), line.geometry.clone());
             entity.construction = spatial_marker_construction(&lane.native_payload, line.offset);
-            entities.push(entity.with_native_ref(Some(line.marker_id.clone())));
+            entity.list_record.clone_from(&line.list_record);
+            entities.push(entity.with_native_ref(line.marker_id.clone()));
         }
         node.role = Role::SpatialSketch(Some(sketch_id));
     }
@@ -470,13 +494,15 @@ fn spatial_line_vertices(
 struct ProjectedSpatialEntity {
     offset: usize,
     native_ref: Option<String>,
+    list_record: Option<ListRecord>,
     geometry: SpatialSketchGeometry,
     endpoints: Option<(usize, usize)>,
 }
 
 struct FramedSpatialLine {
     offset: usize,
-    marker_id: String,
+    marker_id: Option<String>,
+    list_record: Option<ListRecord>,
     geometry: SpatialSketchGeometry,
     start_offset: usize,
     end_offset: usize,
@@ -497,14 +523,32 @@ fn spatial_framed_lines(
                 .map(|offset| (offset, marker.feature_ref.as_deref()))
         })
         .collect::<HashMap<_, _>>();
+    let owned = lane.sketch_entities.iter();
+    let owned = owned.filter(|marker| marker.feature_ref.as_deref() == Some(native_ref));
+    let owned = owned.filter_map(|marker| {
+        let offset = usize::try_from(marker.offset()).ok()?;
+        Some((offset, Some(marker.id().to_owned())))
+    });
+    let mut records = owned.collect::<Vec<_>>();
+    // The marker scan passes over some records that the list of the sketch holds.
+    let lists_of = records
+        .iter()
+        .filter_map(|(offset, _)| lists.list_of(*offset));
+    let curves = lists_of.collect::<BTreeSet<_>>().into_iter();
+    let curves = curves.flat_map(|list| lists.curves_of(list));
+    let unmarked = curves.filter(|offset| !owner_by_offset.contains_key(offset));
+    records.extend(
+        unmarked
+            .collect::<BTreeSet<_>>()
+            .into_iter()
+            .map(|offset| (offset, None)),
+    );
     let mut lines = Vec::new();
-    for marker in &lane.sketch_entities {
-        if marker.feature_ref.as_deref() != Some(native_ref) {
-            continue;
-        }
-        let Ok(offset) = usize::try_from(marker.offset()) else {
-            continue;
-        };
+    for (offset, marker_id) in records {
+        let list_record = marker_id.is_none().then(|| ListRecord {
+            lane: lane.key().to_owned(),
+            offset,
+        });
         let Some(ListedRecord::Curve { sketch, .. }) = lists.record(offset) else {
             continue;
         };
@@ -561,7 +605,8 @@ fn spatial_framed_lines(
         };
         lines.push(FramedSpatialLine {
             offset,
-            marker_id: marker.id().to_owned(),
+            marker_id,
+            list_record,
             geometry,
             start_offset,
             end_offset,
@@ -595,6 +640,31 @@ fn spatial_listed_point(payload: &[u8], offset: usize) -> Option<Point3> {
         }
         marker_spatial_point(payload, offset.checked_add(tag_offset + 2)?)
     })
+}
+
+/// The points that the lists of the records `owned` hold and the marker scan passes over.
+fn unmarked_points(
+    lane: &FeatureInputLane,
+    lists: &SketchRecordLists,
+    owned: &[&SketchInputEntity],
+) -> Vec<(Point3, usize)> {
+    let offset = |marker: &SketchInputEntity| usize::try_from(marker.offset()).ok();
+    let marked = lane.sketch_entities.iter().filter_map(offset);
+    let marked = marked.collect::<BTreeSet<_>>();
+    let own = owned.iter().filter_map(|marker| offset(marker));
+    let own = own.filter_map(|offset| lists.list_of(offset));
+    let own = own.collect::<BTreeSet<_>>().into_iter();
+    let points = own.flat_map(|list| lists.points_of(list)).copied();
+    let points = points.filter(|offset| !marked.contains(offset));
+    let stated = |offset| Some((stated_point(&lane.native_payload, lists, offset)?, offset));
+    points.filter_map(stated).collect()
+}
+
+/// The point of the record at `offset`, where a sketch object lists it and it is no helper.
+fn stated_point(payload: &[u8], lists: &SketchRecordLists, offset: usize) -> Option<Point3> {
+    let listed = matches!(lists.record(offset), Some(ListedRecord::Point));
+    let open = record_selector(payload, offset)? & SELECTOR_OPEN_BIT != 0;
+    (listed && !open).then(|| spatial_listed_point(payload, offset))?
 }
 
 fn spatial_marker_construction(payload: &[u8], offset: usize) -> Option<bool> {
@@ -1300,6 +1370,33 @@ pub(super) fn sketch_marker_prefix_at(payload: &[u8], offset: usize) -> bool {
         || marker == Some(LEGACY_EXTENDED_SKETCH_MARKER)
 }
 
+/// Every offset in `range` where one of the three sketch marker prefixes starts.
+pub(super) fn sketch_marker_offsets(
+    payload: &[u8],
+    range: std::ops::Range<usize>,
+) -> impl Iterator<Item = usize> + '_ {
+    let finder = memchr::memmem::Finder::new(&[0xff, 0xff]);
+    let mut from = range.start;
+    let end = range.end.min(payload.len());
+    let search_end = end
+        .checked_add(1)
+        .map_or(payload.len(), |next| next.min(payload.len()));
+    std::iter::from_fn(move || loop {
+        if from >= end {
+            return None;
+        }
+        let rest = payload.get(from..search_end)?;
+        let at = from + finder.find(rest)?;
+        if at >= end {
+            return None;
+        }
+        from = at + 1;
+        if sketch_marker_prefix_at(payload, at) {
+            return Some(at);
+        }
+    })
+}
+
 pub(super) fn sketch_marker_follows(payload: &[u8], offset: usize, stride: usize) -> bool {
     offset
         .checked_add(stride)
@@ -1510,8 +1607,7 @@ pub(crate) fn marker_local_id_offset(payload: &[u8], offset: usize) -> Option<us
     {
         let search_start = offset.checked_add(SKETCH_MARKER.len())?;
         let search_end = payload.len().checked_sub(SKETCH_MARKER.len() - 1)?;
-        let next =
-            (search_start..search_end).find(|next| sketch_marker_prefix_at(payload, *next))?;
+        let next = sketch_marker_offsets(payload, search_start..search_end).next()?;
         match next.checked_sub(offset)? {
             142 | 146 => 138,
             152 | 156 => 148,
@@ -1542,7 +1638,7 @@ pub(crate) fn marker_line_sides(
         return None;
     }
     let first = offset.checked_add(SKETCH_MARKER.len())?;
-    if (first..end).any(|at| sketch_marker_prefix_at(payload, at)) {
+    if sketch_marker_offsets(payload, first..end).next().is_some() {
         return None;
     }
     let word = View::u32_le_at(payload, offset.checked_add(sides::NEXT_SIDE)?)?;
@@ -2046,6 +2142,41 @@ pub(super) fn compact_legacy_code_two_profile_point_coordinates(
     finite_coordinate_pair(payload, offset + code_two::COORDINATE_FIRST)
 }
 
+/// The tail after a `1e 00` tag at `tag`: sixteen coordinate bytes, a state
+/// word, six bytes, the i32 -2, 42 zero bytes, an identity and the next marker.
+/// The coordinate bytes are not read.
+pub(super) fn geometry_point_tail(
+    payload: &[u8],
+    offset: usize,
+    tag: usize,
+    state: impl FnOnce(u32) -> bool,
+    between: [u8; 6],
+) -> bool {
+    let Some(at) = offset.checked_add(tag) else {
+        return false;
+    };
+    payload.get(at..at + 2) == Some(&[0x1e, 0x00])
+        && View::u32_le_at(payload, at + 18).is_some_and(state)
+        && payload.get(at + 22..at + 28) == Some(&between)
+        && payload.get(at + 28..at + 32) == Some(&(-2i32).to_le_bytes())
+        && payload.get(at + 32..at + 74) == Some(&[0; 42])
+        && identity(payload, at + 74).is_some()
+        && sketch_marker_follows(payload, offset, tag + 78)
+}
+
+fn geometry_point_coordinates(
+    payload: &[u8],
+    offset: usize,
+    tag: usize,
+    state: impl FnOnce(u32) -> bool,
+    between: [u8; 6],
+) -> Option<FiniteVector<2>> {
+    if !geometry_point_tail(payload, offset, tag, state, between) {
+        return None;
+    }
+    finite_coordinate_pair(payload, offset.checked_add(tag)?.checked_add(2)?)
+}
+
 pub(super) fn compact_legacy_embedded_geometry_coordinates(
     payload: &[u8],
     offset: usize,
@@ -2058,17 +2189,10 @@ pub(super) fn compact_legacy_embedded_geometry_coordinates(
         || View::u16_le_at(payload, offset + 23) != Some(1)
         || payload.get(offset + 25..offset + 31) != Some(&[0; 6])
         || payload.get(offset + 31..offset + 42) != Some(&[0x05, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0])
-        || payload.get(offset + 42..offset + 44) != Some(&[0x1e, 0x00])
-        || View::u32_le_at(payload, offset + 60).is_none_or(|state| state == u32::MAX)
-        || payload.get(offset + 64..offset + 70) != Some(&[0; 6])
-        || payload.get(offset + 70..offset + 74) != Some(&[0xfe, 0xff, 0xff, 0xff])
-        || payload.get(offset + 74..offset + 116) != Some(&[0; 42])
-        || identity(payload, offset + 116).is_none()
-        || !sketch_marker_follows(payload, offset, 120)
     {
         return None;
     }
-    finite_coordinate_pair(payload, offset + 44)
+    geometry_point_coordinates(payload, offset, 42, |state| state != u32::MAX, [0; 6])
 }
 
 pub(super) fn compact_legacy_coordinate_roster_coordinates(
@@ -2856,18 +2980,16 @@ fn compact_geometry_locus_point_coordinates(
     if !(marker_head(payload, offset, SKETCH_MARKER)
         || marker_head(payload, offset, LEGACY_SKETCH_MARKER))
         || CurveHead::at(payload, offset) != Some(CurveHead(1, Locus::Geometry, 1, 0, 0x04))
-        || payload.get(offset + 56..offset + 58) != Some(&[0x1e, 0x00])
-        || payload.get(offset + 74..offset + 78) != Some(&[0x00, 0x00, 0x01, 0x00])
-        || payload.get(offset + 78..offset + 82) != Some(&[0; 4])
-        || payload.get(offset + 82..offset + 84) != Some(&1u16.to_le_bytes())
-        || payload.get(offset + 84..offset + 88) != Some(&(-2i32).to_le_bytes())
-        || payload.get(offset + 88..offset + 130) != Some(&[0; 42])
-        || identity(payload, offset + 130).is_none()
-        || !sketch_marker_follows(payload, offset, 134)
     {
         return None;
     }
-    finite_coordinate_pair(payload, offset + 58)
+    geometry_point_coordinates(
+        payload,
+        offset,
+        56,
+        |state| state == 0x0001_0000,
+        [0, 0, 0, 0, 1, 0],
+    )
 }
 
 fn shifted_geometry_locus_coordinates(payload: &[u8], offset: usize) -> Option<FiniteVector<2>> {

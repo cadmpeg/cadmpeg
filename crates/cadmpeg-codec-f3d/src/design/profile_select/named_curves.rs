@@ -2,9 +2,11 @@
 //! The curves that a profile selection names.
 
 use super::{
-    native_stream, profile_curve_selection_names, sole_member_curve, SketchProfileResolution,
+    native_stream, profile_curve_selection_names_indexed, sole_member_curve_indexed,
+    SketchProfileResolution,
 };
 use crate::design::sketch_curves::{CurveName, SketchCurveIndex};
+use cadmpeg_f3d_native::history_records::fast_map::FastSet;
 use cadmpeg_f3d_native::records::sketch_placement::DesignSketchPlacement;
 use cadmpeg_f3d_native::records::topology::construction::DesignConstructionOperandGroup;
 use cadmpeg_ir::design::ids::{SketchEntityId, SketchId};
@@ -14,12 +16,14 @@ pub(crate) fn named_curves(
     resolution: &SketchProfileResolution<'_>,
 ) -> Option<(SketchId, Vec<SketchEntityId>)> {
     let stream = native_stream(&group.id)?;
-    let listed = profile_curve_selection_names(group, stream, &resolution.paths, true, true);
+    let index = SketchCurveIndex::with_owners_for_slice(resolution.paths.curve_identities);
+    let listed =
+        profile_curve_selection_names_indexed(group, stream, &resolution.paths, &index, true, true);
     if let Some((sketch, entries)) = listed {
         return Some((sketch, entries.into_iter().flatten().collect()));
     }
     let Some(operand) = group.sketch_profile.as_ref() else {
-        return entity_selection_curves(group, stream, resolution);
+        return entity_selection_curves(group, stream, resolution, &index);
     };
     let id = crate::record_ids::neutral_sketch_id(DesignSketchPlacement::sole_of_sketch(
         resolution.paths.placements,
@@ -38,12 +42,12 @@ pub(crate) fn named_curves(
         .flat_map(|selection| &selection.regions)
         .flat_map(|region| &region.members)
         .filter_map(|member| {
-            sole_member_curve(
+            sole_member_curve_indexed(
                 stream,
                 owner,
                 member,
                 sketch,
-                resolution.paths.curve_identities,
+                &index,
                 resolution.paths.sketch_entities,
             )
             .map(|entity| entity.id().clone())
@@ -56,6 +60,7 @@ fn entity_selection_curves(
     group: &DesignConstructionOperandGroup,
     stream: &str,
     resolution: &SketchProfileResolution<'_>,
+    index: &SketchCurveIndex<'_>,
 ) -> Option<(SketchId, Vec<SketchEntityId>)> {
     let names = resolution
         .paths
@@ -79,12 +84,21 @@ fn entity_selection_curves(
         stream,
         owner.into(),
     )?);
-    let index = SketchCurveIndex::new(resolution.paths.curve_identities);
-    let curves = resolution
-        .paths
-        .curve_identities
+    let primaries: FastSet<u64> = names.iter().map(|name| name.primary).collect();
+    let curves = index
+        .owner_curves(stream, owner)
         .iter()
-        .filter(|curve| names.iter().any(|name| name.names(curve)))
+        .copied()
+        .filter(|curve| {
+            let primary = curve.primary_id.get();
+            primaries.contains(&primary)
+                && names.iter().any(|name| {
+                    name.primary == primary
+                        && name
+                            .secondary
+                            .is_none_or(|secondary| curve.secondary_id == secondary)
+                })
+        })
         .map(|curve| index.entity_id(&id, curve))
         .collect();
     Some((id, curves))

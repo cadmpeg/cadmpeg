@@ -32,6 +32,8 @@
 //! changed solids, and keeps the cosmetic weld geometry in the native records
 //! under `assembly.cosmetic-weld-native`.
 
+#![cfg_attr(not(test), deny(clippy::arithmetic_side_effects))]
+
 use std::collections::{HashMap, HashSet};
 
 use cadmpeg_core::decode::{DecodeContext, View};
@@ -53,9 +55,7 @@ use crate::rse::{RseInventory, SegmentKind};
 pub(crate) const PARTICIPANT_BODY_TYPE: [u8; 16] = [
     0x4e, 0xe1, 0x9b, 0x65, 0xd5, 0x11, 0x40, 0xf3, 0x10, 0x00, 0x25, 0x97, 0x99, 0x49, 0x09, 0xb5,
 ];
-pub(crate) const BODY_NODE_TYPE: [u8; 16] = [
-    0x47, 0x4d, 0x87, 0x90, 0xd0, 0x11, 0xf8, 0xd1, 0x00, 0x08, 0xca, 0xbc, 0x06, 0x63, 0xdc, 0x09,
-];
+pub(crate) const BODY_NODE_TYPE: [u8; 16] = crate::pmdc::inventor_id(0x9087_4d47);
 pub(crate) const WELDMENT_RECORD_TYPE: [u8; 16] = [
     0xd0, 0x05, 0xd7, 0x58, 0x5a, 0x45, 0x23, 0x44, 0xf4, 0x1f, 0x58, 0x85, 0x40, 0x4b, 0x6c, 0xe8,
 ];
@@ -77,7 +77,10 @@ pub(crate) struct ChangedSolids {
     pub(crate) unknown_entries: usize,
 }
 
-pub(crate) fn joins(ctx: &DecodeContext<'_>, document: &RseInventory<'_>) -> ChangedSolids {
+pub(crate) fn joins(
+    ctx: &DecodeContext<'_>,
+    document: &RseInventory<'_>,
+) -> Result<ChangedSolids, CodecError> {
     let mut result = ChangedSolids::default();
     let mut descriptors: HashMap<u32, (u32, u8)> = HashMap::new();
     let mut ambiguous: HashSet<u32> = HashSet::new();
@@ -86,7 +89,9 @@ pub(crate) fn joins(ctx: &DecodeContext<'_>, document: &RseInventory<'_>) -> Cha
             if record.type_id != crate::feature::KERNEL_ENTITY_LINK_TYPE {
                 continue;
             }
-            result.descriptors += 1;
+            result.descriptors = result.descriptors.checked_add(1).ok_or_else(|| {
+                CodecError::malformed("Inventor changed solid descriptor count overflows")
+            })?;
             let Ok(link) = crate::feature::parse_kernel_entity_link(record.payload, version) else {
                 continue;
             };
@@ -111,7 +116,14 @@ pub(crate) fn joins(ctx: &DecodeContext<'_>, document: &RseInventory<'_>) -> Cha
             if record.type_id == PARTICIPANT_BODY_TYPE {
                 match participant_body(ctx, &records, record.payload, version) {
                     Ok(Some(join)) => {
-                        result.unknown_entries += join.unknown;
+                        result.unknown_entries = result
+                            .unknown_entries
+                            .checked_add(join.unknown)
+                            .ok_or_else(|| {
+                            CodecError::malformed(
+                                "Inventor changed solid unknown entry count overflows",
+                            )
+                        })?;
                         for index in join.indices {
                             match descriptors.get(&index) {
                                 Some((entity_id, _)) => {
@@ -121,12 +133,27 @@ pub(crate) fn joins(ctx: &DecodeContext<'_>, document: &RseInventory<'_>) -> Cha
                                         entity_id: *entity_id,
                                     });
                                 }
-                                None => result.unjoined_bodies += 1,
+                                None => {
+                                    result.unjoined_bodies = result
+                                        .unjoined_bodies
+                                        .checked_add(1)
+                                        .ok_or_else(|| {
+                                            CodecError::malformed(
+                                                "Inventor changed solid unjoined body count overflows",
+                                            )
+                                        })?;
+                                }
                             }
                         }
                     }
-                    Ok(None) => result.unjoined_bodies += 1,
-                    Err(_) => result.unjoined_bodies += 1,
+                    Ok(None) | Err(_) => {
+                        result.unjoined_bodies =
+                            result.unjoined_bodies.checked_add(1).ok_or_else(|| {
+                                CodecError::malformed(
+                                    "Inventor changed solid unjoined body count overflows",
+                                )
+                            })?;
+                    }
                 }
             } else if record.type_id == WELDMENT_RECORD_TYPE {
                 for index in weldment_body_indices(&records, record.payload, version) {
@@ -142,7 +169,9 @@ pub(crate) fn joins(ctx: &DecodeContext<'_>, document: &RseInventory<'_>) -> Cha
                         }
                         (2, Some((_, 4))) => {
                             named.insert(index);
-                            result.cosmetic += 1;
+                            result.cosmetic = result.cosmetic.checked_add(1).ok_or_else(|| {
+                                CodecError::malformed("Inventor cosmetic weld count overflows")
+                            })?;
                         }
                         _ => {}
                     }
@@ -150,12 +179,18 @@ pub(crate) fn joins(ctx: &DecodeContext<'_>, document: &RseInventory<'_>) -> Cha
             }
         }
     }
-    result.unjoined_descriptors = ambiguous.len()
-        + descriptors
-            .keys()
-            .filter(|index| !named.contains(index))
-            .count();
-    result
+    result.unjoined_descriptors = ambiguous
+        .len()
+        .checked_add(
+            descriptors
+                .keys()
+                .filter(|index| !named.contains(index))
+                .count(),
+        )
+        .ok_or_else(|| {
+            CodecError::malformed("Inventor unjoined body descriptor count overflows")
+        })?;
+    Ok(result)
 }
 
 fn weldment_body_indices(records: &SegmentRecords<'_>, payload: View<'_>, version: u8) -> Vec<u32> {
@@ -230,7 +265,9 @@ pub(crate) fn participant_body(
         if word == 2 {
             references.push(reference);
         } else {
-            unknown += 1;
+            unknown = unknown.checked_add(1).ok_or_else(|| {
+                CodecError::malformed("Inventor participant body unknown entry count overflows")
+            })?;
         }
     }
     cursor.finish("participant body")?;
@@ -313,8 +350,12 @@ pub(crate) fn emit(
     losses: &mut Vec<LossNote>,
     given_up: &mut Vec<GivenUpPart>,
 ) -> Result<Option<cadmpeg_asm::brep::transfer::AsmTransferRemainder>, CodecError> {
-    let joined = joins(ctx, document);
-    let expected = joined.solids.len() + joined.beads.len();
+    let joined = joins(ctx, document)?;
+    let expected = joined
+        .solids
+        .len()
+        .checked_add(joined.beads.len())
+        .ok_or_else(|| CodecError::malformed("Inventor changed solid count overflows"))?;
     if expected == 0 && joined.descriptors == 0 {
         return Ok(None);
     }
@@ -342,7 +383,9 @@ pub(crate) fn emit(
             root_occurrences.contains(&id)
         };
         if !placed {
-            unplaced += 1;
+            unplaced = unplaced.checked_add(1).ok_or_else(|| {
+                CodecError::malformed("Inventor unplaced changed solid count overflows")
+            })?;
         }
     }
     let retained = |losses: &mut Vec<LossNote>, detail: String| {
@@ -434,16 +477,24 @@ pub(crate) fn emit(
         || !decoded.brep.undecoded_procedural_curve_edges.is_empty()
         || !decoded.brep.approximated_procedural_curve_edges.is_empty()
     {
+        let unresolved_records = withheld
+            .len()
+            .checked_add(decoded.brep.withheld.len())
+            .and_then(|count| {
+                count.checked_add(decoded.brep.undecoded_procedural_curve_edges.len())
+            })
+            .and_then(|count| {
+                count.checked_add(decoded.brep.approximated_procedural_curve_edges.len())
+            })
+            .ok_or_else(|| {
+                CodecError::malformed("Inventor changed solid residual count overflows")
+            })?;
         retained(
             losses,
             format!(
                 "Retained the {expected} changed solid(s) and weld bead bod(ies) of the \
-                 assembly's own features as native records: the kernel stream decode left {} \
-                 record(s) without a disposition.",
-                withheld.len()
-                    + decoded.brep.withheld.len()
-                    + decoded.brep.undecoded_procedural_curve_edges.len()
-                    + decoded.brep.approximated_procedural_curve_edges.len()
+                 assembly's own features as native records: the kernel stream decode left \
+                 {unresolved_records} record(s) without a disposition."
             ),
         );
         return Ok(None);
@@ -496,10 +547,14 @@ pub(crate) fn emit(
         };
         let occurrence = solid.path[0];
         if seen.insert((occurrence, body)) {
-            let at = *positions.entry(occurrence).or_insert_with(|| {
-                entries.push((occurrence, Vec::new()));
-                entries.len() - 1
-            });
+            let at = match positions.entry(occurrence) {
+                std::collections::hash_map::Entry::Occupied(entry) => *entry.get(),
+                std::collections::hash_map::Entry::Vacant(entry) => {
+                    let at = entries.len();
+                    entries.push((occurrence, Vec::new()));
+                    *entry.insert(at)
+                }
+            };
             entries[at].1.push(body.clone());
         }
     }

@@ -7,17 +7,20 @@ use cadmpeg_ir::eval::{self, admission::EvaluationAdmission};
 use cadmpeg_ir::geometry::nurbs::NurbsSurface;
 
 fn decode(bytes: &[u8]) -> Option<NurbsSurface> {
-    a5_surface(
-        bytes,
-        ConsolidatedFrame {
-            pos: 0,
-            payload: 0,
-            end: bytes.len(),
-            header_token: 5,
-        },
-        &mut LaneRefusals::new(),
-        true,
-    )
+    crate::test_support::with_service_context(|ctx| {
+        a5_surface(
+            ctx,
+            bytes,
+            ConsolidatedFrame {
+                pos: 0,
+                payload: 0,
+                end: bytes.len(),
+                header_token: 5,
+            },
+            &mut LaneRefusals::new(),
+            true,
+        )
+    })
     .expect("bounded surface parser")
     .map(|surface| surface.geometry)
 }
@@ -132,17 +135,20 @@ fn mode_05_unusable_weights_records_refusal() {
     }
     bytes.extend(a5_surface_tail());
     let mut refusal = LaneRefusals::new();
-    let decoded = a5_surface(
-        &bytes,
-        ConsolidatedFrame {
-            pos: 0,
-            payload: 0,
-            end: bytes.len(),
-            header_token: 5,
-        },
-        &mut refusal,
-        true,
-    )
+    let decoded = crate::test_support::with_service_context(|ctx| {
+        a5_surface(
+            ctx,
+            &bytes,
+            ConsolidatedFrame {
+                pos: 0,
+                payload: 0,
+                end: bytes.len(),
+                header_token: 5,
+            },
+            &mut refusal,
+            true,
+        )
+    })
     .expect("bounded surface parser");
     assert!(decoded.is_none());
     assert!(

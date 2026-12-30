@@ -338,3 +338,56 @@ fn a_sector_of_the_unobserved_quadrant_is_counted_as_assumed() {
         (None, [true, false])
     );
 }
+
+/// A frame outside the payloads counts only for the angle that it states.
+#[test]
+fn an_angle_that_a_frame_outside_the_payloads_does_not_state_is_not_counted() {
+    let parameters = [angle_parameter(SIXTY_DEGREES)];
+    let parameter = neutral_parameter_id(&parameters[0]);
+    let ends = positions(end_first(0.0), end_first(SIXTY_DEGREES));
+    let mut bytes = measurement(SIXTY_DEGREES, 3, ends);
+    bytes.extend_from_slice(&ANGLE_KIND.to_le_bytes());
+    let mut frame = crate::design::test_support::typed_annotation_of(STREAM, bytes);
+    let id = |of: &str| SketchEntityId::mint(format!("synthetic:test:id#{of}")).unwrap();
+    for (held, native_ref, counted) in [
+        (true, "companion", true),
+        (false, "companion", false),
+        (false, frame.id.clone().as_str(), true),
+    ] {
+        frame.companion_record_index = held.then_some(frame.governing_companion_record_index);
+        let inputs = DimensionConstraintInputs {
+            placements: &[],
+            parameters: &parameters,
+            owners: &[owner(SIXTY_DEGREES)],
+            pairs: &[],
+            groups: &[],
+            annotation_frames: std::slice::from_ref(&frame),
+            null_pairs: &[],
+            companions: &[],
+            recipe_records: &[],
+            points: &[],
+            curves: &[],
+            entities: &[],
+        };
+        let angle = |sweep| crate::design::sketches::SketchConstraint {
+            id: cadmpeg_ir::design::ids::SketchConstraintId::mint("synthetic:test:id#angle")
+                .unwrap(),
+            sketch: neutral_sketch_id(&placement()),
+            definition: SketchConstraintDefinition::Angle {
+                first: id("first"),
+                second: id("second"),
+                sweep,
+                parameter: parameter.clone(),
+            },
+            driving: None,
+            native_ref: Some(native_ref.to_owned()),
+        };
+        let swept = angle(Some(AngleSweep {
+            second_reversed: false,
+            clockwise: false,
+        }));
+        let expected = counted.then_some(parameter.clone()).into_iter().collect();
+        assert_eq!(angles_without_sector(&inputs, &[angle(None)]), expected);
+        assert_eq!(angles_of_assumed_quadrant(&inputs, &[swept]), expected);
+    }
+}

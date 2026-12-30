@@ -4,7 +4,7 @@ use std::collections::BTreeSet;
 
 use crate::validate::process::fixture::{assert_error, assert_finding};
 use cadmpeg_ir::design::dimension::{Dimension, ParamRef, ParameterRef, RefTarget};
-use cadmpeg_ir::design::expr::{Expression, ExpressionDialect, Neutral, Node};
+use cadmpeg_ir::design::expr::{Expression, ExpressionDialect, ExpressionToken, Neutral, Node};
 use cadmpeg_ir::process::groups::ProcessDefinition;
 use cadmpeg_ir::process::setup::JobKind;
 use cadmpeg_ir::process::Choice;
@@ -72,4 +72,24 @@ fn a_parameter_expressions_missing_reference_is_reported_once() {
             .collect();
         assert_eq!(findings.len(), 1, "{findings:#?}");
     }
+}
+
+#[test]
+fn a_process_source_expression_names_one_unplaced_reference_twice() {
+    let reference = ParamRef::Process(id("parameter", "depth"));
+    let mut ir = document();
+    ir.process.parameters[0].definition = ProcessDefinition::Expression(Expression::Source {
+        dialect: ExpressionDialect::FusionCam,
+        tokens: vec![ExpressionToken::Text("1".to_owned())],
+        unplaced: vec![reference.clone(), reference],
+    });
+    let findings: Vec<_> = crate::validate::validate_neutral(&ir)
+        .unwrap()
+        .findings
+        .into_iter()
+        .filter(|finding| {
+            finding.rule.as_str() == "design.source-expression-repeats-unplaced-reference"
+        })
+        .collect();
+    assert_eq!(findings.len(), 1, "{findings:#?}");
 }

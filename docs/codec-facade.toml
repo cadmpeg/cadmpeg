@@ -91,7 +91,7 @@ fuzz_reason = "focused targets call SatCodec"
 
 [[crate]]
 id = "solidcraft"
-names = ["SolidcraftCodec", "SolidcraftEncoder", "StepExporter"]
+names = ["SolidcraftCodec", "SolidcraftEncoder", "StepExporter", "export_step_with"]
 fuzz = "required"
 
 [[crate]]
@@ -105,6 +105,9 @@ names = [
     "StepCodec",
     "StepWriteOptions",
     "StepXmlWriteOptions",
+    "ManufacturingLinksExportPolicy",
+    "DesignRecipeExportPolicy",
+    "ConfigurationControlExportPolicy",
     "Ap242XmlSchemaVersion",
     "StepSchema",
     "RegionShells",

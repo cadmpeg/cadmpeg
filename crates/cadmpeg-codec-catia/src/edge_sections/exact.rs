@@ -1,6 +1,8 @@
 // SPDX-License-Identifier: Apache-2.0
 //! Lines and conics that hold the section of two surfaces.
 
+#![cfg_attr(not(test), deny(clippy::arithmetic_side_effects))]
+
 use std::f64::consts::{PI, TAU};
 
 use cadmpeg_core::convert::f64_from_index;
@@ -25,6 +27,10 @@ use cadmpeg_ir::eval::normal_pair::NormalPair;
 use crate::support::Foot;
 
 const EXACT_MM: f64 = 1.0e-5;
+/// A step this far past a half turn is still that half turn. `atan2` of a
+/// displayed point can sit a few ulps over `PI`, and folding those steps
+/// the other way cancels two half turns to nothing.
+const HALF_TURN_SLACK: f64 = 1.0e-6;
 const CONTACT_MM: f64 = 1.0e-2;
 const PASSED_MM: f64 = 2.0e-3;
 const PARALLEL_SINE: f64 = 1.0e-6;
@@ -249,6 +255,10 @@ fn follows_trace(
     Ok(true)
 }
 
+fn sub_vec(a: Vector3, b: Vector3) -> Vector3 {
+    Vector3::new(a.x - b.x, a.y - b.y, a.z - b.z)
+}
+
 fn interior_contact(
     sides: &Sides<'_, '_, '_, '_>,
     curve: &SolvedCurveGeometry,
@@ -260,8 +270,11 @@ fn interior_contact(
     }
     let mut near = [None, None];
     for step in 0..MEASURES {
-        let fraction = f64_from_index(2 * step + 1)
-            .zip(f64_from_index(2 * MEASURES))
+        let fraction = step
+            .checked_mul(2)
+            .and_then(|n| n.checked_add(1))
+            .and_then(f64_from_index)
+            .zip(MEASURES.checked_mul(2).and_then(f64_from_index))
             .map_or(0.5, |(step, steps)| step / steps);
         let parameter = range[0] + (range[1] - range[0]) * fraction;
         let Some(point) = finite_or_refusal(cadmpeg_ir::eval::decode::curve_point(
@@ -331,8 +344,11 @@ fn measured(
     let mut distance = 0.0_f64;
     let mut near = vec![None; sides.supports.len()];
     for step in 0..MEASURES {
-        let fraction = f64_from_index(2 * step + 1)
-            .zip(f64_from_index(2 * MEASURES))
+        let fraction = step
+            .checked_mul(2)
+            .and_then(|n| n.checked_add(1))
+            .and_then(f64_from_index)
+            .zip(MEASURES.checked_mul(2).and_then(f64_from_index))
             .map_or(0.5, |(step, steps)| step / steps);
         let parameter = range[0] + (range[1] - range[0]) * fraction;
         let Some((parameter, point)) = point_at(parameter)? else {
@@ -372,7 +388,7 @@ fn line(points: &[Point3]) -> Option<Arc> {
     for point in points {
         let arm = point.vector_from(first);
         let along = arm.dot(direction);
-        if (arm - direction.scale(along)).norm() > PASSED_MM || along < reached - PASSED_MM {
+        if sub_vec(arm, direction.scale(along)).norm() > PASSED_MM || along < reached - PASSED_MM {
             return None;
         }
         reached = along;
@@ -413,7 +429,7 @@ impl Axis {
         let parallel = |a: Vector3, b: Vector3| a.cross(b).norm() <= PARALLEL_SINE;
         let holds = |origin: Point3, direction: Vector3, point: Point3| {
             let arm = point.vector_from(origin);
-            (arm - direction.scale(arm.dot(direction))).norm() <= COAXIAL_MM
+            sub_vec(arm, direction.scale(arm.dot(direction))).norm() <= COAXIAL_MM
         };
         match (self, other) {
             (Self::Line(origin, a), Self::Line(point, b)) => {
@@ -445,7 +461,7 @@ fn common_axis_circle(solved: &[&SolvedSurfaceGeometry], points: &[Point3]) -> O
         let arm = point.vector_from(origin);
         let along = arm.dot(axis);
         height += along / count;
-        radius += (arm - axis.scale(along)).norm() / count;
+        radius += sub_vec(arm, axis.scale(along)).norm() / count;
     }
     for surface in [first, second] {
         if let SolvedSurfaceGeometry::Cylinder(cylinder) = surface {
@@ -460,7 +476,7 @@ fn common_axis_circle(solved: &[&SolvedSurfaceGeometry], points: &[Point3]) -> O
 
 fn circle(center: Point3, axis: Vector3, radius: f64, points: &[Point3]) -> Option<Arc> {
     let arm = points.first()?.vector_from(center);
-    let reference = (arm - axis.scale(arm.dot(axis))).unit()?;
+    let reference = sub_vec(arm, axis.scale(arm.dot(axis))).unit()?;
     let across = axis.cross(reference);
     let sweep = sweep(points, |point| {
         let arm = point.vector_from(center);
@@ -499,8 +515,12 @@ fn one_sphere_circle(
 fn sweep(points: &[Point3], angle: impl Fn(Point3) -> f64) -> Option<f64> {
     let mut total = 0.0;
     for pair in points.windows(2) {
-        let step = (angle(pair[1]) - angle(pair[0])).rem_euclid(TAU);
-        total += if step > PI { step - TAU } else { step };
+        let step = f64::rem_euclid(angle(pair[1]) - angle(pair[0]), TAU);
+        total += if step > PI + HALF_TURN_SLACK {
+            step - TAU
+        } else {
+            step
+        };
     }
     (total != 0.0 && total.abs() <= TAU + EXACT_MM).then_some(total)
 }
@@ -618,7 +638,8 @@ fn cone_conic(
     // and these fix the middle weight.
     let to_middle = middle.vector_from(*first);
     let area = to_middle.cross(chord).dot(normal);
-    let weight = points[1..points.len() - 1]
+    let inner_points = points.split_first()?.1.split_last()?.1;
+    let weight = inner_points
         .iter()
         .filter_map(|point| {
             let arm = point.vector_from(*first);
@@ -671,8 +692,13 @@ fn feet_on_one_side(
     points: &[Point3],
 ) -> Result<Option<Vec<Foot>>, ResourceLimit> {
     let middle = feet.len() / 2;
-    let up = (middle + 1..feet.len()).map(|at| (at, at - 1));
-    let down = (0..middle).rev().map(|at| (at, at + 1));
+    let Some(down_end) = middle.checked_add(1) else {
+        return Ok(Some(feet));
+    };
+    let up = (middle..feet.len())
+        .zip(down_end..feet.len())
+        .map(|(beside, at)| (at, beside));
+    let down = (0..middle).zip(1..down_end).rev();
     for (at, beside) in up.chain(down) {
         let near = Some(feet[beside]);
         let Some(foot) = sides.supports[side].foot_beside(sides.ctx, points[at], near)? else {
@@ -757,7 +783,7 @@ fn isoline_of_feet(
 
 #[cfg(test)]
 mod tests {
-    use std::f64::consts::TAU;
+    use std::f64::consts::{PI, TAU};
 
     use cadmpeg_ir::geometry::analytic::{CylinderSurface, PlaneSurface};
     use cadmpeg_ir::geometry::{SolvedCurveGeometry, SolvedSurfaceGeometry};
@@ -768,13 +794,40 @@ mod tests {
     #[test]
     fn two_steps_of_a_half_turn_make_a_full_circle() {
         let origin = Point3::new(0.0, 0.0, 0.0);
-        let (x, z) = (Vector3::new(1.0, 0.0, 0.0), Vector3::new(0.0, 0.0, 1.0));
-        let cylinder =
-            SolvedSurfaceGeometry::Cylinder(CylinderSurface::try_new(origin, z, x, 2.0).unwrap());
-        let plane = SolvedSurfaceGeometry::Plane(PlaneSurface::try_new(origin, z, x).unwrap());
-        let points = [2.0, -2.0, 2.0].map(|x| Point3::new(x, 0.0, 0.0));
-        let (curve, range) = common_axis_circle(&[&cylinder, &plane], &points).unwrap();
-        assert!(matches!(curve, SolvedCurveGeometry::Circle(_)));
-        assert_eq!(range, [0.0, TAU]);
+        let frames = [
+            (
+                Vector3::new(0.0, 0.0, 1.0),
+                Vector3::new(1.0, 0.0, 0.0),
+                0.0,
+            ),
+            (
+                Vector3::new(1.0, 1.0, 1.0),
+                Vector3::new(0.0, 1.0, 0.0),
+                0.0,
+            ),
+            (
+                Vector3::new(0.2, -0.5, 0.8),
+                Vector3::new(1.0, 0.3, -0.4),
+                1.0e-8,
+            ),
+        ];
+        for (axis, x_axis, past) in frames {
+            let axis = axis.unit().unwrap();
+            let x_axis = (x_axis - axis.scale(x_axis.dot(axis))).unit().unwrap();
+            let y_axis = axis.cross(x_axis);
+            let at = |angle: f64| {
+                origin.translated(x_axis.scale(angle.cos()) + y_axis.scale(angle.sin()), 2.0)
+            };
+            let points = [at(0.0), at(PI + past), at(0.0)];
+            let cylinder = SolvedSurfaceGeometry::Cylinder(
+                CylinderSurface::try_new(origin, axis, x_axis, 2.0).unwrap(),
+            );
+            let plane =
+                SolvedSurfaceGeometry::Plane(PlaneSurface::try_new(origin, axis, x_axis).unwrap());
+            let (curve, range) = common_axis_circle(&[&cylinder, &plane], &points)
+                .expect("two half turns are one circle");
+            assert!(matches!(curve, SolvedCurveGeometry::Circle(_)));
+            assert_eq!(range, [0.0, TAU]);
+        }
     }
 }

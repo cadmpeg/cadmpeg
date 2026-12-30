@@ -12,6 +12,8 @@
 //! participant's body before the feature, so the operation's effect is not
 //! checked. An item that fails a gate stays in the native records.
 
+#![cfg_attr(not(test), deny(clippy::arithmetic_side_effects))]
+
 use std::collections::{BTreeMap, HashSet};
 
 use cadmpeg_core::decode::DecodeContext;
@@ -110,13 +112,13 @@ pub(crate) fn project(
             let feature = feature(joined, participants)?;
             ctx.charge_entities(1, "project Inventor assembly feature")?;
             match joined.kind {
-                FeatureKind::Extrusion => counts.extrusions += 1,
-                FeatureKind::Revolution => counts.revolutions += 1,
-                FeatureKind::Hole => counts.holes += 1,
-                FeatureKind::Fillet => counts.fillets += 1,
-                FeatureKind::Chamfer => counts.chamfers += 1,
+                FeatureKind::Extrusion => bump_count(&mut counts.extrusions, "extrusion")?,
+                FeatureKind::Revolution => bump_count(&mut counts.revolutions, "revolution")?,
+                FeatureKind::Hole => bump_count(&mut counts.holes, "hole")?,
+                FeatureKind::Fillet => bump_count(&mut counts.fillets, "fillet")?,
+                FeatureKind::Chamfer => bump_count(&mut counts.chamfers, "chamfer")?,
             }
-            counts.projected += 1;
+            bump_count(&mut counts.projected, "projected")?;
             features.push(feature);
         }
     } else {
@@ -124,7 +126,7 @@ pub(crate) fn project(
             rejected.push((joined.identity.clone(), Rejection::Occurrence));
         }
     }
-    charge_rejections(&rejected, losses);
+    charge_rejections(&rejected, losses)?;
     losses.extend(InventorLossCode::AssemblyFeatureOperandsNative.counted(
         counts.projected,
         |count| {
@@ -161,28 +163,36 @@ pub(crate) fn project(
     Ok(counts)
 }
 
+fn bump_count(count: &mut usize, label: &str) -> Result<(), CodecError> {
+    *count = count.checked_add(1).ok_or_else(|| {
+        CodecError::malformed(format!("Inventor assembly feature {label} count overflow"))
+    })?;
+    Ok(())
+}
+
 fn charge_rejections(
     rejected: &[(crate::record_identity::RecordIdentity, Rejection)],
     losses: &mut Vec<LossNote>,
-) {
+) -> Result<(), CodecError> {
     if rejected.is_empty() {
-        return;
+        return Ok(());
     }
-    let mut holder = 0usize;
-    let mut node = 0usize;
-    let mut participants = 0usize;
-    let mut occurrence = 0usize;
+    let mut holder = 0_usize;
+    let mut node = 0_usize;
+    let mut participants = 0_usize;
+    let mut occurrence = 0_usize;
     let mut items = NamedCount::showing(MAX_LOSS_EXAMPLES);
     for (identity, reason) in rejected {
         match reason {
-            Rejection::Holder => holder += 1,
-            Rejection::Node => node += 1,
-            Rejection::Participants => participants += 1,
-            Rejection::Occurrence => occurrence += 1,
+            Rejection::Holder => bump_count(&mut holder, "rejected holder")?,
+            Rejection::Node => bump_count(&mut node, "rejected node")?,
+            Rejection::Participants => bump_count(&mut participants, "rejected participants")?,
+            Rejection::Occurrence => bump_count(&mut occurrence, "rejected occurrence")?,
         }
-        items.push(format_args!(
-            "inventor:pmdc:assembly-feature-item#{}-{}",
-            identity.segment_token, identity.record_ordinal
+        items.push(crate::record_identity::record_id(
+            "assembly-feature-item",
+            &identity.segment_token,
+            identity.record_ordinal,
         ));
     }
     losses.push(InventorLossCode::AssemblyFeatureNative.note(format!(
@@ -193,6 +203,7 @@ fn charge_rejections(
         items.count(),
         items.separated("; ")
     )));
+    Ok(())
 }
 
 fn feature(joined: &Joined, participants: Vec<OccurrenceId>) -> Result<Feature, CodecError> {
@@ -216,10 +227,7 @@ fn feature(joined: &Joined, participants: Vec<OccurrenceId>) -> Result<Feature, 
         FeatureKind::Chamfer => OperationFamily::Chamfer,
     };
     Ok(Feature {
-        native_ref: native_record_id(format!(
-            "inventor:pmdc:assembly-feature-item#{}-{}",
-            joined.identity.segment_token, joined.identity.record_ordinal
-        )),
+        native_ref: native_record_id(joined.identity.id("assembly-feature-item")),
         ..Feature::new(
             FeatureId::compose(
                 &cadmpeg_ir::identity_namespace!("inventor", "design", "feature"),

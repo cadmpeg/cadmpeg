@@ -10,6 +10,7 @@ use cadmpeg_f3d_native::records::feature::swept_selection::{
     DesignSelectedProfile, DesignSweptSelection,
 };
 use cadmpeg_f3d_native::records::recipes::DesignComponentNamingSpace;
+
 mod inputs;
 mod stored_owner;
 fn scope(record: u32, kind: DesignFeatureKind) -> DesignParameterScope {
@@ -737,11 +738,12 @@ fn history_state(history: &str, state_id: i64, node: i64) -> crate::test_support
         Vec::new(),
     )
 }
-#[test]
-fn product_history_owner_follows_the_component_that_creates_the_edited_body() {
-    let mut document =
-        Document::new([20, 40, 50].map(|record| (record, DesignFeatureKind::Extrude)));
-    for (record, previous, state) in [(20, 1, 2), (40, 2, 3), (50, 1, 5)] {
+fn with_history_chain(
+    document: &mut Document,
+    steps: &[(u32, i64, i64)],
+    histories: &[(&str, &[i64])],
+) {
+    for &(record, previous, state) in steps {
         document
             .scope(record)
             .try_edit(|draft| {
@@ -751,26 +753,30 @@ fn product_history_owner_follows_the_component_that_creates_the_edited_body() {
             })
             .unwrap();
     }
-    document.native.asm_histories = vec![
-        crate::test_support::history::history(
-            "a".into(),
-            0,
-            None,
-            false,
-            vec![
-                history_state("a", 3, 0),
-                history_state("a", 2, 1),
-                history_state("a", 1, 2),
-            ],
-        ),
-        crate::test_support::history::history(
-            "b".into(),
-            0,
-            None,
-            false,
-            vec![history_state("b", 5, 0), history_state("b", 1, 1)],
-        ),
-    ];
+    document.native.asm_histories = histories
+        .iter()
+        .map(|&(name, state_ids)| {
+            let states = state_ids
+                .iter()
+                .enumerate()
+                .map(|(node_index, &state_id)| {
+                    history_state(name, state_id, i64::try_from(node_index).unwrap())
+                })
+                .collect();
+            crate::test_support::history::history(name.into(), 0, None, false, states)
+        })
+        .collect();
+}
+
+#[test]
+fn product_history_owner_follows_the_component_that_creates_the_edited_body() {
+    let mut document =
+        Document::new([20, 40, 50].map(|record| (record, DesignFeatureKind::Extrude)));
+    with_history_chain(
+        &mut document,
+        &[(20, 1, 2), (40, 2, 3), (50, 1, 5)],
+        &[("a", &[3, 2, 1]), ("b", &[5, 1])],
+    );
     assert_eq!(document.owner(20), Some(0));
     assert_eq!(document.owner(40), Some(0));
     assert_eq!(document.owner(50), Some(1));

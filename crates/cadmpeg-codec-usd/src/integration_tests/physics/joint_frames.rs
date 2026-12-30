@@ -42,7 +42,10 @@ fn a_joint_side_on_an_element_is_written_at_its_resolved_frame() {
         "{text}"
     );
     let again = decode(&text);
-    let (Some(_), frame) = crate::joint::side(&joints(again.ir())[0].connectors[0]).unwrap() else {
+    let (Some(_), frame) = joints(again.ir())[0].connectors[0]
+        .component_frame()
+        .unwrap()
+    else {
         panic!("a side on a component")
     };
     let origin = frame.affine_rows().map(|row| row[3]);
@@ -52,7 +55,7 @@ fn a_joint_side_on_an_element_is_written_at_its_resolved_frame() {
 #[test]
 fn the_second_frame_of_an_opposed_joint_is_turned_over() {
     let axis = |ir: &cadmpeg_ir::CadIr| {
-        let (_, frame) = crate::joint::side(&joints(ir)[0].connectors[1]).unwrap();
+        let (_, frame) = joints(ir)[0].connectors[1].component_frame().unwrap();
         frame.affine_rows().map(|row| row[2])
     };
     let (mut ir, _, _) = decode(LAYER).into_parts();

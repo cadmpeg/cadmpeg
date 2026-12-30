@@ -1,6 +1,8 @@
 // SPDX-License-Identifier: Apache-2.0
 //! `OpenSCAD` `.csg` and `.scad` document decoding into [`cadmpeg_ir::CadIr`].
 
+#![cfg_attr(not(test), deny(clippy::arithmetic_side_effects))]
+
 use std::collections::{BTreeMap, BTreeSet};
 
 use cadmpeg_core::decode::{DecodeContext, View, WorkBudget};
@@ -181,7 +183,7 @@ pub(crate) fn decode(
         };
 
         lowerer.lower_document(&parsed.statements)?;
-        let external_count = lowerer.emit_external_assets();
+        let external_count = lowerer.emit_external_assets()?;
         let has_design = !lowerer.members.is_empty() || !lowerer.ir.design.parameters.is_empty();
         let has_model =
             has_design || !lowerer.ir.model.tessellations.is_empty() || external_count > 0;
@@ -406,6 +408,14 @@ fn emit_summary_losses(counts: &LowerCounts, external_count: usize, losses: &mut
     }
 }
 
+fn checked_inc(counter: &mut usize, context: &'static str) -> Result<(), CodecError> {
+    let next = (*counter)
+        .checked_add(1)
+        .ok_or_else(|| CodecError::Malformed(format!("{context} overflow")))?;
+    *counter = next;
+    Ok(())
+}
+
 impl Lowerer<'_> {
     fn lower_document(&mut self, stmts: &[Stmt]) -> Result<(), CodecError> {
         // First pass: collect top-level assignments (last assignment per name wins
@@ -437,7 +447,10 @@ impl Lowerer<'_> {
                 Stmt::ModuleDecl {
                     name, params, body, ..
                 } => {
-                    self.counts.procedural_unevaluated += 1;
+                    checked_inc(
+                        &mut self.counts.procedural_unevaluated,
+                        "OpenSCAD procedural counter",
+                    )?;
                     if self.native_modules.len() < MAX_NATIVE_RECORDS {
                         let idx = self.native_modules.len();
                         self.native_modules.push(NativeModuleRecord {
@@ -454,7 +467,10 @@ impl Lowerer<'_> {
                     raw_body,
                     ..
                 } => {
-                    self.counts.procedural_unevaluated += 1;
+                    checked_inc(
+                        &mut self.counts.procedural_unevaluated,
+                        "OpenSCAD procedural counter",
+                    )?;
                     if self.native_functions.len() < MAX_NATIVE_RECORDS {
                         let idx = self.native_functions.len();
                         self.native_functions.push(NativeFunctionRecord {
@@ -589,13 +605,19 @@ impl Lowerer<'_> {
                 Ok(Vec::new())
             }
             Stmt::Assign { .. } | Stmt::ModuleDecl { .. } | Stmt::FunctionDecl { .. } => {
-                self.counts.procedural_unevaluated += 1;
+                checked_inc(
+                    &mut self.counts.procedural_unevaluated,
+                    "OpenSCAD procedural counter",
+                )?;
                 Ok(Vec::new())
             }
             Stmt::Block { statements, .. } => {
                 let mut out = Vec::new();
+                let next_depth = depth.checked_add(1).ok_or_else(|| {
+                    CodecError::Malformed("OpenSCAD lowering depth overflow".to_owned())
+                })?;
                 for child in statements {
-                    out.extend(self.lower_stmt(child, xform, color, depth + 1)?);
+                    out.extend(self.lower_stmt(child, xform, color, next_depth)?);
                 }
                 Ok(out)
             }
@@ -605,7 +627,10 @@ impl Lowerer<'_> {
                 else_body,
                 ..
             } => {
-                self.counts.procedural_unevaluated += 1;
+                checked_inc(
+                    &mut self.counts.procedural_unevaluated,
+                    "OpenSCAD procedural counter",
+                )?;
                 if self.native_controls.len() < MAX_NATIVE_RECORDS {
                     let idx = self.native_controls.len();
                     self.native_controls.push(NativeControlRecord {
@@ -633,6 +658,7 @@ impl Lowerer<'_> {
                     FeatureOperation::Native {
                         kind: codec_name_for(kind.keyword()),
                         marker: None,
+                        geometry: None,
                         native_options: opts,
                         source_settings: NativeOptions::new(),
                     },
@@ -652,12 +678,18 @@ impl Lowerer<'_> {
         depth: usize,
     ) -> Result<Vec<FeatureId>, CodecError> {
         if call.modifiers.is_disabled() {
-            self.counts.disabled_calls += 1;
+            checked_inc(
+                &mut self.counts.disabled_calls,
+                "OpenSCAD disabled call counter",
+            )?;
             return Ok(Vec::new());
         }
         let Some(builtin) = BuiltinKind::from_name(&call.name) else {
             // User-defined module invocation.
-            self.counts.procedural_unevaluated += 1;
+            checked_inc(
+                &mut self.counts.procedural_unevaluated,
+                "OpenSCAD procedural counter",
+            )?;
             let mut opts = NativeOptions::new();
             opts.insert(
                 cadmpeg_ir::codec_name!("openscad:module"),
@@ -669,6 +701,7 @@ impl Lowerer<'_> {
                 FeatureOperation::Native {
                     kind: cadmpeg_ir::codec_name!("openscad:module_call"),
                     marker: None,
+                    geometry: None,
                     native_options: opts,
                     source_settings: NativeOptions::new(),
                 },
@@ -680,8 +713,11 @@ impl Lowerer<'_> {
         match builtin {
             BuiltinKind::Group => {
                 let mut out = Vec::new();
+                let next_depth = depth.checked_add(1).ok_or_else(|| {
+                    CodecError::Malformed("OpenSCAD lowering depth overflow".to_owned())
+                })?;
                 for child in &call.children {
-                    out.extend(self.lower_stmt(child, xform, color, depth + 1)?);
+                    out.extend(self.lower_stmt(child, xform, color, next_depth)?);
                 }
                 Ok(out)
             }
@@ -690,25 +726,34 @@ impl Lowerer<'_> {
             | BuiltinKind::Scale
             | BuiltinKind::Mirror
             | BuiltinKind::Multmatrix => {
-                self.counts.transforms += 1;
+                checked_inc(&mut self.counts.transforms, "OpenSCAD transform counter")?;
                 if let Some(step) = self.eval_transform(builtin, &call.args) {
                     if let Some(composed) = xform.mul(&step) {
                         let mut out = Vec::new();
+                        let next_depth = depth.checked_add(1).ok_or_else(|| {
+                            CodecError::Malformed("OpenSCAD lowering depth overflow".to_owned())
+                        })?;
                         for child in &call.children {
-                            out.extend(self.lower_stmt(child, composed, color, depth + 1)?);
+                            out.extend(self.lower_stmt(child, composed, color, next_depth)?);
                         }
                         return Ok(out);
                     }
                 }
-                self.counts.procedural_unevaluated += 1;
+                checked_inc(
+                    &mut self.counts.procedural_unevaluated,
+                    "OpenSCAD procedural counter",
+                )?;
                 self.lower_native_op(call, xform, color, depth)
             }
             BuiltinKind::Color => {
-                self.counts.transforms += 1;
+                checked_inc(&mut self.counts.transforms, "OpenSCAD transform counter")?;
                 let next_color = self.eval_color(&call.args).or(color);
                 let mut out = Vec::new();
+                let next_depth = depth.checked_add(1).ok_or_else(|| {
+                    CodecError::Malformed("OpenSCAD lowering depth overflow".to_owned())
+                })?;
                 for child in &call.children {
-                    out.extend(self.lower_stmt(child, xform, next_color, depth + 1)?);
+                    out.extend(self.lower_stmt(child, xform, next_color, next_depth)?);
                 }
                 Ok(out)
             }
@@ -724,15 +769,15 @@ impl Lowerer<'_> {
                 self.lower_boolean(call, BooleanOp::Intersect, xform, color, depth)
             }
             BuiltinKind::LinearExtrude | BuiltinKind::RotateExtrude => {
-                self.counts.extrudes += 1;
-                self.counts.pending_ops += 1;
+                checked_inc(&mut self.counts.extrudes, "OpenSCAD extrude counter")?;
+                checked_inc(&mut self.counts.pending_ops, "OpenSCAD pending op counter")?;
                 self.lower_native_op(call, xform, color, depth)
             }
             BuiltinKind::Import => {
                 if let Some(path) = self.eval_import_path(&call.args) {
                     self.record_external_path(&path);
                 }
-                self.counts.pending_ops += 1;
+                checked_inc(&mut self.counts.pending_ops, "OpenSCAD pending op counter")?;
                 self.lower_native_op(call, xform, color, depth)
             }
             BuiltinKind::Square
@@ -746,11 +791,14 @@ impl Lowerer<'_> {
             | BuiltinKind::Hull
             | BuiltinKind::Minkowski
             | BuiltinKind::Projection => {
-                self.counts.pending_ops += 1;
+                checked_inc(&mut self.counts.pending_ops, "OpenSCAD pending op counter")?;
                 self.lower_native_op(call, xform, color, depth)
             }
             BuiltinKind::Echo | BuiltinKind::Assert | BuiltinKind::Children => {
-                self.counts.procedural_unevaluated += 1;
+                checked_inc(
+                    &mut self.counts.procedural_unevaluated,
+                    "OpenSCAD procedural counter",
+                )?;
                 Ok(Vec::new())
             }
         }
@@ -771,7 +819,7 @@ impl Lowerer<'_> {
             PositiveLength::new(size_val[1]),
             PositiveLength::new(size_val[2]),
         ) else {
-            self.counts.pending_ops += 1;
+            checked_inc(&mut self.counts.pending_ops, "OpenSCAD pending op counter")?;
             return self.lower_native_leaf(call, xform);
         };
 
@@ -784,10 +832,10 @@ impl Lowerer<'_> {
         };
 
         let mut opts = NativeOptions::new();
-        let placement = self.resolve_primitive_placement(&effective, &mut opts);
+        let placement = self.resolve_primitive_placement(&effective, &mut opts)?;
         add_modifier_options(call, &mut opts);
 
-        self.counts.primitives += 1;
+        checked_inc(&mut self.counts.primitives, "OpenSCAD primitive counter")?;
         let shape = PrimitiveShape::Box {
             size: [
                 Some(Dimension::Literal(sx)),
@@ -824,16 +872,16 @@ impl Lowerer<'_> {
         };
 
         let Some(pos_r) = PositiveLength::new(radius) else {
-            self.counts.pending_ops += 1;
+            checked_inc(&mut self.counts.pending_ops, "OpenSCAD pending op counter")?;
             return self.lower_native_leaf(call, xform);
         };
 
         let mut opts = NativeOptions::new();
-        let placement = self.resolve_primitive_placement(&xform, &mut opts);
+        let placement = self.resolve_primitive_placement(&xform, &mut opts)?;
         collect_tessellation_hint_args(&self.env, &call.args, &mut opts);
         add_modifier_options(call, &mut opts);
 
-        self.counts.primitives += 1;
+        checked_inc(&mut self.counts.primitives, "OpenSCAD primitive counter")?;
         let shape = PrimitiveShape::Sphere {
             radius: Some(RadialDimension::Radius(Dimension::Literal(pos_r))),
             latitudes: None,
@@ -914,13 +962,13 @@ impl Lowerer<'_> {
             .unwrap_or(false);
 
         let Some(pos_h) = PositiveLength::new(h) else {
-            self.counts.pending_ops += 1;
+            checked_inc(&mut self.counts.pending_ops, "OpenSCAD pending op counter")?;
             return self.lower_native_leaf(call, xform);
         };
 
         let shape = if (r1 - r2).abs() <= RADIUS_EQ_TOL {
             let Some(pos_r) = PositiveLength::new(r1) else {
-                self.counts.pending_ops += 1;
+                checked_inc(&mut self.counts.pending_ops, "OpenSCAD pending op counter")?;
                 return self.lower_native_leaf(call, xform);
             };
             PrimitiveShape::Cylinder {
@@ -931,11 +979,11 @@ impl Lowerer<'_> {
         } else {
             let (Some(nr1), Some(nr2)) = (NonNegativeLength::new(r1), NonNegativeLength::new(r2))
             else {
-                self.counts.pending_ops += 1;
+                checked_inc(&mut self.counts.pending_ops, "OpenSCAD pending op counter")?;
                 return self.lower_native_leaf(call, xform);
             };
             if r1 <= 0.0 && r2 <= 0.0 {
-                self.counts.pending_ops += 1;
+                checked_inc(&mut self.counts.pending_ops, "OpenSCAD pending op counter")?;
                 return self.lower_native_leaf(call, xform);
             }
             PrimitiveShape::Cone {
@@ -957,11 +1005,11 @@ impl Lowerer<'_> {
         };
 
         let mut opts = NativeOptions::new();
-        let placement = self.resolve_primitive_placement(&effective, &mut opts);
+        let placement = self.resolve_primitive_placement(&effective, &mut opts)?;
         collect_tessellation_hint_args(&self.env, &call.args, &mut opts);
         add_modifier_options(call, &mut opts);
 
-        self.counts.primitives += 1;
+        checked_inc(&mut self.counts.primitives, "OpenSCAD primitive counter")?;
         let op = FeatureOperation::Primitive(Box::new(Primitive {
             placement,
             native_options: opts,
@@ -984,7 +1032,7 @@ impl Lowerer<'_> {
         xform: Mat4,
         color: Option<Color>,
     ) -> Result<Vec<FeatureId>, CodecError> {
-        self.counts.polyhedrons += 1;
+        checked_inc(&mut self.counts.polyhedrons, "OpenSCAD polyhedron counter")?;
         if self.next_mesh >= MAX_LOWERED_MESHES
             || self.counts.total_triangles >= MAX_LOWERED_TRIANGLES
         {
@@ -993,7 +1041,10 @@ impl Lowerer<'_> {
         }
 
         let Some(points_val) = self.arg_value(&call.args, "points", 0) else {
-            self.counts.mesh_noncanonical += 1;
+            checked_inc(
+                &mut self.counts.mesh_noncanonical,
+                "OpenSCAD mesh noncanonical counter",
+            )?;
             return self.lower_native_leaf(call, xform);
         };
         let Some(faces_val) = self
@@ -1001,23 +1052,35 @@ impl Lowerer<'_> {
             .or_else(|| self.named_arg_value(&call.args, "triangles"))
             .or_else(|| self.positional_arg_value(&call.args, 1))
         else {
-            self.counts.mesh_noncanonical += 1;
+            checked_inc(
+                &mut self.counts.mesh_noncanonical,
+                "OpenSCAD mesh noncanonical counter",
+            )?;
             return self.lower_native_leaf(call, xform);
         };
 
         let (Some(raw_pts), Some(raw_faces)) = (points_val.as_vec(), faces_val.as_vec()) else {
-            self.counts.mesh_noncanonical += 1;
+            checked_inc(
+                &mut self.counts.mesh_noncanonical,
+                "OpenSCAD mesh noncanonical counter",
+            )?;
             return self.lower_native_leaf(call, xform);
         };
 
         let mut vertices: Vec<Point3> = Vec::with_capacity(raw_pts.len());
         for pt in raw_pts {
             let Some(coords) = pt.as_vec3() else {
-                self.counts.mesh_noncanonical += 1;
+                checked_inc(
+                    &mut self.counts.mesh_noncanonical,
+                    "OpenSCAD mesh noncanonical counter",
+                )?;
                 return self.lower_native_leaf(call, xform);
             };
             let Some(world) = xform.transform_point(coords) else {
-                self.counts.mesh_noncanonical += 1;
+                checked_inc(
+                    &mut self.counts.mesh_noncanonical,
+                    "OpenSCAD mesh noncanonical counter",
+                )?;
                 return self.lower_native_leaf(call, xform);
             };
             vertices.push(world);
@@ -1030,11 +1093,11 @@ impl Lowerer<'_> {
 
         for face in raw_faces {
             let Some(indices) = face.as_vec() else {
-                invalid_faces += 1;
+                checked_inc(&mut invalid_faces, "OpenSCAD invalid face counter")?;
                 continue;
             };
             if indices.len() < 3 {
-                invalid_faces += 1;
+                checked_inc(&mut invalid_faces, "OpenSCAD invalid face counter")?;
                 continue;
             }
             let mut face_idx = Vec::with_capacity(indices.len());
@@ -1063,13 +1126,18 @@ impl Lowerer<'_> {
                 face_idx.push(idx_u32);
             }
             if !valid_face {
-                invalid_faces += 1;
+                checked_inc(&mut invalid_faces, "OpenSCAD invalid face counter")?;
                 continue;
             }
             // Fan triangulation of face polygon [v0, v1, ..., v_{k-1}].
             let v0 = face_idx[0];
             for pair in face_idx[1..].windows(2) {
-                if self.counts.total_triangles + triangles.len() >= MAX_LOWERED_TRIANGLES {
+                if self
+                    .counts
+                    .total_triangles
+                    .checked_add(triangles.len())
+                    .is_none_or(|total| total >= MAX_LOWERED_TRIANGLES)
+                {
                     self.counts.capped = true;
                     break;
                 }
@@ -1088,17 +1156,23 @@ impl Lowerer<'_> {
         }
 
         if invalid_faces > 0 {
-            self.counts.mesh_noncanonical += 1;
+            checked_inc(
+                &mut self.counts.mesh_noncanonical,
+                "OpenSCAD mesh noncanonical counter",
+            )?;
         }
         if vertices.len() < 3 || triangles.is_empty() {
             if invalid_faces == 0 {
-                self.counts.mesh_noncanonical += 1;
+                checked_inc(
+                    &mut self.counts.mesh_noncanonical,
+                    "OpenSCAD mesh noncanonical counter",
+                )?;
             }
             return self.lower_native_leaf(call, xform);
         }
 
         let mesh_idx = self.next_mesh;
-        self.next_mesh += 1;
+        checked_inc(&mut self.next_mesh, "OpenSCAD mesh index")?;
         let tess_id = TessellationId::mint(format!("openscad:model:tessellation#t{mesh_idx}"))
             .map_err(|err| CodecError::Malformed(format!("invalid tessellation id: {err}")))?;
         let tri_count = triangles.len();
@@ -1115,8 +1189,17 @@ impl Lowerer<'_> {
             visible: Some(true),
         };
         self.ir.model.tessellations.push(tess);
-        self.counts.tessellations += 1;
-        self.counts.total_triangles += tri_count;
+        checked_inc(
+            &mut self.counts.tessellations,
+            "OpenSCAD tessellation counter",
+        )?;
+        self.counts.total_triangles = self
+            .counts
+            .total_triangles
+            .checked_add(tri_count)
+            .ok_or_else(|| {
+                CodecError::Malformed("OpenSCAD triangle counter overflow".to_owned())
+            })?;
 
         let mut opts = NativeOptions::new();
         if let Some(conv) = self
@@ -1152,8 +1235,11 @@ impl Lowerer<'_> {
         depth: usize,
     ) -> Result<Vec<FeatureId>, CodecError> {
         let mut child_features = Vec::new();
+        let next_depth = depth
+            .checked_add(1)
+            .ok_or_else(|| CodecError::Malformed("OpenSCAD lowering depth overflow".to_owned()))?;
         for child in &call.children {
-            child_features.extend(self.lower_stmt(child, xform, color, depth + 1)?);
+            child_features.extend(self.lower_stmt(child, xform, color, next_depth)?);
         }
 
         if child_features.len() < 2 {
@@ -1161,7 +1247,7 @@ impl Lowerer<'_> {
             return Ok(child_features);
         }
 
-        self.counts.booleans += 1;
+        checked_inc(&mut self.counts.booleans, "OpenSCAD boolean counter")?;
         let first = child_features[0].clone();
         let target = Some(SetSelection::one(
             Anchor::Input,
@@ -1198,8 +1284,11 @@ impl Lowerer<'_> {
         depth: usize,
     ) -> Result<Vec<FeatureId>, CodecError> {
         let mut child_features = Vec::new();
+        let next_depth = depth
+            .checked_add(1)
+            .ok_or_else(|| CodecError::Malformed("OpenSCAD lowering depth overflow".to_owned()))?;
         for child in &call.children {
-            child_features.extend(self.lower_stmt(child, xform, color, depth + 1)?);
+            child_features.extend(self.lower_stmt(child, xform, color, next_depth)?);
         }
         let mut opts = NativeOptions::new();
         collect_evaluated_native_args(&self.env, &call.args, &mut opts);
@@ -1219,12 +1308,13 @@ impl Lowerer<'_> {
             }
         }
         add_modifier_options(call, &mut opts);
-        self.counts.native_ops += 1;
+        checked_inc(&mut self.counts.native_ops, "OpenSCAD native op counter")?;
         let fid = self.push_feature(
             Some(call.name.clone()),
             FeatureOperation::Native {
                 kind: codec_name_for(&call.name),
                 marker: None,
+                geometry: None,
                 native_options: opts,
                 source_settings: NativeOptions::new(),
             },
@@ -1244,12 +1334,13 @@ impl Lowerer<'_> {
             record_matrix_option(&xform, &mut opts);
         }
         add_modifier_options(call, &mut opts);
-        self.counts.native_ops += 1;
+        checked_inc(&mut self.counts.native_ops, "OpenSCAD native op counter")?;
         let fid = self.push_feature(
             Some(call.name.clone()),
             FeatureOperation::Native {
                 kind: codec_name_for(&call.name),
                 marker: None,
+                geometry: None,
                 native_options: opts,
                 source_settings: NativeOptions::new(),
             },
@@ -1262,20 +1353,26 @@ impl Lowerer<'_> {
         &mut self,
         xform: &Mat4,
         opts: &mut NativeOptions,
-    ) -> Option<
-        cadmpeg_ir::design::construction::Construction<
-            cadmpeg_ir::design::construction::kinds::Frame,
+    ) -> Result<
+        Option<
+            cadmpeg_ir::design::construction::Construction<
+                cadmpeg_ir::design::construction::kinds::Frame,
+            >,
         >,
+        CodecError,
     > {
         if xform.is_identity() {
-            return None;
+            return Ok(None);
         }
         if let Some(frame) = xform.rigid_frame() {
-            Some(frame)
+            Ok(Some(frame))
         } else {
-            self.counts.nonrigid_transforms += 1;
+            checked_inc(
+                &mut self.counts.nonrigid_transforms,
+                "OpenSCAD nonrigid transform counter",
+            )?;
             record_matrix_option(xform, opts);
-            None
+            Ok(None)
         }
     }
 
@@ -1296,7 +1393,7 @@ impl Lowerer<'_> {
             return Ok(None);
         }
         let idx = self.next_feature;
-        self.next_feature += 1;
+        checked_inc(&mut self.next_feature, "OpenSCAD feature index")?;
         let id = FeatureId::mint(format!("openscad:design:feature#f{idx}"))
             .map_err(|err| CodecError::Malformed(format!("invalid feature id: {err}")))?;
         self.ir.design.features.push(Feature {
@@ -1416,7 +1513,7 @@ impl Lowerer<'_> {
         }
     }
 
-    fn emit_external_assets(&mut self) -> usize {
+    fn emit_external_assets(&mut self) -> Result<usize, CodecError> {
         let mut count = 0usize;
         for (idx, uri) in self.external_paths.iter().enumerate() {
             if let (Ok(id), Some(uri_nb)) = (
@@ -1428,10 +1525,10 @@ impl Lowerer<'_> {
                     media_type: NonBlankString::new(media_type_for_path(uri)),
                     ..Asset::new(id, AssetContent::External { uri: uri_nb })
                 });
-                count += 1;
+                checked_inc(&mut count, "OpenSCAD external asset counter")?;
             }
         }
-        count
+        Ok(count)
     }
 }
 

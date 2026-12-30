@@ -994,6 +994,7 @@ fn semantic_coverage(retained_brep: bool) -> ArenaDispositions {
         drawings: Omitted,
         tessellations: Reported,
         point_clouds: Omitted,
+        saved_views: Omitted,
         appearances: Reported,
         appearance_bindings: Reported,
         attributes: Reported,
@@ -1054,6 +1055,7 @@ pub(crate) fn stored_part_coverage() -> ArenaDispositions {
         drawings: Reported,
         tessellations: Reported,
         point_clouds: Reported,
+        saved_views: Reported,
         appearances: Reported,
         appearance_bindings: Reported,
         attributes: Reported,
@@ -2300,6 +2302,10 @@ fn resolved_feature_payload(
         beside,
         linear,
     )?;
+    if crate::resolved_features::assembly::is_supplemental_config_lane(lane) {
+        lanes::take_owners(&mut expected_lane, lane);
+        crate::resolved_features::bindings::rebind_lane(histories, &mut expected_lane, linear)?;
+    }
     if let Some(difference) = lanes::derived_difference(lane, &expected_lane) {
         return Err(edited(difference));
     }

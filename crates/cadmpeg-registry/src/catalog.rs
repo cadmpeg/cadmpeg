@@ -744,12 +744,13 @@ mod tests {
 
     #[cfg(feature = "qif")]
     #[test]
-    fn a_qif_source_resolves_to_the_read_only_qif_codec() {
+    fn a_qif_source_resolves_to_the_qif_codec() {
         let catalog = InputCatalog::with_builtins();
         registered_descriptor(&catalog, "qif", &["qif"]);
-        assert!(crate::Format::from_name("qif")
-            .expect("registry loads")
-            .is_none());
+        assert_eq!(
+            crate::Format::from_name("qif").expect("registry loads"),
+            Some(crate::Format::Qif)
+        );
 
         assert_detected_as(
             &catalog,

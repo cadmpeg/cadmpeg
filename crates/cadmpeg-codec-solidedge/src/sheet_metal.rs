@@ -6,6 +6,7 @@
 //! A table that does not read adds `sheet-metal.rule-unread`; a base tab that
 //! does not read stays unresolved and adds `sheet-metal.base-tab-unread`.
 //! Stored lengths are metres; the design states millimetres.
+#![cfg_attr(not(test), deny(clippy::arithmetic_side_effects))]
 
 use std::collections::{BTreeMap, BTreeSet};
 
@@ -78,6 +79,7 @@ const METHOD_BEND_DEDUCTION: f64 = 1.0;
 const METHOD_BEND_ALLOWANCE: f64 = 2.0;
 
 type Variables = [Option<f64>; SLOTS];
+pub(crate) type VariableObjects = [Option<u32>; SLOTS];
 
 fn rule_id() -> SheetMetalRuleId {
     SheetMetalRuleId::from(cadmpeg_ir::ids::Identity::compose(
@@ -110,6 +112,7 @@ fn decode_key(key: u32) -> Option<TableKey> {
 
 struct Table {
     sheet_metal: Variables,
+    objects: VariableObjects,
     /// The density and its unit type, or why its record does not read.
     density: Result<Option<(f64, u16)>, String>,
     /// Why each other record that does not read is left out.
@@ -125,9 +128,13 @@ fn read_table(bytes: &[u8]) -> Result<Table, String> {
     let count = View::u32_le_at(bytes, header::COUNT)
         .and_then(|count| usize::try_from(count).ok())
         .ok_or_else(|| "the table has no record count".to_owned())?;
-    let (rows, _) = bytes[header::LEN..].as_chunks::<{ record::LEN }>();
+    let tail = bytes
+        .get(header::LEN..)
+        .ok_or_else(|| "the table is shorter than its header".to_owned())?;
+    let (rows, _) = tail.as_chunks::<{ record::LEN }>();
     let mut table = Table {
         sheet_metal: [None; SLOTS],
+        objects: [None; SLOTS],
         density: Ok(None),
         unread: Vec::new(),
     };
@@ -164,7 +171,10 @@ fn read_table(bytes: &[u8]) -> Result<Table, String> {
                 Some(_) => table
                     .unread
                     .push(format!("the sheet-metal variable {id} is listed twice")),
-                slot => *slot = Some(value),
+                slot => {
+                    *slot = Some(value);
+                    table.objects[id] = View::u32_le_at(row, record::OBJECT);
+                }
             },
             (Some(TableKey::Other), Ok(_)) => {}
         }
@@ -423,10 +433,14 @@ fn wall(
     }
     let selection =
         crate::sketches::profiles_selection(ir, cluster, types, id, &tab.profiles, false, what)?;
+    let second_slot = tab
+        .first_slot
+        .checked_add(28)
+        .ok_or_else(|| "the tab slot offset overflows".to_owned())?;
     let (thickness_after, side_after) = if is_tab {
-        (tab.first_slot + 28, tab.first_slot)
+        (second_slot, tab.first_slot)
     } else {
-        (tab.first_slot, tab.first_slot + 28)
+        (tab.first_slot, second_slot)
     };
     let slots = FeatureSlots::new(cluster, types, object, end);
     let thickness = slots.scalar(thickness_after, "thickness", Double)?;
@@ -701,7 +715,24 @@ fn code_of(value: f64) -> Option<i64> {
         .map(i64::from)
 }
 
+pub(crate) fn document_variables<'a>(
+    ctx: &DecodeContext<'a>,
+    snapshot: &DocStreams<'_, 'a>,
+) -> Result<VariableObjects, CodecError> {
+    let Some(entry) = snapshot.stream(STREAM) else {
+        return Ok([None; SLOTS]);
+    };
+    let stream = match snapshot.open(ctx, entry) {
+        Ok(stream) => stream,
+        Err(error @ CodecError::ResourceLimit(_)) => return Err(error),
+        Err(_) => return Ok([None; SLOTS]),
+    };
+    Ok(read_table(stream.window()).map_or([None; SLOTS], |table| table.objects))
+}
+
+pub(crate) mod attached_contour;
 pub(crate) mod contour;
+mod contour_controls;
 pub(crate) mod corner;
 pub(crate) mod flange;
 pub(crate) mod hem;

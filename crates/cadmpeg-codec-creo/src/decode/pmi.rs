@@ -1,8 +1,13 @@
 // SPDX-License-Identifier: Apache-2.0
 //! Geometric tolerances from neutral attributes and annotation elements.
 
+#![cfg_attr(not(test), deny(clippy::arithmetic_side_effects))]
+
 mod dimensions;
 mod elements;
+mod frame;
+mod notes;
+mod references;
 pub(super) mod tags;
 mod targets;
 
@@ -17,6 +22,7 @@ use cadmpeg_core::CodecError;
 use cadmpeg_ir::document::CadIr;
 use cadmpeg_ir::ids::PmiId;
 use cadmpeg_ir::pmi::modifiers::{DatumModifier, ToleranceModifier};
+use cadmpeg_ir::pmi::zones::ToleranceZone;
 use cadmpeg_ir::pmi::{
     DatumReference, GeometricToleranceKind, PmiAnnotation, PmiDefinition, PmiMagnitude,
     PmiQuantity, PmiTarget, PmiValue,
@@ -37,9 +43,12 @@ struct Tolerance<'a> {
     kind: Option<&'a [u8]>,
     magnitude: Option<f64>,
     secondary: Option<&'a [u8]>,
+    text: Option<&'a [u8]>,
+    flags: frame::Flags<'a>,
     all_around: Option<bool>,
     text_below: Option<(&'a [u8], usize)>,
     invalid_decoration: bool,
+    invalid_datums: [bool; 2],
     datums: [[Option<DatumLabel<'a>>; 3]; 2],
     duplicate: bool,
     offset: usize,
@@ -65,18 +74,41 @@ pub(super) fn transfer(
     losses: &mut Vec<LossNote>,
     given_up: &mut Vec<GivenUpPart>,
 ) -> Result<BTreeMap<u32, Vec<PmiTarget>>, CodecError> {
-    let Some(neutral) = section(scan, "NeuPrtSld") else {
+    let targets = transfer_tolerances(ctx, scan, ir, annotations, losses, given_up)?;
+    notes::transfer(ctx, scan, ir, annotations, losses)?;
+    Ok(targets)
+}
+
+fn transfer_tolerances(
+    ctx: &DecodeContext<'_>,
+    scan: &ContainerScan<'_>,
+    ir: &mut CadIr,
+    annotations: &mut AnnotationBuilder,
+    losses: &mut Vec<LossNote>,
+    given_up: &mut Vec<GivenUpPart>,
+) -> Result<BTreeMap<u32, Vec<PmiTarget>>, CodecError> {
+    let neutral = section(scan, "NeuPrtSld");
+    let stored = neutral
+        .map(|view| attributes::attributes(ctx, view))
+        .transpose()?;
+    super::metadata::transfer(ctx, scan, ir, losses, stored.as_ref())?;
+    let Some(neutral) = neutral else {
         return Ok(BTreeMap::new());
     };
-    let has_pmi_attributes = [b"PTC_GTOL_TYPE\0".as_slice(), b"PTC_DIM_TYPE\0".as_slice()]
-        .into_iter()
-        .any(|marker| cadmpeg_core::bytes::contains(neutral.window(), marker));
+    let has_pmi_attributes = [
+        b"PTC_GTOL_TYPE\0".as_slice(),
+        b"PTC_DIM_TYPE\0".as_slice(),
+        b"PTC_NOTE_TEXT\0".as_slice(),
+        b"PTC_SYMBOL_NAME\0".as_slice(),
+    ]
+    .into_iter()
+    .any(|marker| cadmpeg_core::bytes::contains(neutral.window(), marker));
     if !has_pmi_attributes {
         return Ok(BTreeMap::new());
     }
-    let attributes = match attributes::attributes(ctx, neutral)? {
-        Ok(attributes) => attributes,
-        Err(unread) => {
+    let attributes = match stored {
+        Some(Ok(attributes)) => attributes,
+        Some(Err(unread)) => {
             given_up.push(give_up_neutral(
                 ctx,
                 scan,
@@ -86,6 +118,7 @@ pub(super) fn transfer(
             )?);
             return Ok(BTreeMap::new());
         }
+        None => return Ok(BTreeMap::new()),
     };
     let mut tolerances = BTreeMap::<(u32, u32), Tolerance<'_>>::new();
     let mut unresolved = Vec::new();
@@ -98,6 +131,7 @@ pub(super) fn transfer(
             !attribute.unit.is_empty()
                 && ((matches!(attribute.value, Value::Real(_))
                     && (attribute.name == b"PTC_GTOL_PRIMARY_TOL"
+                        || attribute.name == b"PTC_GTOL_PROJTOLZONE_TOL"
                         || dimensions::dimension_field(attribute.name)))
                     || attribute.name == b"PTC_GTOL_2_TOL_STRING")
         })
@@ -192,14 +226,14 @@ pub(super) fn transfer(
         ir,
         losses,
     )?;
-    let mut emitted = 0usize;
-    let mut missing_associations = 0usize;
-    let mut unresolved_modifiers = 0usize;
+    let mut emitted = 0_usize;
+    let mut missing_associations = 0_usize;
     let mut text_magnitudes = Vec::new();
     let mut conflicting = Vec::new();
     let mut datum_state = DatumState::default();
     let mut inferred_targets = Vec::new();
     let mut dimension_targets_used = Vec::new();
+    let mut stacked_targets = Vec::new();
     for ((owner, owner_type), tolerance) in tolerances {
         let first_key = format!("{owner_type}:{owner}");
         match owners.get(&(owner, owner_type)) {
@@ -210,6 +244,12 @@ pub(super) fn transfer(
             }
         }
         let mut semantics = Vec::new();
+        let length_scale = scale.map_or(1.0, cadmpeg_ir::scalar::PositiveReal::get);
+        let model_unit = tolerance
+            .text
+            .and_then(text_magnitude)
+            .zip(tolerance.magnitude)
+            .is_some_and(|(shown, stored)| frame::magnitude_matches(shown, stored));
         let target = targets.get(&(owner, owner_type));
         let target_faces = target
             .map(targets::ToleranceTarget::faces)
@@ -217,9 +257,9 @@ pub(super) fn transfer(
         let inferred = match target {
             Some(targets::ToleranceTarget::Surface(_)) => Some(&mut inferred_targets),
             Some(targets::ToleranceTarget::Dimension(_)) => Some(&mut dimension_targets_used),
-            None => None,
+            Some(targets::ToleranceTarget::Stacked { .. }) | None => None,
         };
-        let references = datum_system(
+        let mut references = datum_system(
             ctx,
             ir,
             annotations,
@@ -228,7 +268,7 @@ pub(super) fn transfer(
             &first_key,
         )?;
         let second_key = format!("{owner_type}:{owner}:segment2");
-        let second_references = datum_system(
+        let mut second_references = datum_system(
             ctx,
             ir,
             annotations,
@@ -236,6 +276,18 @@ pub(super) fn transfer(
             &tolerance.datums[1],
             &second_key,
         )?;
+        if tolerance.invalid_datums.first() == Some(&true) {
+            references = (None, Some(Unstated::Members));
+            losses.push(CreoLossCode::PmiDatumLabelUnresolved.note(format!(
+                "Tolerance {first_key} has a datum label of another attribute type."
+            )));
+        }
+        if tolerance.invalid_datums.get(1) == Some(&true) {
+            second_references = (None, Some(Unstated::Members));
+            losses.push(CreoLossCode::PmiDatumLabelUnresolved.note(format!(
+                "Tolerance {second_key} has a datum label of another attribute type."
+            )));
+        }
         let Some(kind) = tolerance.kind.and_then(kind) else {
             unformed.push(pmi_record(&first_key));
             continue;
@@ -256,22 +308,46 @@ pub(super) fn transfer(
             .and_then(PmiMagnitude::new)
         {
             if target_faces.is_empty() || references.1.is_some() {
-                missing_associations += 1;
+                missing_associations = missing_associations.checked_add(1).ok_or_else(|| {
+                    CodecError::malformed("Creo PMI missing association count overflow")
+                })?;
             }
-            if has_unhandled_modifiers {
-                unresolved_modifiers += 1;
+            let mut frame = frame::Frame::read(tolerance.text, length_scale, model_unit);
+            frame.attributes(&tolerance.flags, tolerance.text, length_scale);
+            if frame.tangent_display_assumed {
+                losses.push(CreoLossCode::PmiTangentPlaneDisplayAssumed.note(format!(
+                    "Tolerance {first_key} uses its displayed tangent-plane symbol despite a clear logical attribute by assumption."
+                )));
+            }
+            if frame.has_lengths() {
+                losses.push(CreoLossCode::PmiTextLengthUnitAssumed.note(format!(
+                    "Tolerance {first_key} uses the model length unit for lengths in its displayed text by assumption."
+                )));
+            }
+            if frame.unread || has_unhandled_modifiers {
+                losses.push(CreoLossCode::PmiModifiersUnresolved.note(format!(
+                    "Tolerance {first_key} has unread or conflicting modifier and zone fields."
+                )));
             }
             let id = push_tolerance(
                 ctx,
                 ir,
                 annotations,
                 (&first_key, tolerance.offset),
-                (kind.clone(), value, tolerance.all_around == Some(true)),
+                ToleranceDefinition {
+                    kind: kind.clone(),
+                    magnitude: value,
+                    all_around: tolerance.all_around == Some(true),
+                    frame,
+                    composite_of: None,
+                },
                 references,
                 target_faces.clone(),
             )?;
             semantics.push(id);
-            emitted += 1;
+            emitted = emitted
+                .checked_add(1)
+                .ok_or_else(|| CodecError::malformed("Creo PMI emitted count overflow"))?;
         } else {
             unformed.push(pmi_record(&first_key));
         }
@@ -293,23 +369,44 @@ pub(super) fn transfer(
                 .and_then(PmiMagnitude::new)
             {
                 if target_faces.is_empty() || second_references.1.is_some() {
-                    missing_associations += 1;
+                    missing_associations =
+                        missing_associations.checked_add(1).ok_or_else(|| {
+                            CodecError::malformed("Creo PMI missing association count overflow")
+                        })?;
                 }
-                if has_unhandled_modifiers || tolerance.secondary.is_some_and(states_diameter_zone)
-                {
-                    unresolved_modifiers += 1;
+                let frame = frame::Frame::read(tolerance.secondary, length_scale, model_unit);
+                if semantics.is_empty() {
+                    losses.push(CreoLossCode::PmiRecordUnresolved.note(format!("Tolerance {second_key} has no transferred first segment for its composite link.")));
+                }
+                if frame.has_lengths() {
+                    losses.push(CreoLossCode::PmiTextLengthUnitAssumed.note(format!(
+                        "Tolerance {second_key} uses the model length unit for lengths in its displayed text by assumption."
+                    )));
+                }
+                if frame.unread || has_unhandled_modifiers {
+                    losses.push(CreoLossCode::PmiModifiersUnresolved.note(format!(
+                        "Tolerance {second_key} has unread modifier and zone text."
+                    )));
                 }
                 let id = push_tolerance(
                     ctx,
                     ir,
                     annotations,
                     (&second_key, tolerance.offset),
-                    (kind, secondary, tolerance.all_around == Some(true)),
+                    ToleranceDefinition {
+                        kind,
+                        magnitude: secondary,
+                        all_around: tolerance.all_around == Some(true),
+                        frame,
+                        composite_of: semantics.first().cloned(),
+                    },
                     second_references,
                     target_faces.clone(),
                 )?;
                 semantics.push(id);
-                emitted += 1;
+                emitted = emitted
+                    .checked_add(1)
+                    .ok_or_else(|| CodecError::malformed("Creo PMI emitted count overflow"))?;
                 text_magnitudes.push(pmi_record(&second_key));
             } else {
                 unformed.push(pmi_record(&second_key));
@@ -317,6 +414,13 @@ pub(super) fn transfer(
         }
         if let Some(inferred) = inferred {
             inferred.extend(semantics.iter().map(ToString::to_string));
+        }
+        if let Some(targets::ToleranceTarget::Stacked { slot, .. }) = target {
+            stacked_targets.extend(
+                semantics
+                    .iter()
+                    .map(|id| format!("{id} (geom_tol_array slot {slot})")),
+            );
         }
         if tolerance.invalid_decoration && !semantics.is_empty() {
             unresolved.push(pmi_record(&first_key));
@@ -359,8 +463,7 @@ pub(super) fn transfer(
     }
     ir.model.pmi.sort_unstable_by(|a, b| a.id.cmp(&b.id));
     losses.extend(CreoLossCode::PmiRecordUnresolved.notes_naming(
-        "Transferred geometric tolerances have an all-around or text-below attribute of another \
-         value type",
+        "Transferred geometric tolerances have an unread value or decoration attribute",
         &unresolved,
     ));
     let code = CreoLossCode::PmiRecordUnresolved.kind();
@@ -403,11 +506,6 @@ pub(super) fn transfer(
             "Geometric-tolerance datum-feature and geometric-target associations remain incomplete."
         ));
     }
-    if unresolved_modifiers != 0 {
-        losses.push(CreoLossCode::PmiModifiersUnresolved.note(format!(
-            "{unresolved_modifiers} geometric tolerance(s) retain unresolved modifiers and zone constraints."
-        )));
-    }
     if emitted != 0 {
         if let Some(conflict) = unit_conflict {
             losses.push(CreoLossCode::PmiLengthUnitAssumed.note(format!(
@@ -433,9 +531,14 @@ pub(super) fn transfer(
             dimension_targets_used,
         ),
         (
+            CreoLossCode::PmiToleranceTargetInferred,
+            "Stacked geometric tolerances use the targets of the selected frame by assumption",
+            stacked_targets,
+        ),
+        (
             CreoLossCode::PmiTextMagnitudeInferred,
-            "Composite tolerance segments use the leading numeric value of the formatted \
-             magnitude; trailing text and segment grouping are unresolved",
+            "Composite tolerance segments use the displayed numeric magnitude in the model \
+             length unit by assumption",
             text_magnitudes,
         ),
     ] {
@@ -501,6 +604,10 @@ fn section<'a>(scan: &'a ContainerScan<'_>, name: &str) -> Option<View<'a>> {
 }
 
 fn add_attribute<'a>(tolerance: &mut Tolerance<'a>, attribute: Attribute<'a>) {
+    if frame::flag(attribute.name) {
+        tolerance.duplicate |= tolerance.flags.add(attribute.name, attribute.value);
+        return;
+    }
     match (attribute.name, attribute.value) {
         (b"PTC_GTOL_ALLAROUND_SYMBOL", Value::Logical(Some(value))) => {
             if let Some(previous) = tolerance.all_around {
@@ -541,20 +648,45 @@ fn add_attribute<'a>(tolerance: &mut Tolerance<'a>, attribute: Attribute<'a>) {
                 tolerance.secondary = Some(value);
             }
         }
+        (b"PTC_GTOL_1_TOL_STRING", Value::Text(value)) => {
+            tolerance.duplicate |= *tolerance.text.get_or_insert(value) != value;
+        }
         (name, Value::Text(value)) => {
             if let Some((segment, compartment)) = datum_field(name) {
                 let label = DatumLabel {
                     text: value,
                     offset: attribute.offset,
                 };
-                let field = &mut tolerance.datums[segment][compartment];
+                let Some(field) = tolerance
+                    .datums
+                    .get_mut(segment)
+                    .and_then(|row| row.get_mut(compartment))
+                else {
+                    return;
+                };
                 if let Some(previous) = field {
                     tolerance.duplicate |= previous.text != value;
                 } else {
                     *field = Some(label);
                 }
+            } else if name == b"PTC_GTOL_PRIMARY_TOL" {
+                tolerance.invalid_decoration = true;
             }
         }
+        (name, _) if datum_field(name).is_some() => {
+            if let Some(slot) =
+                datum_field(name).and_then(|(segment, _)| tolerance.invalid_datums.get_mut(segment))
+            {
+                *slot = true;
+            }
+        }
+        (
+            b"PTC_GTOL_TYPE"
+            | b"PTC_GTOL_PRIMARY_TOL"
+            | b"PTC_GTOL_1_TOL_STRING"
+            | b"PTC_GTOL_2_TOL_STRING",
+            _,
+        ) => tolerance.invalid_decoration = true,
         _ => {}
     }
 }
@@ -564,10 +696,12 @@ fn handled_gtol_field(name: &[u8]) -> bool {
         name,
         b"PTC_GTOL_TYPE"
             | b"PTC_GTOL_PRIMARY_TOL"
+            | b"PTC_GTOL_1_TOL_STRING"
             | b"PTC_GTOL_2_TOL_STRING"
             | b"PTC_GTOL_ALLAROUND_SYMBOL"
             | b"PTC_GTOL_TEXT_BELOW"
-    ) || datum_field(name).is_some()
+    ) || frame::flag(name)
+        || datum_field(name).is_some()
 }
 
 fn datum_field(name: &[u8]) -> Option<(usize, usize)> {
@@ -604,11 +738,14 @@ fn datum_system(
             .ok()
             .map(|text| text.split('-'))
             .filter(|parts| parts.clone().all(|part| datum_part(part).is_some()));
-        let precedence = u32::try_from(index + 1).ok().and_then(NonZeroU32::new);
+        let compartment = index
+            .checked_add(1)
+            .ok_or_else(|| CodecError::malformed("Creo datum compartment overflow"))?;
+        let precedence = u32::try_from(compartment).ok().and_then(NonZeroU32::new);
         let (Some(parts), Some(precedence)) = (parts, precedence) else {
             state
                 .unresolved
-                .push(format!("{} (datum {})", pmi_record(key), index + 1));
+                .push(format!("{} (datum {compartment})", pmi_record(key)));
             unstated = Some(Unstated::Members);
             continue;
         };
@@ -696,27 +833,16 @@ fn datum_part(text: &str) -> Option<(&str, Option<DatumModifier>)> {
     .then_some((label, modifier))
 }
 
-fn diameter_zone(text: &[u8]) -> (bool, &[u8]) {
-    let text = text.strip_prefix(b"\xe8").unwrap_or(text);
-    text.strip_prefix("⌀".as_bytes())
-        .map_or((false, text), |rest| (true, rest))
-}
-
-fn states_diameter_zone(text: &[u8]) -> bool {
-    diameter_zone(text).0
-}
-
 fn text_magnitude(text: &[u8]) -> Option<f64> {
-    let (_, text) = diameter_zone(text);
-    let count = text
-        .iter()
-        .take_while(|byte| byte.is_ascii_digit() || **byte == b'.')
-        .count();
-    let value = std::str::from_utf8(text.get(..count)?)
-        .ok()?
-        .parse::<f64>()
-        .ok()?;
-    value.is_finite().then_some(value)
+    frame::magnitude(text)
+}
+
+struct ToleranceDefinition {
+    kind: GeometricToleranceKind,
+    magnitude: PmiMagnitude,
+    all_around: bool,
+    frame: frame::Frame,
+    composite_of: Option<PmiId>,
 }
 
 fn push_tolerance(
@@ -724,10 +850,17 @@ fn push_tolerance(
     ir: &mut CadIr,
     annotations: &mut AnnotationBuilder,
     source: (&str, usize),
-    definition: (GeometricToleranceKind, PmiMagnitude, bool),
+    definition: ToleranceDefinition,
     (datum_system, unstated): SegmentDatums,
     targets: Vec<PmiTarget>,
 ) -> Result<PmiId, CodecError> {
+    let ToleranceDefinition {
+        kind,
+        magnitude,
+        all_around,
+        mut frame,
+        composite_of,
+    } = definition;
     let (key, offset) = source;
     let id = PmiId::try_from(format!("creo:annotation:pmi#{key}"))
         .map_err(|_| CodecError::malformed("invalid Creo PMI identity"))?;
@@ -740,6 +873,9 @@ fn push_tolerance(
         "geometric tolerance attributes",
         Exactness::Derived,
     )?;
+    if all_around && !frame.modifiers.contains(&ToleranceModifier::AllAround) {
+        frame.modifiers.push(ToleranceModifier::AllAround);
+    }
     ir.model.pmi.push(PmiAnnotation {
         unstated,
         id: id.clone(),
@@ -747,24 +883,20 @@ fn push_tolerance(
         visible: None,
         targets: targets.into_iter().map(Into::into).collect(),
         definition: PmiDefinition::GeometricTolerance {
-            tolerance: definition.0,
-            magnitude: Some(definition.1),
-            defined_unit: None,
-            defined_area_unit: None,
-            defined_area_second_unit: None,
+            tolerance: kind,
+            magnitude: Some(magnitude),
+            defined_unit: frame.unit,
+            defined_area_unit: frame.area,
+            defined_area_second_unit: frame.second_unit,
             datum_system,
-            modifiers: if definition.2 {
-                vec![ToleranceModifier::AllAround]
-            } else {
-                Vec::new()
-            },
-            displacement: None,
-            maximum_upper: None,
-            composite_of: None,
-            zones: Vec::new(),
+            modifiers: frame.modifiers,
+            displacement: frame.displacement,
+            maximum_upper: frame.maximum,
+            composite_of,
+            zones: frame.zone.into_iter().map(ToleranceZone::new).collect(),
         },
         native_ref: None,
-        native_options: NativeOptions::new(),
+        native_options: frame.native_options,
         source_settings: NativeOptions::new(),
     });
     Ok(id)

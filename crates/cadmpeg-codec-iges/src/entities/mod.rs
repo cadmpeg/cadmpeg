@@ -1,6 +1,8 @@
 // SPDX-License-Identifier: Apache-2.0
 //! Typed IGES entity accessors and neutral projection.
 
+#![cfg_attr(not(test), deny(clippy::arithmetic_side_effects))]
+
 use cadmpeg_core::decode::{ArenaClass, DecodeContext};
 use cadmpeg_core::CodecError;
 use std::collections::{BTreeMap, BTreeSet, VecDeque};
@@ -15,7 +17,8 @@ use cadmpeg_ir::unknown::part::{
 };
 use cadmpeg_ir::{CadIr, SourceFidelity, StreamName};
 
-use crate::directory::{stated_sequence, DirectoryEntry, QuarantinedDirectoryRecord};
+use crate::directory::{entry_of, stated_sequence, DirectoryEntry, QuarantinedDirectoryRecord};
+use crate::global::GlobalTable;
 use crate::ids::DirectoryId;
 use crate::loss::IgesLossCode;
 use crate::parameter::{ParameterRecord, QuarantinedParameterRecord};
@@ -149,16 +152,6 @@ pub(crate) fn retained_note(entry: &DirectoryEntry) -> LossNote {
     )
 }
 
-fn push_given_up_loss(
-    losses: &mut Vec<LossNote>,
-    entry: &DirectoryEntry,
-    code: IgesLossCode,
-    cause: Cause,
-    message: fmt::Arguments<'_>,
-) {
-    give_up(losses, entry, cause, attributed_note(entry, code, message));
-}
-
 pub(crate) fn entity_record(sequence: u32) -> Identity {
     Identity::compose(
         &cadmpeg_ir::identity_namespace!("iges", "entity", "directory"),
@@ -266,15 +259,17 @@ fn marker_cause(marker: &LossNote) -> Cause {
 fn why_at(losses: &[LossNote], at: usize, sequence: u32) -> Option<usize> {
     let before = at.checked_sub(1)?;
     let why = losses.get(before)?;
-    (entity_tag(why) == Some(sequence) && !gives_up(&why.code) && needs(why).is_none())
+    (entry_of(why) == Some(sequence) && !gives_up(&why.code) && needs(why).is_none())
         .then_some(before)
 }
 
 fn remove_at(losses: &mut Vec<LossNote>, removed: &BTreeSet<usize>) {
-    let mut at = 0;
+    let mut at = 0_usize;
     losses.retain(|_| {
         let kept = !removed.contains(&at);
-        at += 1;
+        if let Some(next) = at.checked_add(1) {
+            at = next;
+        }
         kept
     });
 }
@@ -284,7 +279,7 @@ fn settle_given_up(losses: &mut Vec<LossNote>, decoded: &BTreeSet<u32>) {
     let mut removed = BTreeSet::new();
     for (at, loss) in losses.iter().enumerate() {
         let marker = needs(loss).is_some();
-        let Some(sequence) = entity_tag(loss).filter(|_| marker || gives_up(&loss.code)) else {
+        let Some(sequence) = entry_of(loss).filter(|_| marker || gives_up(&loss.code)) else {
             continue;
         };
         if decoded.contains(&sequence) {
@@ -301,22 +296,12 @@ fn given_up_entity(loss: &LossNote) -> Option<u32> {
     if !gives_up(&loss.code) {
         return None;
     }
-    entity_tag(loss)
+    entry_of(loss)
 }
 
 fn marker(loss: &LossNote) -> Option<(&Identity, u32)> {
     let (record, needed) = needs(loss)?;
     Some((record, DirectoryId::sequence(needed.as_str())?))
-}
-
-fn entity_tag(loss: &LossNote) -> Option<u32> {
-    loss.provenance
-        .as_ref()?
-        .tag
-        .as_deref()?
-        .strip_prefix("directory_entry:D")?
-        .parse()
-        .ok()
 }
 
 pub(crate) fn give_up_entities(
@@ -327,7 +312,7 @@ pub(crate) fn give_up_entities(
     ir: &mut CadIr,
     fidelity: &mut SourceFidelity,
 ) -> Result<(BTreeSet<u32>, BTreeMap<u32, String>), CodecError> {
-    let entries = crate::directory::by_sequence(directory);
+    let entries = crate::directory::seq_index(directory);
     let (mut given_up, mut unplaced) = settle_needs(losses, &entries, ids)?;
     given_up.extend(ids.quarantined.keys().copied());
     let mut whys = BTreeSet::new();
@@ -336,7 +321,7 @@ pub(crate) fn give_up_entities(
             continue;
         };
         let (entry, before) = entries
-            .get(&sequence)
+            .get(sequence)
             .zip(why_at(losses, at, sequence))
             .ok_or_else(|| {
                 CodecError::malformed(format_args!(
@@ -414,7 +399,7 @@ type Unplaced = BTreeMap<u32, Vec<String>>;
 /// as the decode's give-ups name it.
 fn settle_needs(
     losses: &mut Vec<LossNote>,
-    entries: &BTreeMap<u32, &DirectoryEntry>,
+    entries: &crate::directory::SeqIndex<&DirectoryEntry>,
     ids: &GivenUpIds<'_>,
 ) -> Result<(BTreeSet<u32>, Unplaced), CodecError> {
     let charged = losses
@@ -430,7 +415,7 @@ fn settle_needs(
         let Some((record, needed)) = marker(loss) else {
             continue;
         };
-        let Some(entity) = entity_tag(loss) else {
+        let Some(entity) = entry_of(loss) else {
             records.push((at, record.clone(), needed));
             continue;
         };
@@ -447,7 +432,7 @@ fn settle_needs(
         return Ok((BTreeSet::new(), BTreeMap::new()));
     }
     let absent =
-        |sequence: u32| !entries.contains_key(&sequence) && ids.quarantined(sequence).is_none();
+        |sequence: u32| !entries.contains_key(sequence) && ids.quarantined(sequence).is_none();
     let cause = |marker: &LossNote, needed: &[u32]| {
         if needed.iter().any(|sequence| absent(*sequence)) {
             Cause::Unreadable
@@ -488,7 +473,7 @@ fn settle_needs(
     }
     let entity_id = |sequence: u32| {
         entries
-            .get(&sequence)
+            .get(sequence)
             .ok_or_else(|| {
                 CodecError::malformed(format_args!(
                     "IGES entity D{sequence} needed by the projection has no Directory Entry"
@@ -578,7 +563,7 @@ fn settle_needs(
     remove_at(losses, &removed);
     let mut unplaced = Unplaced::new();
     for (&entity, &with) in &settled {
-        let (Some(mut at), Some(entry)) = (with, entries.get(&entity)) else {
+        let (Some(mut at), Some(entry)) = (with, entries.get(entity)) else {
             continue;
         };
         if !matches!(entry.entity_type, 308 | 320 | 408 | 420) {
@@ -618,26 +603,39 @@ fn drop_dependents(
     }
 }
 
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum LossDomain {
+    Entity,
+    Geometry,
+    DisplayData,
+    CopiousGeometry,
+}
+
+impl LossDomain {
+    fn note(self, entry: &DirectoryEntry, reason: fmt::Arguments<'_>) -> LossNote {
+        let (code, label) = match self {
+            Self::Entity => (IgesLossCode::EntityNotProjected, " "),
+            Self::Geometry => (IgesLossCode::GeometryNotProjected, " geometry "),
+            Self::DisplayData => (IgesLossCode::DisplayDataNotProjected, " display data "),
+            Self::CopiousGeometry => (IgesLossCode::GeometryNotProjected, " "),
+        };
+        attributed_note(
+            entry,
+            code,
+            format_args!(
+                "IGES entity type {} form {}{label}was not projected: {reason}",
+                entry.entity_type, entry.form
+            ),
+        )
+    }
+}
+
 fn entity_note(entry: &DirectoryEntry, reason: fmt::Arguments<'_>) -> LossNote {
-    attributed_note(
-        entry,
-        IgesLossCode::EntityNotProjected,
-        format_args!(
-            "IGES entity type {} form {} was not projected: {reason}",
-            entry.entity_type, entry.form
-        ),
-    )
+    LossDomain::Entity.note(entry, reason)
 }
 
 fn geometry_note(entry: &DirectoryEntry, reason: fmt::Arguments<'_>) -> LossNote {
-    attributed_note(
-        entry,
-        IgesLossCode::GeometryNotProjected,
-        format_args!(
-            "IGES entity type {} form {} geometry was not projected: {reason}",
-            entry.entity_type, entry.form
-        ),
-    )
+    LossDomain::Geometry.note(entry, reason)
 }
 
 fn push_entity_loss(
@@ -646,7 +644,7 @@ fn push_entity_loss(
     cause: Cause,
     reason: fmt::Arguments<'_>,
 ) {
-    give_up(losses, entry, cause, entity_note(entry, reason));
+    push_domain_loss(losses, entry, LossDomain::Entity, cause, reason);
 }
 
 fn push_entity_loss_needing(
@@ -656,14 +654,7 @@ fn push_entity_loss_needing(
     cause: Cause,
     reason: fmt::Arguments<'_>,
 ) {
-    give_up_needing(
-        losses,
-        entry,
-        projected_record(entry),
-        needs,
-        cause,
-        entity_note(entry, reason),
-    );
+    push_domain_loss_needing(losses, entry, LossDomain::Entity, needs, cause, reason);
 }
 
 fn push_entity_finding(
@@ -680,12 +671,33 @@ fn push_geometry_loss(
     cause: Cause,
     reason: fmt::Arguments<'_>,
 ) {
-    give_up(losses, entry, cause, geometry_note(entry, reason));
+    push_domain_loss(losses, entry, LossDomain::Geometry, cause, reason);
 }
 
 fn push_geometry_loss_needing(
     losses: &mut Vec<LossNote>,
     entry: &DirectoryEntry,
+    needs: Option<u32>,
+    cause: Cause,
+    reason: fmt::Arguments<'_>,
+) {
+    push_domain_loss_needing(losses, entry, LossDomain::Geometry, needs, cause, reason);
+}
+
+fn push_domain_loss(
+    losses: &mut Vec<LossNote>,
+    entry: &DirectoryEntry,
+    domain: LossDomain,
+    cause: Cause,
+    reason: fmt::Arguments<'_>,
+) {
+    give_up(losses, entry, cause, domain.note(entry, reason));
+}
+
+fn push_domain_loss_needing(
+    losses: &mut Vec<LossNote>,
+    entry: &DirectoryEntry,
+    domain: LossDomain,
     needs: Option<u32>,
     cause: Cause,
     reason: fmt::Arguments<'_>,
@@ -696,8 +708,29 @@ fn push_geometry_loss_needing(
         projected_record(entry),
         needs,
         cause,
-        geometry_note(entry, reason),
+        domain.note(entry, reason),
     );
+}
+
+fn admit_value<T>(
+    result: Result<T, &str>,
+    entry: &DirectoryEntry,
+    domain: LossDomain,
+    losses: &mut Vec<LossNote>,
+) -> Option<T> {
+    match result {
+        Ok(value) => Some(value),
+        Err(message) => {
+            push_domain_loss(
+                losses,
+                entry,
+                domain,
+                Cause::Undecoded,
+                format_args!("{message}"),
+            );
+            None
+        }
+    }
 }
 
 fn push_retained_geometry_loss(
@@ -759,7 +792,7 @@ fn require_retained_geometry_record<'a>(
 
 fn require_geometry_transform(
     entry: &DirectoryEntry,
-    entries: &BTreeMap<u32, &DirectoryEntry>,
+    entries: &crate::directory::SeqIndex<&DirectoryEntry>,
     records: &BTreeMap<u32, &ParameterRecord>,
     global: &crate::global::ProjectedGlobal,
     ctx: &DecodeContext<'_>,
@@ -777,7 +810,7 @@ fn require_geometry_transform(
 
 fn require_geometry_transform_in(
     entry: &DirectoryEntry,
-    entries: &BTreeMap<u32, &DirectoryEntry>,
+    entries: &crate::directory::SeqIndex<&DirectoryEntry>,
     records: &BTreeMap<u32, &ParameterRecord>,
     matrices: crate::global::MatrixContext,
     ctx: &DecodeContext<'_>,
@@ -813,9 +846,9 @@ fn pointer(record: &ParameterRecord, index: usize) -> Option<u32> {
 fn existing_pointer(
     record: &ParameterRecord,
     index: usize,
-    entries: &BTreeMap<u32, &DirectoryEntry>,
+    entries: &crate::directory::SeqIndex<&DirectoryEntry>,
 ) -> Option<u32> {
-    pointer(record, index).filter(|sequence| entries.contains_key(sequence))
+    pointer(record, index).filter(|sequence| entries.contains_key(*sequence))
 }
 
 fn point_position(index: &ModelIndex<'_>, id: &VertexId) -> Option<FinitePoint3> {
@@ -849,6 +882,62 @@ pub(crate) fn directrix_file_interval(is_line: bool, stated: Option<[f64; 2]>) -
     } else {
         stated
     }
+}
+
+fn base_curve_type_allowed(entity_type: i64, form: i64, global_table: GlobalTable) -> bool {
+    matches!(
+        (entity_type, form),
+        (100 | 110 | 112, 0) | (104, 0..=3) | (126, 0..=5)
+    ) || (!matches!(global_table, GlobalTable::V4_0)
+        && matches!((entity_type, form), (130 | 142, 0)))
+}
+
+fn record_numbers<const N: usize>(
+    record: &ParameterRecord,
+    start: usize,
+    entry: &DirectoryEntry,
+    domain: LossDomain,
+    losses: &mut Vec<LossNote>,
+    reason: &'static str,
+) -> Option<[f64; N]> {
+    let mut values = [0.0; N];
+    for (offset, slot) in values.iter_mut().enumerate() {
+        match start
+            .checked_add(offset)
+            .and_then(|field| record.number(field))
+        {
+            Some(value) => *slot = value,
+            None => {
+                push_domain_loss(
+                    losses,
+                    entry,
+                    domain,
+                    Cause::Unreadable,
+                    format_args!("{reason}"),
+                );
+                return None;
+            }
+        }
+    }
+    Some(values)
+}
+
+/// Admits one record that decoding adds after the model, as entities that the
+/// model may have left no budget for. A refusal states `lost` with the reason.
+fn admit_last(
+    ctx: &DecodeContext<'_>,
+    losses: &mut Vec<LossNote>,
+    entities: u64,
+    operation: &'static str,
+    lost: impl FnOnce(&str) -> LossNote,
+) -> bool {
+    let admitted = ctx.admit_optional(0, entities, operation).is_ok();
+    if !admitted {
+        losses.push(lost(
+            "is not stated: the entities budget left by the model cannot hold it",
+        ));
+    }
+    admitted
 }
 
 mod analytic_surfaces;

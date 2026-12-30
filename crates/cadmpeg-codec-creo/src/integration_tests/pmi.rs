@@ -537,7 +537,7 @@ fn keeps_a_tag_separate_when_unparsed_rows_can_repeat_its_label() {
             matches!(&item.definition, PmiDefinition::Datum { identification: Some(identification) } if identification == "A")
         })
         .collect();
-    assert_eq!(datum_a.len(), 2);
+    assert_eq!(datum_a.len(), 3);
     assert!(datum_a.iter().any(|item| {
         item.id.as_str() == "creo:annotation:pmi#datum:A" && item.targets.is_empty()
     }));

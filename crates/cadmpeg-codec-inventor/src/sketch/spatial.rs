@@ -4,6 +4,8 @@
 //! model-space bounds. Points and lines are read with the work geometry,
 //! which shares their record types.
 
+#![cfg_attr(not(test), deny(clippy::arithmetic_side_effects))]
+
 use std::collections::BTreeMap;
 use std::collections::HashMap;
 use std::collections::HashSet;
@@ -19,8 +21,8 @@ use serde::{Deserialize, Serialize};
 use super::stored_curve::{stored_curve, StoredCurve};
 use crate::{
     pmdc::{
-        content_header, entity_values, reference_list, state_content_header, PmDcContentHeader,
-        PmDcReference, PmDcReferenceList,
+        content_header, entity_values, reference_list, PmDcContentHeader, PmDcReference,
+        PmDcReferenceList,
     },
     reader::Cursor,
     record_identity::{push_record, Located, RecordPayload, RecordTypeId},
@@ -48,9 +50,7 @@ pub(crate) const CENTER_POINT_TYPE: [u8; 16] = [
     0x05, 0xc5, 0x74, 0x25, 0x39, 0x45, 0x68, 0xb8, 0x3e, 0xf5, 0xd1, 0xb5, 0x0c, 0x90, 0x88, 0x1b,
 ];
 
-pub(crate) const WORK_POINT_TYPE: [u8; 16] = [
-    0x3e, 0xdf, 0x52, 0xce, 0xd0, 0x11, 0xd0, 0xd2, 0x00, 0x08, 0xcc, 0xbc, 0x06, 0x63, 0xdc, 0x09,
-];
+pub(crate) const WORK_POINT_TYPE: [u8; 16] = crate::sketch::sketch_entity_id(0xce52_df3e);
 
 pub(crate) const POINT_TYPE: [u8; 16] = WORK_POINT_TYPE;
 
@@ -449,10 +449,13 @@ pub(crate) fn inventory(
                         })
                     }
                     _ => {
-                        *inventory
+                        let count = inventory
                             .unread_members
                             .entry(crate::pmdc::type_id_string(member.type_id))
-                            .or_default() += 1;
+                            .or_default();
+                        *count = count.checked_add(1).ok_or_else(|| {
+                            CodecError::malformed("Inventor spatial unread-member count overflows")
+                        })?;
                         continue;
                     }
                 };
@@ -460,10 +463,13 @@ pub(crate) fn inventory(
                     Ok(()) => {}
                     Err(error @ CodecError::ResourceLimit(_)) => return Err(error),
                     Err(_) => {
-                        *inventory
+                        let count = inventory
                             .unread_members
                             .entry(crate::pmdc::type_id_string(member.type_id))
-                            .or_default() += 1;
+                            .or_default();
+                        *count = count.checked_add(1).ok_or_else(|| {
+                            CodecError::malformed("Inventor spatial unread-member count overflows")
+                        })?;
                     }
                 }
             }
@@ -473,25 +479,29 @@ pub(crate) fn inventory(
 }
 
 fn parse(source: View<'_>, version: u8) -> Result<Payload, CodecError> {
-    let mut cursor = Cursor::new(source);
-    let header = state_content_header(&mut cursor, version)?;
-    let state = cursor.u32("spatial sketch state")?.cast_signed();
-    let count_value = cursor.u32("spatial sketch count value")?;
-    let entities = reference_list(&mut cursor, 8, "spatial sketch entities")?;
-    let values = cursor.u32_array("spatial sketch values")?;
-    let lower = cursor.f64_array("spatial sketch lower")?;
-    let upper = cursor.f64_array("spatial sketch upper")?;
-    cursor.finish("spatial sketch")?;
-    Ok(Payload {
-        save_version_major: version,
-        header,
-        state,
-        count_value,
-        entities,
-        values,
-        lower,
-        upper,
-    })
+    crate::pmdc::parse_state_record(
+        source,
+        version,
+        "spatial sketch state",
+        "spatial sketch",
+        |cursor, header, state| {
+            let count_value = cursor.u32("spatial sketch count value")?;
+            let entities = reference_list(cursor, 8, "spatial sketch entities")?;
+            let values = cursor.u32_array("spatial sketch values")?;
+            let lower = cursor.f64_array("spatial sketch lower")?;
+            let upper = cursor.f64_array("spatial sketch upper")?;
+            Ok(Payload {
+                save_version_major: version,
+                header,
+                state,
+                count_value,
+                entities,
+                values,
+                lower,
+                upper,
+            })
+        },
+    )
 }
 
 fn parse_arc(source: View<'_>, version: u8) -> Result<ArcPayload, CodecError> {
@@ -542,33 +552,37 @@ fn parse_constraint_body(
     kind: ConstraintKind,
     tail: bool,
 ) -> Result<ConstraintPayload, CodecError> {
-    let mut cursor = Cursor::new(source);
-    let header = state_content_header(&mut cursor, version)?;
-    let state = cursor.u32("spatial constraint state")?.cast_signed();
-    let middle = cursor.reference("spatial constraint middle reference")?;
-    let entities = reference_list(&mut cursor, 2, "spatial constraint entities")?;
-    let tag = cursor.u8("spatial constraint tag")?;
-    let sketch = cursor.reference("spatial constraint sketch")?;
-    let lists = [
-        reference_list(&mut cursor, 6, "spatial constraint list")?,
-        reference_list(&mut cursor, 6, "spatial constraint list")?,
-    ];
-    let tail = tail
-        .then(|| cursor.u32("spatial constraint tail"))
-        .transpose()?;
-    cursor.finish("spatial constraint")?;
-    Ok(ConstraintPayload {
-        save_version_major: version,
-        header,
-        kind,
-        state,
-        middle,
-        entities,
-        tag,
-        sketch,
-        lists,
-        tail,
-    })
+    crate::pmdc::parse_state_record(
+        source,
+        version,
+        "spatial constraint state",
+        "spatial constraint",
+        |cursor, header, state| {
+            let middle = cursor.reference("spatial constraint middle reference")?;
+            let entities = reference_list(cursor, 2, "spatial constraint entities")?;
+            let tag = cursor.u8("spatial constraint tag")?;
+            let sketch = cursor.reference("spatial constraint sketch")?;
+            let lists = [
+                reference_list(cursor, 6, "spatial constraint list")?,
+                reference_list(cursor, 6, "spatial constraint list")?,
+            ];
+            let tail = tail
+                .then(|| cursor.u32("spatial constraint tail"))
+                .transpose()?;
+            Ok(ConstraintPayload {
+                save_version_major: version,
+                header,
+                kind,
+                state,
+                middle,
+                entities,
+                tag,
+                sketch,
+                lists,
+                tail,
+            })
+        },
+    )
 }
 
 fn retained_tail(cursor: Cursor<'_>) -> (u64, String) {

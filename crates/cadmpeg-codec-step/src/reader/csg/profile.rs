@@ -2,12 +2,13 @@
 //! The planar area of a swept CSG solid: the boundary loops of a
 //! `CURVE_BOUNDED_SURFACE` whose basis surface is a `PLANE`
 //! (ISO 10303-42 §6.4.37, `swept_area_solid` WR1).
+#![cfg_attr(not(test), deny(clippy::arithmetic_side_effects))]
 
 use std::f64::consts::TAU;
 
 use cadmpeg_ir::math::{Point3, Vector3};
 
-use super::super::geometry::{trim_selectors, GeometryData};
+use super::super::geometry::{prefers_cartesian_trim, trim_selectors, GeometryData};
 use super::super::{RecordExt, ValueExt};
 use super::angles::AngleUnits;
 use super::frame::{rotate_about, unit, Frame};
@@ -40,13 +41,7 @@ impl Segment {
     pub(super) fn end(&self) -> Point3 {
         match *self {
             Self::Line { end, .. } => end,
-            Self::Arc {
-                center,
-                normal,
-                start,
-                sweep,
-                ..
-            } => rotate_about(start, center, normal, sweep),
+            Self::Arc { .. } => self.point_at(1.0),
         }
     }
 
@@ -133,16 +128,50 @@ pub(super) struct Profile {
 const AREA_CHORDS_PER_ARC: u32 = 16;
 
 impl Profile {
-    /// Orient the outer loop counterclockwise about `normal` and every other
-    /// loop clockwise about it.
-    pub(super) fn oriented(mut self, normal: Vector3) -> Self {
-        for (index, profile_loop) in self.loops.iter_mut().enumerate() {
-            let counterclockwise = signed_area(profile_loop, normal) > 0.0;
-            if counterclockwise != (index == 0) {
-                *profile_loop = reversed_loop(profile_loop);
+    /// Orient even-depth loops counterclockwise about `normal` and odd-depth
+    /// loops (holes) clockwise about it, determined by 2D containment, and
+    /// return each outer loop with its direct hole children.
+    pub(super) fn oriented_groups(mut self, normal: Vector3) -> (Self, Vec<Vec<usize>>) {
+        let Some(frame) = Frame::about(self.origin, normal) else {
+            let groups = (0..self.loops.len()).map(|index| vec![index]).collect();
+            return (self, groups);
+        };
+        let polygons: Vec<Vec<[f64; 2]>> = self
+            .loops
+            .iter()
+            .map(|profile_loop| chord_polygon_2d(profile_loop, &frame))
+            .collect();
+        let signed_areas: Vec<f64> = polygons.iter().map(|poly| signed_area_2d(poly)).collect();
+        let areas: Vec<f64> = signed_areas.iter().map(|area| area.abs()).collect();
+        let probes: Vec<[f64; 2]> = polygons
+            .iter()
+            .zip(&signed_areas)
+            .map(|(poly, &area)| interior_point(poly, area > 0.0))
+            .collect();
+        let parents: Vec<Option<usize>> = (0..self.loops.len())
+            .map(|inner| {
+                (0..self.loops.len())
+                    .filter(|&outer| {
+                        outer != inner
+                            && areas[outer] > areas[inner]
+                            && point_in_polygon(probes[inner], &polygons[outer])
+                    })
+                    .min_by(|&left, &right| areas[left].total_cmp(&areas[right]))
+            })
+            .collect();
+        let mut groups = Vec::new();
+        for (index, &area) in signed_areas.iter().enumerate() {
+            let outer = nesting_depth(index, &parents).is_multiple_of(2);
+            if (area > 0.0) != outer {
+                self.loops[index] = reversed_loop(&self.loops[index]);
+            }
+            if outer {
+                let mut group = vec![index];
+                group.extend((0..self.loops.len()).filter(|&child| parents[child] == Some(index)));
+                groups.push(group);
             }
         }
-        self
+        (self, groups)
     }
 
     pub(super) fn mapped(
@@ -158,7 +187,11 @@ impl Profile {
             let mut mapped = Vec::with_capacity(count);
             for (index, segment) in profile_loop.iter().enumerate() {
                 let start = place(segment.start());
-                let end = place(profile_loop[(index + 1) % count].start());
+                let next_index = index
+                    .checked_add(1)
+                    .and_then(|n| n.checked_rem(count))
+                    .unwrap_or(0);
+                let end = place(profile_loop[next_index].start());
                 mapped.push(match *segment {
                     Segment::Line { .. } => Segment::Line { start, end },
                     Segment::Arc {
@@ -240,30 +273,130 @@ fn reversed_loop(profile_loop: &[Segment]) -> ProfileLoop {
     profile_loop.iter().rev().map(Segment::reversed).collect()
 }
 
-fn signed_area(profile_loop: &[Segment], normal: Vector3) -> f64 {
+fn chord_polygon_2d(profile_loop: &[Segment], frame: &Frame) -> Vec<[f64; 2]> {
     let mut polygon = Vec::new();
+    let mut push = |point: Point3| {
+        let offset = point.vector_from(frame.origin);
+        polygon.push([offset.dot(frame.x), offset.dot(frame.y)]);
+    };
     for segment in profile_loop {
         match segment {
-            Segment::Line { start, .. } => polygon.push(*start),
+            Segment::Line { start, .. } => push(*start),
             Segment::Arc { .. } => {
                 for step in 0..AREA_CHORDS_PER_ARC {
-                    polygon
-                        .push(segment.point_at(f64::from(step) / f64::from(AREA_CHORDS_PER_ARC)));
+                    push(segment.point_at(f64::from(step) / f64::from(AREA_CHORDS_PER_ARC)));
                 }
             }
         }
     }
-    let Some(&anchor) = polygon.first() else {
+    polygon
+}
+
+fn orient_2d(a: [f64; 2], b: [f64; 2], c: [f64; 2]) -> f64 {
+    (b[0] - a[0]) * (c[1] - a[1]) - (b[1] - a[1]) * (c[0] - a[0])
+}
+
+/// Returns a point guaranteed to lie strictly inside a simple closed polygon
+/// using the ear/diagonal-midpoint rule on a lexicographically extreme convex
+/// vertex.
+fn interior_point(polygon: &[[f64; 2]], ccw: bool) -> [f64; 2] {
+    let count = polygon.len();
+    let Some(&fallback) = polygon.first() else {
+        return [0.0, 0.0];
+    };
+    if count < 3 {
+        return fallback;
+    }
+    let sign = if ccw { 1.0 } else { -1.0 };
+    let wrap_prev = |i: usize| match i.checked_sub(1) {
+        Some(prev) => prev,
+        None => count.abs_diff(1),
+    };
+    let wrap_next = |i: usize| {
+        i.checked_add(1)
+            .and_then(|n| n.checked_rem(count))
+            .unwrap_or(0)
+    };
+    let Some(index) = (0..count)
+        .filter(|&i| {
+            let prev = polygon[wrap_prev(i)];
+            let next = polygon[wrap_next(i)];
+            sign * orient_2d(prev, polygon[i], next) > 0.0
+        })
+        .min_by(|&left, &right| {
+            polygon[left][0]
+                .total_cmp(&polygon[right][0])
+                .then_with(|| polygon[left][1].total_cmp(&polygon[right][1]))
+        })
+    else {
+        return fallback;
+    };
+    let prev_index = wrap_prev(index);
+    let next_index = wrap_next(index);
+    let (prev, vertex, next) = (polygon[prev_index], polygon[index], polygon[next_index]);
+    let closest = (0..count)
+        .filter(|&j| j != prev_index && j != index && j != next_index)
+        .filter_map(|j| {
+            let point = polygon[j];
+            let dist = sign * orient_2d(next, prev, point);
+            (sign * orient_2d(prev, vertex, point) >= 0.0
+                && sign * orient_2d(vertex, next, point) >= 0.0
+                && dist >= 0.0)
+                .then_some((dist, point))
+        })
+        .max_by(|(left, _), (right, _)| left.total_cmp(right));
+    match closest {
+        Some((_, point)) => [
+            f64::midpoint(vertex[0], point[0]),
+            f64::midpoint(vertex[1], point[1]),
+        ],
+        None => [
+            (prev[0] + vertex[0] + next[0]) / 3.0,
+            (prev[1] + vertex[1] + next[1]) / 3.0,
+        ],
+    }
+}
+
+fn point_in_polygon([px, py]: [f64; 2], polygon: &[[f64; 2]]) -> bool {
+    let mut inside = false;
+    let count = polygon.len();
+    for index in 0..count {
+        let [ax, ay] = polygon[index];
+        let next = index
+            .checked_add(1)
+            .and_then(|n| n.checked_rem(count))
+            .unwrap_or(0);
+        let [bx, by] = polygon[next];
+        if (ay > py) != (by > py) {
+            let crossing = ax + (py - ay) * (bx - ax) / (by - ay);
+            if px < crossing {
+                inside = !inside;
+            }
+        }
+    }
+    inside
+}
+
+fn nesting_depth(mut index: usize, parents: &[Option<usize>]) -> usize {
+    let mut depth: usize = 0;
+    while let Some(parent) = parents[index] {
+        depth = depth.checked_add(1).unwrap_or(depth);
+        index = parent;
+    }
+    depth
+}
+
+fn signed_area_2d(polygon: &[[f64; 2]]) -> f64 {
+    let Some((&first, rest)) = polygon.split_first() else {
         return 0.0;
     };
-    let mut sum = Vector3::new(0.0, 0.0, 0.0);
-    for pair in polygon.windows(2) {
-        sum = sum
-            + pair[0]
-                .vector_from(anchor)
-                .cross(pair[1].vector_from(anchor));
+    let mut total = 0.0;
+    let mut prev = first;
+    for &next in rest {
+        total += prev[0] * next[1] - next[0] * prev[1];
+        prev = next;
     }
-    sum.dot(normal)
+    total + (prev[0] * first[1] - first[0] * prev[1])
 }
 
 pub(super) const PROFILE_RELATIVE_RESOLUTION: f64 = 1.0e-7;
@@ -334,11 +467,6 @@ pub(super) fn read(
         loops.push(closed);
     }
     let normal = *axis.as_raw();
-    loops.sort_by(|left, right| {
-        signed_area(right, normal)
-            .abs()
-            .total_cmp(&signed_area(left, normal).abs())
-    });
     Ok(ReadProfile {
         profile: Profile {
             origin: origin.get(),
@@ -486,7 +614,11 @@ fn close_junctions(read: &[ReadSegment], tolerance: f64) -> Result<(ProfileLoop,
     let mut junctions = Vec::with_capacity(count);
     for index in 0..count {
         let before = &read[index];
-        let after = &read[(index + 1) % count];
+        let next = index
+            .checked_add(1)
+            .and_then(|n| n.checked_rem(count))
+            .ok_or("boundary index overflow")?;
+        let after = &read[next];
         let end = before.segment.end();
         let start = after.segment.start();
         gap = gap.max(end.distance(start));
@@ -502,7 +634,11 @@ fn close_junctions(read: &[ReadSegment], tolerance: f64) -> Result<(ProfileLoop,
     }
     let mut closed = Vec::with_capacity(count);
     for (index, piece) in read.iter().enumerate() {
-        let start = junctions[(index + count - 1) % count];
+        let prev = match index.checked_sub(1) {
+            Some(prev) => prev,
+            None => count.checked_sub(1).ok_or("boundary is empty")?,
+        };
+        let start = junctions[prev];
         let end = junctions[index];
         closed.push(match piece.segment {
             Segment::Line { .. } => Segment::Line { start, end },
@@ -510,15 +646,26 @@ fn close_junctions(read: &[ReadSegment], tolerance: f64) -> Result<(ProfileLoop,
                 center,
                 normal,
                 radius,
+                sweep: stated_sweep,
                 ..
-            } => Segment::Arc {
-                center,
-                normal,
-                radius,
-                start,
-                sweep: turn_between(center, normal, start, end)
-                    .ok_or("has an arc of zero radius")?,
-            },
+            } => {
+                let sweep =
+                    turn_between(center, normal, start, end).ok_or("has an arc of zero radius")?;
+                let angle_slack =
+                    2.0 * (tolerance / radius) + super::angles::FULL_TURN_RELATIVE_TOLERANCE;
+                if stated_sweep < TAU && (sweep - stated_sweep).abs() > angle_slack {
+                    return Err(
+                        "has an arc whose sweep changes beyond the closing tolerance".to_owned(),
+                    );
+                }
+                Segment::Arc {
+                    center,
+                    normal,
+                    radius,
+                    start,
+                    sweep,
+                }
+            }
         });
     }
     Ok((closed, gap))
@@ -673,10 +820,7 @@ fn trimmed_curve(
         .get(4)
         .and_then(Value::logical)
         .ok_or_else(|| format!("TRIMMED_CURVE #{id} has no sense_agreement"))?;
-    let cartesian_master = matches!(
-        parameters.get(5).and_then(Value::enumeration),
-        Some("CARTESIAN" | "UNSPECIFIED")
-    );
+    let cartesian_master = prefers_cartesian_trim(parameters.get(5).and_then(Value::enumeration));
     let basis_record = record_of(exchange, basis)?;
     match basis_record.simple_name() {
         Some("LINE") => {
@@ -739,6 +883,11 @@ fn trimmed_curve(
 mod tests {
     use super::*;
 
+    fn signed_area(profile_loop: &[Segment], normal: Vector3) -> f64 {
+        let frame = Frame::about(Point3::new(0.0, 0.0, 0.0), normal).expect("unit normal");
+        signed_area_2d(&chord_polygon_2d(profile_loop, &frame))
+    }
+
     fn line(start: [f64; 3], end: [f64; 3]) -> Segment {
         Segment::Line {
             start: start.into(),
@@ -756,13 +905,137 @@ mod tests {
         ];
         let normal = Vector3::new(0.0, 0.0, 1.0);
         assert!(signed_area(&clockwise, normal) < 0.0);
-        let profile = Profile {
+        let (profile, _) = Profile {
             origin: Point3::new(0.0, 0.0, 0.0),
             normal,
             loops: vec![clockwise],
         }
-        .oriented(normal);
+        .oriented_groups(normal);
         assert!((signed_area(&profile.loops[0], normal) - 2.0).abs() < 1.0e-12);
+    }
+
+    #[test]
+    fn an_arc_ends_at_its_parameter_and_a_line_keeps_the_stored_end() {
+        let arc = Segment::Arc {
+            center: Point3::new(0.0, 0.0, 0.0),
+            normal: Vector3::new(0.0, 0.0, 1.0),
+            radius: 2.0,
+            start: Point3::new(2.0, 0.0, 0.0),
+            sweep: 1.25,
+        };
+        assert_eq!(arc.end(), arc.point_at(1.0));
+        let start = Point3::new(-731_271.511_775_197_6, 0.0, 0.0);
+        let end = Point3::new(694_867.473_874_465_3, 0.0, 0.0);
+        let segment = Segment::Line { start, end };
+        assert_eq!(segment.end(), end);
+        assert_ne!(segment.point_at(1.0), end);
+    }
+
+    #[test]
+    fn an_island_inside_a_hole_forms_its_own_counterclockwise_group() {
+        let square = |lo: f64, hi: f64| {
+            vec![
+                line([lo, lo, 0.0], [lo, hi, 0.0]),
+                line([lo, hi, 0.0], [hi, hi, 0.0]),
+                line([hi, hi, 0.0], [hi, lo, 0.0]),
+                line([hi, lo, 0.0], [lo, lo, 0.0]),
+            ]
+        };
+        let normal = Vector3::new(0.0, 0.0, 1.0);
+        let (profile, groups) = Profile {
+            origin: Point3::new(0.0, 0.0, 0.0),
+            normal,
+            loops: vec![square(2.0, 4.0), square(0.0, 10.0), square(5.0, 7.0)],
+        }
+        .oriented_groups(normal);
+        assert_eq!(groups, vec![vec![1, 0, 2]]);
+        assert!(signed_area(&profile.loops[1], normal) > 0.0);
+        assert!(signed_area(&profile.loops[0], normal) < 0.0);
+        assert!(signed_area(&profile.loops[2], normal) < 0.0);
+
+        let (nested, groups) = Profile {
+            origin: Point3::new(0.0, 0.0, 0.0),
+            normal,
+            loops: vec![square(0.0, 10.0), square(1.0, 9.0), square(3.0, 7.0)],
+        }
+        .oriented_groups(normal);
+        assert_eq!(groups, vec![vec![0, 1], vec![2]]);
+        assert!(signed_area(&nested.loops[0], normal) > 0.0);
+        assert!(signed_area(&nested.loops[1], normal) < 0.0);
+        assert!(signed_area(&nested.loops[2], normal) > 0.0);
+    }
+
+    #[test]
+    fn a_concave_loop_wrapping_a_disjoint_rectangle_stays_an_outer() {
+        let polygon = |corners: &[[f64; 2]]| {
+            (0..corners.len())
+                .map(|index| {
+                    let [ax, ay] = corners[index];
+                    let [bx, by] = corners[(index + 1) % corners.len()];
+                    line([ax, ay, 0.0], [bx, by, 0.0])
+                })
+                .collect::<Vec<_>>()
+        };
+        let normal = Vector3::new(0.0, 0.0, 1.0);
+        let rect = polygon(&[[0.0, 0.0], [2.0, 0.0], [2.0, 10.0], [0.0, 10.0]]);
+        let c_shape = polygon(&[
+            [3.0, -1.0],
+            [3.0, -1.5],
+            [-1.5, -1.5],
+            [-1.5, 11.5],
+            [3.0, 11.5],
+            [3.0, 11.0],
+            [-1.0, 11.0],
+            [-1.0, -1.0],
+        ]);
+        let (profile, groups) = Profile {
+            origin: Point3::new(0.0, 0.0, 0.0),
+            normal,
+            loops: vec![rect, c_shape],
+        }
+        .oriented_groups(normal);
+        assert_eq!(groups, vec![vec![0], vec![1]]);
+        assert!(signed_area(&profile.loops[0], normal) > 0.0);
+        assert!(signed_area(&profile.loops[1], normal) > 0.0);
+    }
+
+    #[test]
+    fn touching_loops_keep_their_nesting() {
+        let polygon = |corners: &[[f64; 2]]| {
+            (0..corners.len())
+                .map(|index| {
+                    let [ax, ay] = corners[index];
+                    let [bx, by] = corners[(index + 1) % corners.len()];
+                    line([ax, ay, 0.0], [bx, by, 0.0])
+                })
+                .collect::<Vec<_>>()
+        };
+        let normal = Vector3::new(0.0, 0.0, 1.0);
+        // Inner square touches outer square at origin (0, 0) and along x=0, y=0.
+        let outer = polygon(&[[0.0, 0.0], [4.0, 0.0], [4.0, 4.0], [0.0, 4.0]]);
+        let inner = polygon(&[[0.0, 0.0], [2.0, 0.0], [2.0, 2.0], [0.0, 2.0]]);
+        let (nested, groups) = Profile {
+            origin: Point3::new(0.0, 0.0, 0.0),
+            normal,
+            loops: vec![outer, inner],
+        }
+        .oriented_groups(normal);
+        assert_eq!(groups, vec![vec![0, 1]]);
+        assert!(signed_area(&nested.loops[0], normal) > 0.0);
+        assert!(signed_area(&nested.loops[1], normal) < 0.0);
+
+        // Disjoint squares sharing edge x=2 (vertex [2, 0] touches both).
+        let left = polygon(&[[0.0, 0.0], [2.0, 0.0], [2.0, 2.0], [0.0, 2.0]]);
+        let right = polygon(&[[2.0, 0.0], [5.0, 0.0], [5.0, 3.0], [2.0, 3.0]]);
+        let (disjoint, groups) = Profile {
+            origin: Point3::new(0.0, 0.0, 0.0),
+            normal,
+            loops: vec![left, right],
+        }
+        .oriented_groups(normal);
+        assert_eq!(groups, vec![vec![0], vec![1]]);
+        assert!(signed_area(&disjoint.loops[0], normal) > 0.0);
+        assert!(signed_area(&disjoint.loops[1], normal) > 0.0);
     }
 
     #[test]
@@ -786,6 +1059,54 @@ mod tests {
         assert_eq!(sweep, TAU);
         assert!(gap <= CLOSING_TEST_TOLERANCE);
         assert!(close_junctions(&[arc(6.0)], CLOSING_TEST_TOLERANCE).is_err());
+    }
+
+    #[test]
+    fn closing_junctions_refuses_an_arc_inverted_by_the_gap_tolerance() {
+        let radius = 1.0_f64;
+        let stated_sweep = 0.004_f64;
+        let arc_end = Point3::new(
+            stated_sweep.cos() * radius,
+            stated_sweep.sin() * radius,
+            0.0,
+        );
+        let past_end = Point3::new(0.005_f64.cos() * radius, 0.005_f64.sin() * radius, 0.0);
+        let top = Point3::new(0.0, 1.0, 0.0);
+        let read = [
+            ReadSegment {
+                segment: Segment::Line {
+                    start: Point3::new(0.0, 0.0, 0.0),
+                    end: past_end,
+                },
+                exact_ends: true,
+            },
+            ReadSegment {
+                segment: Segment::Arc {
+                    center: Point3::new(0.0, 0.0, 0.0),
+                    normal: Vector3::new(0.0, 0.0, 1.0),
+                    radius,
+                    start: Point3::new(radius, 0.0, 0.0),
+                    sweep: stated_sweep,
+                },
+                exact_ends: false,
+            },
+            ReadSegment {
+                segment: Segment::Line {
+                    start: arc_end,
+                    end: top,
+                },
+                exact_ends: true,
+            },
+            ReadSegment {
+                segment: Segment::Line {
+                    start: top,
+                    end: Point3::new(0.0, 0.0, 0.0),
+                },
+                exact_ends: true,
+            },
+        ];
+        let err = close_junctions(&read, 0.01).expect_err("inverted arc refused");
+        assert!(err.contains("sweep"), "{err}");
     }
 
     const CLOSING_TEST_TURN: f64 = 1.0e-9;

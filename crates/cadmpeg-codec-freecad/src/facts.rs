@@ -249,10 +249,17 @@ pub(crate) fn codec_name(name: &str) -> Option<CodecName> {
 }
 
 pub(crate) fn native_name(value: impl Into<String>) -> Option<NativeName> {
-    Some(NativeName {
+    Some(native_name_from(NativeNameValue::Text(
+        NonBlankString::new(value.into())?,
+    )))
+}
+
+/// A `FreeCAD` name whose value is already parsed (text, or an integer index).
+pub(crate) fn native_name_from(value: NativeNameValue) -> NativeName {
+    NativeName {
         codec: cadmpeg_ir::codec_id!("fcstd"),
-        value: NativeNameValue::Text(NonBlankString::new(value.into())?),
-    })
+        value,
+    }
 }
 
 pub(crate) fn native_pick(within: Option<NativeOwner>, name: &str) -> Option<Picked> {
@@ -281,13 +288,32 @@ pub(crate) fn point(vector: FiniteVector<3>) -> Option<FinitePoint3> {
     FinitePoint3::new(cadmpeg_ir::math::Point3 { x, y, z })
 }
 
+pub(crate) fn vector_components<'a>(
+    mut get: impl FnMut(&str) -> Option<&'a str>,
+) -> Option<FiniteVector<3>> {
+    FiniteVector::new([
+        get("valueX")?.parse().ok()?,
+        get("valueY")?.parse().ok()?,
+        get("valueZ")?.parse().ok()?,
+    ])
+}
+
 pub(crate) fn vector_value(value: &ValueRecord) -> Option<FiniteVector<3>> {
-    let vector = [
-        value.attributes.get("valueX")?.parse().ok()?,
-        value.attributes.get("valueY")?.parse().ok()?,
-        value.attributes.get("valueZ")?.parse().ok()?,
-    ];
-    FiniteVector::new(vector)
+    vector_components(|name| value.attributes.get(name).map(String::as_str))
+}
+
+pub(crate) fn axis_text<'a>(
+    value: &'a ValueRecord,
+    axis: &str,
+    attrs: [&str; 3],
+) -> Option<&'a str> {
+    let index = match axis {
+        "x" => 0,
+        "y" => 1,
+        "z" => 2,
+        _ => return None,
+    };
+    value.attributes.get(attrs[index]).map(String::as_str)
 }
 
 pub(crate) fn attribute<'a>(property: &'a PropertyRecord, tag: &str) -> Option<&'a str> {
@@ -439,6 +465,15 @@ pub(crate) fn option(property: &PropertyRecord) -> Option<NativeOption> {
             Some(NativeOption::text(text))
         }),
         "App::PropertyIntegerList" => items("I", "v", &integer),
+        "App::PropertyMap" => {
+            let [root] = property.values() else {
+                return None;
+            };
+            (root.tag == "Map"
+                && root.attributes.len() == 1
+                && root.attributes.get("count").map(String::as_str) == Some("0"))
+            .then_some(NativeOption::List(Vec::new()))
+        }
         _ => None,
     }
 }

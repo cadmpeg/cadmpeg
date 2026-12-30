@@ -11,8 +11,10 @@
 //! A stored-body Base result that the final model no longer holds reads the
 //! same view.
 
-use cadmpeg_asm::brep::inspect_with_table;
+#![cfg_attr(not(test), deny(clippy::arithmetic_side_effects))]
+
 use cadmpeg_asm::brep::transfer::{transfer_inspection, InspectionGeometry};
+use cadmpeg_asm::brep::{inspect, DecodeOptions, SubtypeSource};
 use cadmpeg_asm::history::materialize_record_refs;
 use cadmpeg_asm::kernel_header::BinaryHeader;
 use cadmpeg_asm::sab::Record;
@@ -97,7 +99,7 @@ pub(crate) struct StateViews<'c, 'a> {
     carrier: &'c ActiveCarrier<'a>,
     closed: &'c Closed<'a>,
     work: WorkBudget,
-    decoded: RefCell<HashMap<u32, Rc<StateModel>>>,
+    decoded: RefCell<Vec<(u32, Rc<StateModel>)>>,
 }
 
 impl<'c, 'a> StateViews<'c, 'a> {
@@ -150,7 +152,7 @@ impl<'c, 'a> StateViews<'c, 'a> {
             Ok(Box::new(state))
         })?;
         Ok(match state {
-            Decoded::Scratch(state) => match admit_view(ctx, &state) {
+            Decoded::Scratch(state) => match admit_view(ctx, &state)? {
                 Ok(()) => StateModel::Model(state),
                 Err(limit) => StateModel::Bounded(StateLimit::Resource(limit)),
             },
@@ -171,6 +173,10 @@ fn keep_view_geometry(state: &mut InspectionGeometry) {
         regions,
         shells,
         faces,
+        loops,
+        coedges,
+        edges,
+        curves,
         surfaces,
         procedural_surfaces,
         ..
@@ -180,6 +186,10 @@ fn keep_view_geometry(state: &mut InspectionGeometry) {
         regions,
         shells,
         faces,
+        loops,
+        coedges,
+        edges,
+        curves,
         surfaces,
         procedural_surfaces,
         ..Topology::default()
@@ -203,9 +213,12 @@ fn keep_view_geometry(state: &mut InspectionGeometry) {
     }
 }
 
-fn admit_view(ctx: &DecodeContext<'_>, evidence: &InspectionGeometry) -> Result<(), ResourceLimit> {
+fn admit_view(
+    ctx: &DecodeContext<'_>,
+    evidence: &InspectionGeometry,
+) -> Result<Result<(), ResourceLimit>, CodecError> {
     let geometry = &evidence.geometry;
-    let names = geometry
+    let mut names = geometry
         .bodies
         .iter()
         .filter_map(|body| body.name.as_deref())
@@ -215,23 +228,44 @@ fn admit_view(ctx: &DecodeContext<'_>, evidence: &InspectionGeometry) -> Result<
                 .iter()
                 .filter_map(|face| face.name.as_deref()),
         );
-    let mut bytes: usize = names.map(str::len).sum();
+    let mut bytes = names
+        .try_fold(0_u64, |total, name| {
+            total.checked_add(u64_from_index(name.len()))
+        })
+        .ok_or_else(|| CodecError::malformed("Inventor history state evidence bytes overflow"))?;
     for attribute in &evidence.attributes {
-        bytes += attribute.name.len() + std::mem::size_of_val(attribute.values.as_slice());
+        bytes = bytes
+            .checked_add(u64_from_index(attribute.name.len()))
+            .and_then(|total| {
+                total.checked_add(u64_from_index(std::mem::size_of_val(
+                    attribute.values.as_slice(),
+                )))
+            })
+            .ok_or_else(|| {
+                CodecError::malformed("Inventor history state evidence bytes overflow")
+            })?;
         for value in attribute.values.iter().flatten() {
-            bytes += match value {
-                AttributeValue::String(text) | AttributeValue::Reference(text) => text.len(),
-                AttributeValue::Vector(values) => std::mem::size_of_val(values.as_slice()),
+            let add: u64 = match value {
+                AttributeValue::String(text) | AttributeValue::Reference(text) => {
+                    u64_from_index(text.len())
+                }
+                AttributeValue::Vector(values) => {
+                    u64_from_index(std::mem::size_of_val(values.as_slice()))
+                }
                 _ => 0,
             };
+            bytes = bytes.checked_add(add).ok_or_else(|| {
+                CodecError::malformed("Inventor history state evidence bytes overflow")
+            })?;
         }
     }
-    let entities = geometry.entity_count() + evidence.attributes.len() + evidence.body_keys.len();
-    ctx.admit_optional(
-        u64_from_index(bytes),
-        u64_from_index(entities),
-        "keep Inventor history state evidence",
-    )
+    let entities = u64_from_index(geometry.entity_count())
+        .checked_add(u64_from_index(evidence.attributes.len()))
+        .and_then(|total| total.checked_add(u64_from_index(evidence.body_keys.len())))
+        .ok_or_else(|| {
+            CodecError::malformed("Inventor history state evidence entity count overflows")
+        })?;
+    Ok(ctx.admit_optional(bytes, entities, "keep Inventor history state evidence"))
 }
 
 pub(crate) enum Decoded<T> {
@@ -250,12 +284,16 @@ fn decode_scratch<T>(
 ) -> Result<Decoded<T>, CodecError> {
     let stream = format!("inventor:history:{ordinal}");
     with_state_table(ctx, records.archive, versions, |scratch, table| {
-        let brep = inspect_with_table(
+        let brep = inspect(
             scratch,
             table,
-            (Some(&header.metadata), records.subtypes),
-            &stream,
-            cadmpeg_asm::asm_format!("inventor"),
+            DecodeOptions {
+                header: Some(&header.metadata),
+                source_bytes: None,
+                subtypes: SubtypeSource::Table(records.subtypes),
+                stream: &stream,
+                format: cadmpeg_asm::asm_format!("inventor"),
+            },
         )?;
         use_state(scratch, transfer_inspection(scratch, brep)?)
     })
@@ -294,8 +332,14 @@ impl StateViews<'_, '_> {
         header: &BinaryHeader,
         ordinal: u32,
     ) -> Result<Rc<StateModel>, CodecError> {
-        if let Some(model) = self.decoded.borrow().get(&ordinal) {
-            return Ok(Rc::clone(model));
+        {
+            let mut cache = self.decoded.borrow_mut();
+            if let Some(pos) = cache.iter().position(|(key, _)| *key == ordinal) {
+                cache[pos..].rotate_left(1);
+                if let Some((_, model)) = cache.last() {
+                    return Ok(Rc::clone(model));
+                }
+            }
         }
         let model = Rc::new(self.decode(ctx, header, ordinal)?);
         keep(
@@ -359,15 +403,20 @@ impl ResultStates for StateViews<'_, '_> {
 }
 
 fn keep(
-    cache: &mut HashMap<u32, Rc<StateModel>>,
+    cache: &mut Vec<(u32, Rc<StateModel>)>,
     limit: usize,
     ordinal: u32,
     model: &Rc<StateModel>,
 ) {
-    if cache.len() >= limit {
-        cache.clear();
+    if limit == 0 {
+        return;
     }
-    cache.insert(ordinal, Rc::clone(model));
+    if let Some(pos) = cache.iter().position(|(key, _)| *key == ordinal) {
+        cache.remove(pos);
+    } else if cache.len() >= limit {
+        cache.remove(0);
+    }
+    cache.push((ordinal, Rc::clone(model)));
 }
 
 #[cfg(test)]

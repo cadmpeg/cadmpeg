@@ -63,16 +63,23 @@ fn emboss_auxiliary_counted_frame_uses_its_table_slot_without_asserting_contours
     ];
     let archive = crate::test_support::zip_fixture::f3d_with_configuration(&[], &name, &bytes);
     crate::test_support::zip_fixture::with_scan(&archive, |scan| {
-        let groups =
-            decode_extrude_selection_groups(scan, std::slice::from_ref(&scope), &headers).unwrap();
+        let groups = decode_extrude_selection_groups(
+            scan,
+            std::slice::from_ref(&scope),
+            &crate::design::decode::operands::face_sources::indexed_operand_headers(&headers),
+        )
+        .unwrap();
         assert_eq!(groups.len(), 1);
         assert_eq!(groups[0].record_index, 72);
         assert_eq!(groups[0].scope_reference_ordinal, 8);
         assert_eq!(groups[0].members()[0].value, 80);
-        assert!(
-            decode_extrude_selection_members(scan, &[scope], &groups, &headers)
-                .unwrap()
-                .is_empty()
-        );
+        assert!(decode_extrude_selection_members(
+            scan,
+            &[scope],
+            &groups,
+            &crate::design::decode::operands::face_sources::indexed_operand_headers(&headers),
+        )
+        .unwrap()
+        .is_empty());
     });
 }

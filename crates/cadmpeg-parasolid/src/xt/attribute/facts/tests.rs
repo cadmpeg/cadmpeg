@@ -368,6 +368,76 @@ fn a_zero_field_instance_of_a_class_with_fields_is_refused_with_a_fact() {
 }
 
 #[test]
+fn equal_copies_of_one_attribute_record_stay_one_record() {
+    let class = [
+        key(60, "CLASS"),
+        definition(50, 60, 8000, [0; 8], 1, &FLAGS_14, &[1]),
+    ];
+    let mut repeated_instance = class.to_vec();
+    repeated_instance.extend([
+        integers(101, &[5]),
+        instance(40, 7, 50, 300, &[101]),
+        instance(40, 7, 50, 300, &[101]),
+    ]);
+    let mut repeated_definition = class.to_vec();
+    repeated_definition.push(definition(50, 60, 8000, [0; 8], 1, &FLAGS_14, &[1]));
+    repeated_definition.extend([integers(101, &[5]), instance(40, 7, 50, 300, &[101])]);
+    let names = field_name_list(70, &[102, 103]);
+    let framed_names = {
+        let mut bytes = header();
+        bytes.extend(names.clone());
+        bytes.extend(names);
+        bytes.extend(END);
+        crate::xt::attribute::field_names_records(&bytes)
+            .len()
+            .to_string()
+    };
+    let got = [
+        record_shape(&stream_of(&repeated_instance, true)),
+        record_shape(&stream_of(&repeated_instance, false)),
+        record_shape(&stream_of(&repeated_definition, true)),
+        record_shape(&stream_of(&repeated_definition, false)),
+        format!("field-name lists {framed_names}"),
+    ];
+    assert_eq!(
+        got,
+        [
+            "terminated classes 1 instances 1 unresolved 0".to_owned(),
+            "scanned classes 1 instances 1 unresolved 0".to_owned(),
+            "terminated classes 1 instances 1 unresolved 0".to_owned(),
+            "scanned classes 1 instances 1 unresolved 0".to_owned(),
+            "field-name lists 1".to_owned(),
+        ],
+        "equal fields are one record (parasolid.md §7)"
+    );
+}
+
+fn stream_of(nodes: &[Vec<u8>], terminated: bool) -> Vec<u8> {
+    let mut bytes = header();
+    for node in nodes {
+        bytes.extend(node);
+    }
+    if terminated {
+        bytes.extend(END);
+    }
+    bytes
+}
+
+fn record_shape(bytes: &[u8]) -> String {
+    let facts = attribute_facts(bytes).unwrap();
+    let path = match facts.path {
+        AttributeFactsPath::Terminated => "terminated",
+        AttributeFactsPath::Scanned => "scanned",
+    };
+    format!(
+        "{path} classes {} instances {} unresolved {}",
+        facts.classes.len(),
+        facts.instances.len(),
+        facts.unresolved.len()
+    )
+}
+
+#[test]
 fn a_duplicate_instance_identity_is_refused_with_a_fact() {
     let fixture = Fixture::new(&[
         key(60, "CLASS"),
@@ -624,4 +694,87 @@ fn a_terminated_declaration_keeps_a_seventeen_flag_extent_and_its_names() {
         ["row", "NX"]
     );
     assert!(facts.unresolved.is_empty());
+}
+
+#[test]
+fn a_string_field_name_resolves_when_an_integer_value_shares_its_identity() {
+    let bytes = Fixture::new(&[
+        key(60, "CLASS"),
+        definition(50, 60, 1, [0; 8], 70, &FLAGS_14, &[1]),
+        field_name_list(70, &[101]),
+        counted_node(84, 4, 101, b"size"),
+        integers(101, &[42]),
+    ])
+    .bytes;
+
+    let facts = attribute_facts(&bytes).unwrap();
+    assert_eq!(facts.classes.len(), 1);
+    let names = facts.classes[0]
+        .field_names
+        .as_ref()
+        .expect("field names should resolve from the unique string value");
+    assert_eq!(names.names[0].text, "size");
+}
+
+#[test]
+fn a_scanned_declaration_with_a_damaged_next_pointer_is_refused() {
+    let mut bytes = key(60, "CLASS");
+    let offset = bytes.len();
+    let mut decl = definition(50, 60, 1, [0; 8], 1, &FLAGS_14, &[1]);
+    // Replace compact next pointer (encoded_xmt(1) = [0, 1], 2 bytes) with a
+    // 4-byte extended index whose quotient is zero: [0x80, 0x01, 0x00, 0x00].
+    // node header: tag(2) + count(4) + xmt(2) = 8 bytes.
+    decl.splice(8..10, [0x80, 0x01, 0x00, 0x00]);
+    bytes.extend(decl);
+
+    let facts = attribute_facts(&bytes).unwrap();
+    assert_eq!(facts.path, AttributeFactsPath::Scanned);
+    assert!(facts.classes.is_empty());
+    assert_eq!(
+        facts.unresolved,
+        [AttributeUnresolved::DefinitionRefused { offset, xmt: 50 }]
+    );
+}
+
+#[test]
+fn non_utf8_char_values_resolve_with_replacement_and_record_offset() {
+    let mut bytes = key(60, "CLASS");
+    bytes.extend(definition(50, 60, 1, [0; 8], 1, &FLAGS_14, &[3]));
+    let raw_offset = bytes.len();
+    bytes.extend_from_slice(&[0x00, 0x54]);
+    bytes.extend_from_slice(&3u32.to_be_bytes());
+    bytes.extend_from_slice(&70u16.to_be_bytes());
+    bytes.extend_from_slice(b"A\xf6B\0");
+    bytes.extend(instance(80, 1, 50, 7, &[70]));
+
+    let facts = attribute_facts(&bytes).unwrap();
+    assert!(facts.unresolved.is_empty());
+    assert_eq!(facts.instances.len(), 1);
+    assert_eq!(
+        facts.instances[0].fields,
+        [AttributeFieldValue::Text("A\u{fffd}B".to_owned())]
+    );
+    assert_eq!(facts.non_utf8_string_offsets(), [raw_offset]);
+}
+
+#[test]
+fn valid_utf8_non_ascii_char_values_resolve_without_replacement_offset() {
+    let mut bytes = key(60, "CLASS");
+    bytes.extend(definition(50, 60, 1, [0; 8], 1, &FLAGS_14, &[3]));
+    let value = "L\u{00f6}t".as_bytes();
+    bytes.extend_from_slice(&[0x00, 0x54]);
+    bytes.extend_from_slice(&(u32::try_from(value.len()).unwrap()).to_be_bytes());
+    bytes.extend_from_slice(&70u16.to_be_bytes());
+    bytes.extend_from_slice(value);
+    bytes.push(0);
+    bytes.extend(instance(80, 1, 50, 7, &[70]));
+
+    let facts = attribute_facts(&bytes).unwrap();
+    assert!(facts.unresolved.is_empty());
+    assert_eq!(facts.instances.len(), 1);
+    assert_eq!(
+        facts.instances[0].fields,
+        [AttributeFieldValue::Text("L\u{00f6}t".to_owned())]
+    );
+    assert!(facts.non_utf8_string_offsets().is_empty());
 }

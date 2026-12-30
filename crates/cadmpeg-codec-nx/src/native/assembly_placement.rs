@@ -1,6 +1,8 @@
 // SPDX-License-Identifier: Apache-2.0
 //! Complete assembly placement frames from the bounded part payload.
 
+#![cfg_attr(not(test), deny(clippy::arithmetic_side_effects))]
+
 use std::collections::BTreeMap;
 use std::fmt::Write;
 
@@ -230,16 +232,14 @@ fn parse_frame(view: View<'_>) -> Option<ParsedFrame<'_>> {
 pub(in crate::native) fn assembly_placements(
     container: &Container<'_>,
 ) -> Result<(Vec<AssemblyPlacement>, Vec<u64>), CodecError> {
-    let mut entries = container
-        .entries
-        .iter()
-        .filter(|e| e.content() == EntryContent::PartPayload);
-    let Some(entry) = entries.next() else {
+    let Some(entry) = crate::om::unique_candidate(
+        container
+            .entries
+            .iter()
+            .filter(|e| e.content() == EntryContent::PartPayload),
+    ) else {
         return Ok((Vec::new(), Vec::new()));
     };
-    if entries.next().is_some() {
-        return Ok((Vec::new(), Vec::new()));
-    }
     let Some((offset, length)) = entry.file_span() else {
         return Ok((Vec::new(), Vec::new()));
     };
@@ -262,7 +262,10 @@ pub(in crate::native) fn assembly_placements(
     let mut records = Vec::new();
     let mut refused = Vec::new();
     for relative in crate::om::scan::prefix_matches(payload.window(), &MAGIC_VALUE) {
-        let Some(candidate) = payload.child(start + relative, end) else {
+        let candidate_start = start
+            .checked_add(relative)
+            .ok_or_else(|| CodecError::malformed("NX placement frame offset overflow"))?;
+        let Some(candidate) = payload.child(candidate_start, end) else {
             continue;
         };
         let frame = match parse_frame_outcome(candidate) {

@@ -63,7 +63,7 @@ impl PatternDirection {
     }
 }
 
-#[derive(Debug, Default)]
+#[derive(Clone, Debug, Default)]
 pub(crate) struct PatternOperands<'a> {
     pub(crate) run: Option<TypedRun<'a>>,
     pub(crate) directions: Vec<PatternDirection>,
@@ -93,6 +93,7 @@ pub(crate) fn pattern_operands<'a>(
     histories: &'a [FeatureHistory],
     lanes: &'a [FeatureInputLane],
     part_version: Option<u32>,
+    votes: &mut super::stream_votes::StreamVotes,
 ) -> Result<HashMap<String, PatternOperands<'a>>, CodecError> {
     let metadata_ids = history_metadata_ids(histories);
     let records = histories
@@ -100,6 +101,8 @@ pub(crate) fn pattern_operands<'a>(
         .flat_map(|history| &history.features)
         .collect::<Vec<_>>();
     let mut patterns = HashMap::<String, PatternOperands<'a>>::new();
+    let mut linear_directions =
+        HashMap::<String, Vec<(&'a FeatureInputLane, Vec<PatternDirection>)>>::new();
     for lane in lanes {
         let discovered;
         let identities = if lane.generated_surface_identities.is_empty() {
@@ -184,7 +187,13 @@ pub(crate) fn pattern_operands<'a>(
                 if pattern.run.is_none() {
                     pattern.run = typed_linear_pattern_dimensions(record, lane, start, end);
                 }
-                merge_directions(&mut pattern.directions, object.directions());
+                let directions = object.directions();
+                if !directions.is_empty() {
+                    linear_directions
+                        .entry(record.id.clone())
+                        .or_default()
+                        .push((lane, directions));
+                }
                 extend(
                     &mut pattern.copied_seeds,
                     object.copied_seeds(identities, &records),
@@ -208,33 +217,41 @@ pub(crate) fn pattern_operands<'a>(
             }
         }
     }
-    Ok(patterns)
-}
-
-fn merge_directions(known: &mut Vec<PatternDirection>, lane: Vec<PatternDirection>) {
-    let same_lines = known.len() == lane.len()
-        && known
+    for (id, readings) in linear_directions {
+        let Some(pattern) = patterns.get_mut(&id) else {
+            continue;
+        };
+        let line_readings: Vec<_> = readings
             .iter()
-            .zip(&lane)
-            .all(|(known, lane)| known.line == lane.line);
-    if same_lines {
-        for (known, lane) in known.iter_mut().zip(lane) {
-            if known.reversed != lane.reversed {
-                known.reversed = None;
-            }
-            if known.segment != lane.segment {
-                known.segment = None;
+            .map(|(lane, dirs)| (*lane, Some(dirs.iter().map(|d| d.line).collect::<Vec<_>>())))
+            .collect();
+        let Some(chosen) = votes.settle(id.as_str(), &line_readings) else {
+            continue;
+        };
+        let active = readings.iter().any(|(lane, _)| votes.is_active(lane));
+        let mut chosen_dirs = readings
+            .iter()
+            .filter(|(lane, dirs)| {
+                (!active || votes.is_active(lane))
+                    && dirs.iter().map(|d| d.line).eq(chosen.iter().copied())
+            })
+            .map(|(_, dirs)| dirs);
+        let Some(mut merged) = chosen_dirs.next().cloned() else {
+            continue;
+        };
+        for dirs in chosen_dirs {
+            for (known, dir) in merged.iter_mut().zip(dirs) {
+                if known.reversed != dir.reversed {
+                    known.reversed = None;
+                }
+                if known.segment != dir.segment {
+                    known.segment = None;
+                }
             }
         }
-    } else if known.is_empty() {
-        *known = lane;
-    } else {
-        for direction in lane {
-            if !known.iter().any(|known| known.line == direction.line) {
-                known.push(direction);
-            }
-        }
+        pattern.directions = merged;
     }
+    Ok(patterns)
 }
 
 fn extend<T: PartialEq>(known: &mut Vec<T>, values: impl IntoIterator<Item = T>) {
@@ -577,17 +594,12 @@ fn block_direction(block: &LineBlock) -> PatternDirection {
 
 /// The reverse flags of the flag word at `word` that u16 `0` follows.
 fn flag_word(payload: &[u8], word: usize) -> Option<[bool; 2]> {
-    let flag = |offset: usize| match payload.get(word.checked_add(offset)?)? {
-        0 => Some(false),
-        1 => Some(true),
-        _ => None,
-    };
-    let fixed = payload.get(word + reverse_flags::ZERO..word + reverse_flags::LEN)?;
-    let (zero, separator) = fixed.split_at(reverse_flags::ZERO_VALUE.len());
-    if zero != reverse_flags::ZERO_VALUE || separator != reverse_flags::SEPARATOR_VALUE {
+    let bytes = payload.get(word..word.checked_add(reverse_flags::LEN)?)?;
+    let sep_at = reverse_flags::ZERO + reverse_flags::ZERO_VALUE.len();
+    if bytes[sep_at..] != reverse_flags::SEPARATOR_VALUE {
         return None;
     }
-    Some([flag(reverse_flags::FIRST)?, flag(reverse_flags::SECOND)?])
+    crate::carchive::reader::pattern_reverse_flags(bytes[..sep_at].try_into().ok()?)
 }
 
 fn reference_head(payload: &[u8], word: usize, block: usize) -> Option<[bool; 2]> {

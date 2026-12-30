@@ -1,5 +1,6 @@
 // SPDX-License-Identifier: Apache-2.0
 //! Design parameters, their owners and the companion records that carry their expressions.
+#![cfg_attr(not(test), deny(clippy::arithmetic_side_effects))]
 
 use super::identity::{Located, RecordedValue};
 use super::references::DesignClassTag;
@@ -40,8 +41,14 @@ pub enum DesignParameterKind {
     Feature,
 }
 
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, cadmpeg_derive::WireCode)]
 #[repr(u32)]
+#[wire(
+    repr = u32,
+    method = code,
+    try_from = u64,
+    error_fmt = "invalid design parameter family_discriminator {value}"
+)]
 pub enum DesignParameterDiscriminator {
     Code0 = 0,
     Code1 = 1,
@@ -50,40 +57,6 @@ pub enum DesignParameterDiscriminator {
     Code4 = 4,
     Code5 = 5,
     Code6 = 6,
-}
-
-impl DesignParameterDiscriminator {
-    /// The stored u32 value (f3d.md §3.1).
-    pub fn code(self) -> u32 {
-        match self {
-            Self::Code0 => 0,
-            Self::Code1 => 1,
-            Self::Code2 => 2,
-            Self::Code3 => 3,
-            Self::Code4 => 4,
-            Self::Code5 => 5,
-            Self::Code6 => 6,
-        }
-    }
-}
-
-impl TryFrom<u64> for DesignParameterDiscriminator {
-    type Error = String;
-
-    fn try_from(value: u64) -> Result<Self, Self::Error> {
-        match value {
-            0 => Ok(Self::Code0),
-            1 => Ok(Self::Code1),
-            2 => Ok(Self::Code2),
-            3 => Ok(Self::Code3),
-            4 => Ok(Self::Code4),
-            5 => Ok(Self::Code5),
-            6 => Ok(Self::Code6),
-            _ => Err(format!(
-                "invalid design parameter family_discriminator {value}"
-            )),
-        }
-    }
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -659,12 +632,14 @@ impl DesignParameterOwner {
         &self.class_tag
     }
     pub fn record_index(&self) -> u32 {
+        let delta: u32 = match self.order {
+            ParameterFrameOrder::OwnerParameterCompanion => 0,
+            ParameterFrameOrder::ParameterOwnerCompanion => 1,
+            ParameterFrameOrder::OwnerCompanionParameter => 0,
+        };
         self.base_index
-            + match self.order {
-                ParameterFrameOrder::OwnerParameterCompanion => 0,
-                ParameterFrameOrder::ParameterOwnerCompanion => 1,
-                ParameterFrameOrder::OwnerCompanionParameter => 0,
-            }
+            .checked_add(delta)
+            .unwrap_or(self.base_index)
     }
     pub fn is_unscoped(&self) -> bool {
         self.scope_record_index == 0
@@ -682,23 +657,27 @@ impl DesignParameterOwner {
         self.evaluated_value_offset
     }
     pub fn parameter_record_index(&self) -> u32 {
+        let delta: u32 = match self.order {
+            ParameterFrameOrder::OwnerParameterCompanion => 1,
+            ParameterFrameOrder::ParameterOwnerCompanion => 0,
+            ParameterFrameOrder::OwnerCompanionParameter => 2,
+        };
         self.base_index
-            + match self.order {
-                ParameterFrameOrder::OwnerParameterCompanion => 1,
-                ParameterFrameOrder::ParameterOwnerCompanion => 0,
-                ParameterFrameOrder::OwnerCompanionParameter => 2,
-            }
+            .checked_add(delta)
+            .unwrap_or(self.base_index)
     }
     pub fn text_value(&self) -> Option<&str> {
         self.text_value.as_ref().map(|field| field.value.as_str())
     }
     pub fn companion_record_index(&self) -> u32 {
+        let delta: u32 = match self.order {
+            ParameterFrameOrder::OwnerParameterCompanion => 2,
+            ParameterFrameOrder::ParameterOwnerCompanion => 2,
+            ParameterFrameOrder::OwnerCompanionParameter => 1,
+        };
         self.base_index
-            + match self.order {
-                ParameterFrameOrder::OwnerParameterCompanion => 2,
-                ParameterFrameOrder::ParameterOwnerCompanion => 2,
-                ParameterFrameOrder::OwnerCompanionParameter => 1,
-            }
+            .checked_add(delta)
+            .unwrap_or(self.base_index)
     }
 }
 

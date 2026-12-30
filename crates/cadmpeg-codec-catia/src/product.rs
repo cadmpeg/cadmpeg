@@ -2,6 +2,8 @@
 //! Product structure: the root product, the sub-assemblies stored in its
 //! document, and the component instances they place.
 
+#![cfg_attr(not(test), deny(clippy::arithmetic_side_effects))]
+
 use std::collections::{BTreeSet, HashMap, HashSet};
 
 use cadmpeg_core::decode::{u64_from_index, DecodeContext};
@@ -277,7 +279,7 @@ pub(crate) fn admission(
     if kind != V5DocumentKind::CatProduct {
         return Ok(ProductAdmission::NotTransferred);
     }
-    let streams = RunStreams::of(data);
+    let streams = RunStreams::of_charged(ctx, data)?;
     let runs = streams.runs();
     let design = DesignSource::new(ctx, data, &runs, outer)?;
     let layer = ObjectLayer::for_design(ctx, &design)?;
@@ -288,9 +290,10 @@ pub(crate) fn admission(
         &layer.entity_records,
     );
     let structure = graph::read(ctx, design.bytes(), &named, &[])?;
-    Ok(structure
-        .as_ref()
-        .map_or(ProductAdmission::NotTransferred, admitted))
+    match structure.as_ref() {
+        Some(structure) => admitted(structure),
+        None => Ok(ProductAdmission::NotTransferred),
+    }
 }
 
 pub(crate) fn read(
@@ -320,21 +323,38 @@ pub(crate) fn apply(
     joints::emit(ctx, ir, structure, &definitions)?;
     Ok(ProductAdmission::Transferred(ProductLosses {
         assumed_paths,
-        ..losses(structure)
+        ..losses(structure)?
     }))
 }
 
-fn admitted(structure: &Structure) -> ProductAdmission {
-    ProductAdmission::Transferred(losses(structure))
+fn admitted(structure: &Structure) -> Result<ProductAdmission, CodecError> {
+    Ok(ProductAdmission::Transferred(losses(structure)?))
 }
 
-fn losses(structure: &Structure) -> ProductLosses {
+fn losses(structure: &Structure) -> Result<ProductLosses, CodecError> {
     let placed = |placement| {
         structure
             .instances()
             .any(|instance| instance.placement == placement)
     };
-    ProductLosses {
+    let inactive_instances = u64_from_index(
+        structure
+            .instances()
+            .map(|instance| instance.activation)
+            .filter(|activation| activation.is_inactive())
+            .count(),
+    );
+    let inactive_contextual = u64_from_index(
+        structure
+            .contextual
+            .iter()
+            .filter(|instance| instance.state.activation.suppressed() == Some(true))
+            .count(),
+    );
+    let inactive = inactive_instances
+        .checked_add(inactive_contextual)
+        .ok_or_else(|| CodecError::malformed("CATIA inactive product instance count overflow"))?;
+    Ok(ProductLosses {
         placements: PlacementLosses {
             unread: placed(Placement::Unread),
             assumed: placed(Placement::AssumedFrame),
@@ -356,20 +376,9 @@ fn losses(structure: &Structure) -> ProductLosses {
                 && !matches!(instance.component, Component::Embedded(_))
         }),
         assumed_paths: 0,
-        inactive: u64_from_index(
-            structure
-                .instances()
-                .map(|instance| instance.activation)
-                .filter(|activation| activation.is_inactive())
-                .count()
-                + structure
-                    .contextual
-                    .iter()
-                    .filter(|instance| instance.state.activation.suppressed() == Some(true))
-                    .count(),
-        ),
+        inactive,
         connections: ConnectionLosses::of(&structure.constraints),
-    }
+    })
 }
 
 fn occurrence_id(instance: u32) -> OccurrenceId {
@@ -633,7 +642,7 @@ fn emit_documents<'s>(
             .filter_map(|instance| instance.recorded_part_number.as_deref().map(stem)),
     );
     let mut ids = HashMap::new();
-    let mut assumed_paths = 0;
+    let mut assumed_paths = 0_u64;
     for (index, component) in components.into_iter().enumerate() {
         ctx.charge_entities(1, "catia product document")?;
         let ordinal = u32::try_from(index)
@@ -652,7 +661,9 @@ fn emit_documents<'s>(
             .as_deref()
             .filter(|name| unique_stems.contains(&stem(name)))
             .and_then(|name| linked_path(name, stated_kind, own_name, references));
-        assumed_paths += u64::from(linked.as_ref().is_some_and(|path| path.assumed));
+        assumed_paths = assumed_paths
+            .checked_add(u64::from(linked.as_ref().is_some_and(|path| path.assumed)))
+            .ok_or_else(|| CodecError::malformed("CATIA assumed product path count overflow"))?;
         let mut document = ExternalDocument {
             path: linked.and_then(|path| NonBlankString::new(path.name)),
             ..ExternalDocument::default()

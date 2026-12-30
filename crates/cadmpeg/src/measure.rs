@@ -35,8 +35,10 @@ use crate::application::document::{LoadOrigin, LoadedDocument};
 use crate::application::refusal::{ApplicationError, ConversionRefusal, DepthReport, RefusalStage};
 use crate::loader;
 use crate::reporting::listing::FullReport;
-use crate::reporting::report_failure;
-use crate::reporting::{command_report_json, print_decode_report, write_json_report};
+use crate::reporting::{
+    command_report_json, print_decode_report, report_failure, write_payload_report, FailureOptions,
+    Payload, ReportCommand,
+};
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub(crate) enum Output {
@@ -59,6 +61,7 @@ pub(crate) struct MeasureCommand<'a> {
     pub(crate) angle: Option<f64>,
     pub(crate) reject_empty: bool,
     pub(crate) history: &'a HistoryArgs,
+    pub(crate) verbose: bool,
 }
 
 /// Where the measured document came from.
@@ -105,6 +108,7 @@ pub(crate) fn measure(
     command: &MeasureCommand<'_>,
 ) -> Result<ExitCode, ApplicationError> {
     let json = command.output == Output::Json;
+    let full = FullReport::of(command.report, command.verbose);
     let result = (|| {
         crate::reporting::admit_report_destination(
             command.report,
@@ -123,7 +127,7 @@ pub(crate) fn measure(
         let mut loaded =
             loader::load_artifact(inputs, command.path, &command.options, command.forced)?;
         if let Some(report) = loaded.decode_report() {
-            print_decode_report(&mut io::stderr(), report, FullReport::of(command.report))?;
+            print_decode_report(&mut io::stderr(), report, full)?;
         }
         if command.history.needs_design() {
             require_depth(&loaded, command.path, DecodeDepth::Design)?;
@@ -187,10 +191,20 @@ pub(crate) fn measure(
                 mesh: mesh_report.as_ref(),
             },
         };
-        write_json_report(command.path, command.report, "measure", &payload)?;
+        write_payload_report(
+            command.path,
+            command.report,
+            ReportCommand::Measure,
+            &Payload::Ok(&payload),
+            None,
+        )?;
         let mut stdout = io::stdout();
         match command.output {
-            Output::Json => writeln!(stdout, "{}", command_report_json("measure", &payload)?)?,
+            Output::Json => writeln!(
+                stdout,
+                "{}",
+                command_report_json(ReportCommand::Measure, &payload)?
+            )?,
             Output::Tsv => match &mesh_report {
                 Some(mesh_report) => mesh::write_tsv(&mut stdout, mesh_report)?,
                 None => render::write_tsv(&mut stdout, &report, command.selection.level())?,
@@ -210,11 +224,11 @@ pub(crate) fn measure(
     report_failure(
         result,
         command.path,
-        command.report,
-        "measure",
-        json,
-        false,
-        None,
+        FailureOptions {
+            json,
+            verbose: command.verbose,
+            ..FailureOptions::new(command.report, ReportCommand::Measure)
+        },
     )
 }
 
@@ -290,6 +304,7 @@ fn run(
             Err(MeasureError::StrictRejected { report, entry }) => {
                 return Err(ConversionRefusal::StrictMeasureRejected {
                     decode_report: loaded.reported_decode().cloned(),
+                    operation: "measurement",
                     loss: Box::new(report.losses()[entry].clone()),
                 }
                 .into())

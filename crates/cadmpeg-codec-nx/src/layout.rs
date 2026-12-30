@@ -250,7 +250,7 @@ pub(crate) mod fastload_structure_envelope {
 /// Spec §9.1. Record length 25 B.
 ///
 /// ```text
-/// Fixed prefix only. `count - 1` occurrences of `e0 + handle:u32 BE` follow at +25, then a closing byte equal to `count`. Note the mixed lane: `n` is big-endian while the four ID slots are little-endian.
+/// Fixed prefix only. `count - 1` occurrences of `e0 + handle:u32 BE` follow at +25, then a closing byte equal to `count`. `count` is the one-byte form of an object-id token; its two-byte form at +24 moves the handles by one byte and stands again behind them. Note the mixed lane: `n` is big-endian while the four ID slots are little-endian.
 /// ```
 pub(crate) mod extrefstream_handle_set_record {
     /// Record length in bytes. Spec §9.1.

@@ -242,7 +242,7 @@ impl From<BTreeMap<EntityRef, NameEntry>> for NameTable {
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize, cadmpeg_derive::New)]
 #[cfg_attr(feature = "schema", derive(JsonSchema))]
 #[serde(deny_unknown_fields)]
-#[derive(cadmpeg_derive::OneZero)]
+#[derive(cadmpeg_derive::Identities)]
 pub struct NameEntry {
     /// The structured name. `None` where no feature of the document produced
     /// the entity, or where the source name names no feature.

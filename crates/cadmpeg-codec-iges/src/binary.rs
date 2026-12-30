@@ -7,6 +7,7 @@
 //! emits a bounded Fixed ASCII image for the existing section, Directory, and
 //! Parameter Data owners.  The original Binary image remains the source image
 //! passed to the reader, so normalization does not replace source fidelity.
+#![cfg_attr(not(test), deny(clippy::arithmetic_side_effects))]
 
 use crate::card::write::{CardWriter, PARAMETER_DATA_WIDTH};
 use crate::directory::{self, DirectoryFieldSlot};
@@ -76,8 +77,8 @@ impl BinaryDirectory {
         ] = values;
         Ok(Self {
             offset,
-            entity_type: integer_value(&entity_type, "Directory entity type")?,
-            parameter_pointer: pointer_value(&parameter_pointer, "Directory Parameter Data")?,
+            entity_type: binary_i64(&entity_type, "Directory entity type", None)?,
+            parameter_pointer: binary_i64(&parameter_pointer, "Directory Parameter Data", Some(0))?,
             values: [
                 entity_type,
                 structure,
@@ -155,8 +156,14 @@ impl<'a> BitReader<'a> {
             let shift = 7_u8
                 .checked_sub(self.bit)
                 .ok_or_else(|| malformed("a Binary bit offset is out of range"))?;
-            value = (value << 1) | u64::from((byte >> shift) & 1);
-            self.bit += 1;
+            let shifted = byte
+                .checked_shr(u32::from(shift))
+                .ok_or_else(|| malformed("a Binary bit shift is out of range"))?;
+            value = (value << 1) | u64::from(shifted & 1);
+            self.bit = self
+                .bit
+                .checked_add(1)
+                .ok_or_else(|| malformed("a Binary bit offset overflows"))?;
             if self.bit == 8 {
                 self.bit = 0;
                 self.byte = self
@@ -172,7 +179,10 @@ impl<'a> BitReader<'a> {
         if self.bit == 0 {
             return Ok(());
         }
-        let padding = self.read_bits(8 - self.bit)?;
+        let padding_bits = 8_u8
+            .checked_sub(self.bit)
+            .ok_or_else(|| malformed("a Binary bit offset is out of range"))?;
+        let padding = self.read_bits(padding_bits)?;
         if padding != 0 {
             return Err(malformed("Binary primitive padding contains a one bit"));
         }
@@ -184,7 +194,9 @@ impl<'a> BitReader<'a> {
             return Err(malformed("a Binary integer has zero width"));
         }
         let negative = self.read_bits(1)? == 1;
-        let magnitude_bits = width - 1;
+        let magnitude_bits = width
+            .checked_sub(1)
+            .ok_or_else(|| malformed("a Binary integer has zero width"))?;
         let magnitude = self.read_bits(magnitude_bits)?;
         self.align_zero()?;
         let magnitude = i64::try_from(magnitude)
@@ -226,8 +238,17 @@ impl<'a> BitReader<'a> {
         if biased_exponent == 0 {
             return Ok(FiniteReal::ZERO);
         }
-        let bias = 1_u64 << (exponent_bits - 1);
-        let exponent = i128::from(biased_exponent) - i128::from(bias);
+        let bias_shift = u32::from(
+            exponent_bits
+                .checked_sub(1)
+                .ok_or_else(|| malformed("a Binary real has zero exponent width"))?,
+        );
+        let bias = 1_u64
+            .checked_shl(bias_shift)
+            .ok_or_else(|| malformed("a Binary real exponent width overflows"))?;
+        let exponent = i128::from(biased_exponent)
+            .checked_sub(i128::from(bias))
+            .ok_or_else(|| malformed("a Binary real exponent overflows"))?;
         if exponent > 1024 {
             return Err(malformed("a Binary real is not finite"));
         }
@@ -239,11 +260,20 @@ impl<'a> BitReader<'a> {
             .map_err(|_| malformed("a Binary real exponent is out of range"))?;
         let fraction = cadmpeg_core::convert::f64_from_u64(fraction)
             .ok_or_else(|| malformed("a Binary real fraction is not exactly representable"))?;
-        let fraction = 0.5 + fraction / 2_f64.powi(i32::from(fraction_bits) + 1);
+        let fraction_exp = i32::from(fraction_bits)
+            .checked_add(1)
+            .ok_or_else(|| malformed("a Binary real fraction width overflows"))?;
+        let fraction = 0.5 + fraction / 2_f64.powi(fraction_exp);
         let value = if exponent >= -1021 {
-            (fraction * 2.0) * 2_f64.powi(exponent - 1)
+            let scaled_exp = exponent
+                .checked_sub(1)
+                .ok_or_else(|| malformed("a Binary real exponent underflows"))?;
+            (fraction * 2.0) * 2_f64.powi(scaled_exp)
         } else {
-            (fraction * 2_f64.powi(exponent + 1074)) * f64::from_bits(1)
+            let scaled_exp = exponent
+                .checked_add(1074)
+                .ok_or_else(|| malformed("a Binary real subnormal exponent overflows"))?;
+            (fraction * 2_f64.powi(scaled_exp)) * f64::from_bits(1)
         };
         FiniteReal::new(if negative { -value } else { value })
             .ok_or_else(|| malformed("a Binary real is not finite"))
@@ -337,7 +367,9 @@ impl<'a> ValueStream<'a> {
         let control = u8::try_from(self.bits.read_bits(8)?)
             .map_err(|_| malformed("a Binary control byte overflows"))?;
         let physically_present = control >> 7 == 1;
-        let repeat = usize::from((control >> 3) & 0x0f) + 1;
+        let repeat = usize::from((control >> 3) & 0x0f)
+            .checked_add(1)
+            .ok_or_else(|| malformed("a Binary repeat count overflows"))?;
         let format = control & 0x07;
         let first = self.one(format)?;
         if physically_present {
@@ -403,7 +435,10 @@ fn section_payload(
             char::from(expected)
         )));
     }
-    let count = usize::try_from(u32_at(source, start + 1)?)
+    let count_offset = start
+        .checked_add(1)
+        .ok_or_else(|| malformed("a Binary section count offset overflows"))?;
+    let count = usize::try_from(u32_at(source, count_offset)?)
         .map_err(|_| malformed("a Binary section count is out of range"))?;
     let payload_start = start
         .checked_add(SECTION_HEADER_WIDTH)
@@ -448,11 +483,17 @@ fn parse_header(source: &[u8]) -> Result<(PrimitiveLengths, SectionDisplacements
     let identifiers = *b"BSGDPT";
     let mut displacements = [0_u32; 6];
     for (index, identifier) in identifiers.into_iter().enumerate() {
-        let offset = 11 + index * 5;
+        let offset = index
+            .checked_mul(5)
+            .and_then(|step| 11_usize.checked_add(step))
+            .ok_or_else(|| malformed("Binary Flag Section offset overflows"))?;
         if source.get(offset) != Some(&identifier) {
             return Err(malformed("Binary Flag Section identifiers are not ordered"));
         }
-        displacements[index] = u32_at(source, offset + 1)?;
+        let value_offset = offset
+            .checked_add(1)
+            .ok_or_else(|| malformed("Binary Flag Section displacement offset overflows"))?;
+        displacements[index] = u32_at(source, value_offset)?;
     }
     let start = usize::try_from(displacements[0])
         .map_err(|_| malformed("a Binary Start displacement is out of range"))?;
@@ -538,14 +579,19 @@ fn parse_sections(source: &[u8]) -> Result<BinarySections<'_>, CodecError> {
         .and_then(|offset| offset.checked_add(terminate.len()))
         .ok_or_else(|| malformed("Binary Terminate section count overflows"))?;
     padding_is_zero(source, terminate_end..offsets.end)?;
+    let section_total = |len: usize| {
+        SECTION_HEADER_WIDTH
+            .checked_add(len)
+            .ok_or_else(|| malformed("Binary section total size overflows"))
+    };
     validate_terminate(
         terminate,
         [
             BINARY_FLAG_WIDTH,
-            SECTION_HEADER_WIDTH + start.len(),
-            SECTION_HEADER_WIDTH + global.len(),
-            SECTION_HEADER_WIDTH + directory.len(),
-            SECTION_HEADER_WIDTH + parameter.len(),
+            section_total(start.len())?,
+            section_total(global.len())?,
+            section_total(directory.len())?,
+            section_total(parameter.len())?,
         ],
     )?;
     if source.get(offsets.end) != Some(&b'E') {
@@ -569,9 +615,14 @@ fn validate_terminate(payload: &[u8], expected: [usize; 5]) -> Result<(), CodecE
         ));
     }
     for (index, (identifier, size)) in b"BSGDP".iter().copied().zip(expected).enumerate() {
-        let offset = index * 5;
+        let offset = index
+            .checked_mul(5)
+            .ok_or_else(|| malformed("Binary Terminate offset overflows"))?;
+        let count_offset = offset
+            .checked_add(1)
+            .ok_or_else(|| malformed("Binary Terminate count offset overflows"))?;
         if payload[offset] != identifier
-            || u64::from(u32_at(payload, offset + 1)?) != u64_from_index(size)
+            || u64::from(u32_at(payload, count_offset)?) != u64_from_index(size)
         {
             return Err(malformed("Binary Terminate section counts disagree"));
         }
@@ -585,23 +636,20 @@ fn one_value(stream: &mut ValueStream<'_>, what: &str) -> Result<BinaryValue, Co
         .ok_or_else(|| malformed(format!("Binary {what} section ends before its fields")))
 }
 
-fn integer_value(value: &BinaryValue, what: &str) -> Result<i64, CodecError> {
+fn binary_i64(value: &BinaryValue, what: &str, default: Option<i64>) -> Result<i64, CodecError> {
     match value {
         BinaryValue::Integer(value) | BinaryValue::Pointer(value) => Ok(*value),
-        BinaryValue::Default => Err(malformed(format!("Binary {what} field is defaulted"))),
-        BinaryValue::Real(_) | BinaryValue::String(_) => {
-            Err(malformed(format!("Binary {what} field is not an integer")))
+        BinaryValue::Default => {
+            default.ok_or_else(|| malformed(format!("Binary {what} field is defaulted")))
         }
-    }
-}
-
-fn pointer_value(value: &BinaryValue, what: &str) -> Result<i64, CodecError> {
-    match value {
-        BinaryValue::Pointer(value) | BinaryValue::Integer(value) => Ok(*value),
-        BinaryValue::Default => Ok(0),
-        BinaryValue::Real(_) | BinaryValue::String(_) => {
-            Err(malformed(format!("Binary {what} field is not a pointer")))
-        }
+        BinaryValue::Real(_) | BinaryValue::String(_) => Err(malformed(format!(
+            "Binary {what} field is not {}",
+            if default.is_some() {
+                "a pointer"
+            } else {
+                "an integer"
+            }
+        ))),
     }
 }
 
@@ -629,8 +677,12 @@ fn read_directory(
     let mut records = Vec::new();
     let mut cursor = 0_usize;
     while cursor < payload.len() {
-        let offset = u32::try_from(cursor + 1)
-            .map_err(|_| malformed("Binary Directory pointer exceeds u32"))?;
+        let offset = u32::try_from(
+            cursor
+                .checked_add(1)
+                .ok_or_else(|| malformed("Binary Directory pointer overflows"))?,
+        )
+        .map_err(|_| malformed("Binary Directory pointer exceeds u32"))?;
         let byte_count = usize::try_from(u32_at(payload, cursor)?)
             .map_err(|_| malformed("Binary Directory entity count is out of range"))?;
         let body_start = cursor
@@ -794,23 +846,28 @@ fn normalize_start(payload: &[u8], lengths: PrimitiveLengths) -> Result<Vec<u8>,
 }
 
 fn render_start_cards(cards: &mut CardWriter, text: &[u8]) -> Result<(), CodecError> {
-    let mut line_start = 0;
-    let mut index = 0;
+    let mut line_start = 0_usize;
+    let mut index = 0_usize;
     while index < text.len() {
         if text[index] == b'\n' {
             return Err(malformed(
                 "Binary Start contains a line feed without a preceding carriage return",
             ));
         }
+        let next = index
+            .checked_add(1)
+            .ok_or_else(|| malformed("Binary Start offset overflows"))?;
         if text[index] != b'\r' {
-            index += 1;
+            index = next;
             continue;
         }
         cards.start_line(&text[line_start..index])?;
-        if text.get(index + 1) == Some(&b'\n') {
-            index += 1;
-        }
-        index += 1;
+        index = if text.get(next) == Some(&b'\n') {
+            next.checked_add(1)
+                .ok_or_else(|| malformed("Binary Start offset overflows"))?
+        } else {
+            next
+        };
         line_start = index;
     }
     cards.start_line(&text[line_start..])
@@ -841,8 +898,12 @@ fn read_parameters(
     let mut records = Vec::new();
     let mut cursor = 0_usize;
     while cursor < payload.len() {
-        let offset = u32::try_from(cursor + 1)
-            .map_err(|_| malformed("Binary Parameter pointer exceeds u32"))?;
+        let offset = u32::try_from(
+            cursor
+                .checked_add(1)
+                .ok_or_else(|| malformed("Binary Parameter pointer overflows"))?,
+        )
+        .map_err(|_| malformed("Binary Parameter pointer exceeds u32"))?;
         let byte_count = usize::try_from(u32_at(payload, cursor)?)
             .map_err(|_| malformed("Binary Parameter entity count is out of range"))?;
         let body_start = cursor
@@ -855,13 +916,15 @@ fn read_parameters(
             return Err(malformed("Binary Parameter entity exceeds its section"));
         }
         let mut stream = ValueStream::new(&payload[body_start..body_end], lengths);
-        let entity_type = integer_value(
+        let entity_type = binary_i64(
             &one_value(&mut stream, "Parameter")?,
             "Parameter entity type",
+            None,
         )?;
-        let directory_pointer = pointer_value(
+        let directory_pointer = binary_i64(
             &one_value(&mut stream, "Parameter Directory pointer")?,
             "Parameter Directory pointer",
+            Some(0),
         )?;
         let mut values = Vec::new();
         while let Some(value) = stream.next()? {
@@ -928,7 +991,10 @@ fn normalize_directory_and_parameters(
         normalized.push(NormalizedParameter {
             offset: parameter.offset,
             first_sequence,
-            card_count: cards.next_parameter() - first_sequence,
+            card_count: cards
+                .next_parameter()
+                .checked_sub(first_sequence)
+                .ok_or_else(|| malformed("normalized Parameter card count underflows"))?,
         });
     }
     let mut parameter_by_offset = BTreeMap::new();

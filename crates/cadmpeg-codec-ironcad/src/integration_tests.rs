@@ -215,10 +215,40 @@ fn undecoded_scene_streams_are_named() {
     assert!(pending
         .iter()
         .any(|message| message.contains("`Shape Data`")));
+    assert!(pending
+        .iter()
+        .any(|message| message.contains("`HSF`") && message.contains("decoded in part")));
+    assert!(!pending.iter().any(|message| message.contains("`View`")));
+    assert!(!pending.iter().any(|message| message.contains("`MetaInfo`")));
     assert!(!pending
         .iter()
         .any(|message| message.contains("`Brep Data`")));
     assert!(!pending.iter().any(|message| message.contains("`HSF_LIB`")));
+
+    let attrs = &result.ir().source.as_ref().expect("source").attributes;
+    for key in [
+        "view_version",
+        "view_header_words",
+        "view_display_flags",
+        "view_parameters",
+        "view_trailer",
+        "metainfo_version",
+        "metainfo_word_1",
+        "metainfo_format",
+        "metainfo_flag",
+        "metainfo_word_4",
+        "hsf_version",
+        "hsf_bounds_min_m",
+        "hsf_bounds_max_m",
+    ] {
+        assert!(attrs.contains_key(key), "missing source attribute `{key}`");
+    }
+    assert_eq!(
+        attrs.get("metainfo_version").map(String::as_str),
+        Some("46")
+    );
+    assert_eq!(attrs.get("metainfo_format").map(String::as_str), Some("2"));
+    assert_eq!(attrs.get("hsf_version").map(String::as_str), Some("V21.00"));
 }
 
 #[test]

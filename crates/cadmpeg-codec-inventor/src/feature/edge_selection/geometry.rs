@@ -1,5 +1,6 @@
 // SPDX-License-Identifier: Apache-2.0
 //! Geometry of the exact edge revisions selected by matching attributes.
+#![cfg_attr(not(test), deny(clippy::arithmetic_side_effects))]
 
 use std::collections::HashMap;
 
@@ -16,13 +17,13 @@ use cadmpeg_ir::eval::decode::{curve_tangent, nurbs_curve_point_at};
 use cadmpeg_ir::eval::finite_or_refusal;
 use cadmpeg_ir::geometry::nurbs::nurbs_curve_parameter_domain;
 use cadmpeg_ir::geometry::{CurveGeometry, SolvedCurveGeometry};
-use cadmpeg_ir::math::{Point3, Vector3};
+use cadmpeg_ir::math::Vector3;
 use cadmpeg_ir::scalar::FinitePoint3;
 use cadmpeg_ir::scalar::UnitVector3;
 
 use super::historical::EdgeKey;
-use super::{is_edge, EdgeName, Selector};
-use crate::units::MM_PER_CM;
+use super::{EdgeName, Selector};
+use crate::units::{point_mm, MM_PER_CM};
 
 use crate::units::{EPS_COARSE, EPS_EXACT, EPS_POINT_MM};
 
@@ -35,7 +36,7 @@ pub(crate) struct EdgeGeometry {
 }
 
 impl EdgeGeometry {
-    pub(super) fn same_as(&self, other: &Self) -> bool {
+    pub(in crate::feature) fn same_as(&self, other: &Self) -> bool {
         let near =
             |a: FinitePoint3, b: FinitePoint3| a.as_raw().distance(*b.as_raw()) <= EPS_POINT_MM;
         let (a, b) = (self.tangent.as_raw(), other.tangent.as_raw());
@@ -49,13 +50,13 @@ impl EdgeGeometry {
 }
 
 fn position(record: &Record) -> Option<FinitePoint3> {
-    if record.head() != "point" {
+    if crate::feature::naming_attribute::record_head(record) != "point" {
         return None;
     }
     let Token::Position([x, y, z]) = record.chunk(3)? else {
         return None;
     };
-    FinitePoint3::new(Point3::new(x * MM_PER_CM, y * MM_PER_CM, z * MM_PER_CM))
+    FinitePoint3::new(point_mm(&[*x, *y, *z]))
 }
 
 fn endpoints(
@@ -67,7 +68,10 @@ fn endpoints(
     }
     let endpoint = |slot| {
         let vertex = records.get(&edge.ref_at(slot)?)?;
-        if !matches!(vertex.head(), "vertex" | "tvertex") {
+        if !matches!(
+            crate::feature::naming_attribute::record_head(vertex),
+            "vertex" | "tvertex"
+        ) {
             return None;
         }
         position(records.get(&vertex.ref_at(5)?)?)
@@ -78,7 +82,7 @@ fn endpoints(
 fn vertex_tolerance(edge: &Record, records: &HashMap<i64, &Record>, slot: usize) -> f64 {
     let stored = (|| {
         let vertex = records.get(&edge.ref_at(slot)?)?;
-        if vertex.head() != "tvertex" {
+        if crate::feature::naming_attribute::record_head(vertex) != "tvertex" {
             return None;
         }
         let Token::Double(tolerance) = vertex.chunk(8)? else {
@@ -98,32 +102,34 @@ pub(super) fn revision(
     let Some(carrier) = edge.ref_at(8).and_then(|index| records.get(&index)) else {
         return Ok(None);
     };
-    Ok(match carrier.head() {
-        "straight" => line(edge, records).map(|geometry| (geometry, false)),
-        "ellipse" => ellipse(edge, records).map(|geometry| (geometry, false)),
-        "intcurve" => spline(ctx, edge, records, subtypes)?,
-        _ => None,
-    })
+    Ok(
+        match crate::feature::naming_attribute::record_head(carrier) {
+            "straight" => line(edge, records).map(|geometry| (geometry, false)),
+            "ellipse" => ellipse(edge, records).map(|geometry| (geometry, false)),
+            "intcurve" => spline(ctx, edge, records, subtypes)?,
+            _ => None,
+        },
+    )
 }
 
 fn ellipse_range(curve: &Record) -> Option<(Option<f64>, Option<f64>)> {
-    let mut slot = 7;
+    let mut slot: usize = 7;
     let mut ends = [None, None];
     if curve.chunk_len() == slot {
         return Some((None, None));
     }
     for end in &mut ends {
         match curve.chunk(slot)? {
-            Token::False => slot += 1,
+            Token::False => slot = slot.checked_add(1)?,
             Token::True => {
-                let Token::Double(value) = curve.chunk(slot + 1)? else {
+                let Token::Double(value) = curve.chunk(slot.checked_add(1)?)? else {
                     return None;
                 };
                 if !value.is_finite() {
                     return None;
                 }
                 *end = Some(*value);
-                slot += 2;
+                slot = slot.checked_add(2)?;
             }
             _ => return None,
         }
@@ -148,7 +154,9 @@ fn spline(
     let near = |a: FinitePoint3, b: FinitePoint3, tolerance: f64| {
         a.as_raw().distance(*b.as_raw()) <= tolerance
     };
-    if near(start, end, EPS_POINT_MM) || carrier.head() != "intcurve" {
+    if near(start, end, EPS_POINT_MM)
+        || crate::feature::naming_attribute::record_head(carrier) != "intcurve"
+    {
         return Ok(None);
     }
     let decoded = match procedural_curve_resolving_refs(ctx, &carrier.tokens, subtypes) {
@@ -282,12 +290,18 @@ fn ellipse(edge: &Record, records: &HashMap<i64, &Record>) -> Option<EdgeGeometr
     }
     let at = |t: f64| {
         let u = sign * t;
-        let offset = major.scale(u.cos()) + minor.scale(u.sin());
-        FinitePoint3::new(Point3::new(
-            (center.x + offset.x) * MM_PER_CM,
-            (center.y + offset.y) * MM_PER_CM,
-            (center.z + offset.z) * MM_PER_CM,
-        ))
+        let major_part = major.scale(u.cos());
+        let minor_part = minor.scale(u.sin());
+        let offset = Vector3::new(
+            major_part.x + minor_part.x,
+            major_part.y + minor_part.y,
+            major_part.z + minor_part.z,
+        );
+        FinitePoint3::new(point_mm(&[
+            center.x + offset.x,
+            center.y + offset.y,
+            center.z + offset.z,
+        ]))
     };
     let near = |a: FinitePoint3, b: FinitePoint3, tolerance: f64| {
         a.as_raw().distance(*b.as_raw()) <= tolerance
@@ -299,7 +313,14 @@ fn ellipse(edge: &Record, records: &HashMap<i64, &Record>) -> Option<EdgeGeometr
     }
     let middle = first.midpoint(*last);
     let u = sign * middle;
-    let tangent = (major.scale(-u.sin()) + minor.scale(u.cos())).scale(sign);
+    let major_part = major.scale(-u.sin());
+    let minor_part = minor.scale(u.cos());
+    let tangent = Vector3::new(
+        major_part.x + minor_part.x,
+        major_part.y + minor_part.y,
+        major_part.z + minor_part.z,
+    )
+    .scale(sign);
     Some(EdgeGeometry {
         start,
         end,
@@ -311,7 +332,7 @@ fn ellipse(edge: &Record, records: &HashMap<i64, &Record>) -> Option<EdgeGeometr
 pub(super) fn line(edge: &Record, records: &HashMap<i64, &Record>) -> Option<EdgeGeometry> {
     let (start, end) = endpoints(edge, records)?;
     let curve = records.get(&edge.ref_at(8)?)?;
-    if curve.head() != "straight" {
+    if crate::feature::naming_attribute::record_head(curve) != "straight" {
         return None;
     }
     let Token::Position([x, y, z]) = curve.chunk(3)? else {
@@ -329,15 +350,15 @@ pub(super) fn line(edge: &Record, records: &HashMap<i64, &Record>) -> Option<Edg
     let (Token::Double(first), Token::Double(last)) = (edge.chunk(4)?, edge.chunk(6)?) else {
         return None;
     };
-    if first == last {
+    if !(first.is_finite() && last.is_finite() && first != last) {
         return None;
     }
     let at = |t: f64| {
-        FinitePoint3::new(Point3::new(
-            (x + sign * t * dx) * MM_PER_CM,
-            (y + sign * t * dy) * MM_PER_CM,
-            (z + sign * t * dz) * MM_PER_CM,
-        ))
+        FinitePoint3::new(point_mm(&[
+            x + sign * t * dx,
+            y + sign * t * dy,
+            z + sign * t * dz,
+        ]))
     };
     let near = |a: FinitePoint3, b: FinitePoint3, tolerance: f64| {
         a.as_raw().distance(*b.as_raw()) <= tolerance
@@ -356,15 +377,13 @@ pub(super) fn line(edge: &Record, records: &HashMap<i64, &Record>) -> Option<Edg
 }
 
 pub(super) fn selected(
-    records: &[Record],
+    ctx: &DecodeContext<'_>,
+    by_index: &HashMap<i64, &Record>,
+    matches: &super::MatchedOwners,
+    subtypes: &SubtypeTable,
     selectors: &[Selector],
     names: &HashMap<EdgeKey, Option<EdgeName>>,
-    schema: u32,
-) -> HashMap<EdgeKey, EdgeGeometry> {
-    let by_index = super::records_by_index(records);
-    let matches = super::MatchedOwners::of(records, schema, 0, |owner| {
-        by_index.get(&owner).is_some_and(|record| is_edge(record))
-    });
+) -> Result<HashMap<EdgeKey, (EdgeGeometry, bool)>, CodecError> {
     let mut out = HashMap::new();
     for selector in selectors {
         if !matches!(names.get(&selector.edge), Some(Some(_))) {
@@ -375,20 +394,31 @@ pub(super) fn selected(
         };
         let mut owners = owners.keys().copied().collect::<Vec<_>>();
         owners.sort_unstable();
-        let samples = owners
-            .iter()
-            .map(|owner| line(by_index.get(owner)?, &by_index))
-            .collect::<Option<Vec<_>>>();
-        let Some(samples) = samples else {
+        let mut samples = Vec::with_capacity(owners.len());
+        let mut fitted = false;
+        let mut complete = true;
+        for owner in &owners {
+            let Some(edge) = by_index.get(owner) else {
+                complete = false;
+                break;
+            };
+            let Some((geometry, approximation)) = revision(ctx, edge, by_index, subtypes)? else {
+                complete = false;
+                break;
+            };
+            fitted |= approximation;
+            samples.push(geometry);
+        }
+        if !complete {
             continue;
-        };
+        }
         if let Some(first) = samples.first() {
             if samples.iter().all(|sample| first.same_as(sample)) {
-                out.insert(selector.edge, first.clone());
+                out.insert(selector.edge, (first.clone(), fitted));
             }
         }
     }
-    out
+    Ok(out)
 }
 
 #[cfg(test)]

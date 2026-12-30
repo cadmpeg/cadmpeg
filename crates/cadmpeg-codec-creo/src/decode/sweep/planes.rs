@@ -1,6 +1,8 @@
 // SPDX-License-Identifier: Apache-2.0
 //! Feature plane equations and generated cylinder and cap extents.
 
+#![cfg_attr(not(test), deny(clippy::arithmetic_side_effects))]
+
 use crate::container::ContainerScan;
 use crate::decode::analytic::pcurves::NamedSurfaces;
 use crate::decode::analytic::planes::{placed_planes, reconciled_model_plane};
@@ -655,12 +657,19 @@ fn cap_pair_travel(
                 })
                 .collect::<Vec<_>>();
             planes.iter().enumerate().any(|(index, left)| {
-                planes[index + 1..].iter().any(|right| {
-                    let distinct = left.0 != right.0
-                        || (left.1 - right.1).abs()
-                            > EPS_GEOMETRY_AGREEMENT * left.1.abs().max(right.1.abs()).max(1.0);
-                    distinct && left.3.min(right.3) - left.2.max(right.2) > EPS_SIGNED_LENGTH
-                })
+                index
+                    .checked_add(1)
+                    .and_then(|next| planes.get(next..))
+                    .is_some_and(|rest| {
+                        rest.iter().any(|right| {
+                            let distinct = left.0 != right.0
+                                || (left.1 - right.1).abs()
+                                    > EPS_GEOMETRY_AGREEMENT
+                                        * left.1.abs().max(right.1.abs()).max(1.0);
+                            distinct
+                                && left.3.min(right.3) - left.2.max(right.2) > EPS_SIGNED_LENGTH
+                        })
+                    })
             })
         };
         let proved = exactly_one(linked().filter(cylinder_joins_caps)).is_some()
@@ -772,7 +781,7 @@ pub(in super::super) fn generated_cap_plane_extent(
             match (entry.class_id(), entry.source_entity_id()) {
                 (204, None) if start_id.replace(entry.entity_id).is_none() => {}
                 (203, None) if end_id.replace(entry.entity_id).is_none() => {}
-                (200, Some(_)) => side_count += 1,
+                (200, Some(_)) => side_count = side_count.checked_add(1)?,
                 _ => return None,
             }
         }
@@ -833,14 +842,16 @@ pub(in super::super) fn agreed_generated_cylinder_extent<'a>(
     let mut frames = frames.into_iter();
     let first = *frames.next()?;
     let length = first.length()?;
+    let midpoint = first.origin_at_midpoint();
     let direction = unit_length(*first.frame().orthonormal_frame().axis());
     let close = |left: f64, right: f64| {
         (left - right).abs() <= EPS_GEOMETRY_AGREEMENT * left.abs().max(right.abs()).max(1.0)
     };
     let agrees = |frame: &PositionalCylinderFrame| {
-        frame
-            .length()
-            .is_some_and(|candidate| close(candidate.get(), length.get()))
+        frame.origin_at_midpoint() == midpoint
+            && frame
+                .length()
+                .is_some_and(|candidate| close(candidate.get(), length.get()))
             && unit_length(*frame.frame().orthonormal_frame().axis())
                 .iter()
                 .zip(direction)
@@ -857,10 +868,12 @@ pub(in super::super) fn agreed_generated_cylinder_extent<'a>(
     };
     (agrees(&first) && frames.all(agrees)).then_some(())?;
     close(dot(direction, normal).abs(), 1.0).then_some(())?;
-    Some((
-        ExtrudeExtent::OneSided(NonZeroLength::from(length)),
-        direction,
-    ))
+    let extent = if midpoint {
+        ExtrudeExtent::Symmetric(NonZeroLength::from(length))
+    } else {
+        ExtrudeExtent::OneSided(NonZeroLength::from(length))
+    };
+    Some((extent, direction))
 }
 
 #[cfg(test)]

@@ -1,6 +1,8 @@
 // SPDX-License-Identifier: Apache-2.0
 //! Full exact B-rep decode for standalone Open CASCADE `BRep` files.
 
+#![cfg_attr(not(test), deny(clippy::arithmetic_side_effects))]
+
 use std::collections::BTreeMap;
 
 use cadmpeg_brep::{
@@ -179,9 +181,7 @@ pub(crate) fn decode(ctx: &DecodeContext<'_>, root: View<'_>) -> Result<Decoded,
         attributes,
     ));
     let source_fidelity = SourceFidelity::for_root(root);
-    let geometry_transferred = !ir.geometry.bodies.is_empty()
-        || !ir.geometry.faces.is_empty()
-        || !ir.model.tessellations.is_empty();
+    let geometry_transferred = ir.has_transferred_geometry() || !ir.geometry.bodies.is_empty();
     let mut body = DecodeBody::new(DecodeTransfer::at(ctx.depth(), geometry_transferred));
     body.losses = losses;
     Ok(Decoded {

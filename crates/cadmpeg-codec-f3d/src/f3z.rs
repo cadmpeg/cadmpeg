@@ -399,6 +399,33 @@ struct FinalizeReads<'a, 's> {
     compact: bool,
 }
 
+fn with_member_walk<R>(
+    scan: &ContainerScan<'_>,
+    (scope_histories, history_owners): (
+        &std::collections::HashMap<String, String>,
+        &std::collections::HashMap<String, crate::design::components::HistoryPairOwner>,
+    ),
+    source_fidelity: &cadmpeg_ir::SourceFidelity,
+    tails_index: &crate::design_v11::StateTailsIndex<'_>,
+    (pool, path): (
+        &std::sync::Arc<crate::archive_pool::HistoryArchivePool>,
+        &str,
+    ),
+    run: impl FnOnce(&crate::design_v11::Walk<'_>, &crate::design_v11::states::Tails<'_>) -> R,
+) -> R {
+    let sources = scan.history_brep_sources();
+    let empty_records = crate::design_v11::records::Records::default();
+    let held = crate::design_v11::states::HistoryBreps::from_scan(scan, &sources, &empty_records);
+    let walk = crate::design_v11::Walk {
+        histories: crate::design_v11::states::HistorySource::Standalone(&held),
+        scope_histories,
+        history_owners,
+        fidelity: source_fidelity,
+    };
+    let tails = tails_index.tails(|id| scope_histories.get(id).map(String::as_str));
+    crate::archive_pool::with_active_pool(pool, path, || run(&walk, &tails))
+}
+
 fn finalize_result(
     ctx: &DecodeContext<'_>,
     mut ir: cadmpeg_ir::CadIr,
@@ -584,6 +611,7 @@ fn finalize_result(
             job_index: usize,
             ok: bool,
             head_consumed: std::collections::BTreeMap<(String, u64), cadmpeg_ir::ids::BodyId>,
+            head_working: std::collections::BTreeSet<cadmpeg_ir::ids::BodyId>,
             restated: crate::design_v11::Restated,
             losses: Vec<cadmpeg_ir::report::loss::LossNote>,
             marks: Vec<crate::design_v11::exactness::Mark>,
@@ -710,30 +738,19 @@ fn finalize_result(
                 &job.path,
                 inner_workers,
                 |scan| {
-                    let sources = scan.history_brep_sources();
-                    let empty_records = crate::design_v11::records::Records::default();
-                    let held = crate::design_v11::states::HistoryBreps::from_scan(
+                    with_member_walk(
                         scan,
-                        &sources,
-                        &empty_records,
-                    );
-                    let walk = crate::design_v11::Walk {
-                        histories: crate::design_v11::states::HistorySource::Standalone(&held),
-                        scope_histories: &job.scopes,
-                        history_owners: &job.owners,
-                        fidelity: &source_fidelity,
-                    };
-                    let tails = tails_index.tails(|id| job.scopes.get(id).map(String::as_str));
-                    crate::archive_pool::with_active_pool(
-                        &session.archive.history_pool,
-                        &job.path,
-                        || {
+                        (&job.scopes, &job.owners),
+                        &source_fidelity,
+                        &tails_index,
+                        (&session.archive.history_pool, &job.path),
+                        |walk, tails| {
                             crate::design_v11::states::prepare_pending_projection(
                                 run_ctx,
                                 ir_ref,
                                 &records,
-                                &walk,
-                                (scope, &tails),
+                                walk,
+                                (scope, tails),
                                 (inner_workers, &shared_ids),
                                 crate::design_v11::states::PendingOptions {
                                     authority,
@@ -759,30 +776,19 @@ fn finalize_result(
             >|
              -> Result<crate::design_v11::states::PreparedScope, CodecError> {
                 let run_with_scan = |scan: &ContainerScan<'_>| {
-                    let sources = scan.history_brep_sources();
-                    let empty_records = crate::design_v11::records::Records::default();
-                    let held = crate::design_v11::states::HistoryBreps::from_scan(
+                    with_member_walk(
                         scan,
-                        &sources,
-                        &empty_records,
-                    );
-                    let walk = crate::design_v11::Walk {
-                        histories: crate::design_v11::states::HistorySource::Standalone(&held),
-                        scope_histories: &job.scopes,
-                        history_owners: &job.owners,
-                        fidelity: &source_fidelity,
-                    };
-                    let tails = tails_index.tails(|id| job.scopes.get(id).map(String::as_str));
-                    crate::archive_pool::with_active_pool(
-                        &session.archive.history_pool,
-                        &job.path,
-                        || {
+                        (&job.scopes, &job.owners),
+                        &source_fidelity,
+                        &tails_index,
+                        (&session.archive.history_pool, &job.path),
+                        |walk, tails| {
                             crate::design_v11::states::replay_spilled_pass1(
                                 receipt,
                                 ir_ref,
                                 &records,
-                                &walk,
-                                (scope, &tails),
+                                walk,
+                                (scope, tails),
                                 (workers, &shared_ids),
                                 scope_index,
                             )
@@ -823,6 +829,7 @@ fn finalize_result(
                         job_index,
                         ok: true,
                         head_consumed: projection.head_consumed,
+                        head_working: projection.head_working,
                         restated: projection.restated,
                         losses: job_losses,
                         marks: projection.marks,
@@ -837,6 +844,7 @@ fn finalize_result(
                         job_index,
                         ok: false,
                         head_consumed: std::collections::BTreeMap::new(),
+                        head_working: std::collections::BTreeSet::new(),
                         restated: crate::design_v11::Restated::default(),
                         losses: job_losses,
                         marks: Vec::new(),
@@ -910,19 +918,11 @@ fn finalize_result(
             let job_weights: Vec<u64> = jobs
                 .iter()
                 .map(|job| {
-                    if let Some(archive::ClassifiedMember::Scanned {
-                        working_bytes: Some(bytes),
-                        ..
-                    }) = session.archive.members.get(job.path.as_str())
-                    {
-                        *bytes
-                    } else {
-                        stored_sizes
-                            .get(job.path.as_str())
-                            .copied()
-                            .and_then(|size| size.checked_mul(8))
-                            .unwrap_or(HEAVY_MEMBER_WORKING_BYTES)
-                    }
+                    session.member_working_bytes(
+                        &job.path,
+                        stored_sizes.get(job.path.as_str()).copied(),
+                        HEAVY_MEMBER_WORKING_BYTES,
+                    )
                 })
                 .collect();
             let max_light_wave = workers.min(8);
@@ -1083,30 +1083,19 @@ fn finalize_result(
             let settled = session
                 .archive
                 .with_member_history_scan(&session.scan, &job.path, workers, |scan| {
-                    let sources = scan.history_brep_sources();
-                    let empty_records = crate::design_v11::records::Records::default();
-                    let held = crate::design_v11::states::HistoryBreps::from_scan(
+                    with_member_walk(
                         scan,
-                        &sources,
-                        &empty_records,
-                    );
-                    let walk = crate::design_v11::Walk {
-                        histories: crate::design_v11::states::HistorySource::Standalone(&held),
-                        scope_histories: &job.scopes,
-                        history_owners: &job.owners,
-                        fidelity: &source_fidelity,
-                    };
-                    let tails = tails_index.tails(|id| job.scopes.get(id).map(String::as_str));
-                    crate::archive_pool::with_active_pool(
-                        &session.archive.history_pool,
-                        &job.path,
-                        || {
+                        (&job.scopes, &job.owners),
+                        &source_fidelity,
+                        &tails_index,
+                        (&session.archive.history_pool, &job.path),
+                        |walk, tails| {
                             crate::design_v11::states::add_owned_states_pending(
                                 ctx,
                                 &ir,
                                 &records,
-                                &walk,
-                                (scope, &tails),
+                                walk,
+                                (scope, tails),
                                 (workers, &shared_ids),
                                 (others, prepared),
                             )
@@ -1143,6 +1132,8 @@ fn finalize_result(
                         bound_move_faces: &projected.bound_move_faces,
                     },
                     head_consumed: &member.head_consumed,
+                    head_working: &member.head_working,
+                    placed_sources: &projected.placed_sources,
                 }
             })
             .collect();
@@ -1166,23 +1157,79 @@ fn finalize_result(
                 .note(&mut body.losses, &mut projected.incomplete, &mut cleared);
             cleared.extend(resolved);
         }
-        crate::design_v11::take_absent_limits(
-            &mut ir.design,
-            &mut projected.absent_limits,
-            &mut projected.marks,
-            &mut body.losses,
-        );
-        crate::design_v11::restate_incomplete(
+        crate::design_v11::finish_restating(
             &records,
-            &ir.design,
-            (&projected.incomplete, &mut projected.native_incomplete),
-            &cleared,
+            &mut ir.design,
+            &mut crate::design_v11::RestateState {
+                absent_limits: &mut projected.absent_limits,
+                marks: &mut projected.marks,
+                incomplete: &mut projected.incomplete,
+                native_incomplete: &mut projected.native_incomplete,
+                cleared: &mut cleared,
+            },
+            None,
+            true,
             &mut body.losses,
         );
-        crate::design_v11::restate_split_tool_faces(&ir.design, &mut body.losses);
-        crate::design_v11::restate_sketch_derivation_sources(&ir.design, &mut body.losses);
-        crate::design::decode::operands::native_profiles::charge_unheld_profiles(
+        crate::design_v11::lost_references::charge(
+            ctx,
+            &records.lost_references,
+            &projected.bound_move_faces,
             &ir.design.features,
+            &mut body.losses,
+        )?;
+    } else if root.is_some() {
+        let records = match projected.loaded_records.take() {
+            Some(loaded) => loaded,
+            None => ir
+                .native
+                .own(token)
+                .map(|namespace| crate::design_v11::records::Records::load(ctx, namespace))
+                .transpose()?
+                .unwrap_or_default(),
+        };
+        let empty_consumed = std::collections::BTreeMap::new();
+        let empty_working = std::collections::BTreeSet::new();
+        let requests: Vec<_> = projected
+            .member_scopes
+            .iter()
+            .map(
+                |(_, scope)| crate::design_v11::state_picks::ScopePickRequest {
+                    scope_definition: &scope.definition,
+                    inputs: crate::design_v11::state_picks::Inputs {
+                        scope_histories: &member_scope_histories,
+                        body_tails: &member_body_tails,
+                        bound_move_faces: &projected.bound_move_faces,
+                    },
+                    head_consumed: &empty_consumed,
+                    head_working: &empty_working,
+                    placed_sources: &projected.placed_sources,
+                },
+            )
+            .collect();
+        let mut cleared = std::collections::BTreeSet::new();
+        if !requests.is_empty() {
+            for picks in crate::design_v11::state_picks::resolve_scopes(
+                &mut ir,
+                &records,
+                &requests,
+                &ctx.policy().limits,
+            )? {
+                cleared.extend(picks.settle(&mut projected.marks, &mut body.losses));
+            }
+        }
+        crate::design_v11::finish_restating(
+            &records,
+            &mut ir.design,
+            &mut crate::design_v11::RestateState {
+                absent_limits: &mut projected.absent_limits,
+                marks: &mut projected.marks,
+                incomplete: &mut projected.incomplete,
+                native_incomplete: &mut projected.native_incomplete,
+                cleared: &mut cleared,
+            },
+            None,
+            true,
             &mut body.losses,
         );
     }

@@ -1,43 +1,18 @@
 // SPDX-License-Identifier: Apache-2.0
 //! Mesh-only bodies the writer states, read back through the codec.
 
-use std::io::Cursor;
-
-use cadmpeg_ir::codec::write::{target::TargetRequest, EncodeInput, Encoder};
-use cadmpeg_ir::codec::{Codec, DecodeOptions, DecodeResult};
 use cadmpeg_ir::document::CadIr;
 use cadmpeg_ir::ids::OccurrenceId;
 use cadmpeg_ir::products::Occurrence;
-use cadmpeg_ir::report::export::ExportReport;
 use cadmpeg_ir::tessellation::{Meshed, TessellationTriangleGroup};
 use cadmpeg_ir::topology::BodyKind;
 use cadmpeg_ir::transform::Transform;
 use cadmpeg_parasolid::test_support::mesh::mesh_only_body;
 use cadmpeg_test_support::assembly::part_definition;
 
-use super::POSITION_TOLERANCE;
-use crate::dialect::registry_ids::XT_TRANSMIT_BINARY;
+use super::{read, write, POSITION_TOLERANCE};
 use crate::loss::XtLossCode;
 use crate::test_support::place;
-use crate::XtCodec;
-
-fn write(ir: &CadIr) -> (Vec<u8>, ExportReport) {
-    let plan = XtCodec
-        .plan(
-            EncodeInput::new(ir, None)
-                .with_target(TargetRequest::Explicit(XT_TRANSMIT_BINARY.as_str())),
-        )
-        .expect("the model has a transmit plan");
-    let mut bytes = Vec::new();
-    let report = plan.write_to(&mut bytes).expect("the transmit file writes");
-    (bytes, report)
-}
-
-fn read(bytes: &[u8]) -> DecodeResult {
-    XtCodec
-        .decode(&mut Cursor::new(bytes), &DecodeOptions::default())
-        .expect("the written transmit file decodes")
-}
 
 fn placed_mesh_body(transform: Transform) -> CadIr {
     let mut ir = mesh_only_body(BodyKind::General).expect("the mesh fixture");
@@ -64,7 +39,7 @@ fn a_closed_mesh_only_body_reads_back_as_a_solid_with_its_triangles_normals_and_
     ])
     .unwrap();
     let source = placed_mesh_body(placement);
-    let (bytes, report) = write(&source);
+    let (bytes, report) = write(&source).expect("the model has a transmit plan");
     assert!(report.losses.iter().all(|loss| {
         loss.code != XtLossCode::WriterBodyOmitted.kind()
             && loss.code != XtLossCode::WriterTessellationOmitted.kind()
@@ -145,7 +120,7 @@ fn an_unstated_tessellation_detail_and_a_b_rep_tessellation_are_charged() {
     shading.id = cadmpeg_ir::ids::TessellationId::mint("test:model:tessellation#cube").unwrap();
     source.model.tessellations.push(grouped);
     source.model.tessellations.push(shading);
-    let (bytes, report) = write(&source);
+    let (bytes, report) = write(&source).expect("the model has a transmit plan");
     let charged = |code: XtLossCode| {
         report
             .losses
@@ -165,7 +140,7 @@ fn an_unstated_tessellation_detail_and_a_b_rep_tessellation_are_charged() {
 fn an_open_mesh_is_charged_and_reads_back_as_a_sheet() {
     let source = cadmpeg_parasolid::test_support::mesh::open_mesh_only_body(BodyKind::Sheet)
         .expect("the mesh fixture");
-    let (bytes, report) = write(&source);
+    let (bytes, report) = write(&source).expect("the model has a transmit plan");
     let charged = |code: XtLossCode| {
         report
             .losses

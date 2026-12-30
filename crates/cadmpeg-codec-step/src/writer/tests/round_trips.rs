@@ -205,20 +205,43 @@ fn a_trim_against_the_direction_of_its_basis_is_written_as_it_was_read() {
         );
     let decoded = decode_source(source.into_bytes());
     let written = written_step(decoded.ir(), StepSchema::Ap214).0;
-    assert!(written.contains(",(1.),(0.),.F.,.PARAMETER.)"), "{written}");
+    assert!(
+        written.contains(",(PARAMETER_VALUE(1.)),(PARAMETER_VALUE(0.)),.F.,.PARAMETER.)"),
+        "{written}"
+    );
 }
 
 #[test]
 fn a_trim_of_a_trim_is_written_as_it_was_read() {
     let sheet = String::from_utf8_lossy(include_bytes!("../../../tests/fixtures/ap214_sheet.p21"))
         .replace("#53=VECTOR('',#52,1.);", "#53=VECTOR('',#52,10.);");
-    for trims in [
-        ["(-1.),(2.),.T.", "(1.),(2.),.T."],
-        ["(-1.),(2.),.T.", "(2.),(1.),.F."],
-        ["(2.),(-1.),.F.", "(1.),(2.),.T."],
-        ["(2.),(-1.),.F.", "(2.),(1.),.F."],
+    for (inner, outer, expected_inner, expected_outer) in [
+        (
+            "(-1.),(2.),.T.",
+            "(1.),(2.),.T.",
+            "(PARAMETER_VALUE(-1.)),(PARAMETER_VALUE(2.)),.T.",
+            "(PARAMETER_VALUE(1.)),(PARAMETER_VALUE(2.)),.T.",
+        ),
+        (
+            "(-1.),(2.),.T.",
+            "(2.),(1.),.F.",
+            "(PARAMETER_VALUE(-1.)),(PARAMETER_VALUE(2.)),.T.",
+            "(PARAMETER_VALUE(2.)),(PARAMETER_VALUE(1.)),.F.",
+        ),
+        (
+            "(2.),(-1.),.F.",
+            "(1.),(2.),.T.",
+            "(PARAMETER_VALUE(2.)),(PARAMETER_VALUE(-1.)),.F.",
+            "(PARAMETER_VALUE(1.)),(PARAMETER_VALUE(2.)),.T.",
+        ),
+        (
+            "(2.),(-1.),.F.",
+            "(2.),(1.),.F.",
+            "(PARAMETER_VALUE(2.)),(PARAMETER_VALUE(-1.)),.F.",
+            "(PARAMETER_VALUE(2.)),(PARAMETER_VALUE(1.)),.F.",
+        ),
     ] {
-        let [inner, outer] = trims;
+        let trims = [inner, outer];
         let decoded = decode_source(
             sheet
                 .replace(
@@ -232,7 +255,7 @@ fn a_trim_of_a_trim_is_written_as_it_was_read() {
                 .into_bytes(),
         );
         let written = written_step(decoded.ir(), StepSchema::Ap214).0;
-        for trim in trims {
+        for trim in [expected_inner, expected_outer] {
             assert!(
                 written.contains(&format!(",{trim},.PARAMETER.)")),
                 "{trims:?}: {written}"
@@ -694,8 +717,8 @@ fn a_trimmed_parabola_keeps_its_points_through_the_parameter_of_its_record(
             .find(|line| line.contains("TRIMMED_CURVE("))
             .expect("the record of the trim");
         assert!(record.contains(&format!("{sense},.PARAMETER.")), "{record}");
-        let stated = record.split('(').skip(2).map(|rest| {
-            let (value, _) = rest.split_once(')').unwrap();
+        let stated = record.split("(PARAMETER_VALUE(").skip(1).map(|rest| {
+            let (value, _) = rest.split_once("))").unwrap();
             value.parse::<f64>().unwrap()
         });
         assert!(

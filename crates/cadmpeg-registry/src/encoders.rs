@@ -28,7 +28,7 @@ pub(crate) fn catalog_of(format: &str) -> Result<Option<TargetCatalog>, Registry
 
 #[cfg(test)]
 mod tests {
-    use cadmpeg_core::decode::{DecodeDemand, DecodeDepth, NativeDemand, Product};
+    use cadmpeg_core::decode::{DecodeDemand, DecodeDepth, NativeDemand};
     use cadmpeg_core::serde_erase::json;
     use cadmpeg_ir::codec::write::target::TargetRequest;
 
@@ -44,11 +44,10 @@ mod tests {
                     DecodeDemand::at(DecodeDepth::Geometry)
                 }
                 "cadir" => DecodeDemand::everything(),
-                "f3d" | "sldprt" | "fcstd" | "solidcraft" => DecodeDemand::at(DecodeDepth::Design),
-                "usd" => DecodeDemand::at(DecodeDepth::Design)
-                    .without(Product::StoredStates)
-                    .without(Product::ModelingHistory)
-                    .with_native(NativeDemand::None),
+                "f3d" | "sldprt" | "fcstd" | "solidcraft" | "qif" => {
+                    DecodeDemand::at(DecodeDepth::Design)
+                }
+                "usd" => DecodeDemand::at(DecodeDepth::Design).with_native(NativeDemand::None),
                 other => panic!("{other}: no pinned decode demand"),
             };
             assert_eq!(encoder.demand(), expected, "{}", encoder.id());
@@ -61,7 +60,9 @@ mod tests {
         for format in Format::all() {
             let encoder = build_encoder(format);
             let expected = match encoder.id().as_str() {
-                "step" | "iges" | "rhino" | "xt" | "usd" | "brep" => EditSupport::EvaluatedOnly,
+                "step" | "iges" | "rhino" | "xt" | "usd" | "brep" | "qif" => {
+                    EditSupport::EvaluatedOnly
+                }
                 "f3d" | "sldprt" | "fcstd" => EditSupport::UnverifiedHistory,
                 "cadir" | "solidcraft" => EditSupport::VerifiedHistory,
                 other => panic!("{other}: no pinned edit support"),

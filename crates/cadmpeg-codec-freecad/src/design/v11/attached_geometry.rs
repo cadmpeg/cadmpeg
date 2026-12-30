@@ -26,7 +26,7 @@ use cadmpeg_ir::units::Tolerances;
 
 use super::sketches::{support_links, Attached, Scope, Targets};
 use super::Source;
-use crate::attachment::map_mode_name;
+use crate::attachment::effective_map_mode_name;
 use crate::design::resolve::index_occurrences;
 use crate::design::stored::StoredValue;
 use crate::native::PropertyRecord;
@@ -117,7 +117,9 @@ impl<'a> AttachedGeometry<'a> {
             evaluated: HashMap::new(),
         };
         for property in properties.iter().filter(|property| {
-            property.name == "MapMode" && map_mode_name(property) == Some(NORMAL_TO_EDGE)
+            property.name == "MapMode"
+                && effective_map_mode_name(|name| source.property(property.owner.as_str(), name))
+                    == Some(NORMAL_TO_EDGE)
         }) {
             let object = property.owner.as_str();
             let Some(fraction) = source
@@ -269,9 +271,8 @@ impl<'a> AttachedGeometry<'a> {
 
     fn vertex(&self, shape: &StoredShape<'_>, name: &str) -> Result<Point3, &'static str> {
         self.id(&shape.property.id, "Vertex", name)
-            .and_then(|id| self.records.vertices(id))
-            .and_then(|vertex| self.records.points(vertex.point.as_str()))
-            .and_then(|point| shape.point(point.position().get()))
+            .and_then(|id| crate::design::stored_shape::vertex_position(&self.records, id))
+            .and_then(|point| shape.point(point))
             .ok_or("the decoder reads no placed vertex of that name")
     }
 
@@ -526,10 +527,9 @@ impl<'a> AttachedGeometry<'a> {
         };
         let at = self
             .id(&vertex_shape.property.id, "Vertex", vertex)
-            .and_then(|id| self.records.vertices(id))
-            .and_then(|vertex| self.records.points(vertex.point.as_str()))
+            .and_then(|id| crate::design::stored_shape::vertex_position(&self.records, id))
             .ok_or("the decoder reads no stored vertex of that name")?;
-        let at = vertex_shape.point(at.position().get()).ok_or(OVERFLOW)?;
+        let at = vertex_shape.point(at).ok_or(OVERFLOW)?;
         let origin = face_shape.point(cylinder.origin().get()).ok_or(OVERFLOW)?;
         let axis = face_shape
             .vector(*cylinder.frame().axis().as_raw())
@@ -565,11 +565,7 @@ fn stored_shape<'a>(scope: &Scope<'a>, object: &str) -> Result<StoredShape<'a>, 
 }
 
 fn stored_transform(scope: &Scope<'_>, object: &str, name: &str) -> Option<Transform> {
-    match scope.source.property(object, name) {
-        Some(property) => crate::placement::placement_matrix_unreported(property)
-            .map(crate::native::frame::FiniteFrame::transform),
-        None => Some(Transform::identity()),
-    }
+    crate::placement::placement_transform_or_identity(scope.source.property(object, name))
 }
 
 fn stored_float(property: &PropertyRecord) -> Option<FiniteReal> {

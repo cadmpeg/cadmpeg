@@ -6,6 +6,8 @@
 //! within a record payload without depending on serialized byte offsets. A
 //! writer that edits stored bytes takes the offsets from [`LexedPayload`].
 
+#![cfg_attr(not(test), deny(clippy::arithmetic_side_effects))]
+
 use crate::kernel_header::RefWidth;
 use crate::nurbs::reader::{checked_knot_layout, BsplineMarker, KnotLayout, Nullable};
 use crate::sab::{lex_payload, Token};
@@ -46,7 +48,11 @@ impl LexedPayload {
         let value_offsets = pairs
             .clone()
             .step_by(2)
-            .map(|value| self.value_offset(scope_start + value))
+            .map(|value| {
+                scope_start
+                    .checked_add(value)
+                    .and_then(|at| self.value_offset(at))
+            })
             .collect::<Option<Vec<_>>>()?;
         Some(KnotLayout { value_offsets })
     }
@@ -111,13 +117,13 @@ impl<'a> Cur<'a> {
     }
 
     pub(super) fn at_scope_end(&self) -> bool {
-        self.pos + 1 == self.toks.len()
+        self.pos.checked_add(1) == Some(self.toks.len())
             && matches!(self.toks.get(self.pos), Some(Token::SubtypeClose))
     }
 
     pub(super) fn bump(&mut self) -> Option<&'a Token> {
         let token = self.toks.get(self.pos)?;
-        self.pos += 1;
+        self.pos = self.pos.checked_add(1)?;
         Some(token)
     }
 
@@ -127,7 +133,7 @@ impl<'a> Cur<'a> {
 
     fn take_if<T>(&mut self, value: impl FnOnce(&'a Token) -> Option<T>) -> Option<T> {
         let taken = value(self.peek()?)?;
-        self.pos += 1;
+        self.pos = self.pos.checked_add(1)?;
         Some(taken)
     }
 
@@ -185,7 +191,12 @@ impl<'a> Cur<'a> {
     pub(super) fn take_word(&mut self, name: &str) -> bool {
         let found =
             matches!(self.peek(), Some(Token::Ident(word) | Token::SubIdent(word)) if word == name);
-        self.pos += usize::from(found);
+        if found {
+            let Some(next) = self.pos.checked_add(1) else {
+                return false;
+            };
+            self.pos = next;
+        }
         found
     }
 
@@ -234,7 +245,7 @@ impl<'a> Cur<'a> {
     pub(super) fn take_range_value(&mut self) -> Option<f64> {
         let mark = self.pos;
         if matches!(self.peek(), Some(Token::True | Token::False)) {
-            self.pos += 1;
+            self.pos = self.pos.checked_add(1)?;
         }
         let Some(value) = self.take_f64() else {
             self.pos = mark;
@@ -245,16 +256,16 @@ impl<'a> Cur<'a> {
 
     pub(super) fn take_range(&mut self) -> Option<([f64; 2], [usize; 2])> {
         let low = self.take_range_value()?;
-        let low_position = self.pos - 1;
+        let low_position = self.pos.checked_sub(1)?;
         let high = self.take_range_value()?;
-        Some(([low, high], [low_position, self.pos - 1]))
+        Some(([low, high], [low_position, self.pos.checked_sub(1)?]))
     }
 
     pub(super) fn take_optional_range_value(&mut self) -> Option<Nullable<f64>> {
         let mark = self.pos;
         match self.peek()? {
             Token::True => {
-                self.pos += 1;
+                self.pos = self.pos.checked_add(1)?;
                 let Some(value) = self.take_f64() else {
                     self.pos = mark;
                     return None;
@@ -262,7 +273,7 @@ impl<'a> Cur<'a> {
                 Some(Nullable::Value(value))
             }
             Token::False => {
-                self.pos += 1;
+                self.pos = self.pos.checked_add(1)?;
                 Some(Nullable::Null)
             }
             Token::Double(_) => self.take_f64().map(Nullable::Value),
@@ -293,9 +304,12 @@ impl<'a> Cur<'a> {
     /// present ones.
     pub(super) fn take_optional_range_fields(&mut self) -> Option<OptionalRange> {
         let low = self.take_optional_range_value()?.value();
-        let low_position = low.map(|_| self.pos - 1);
+        let low_position = low.and_then(|_| self.pos.checked_sub(1));
         let high = self.take_optional_range_value()?.value();
-        Some(([low, high], [low_position, high.map(|_| self.pos - 1)]))
+        Some((
+            [low, high],
+            [low_position, high.and_then(|_| self.pos.checked_sub(1))],
+        ))
     }
 
     /// Whether the next token is an integer.
@@ -328,15 +342,14 @@ pub(super) fn take_knot_table(
     let expansion = checked_knot_layout(&mults, degree)?;
     let mut expanded_cap = 0usize;
     for (index, multiplicity) in mults.iter().enumerate() {
-        expanded_cap = expanded_cap.checked_add(
-            usize::try_from(*multiplicity).ok()?
-                + usize::from(index == 0 || index + 1 == mults.len()),
-        )?;
+        let endpoint = usize::from(index == 0 || index.checked_add(1) == Some(mults.len()));
+        expanded_cap = expanded_cap
+            .checked_add(usize::try_from(*multiplicity).ok()?.checked_add(endpoint)?)?;
     }
     let mut expanded = Vec::with_capacity(expanded_cap);
     for (index, (value, multiplicity)) in values.iter().zip(&mults).enumerate() {
-        let run_length = usize::try_from(*multiplicity).ok()?
-            + usize::from(index == 0 || index + 1 == mults.len());
+        let endpoint = usize::from(index == 0 || index.checked_add(1) == Some(mults.len()));
+        let run_length = usize::try_from(*multiplicity).ok()?.checked_add(endpoint)?;
         for _ in 0..run_length {
             expanded.push(*value);
         }
@@ -382,7 +395,7 @@ fn visit_owned_markers<T>(
     let mut outer = usize::from(matches!(toks.first(), Some(Token::SubtypeOpen)));
     for (pos, token) in toks.iter().enumerate().skip(outer) {
         match token {
-            Token::SubtypeOpen => depth += 1,
+            Token::SubtypeOpen => depth = depth.checked_add(1)?,
             Token::SubtypeClose => match depth.checked_sub(1) {
                 Some(next) => depth = next,
                 None => outer = outer.checked_sub(1)?,
@@ -415,13 +428,20 @@ impl SmallSeen {
         }
         if self.len < self.inline.len() {
             self.inline[self.len] = val;
-            self.len += 1;
+            let Some(next) = self.len.checked_add(1) else {
+                return false;
+            };
+            self.len = next;
             return true;
         }
-        self.overflow.reserve(self.inline.len() + 1);
+        if let Some(extra) = self.inline.len().checked_add(1) {
+            self.overflow.reserve(extra);
+        }
         self.overflow.extend(self.inline);
         self.overflow.insert(val);
-        self.len += 1;
+        if let Some(next) = self.len.checked_add(1) {
+            self.len = next;
+        }
         true
     }
 }
@@ -465,9 +485,15 @@ impl SmallMarkers {
             self.overflow.push(pos);
         } else if self.inline_len < self.inline.len() {
             self.inline[self.inline_len] = pos;
-            self.inline_len += 1;
+            if let Some(next) = self.inline_len.checked_add(1) {
+                self.inline_len = next;
+            }
         } else {
-            self.overflow = Vec::with_capacity(self.inline.len() + 4);
+            let cap = match self.inline.len().checked_add(4) {
+                Some(cap) => cap,
+                None => self.inline.len(),
+            };
+            self.overflow = Vec::with_capacity(cap);
             self.overflow.extend_from_slice(&self.inline);
             self.overflow.push(pos);
         }
@@ -528,7 +554,8 @@ impl<'a> OwnedDefs<'a> {
             match token {
                 Token::SubtypeOpen => {
                     if depth == 0 {
-                        if let Some(Token::Ident(name) | Token::SubIdent(name)) = toks.get(pos + 1)
+                        if let Some(Token::Ident(name) | Token::SubIdent(name)) =
+                            pos.checked_add(1).and_then(|next| toks.get(next))
                         {
                             let marker_start = defs.def_markers.len();
                             let idx = defs.push(OwnedDef {
@@ -544,7 +571,7 @@ impl<'a> OwnedDefs<'a> {
                             current_def = None;
                         }
                     }
-                    depth += 1;
+                    depth = depth.checked_add(1)?;
                 }
                 Token::SubtypeClose => {
                     depth = depth.checked_sub(1)?;
@@ -558,11 +585,11 @@ impl<'a> OwnedDefs<'a> {
                 Token::Ident(name) if name == "nubs" || name == "nurbs" => {
                     if depth == 1 {
                         if let Some(idx) = current_def {
-                            let rel = pos - defs.get_mut(idx).start;
+                            let rel = pos.checked_sub(defs.get_mut(idx).start)?;
                             defs.def_markers.push(rel);
                             let def = defs.get_mut(idx);
                             def.has_direct_marker = true;
-                            def.marker_len += 1;
+                            def.marker_len = def.marker_len.checked_add(1)?;
                         }
                         if in_leading_open {
                             defs.bare_markers.push(pos);
@@ -579,7 +606,10 @@ impl<'a> OwnedDefs<'a> {
 
     #[inline]
     pub(super) fn def_markers(&self, def: &OwnedDef<'_>) -> &[usize] {
-        &self.def_markers.as_slice()[def.marker_start..def.marker_start + def.marker_len]
+        def.marker_start
+            .checked_add(def.marker_len)
+            .and_then(|end| self.def_markers.as_slice().get(def.marker_start..end))
+            .unwrap_or(&[])
     }
 
     #[inline]
@@ -595,10 +625,16 @@ impl<'a> OwnedDefs<'a> {
         } else if self.inline_len < self.inline.len() {
             let idx = self.inline_len;
             self.inline[idx] = item;
-            self.inline_len += 1;
+            if let Some(next) = self.inline_len.checked_add(1) {
+                self.inline_len = next;
+            }
             idx
         } else {
-            self.overflow = Vec::with_capacity(self.inline.len() + 4);
+            let cap = match self.inline.len().checked_add(4) {
+                Some(cap) => cap,
+                None => self.inline.len(),
+            };
+            self.overflow = Vec::with_capacity(cap);
             self.overflow.extend_from_slice(&self.inline);
             let idx = self.overflow.len();
             self.overflow.push(item);
@@ -786,7 +822,7 @@ pub(super) fn cache_scope_with_markers_from_owned<'t, 'o>(
         if def.name == "ref" {
             continue;
         }
-        constructions += 1;
+        constructions = constructions.checked_add(1)?;
         let Some(end) = def.end else {
             continue;
         };
@@ -869,7 +905,10 @@ impl<'a> SubtypeScope<'a> {
     /// slice holds at least the opening and closing delimiters and this range
     /// is in bounds. The proof is the constructor's, not the caller's.
     pub fn interior(&self) -> &'a [Token] {
-        &self.tokens[1..self.tokens.len() - 1]
+        match self.tokens {
+            [_, inner @ .., _] => inner,
+            _ => &[],
+        }
     }
 
     /// The subtype-table index of a scope that only names another definition.
@@ -913,7 +952,7 @@ pub(super) fn subtype_span(toks: &[Token], start: usize) -> Option<SubtypeScope<
     let mut depth = 0usize;
     for (pos, token) in toks.iter().enumerate().skip(start) {
         match token {
-            Token::SubtypeOpen => depth += 1,
+            Token::SubtypeOpen => depth = depth.checked_add(1)?,
             Token::SubtypeClose => {
                 depth = depth.checked_sub(1)?;
                 if depth == 0 {
@@ -933,7 +972,10 @@ pub(super) fn subtype_refs(toks: &[Token]) -> impl Iterator<Item = usize> + '_ {
         if !matches!(token, Token::SubtypeOpen) {
             return None;
         }
-        match (toks.get(pos + 1), toks.get(pos + 2)) {
+        match (
+            pos.checked_add(1).and_then(|next| toks.get(next)),
+            pos.checked_add(2).and_then(|next| toks.get(next)),
+        ) {
             (Some(Token::Ident(name)), Some(Token::Long(index)))
                 if name == "ref" && *index >= 0 =>
             {
@@ -958,7 +1000,10 @@ pub(super) fn owned_subtype_refs(toks: &[Token]) -> Vec<usize> {
         match token {
             Token::SubtypeOpen => {
                 if depth == 0 {
-                    match (toks.get(pos + 1), toks.get(pos + 2)) {
+                    match (
+                        pos.checked_add(1).and_then(|next| toks.get(next)),
+                        pos.checked_add(2).and_then(|next| toks.get(next)),
+                    ) {
                         (Some(Token::Ident(name)), Some(Token::Long(index)))
                             if name == "ref" && *index >= 0 =>
                         {
@@ -975,7 +1020,10 @@ pub(super) fn owned_subtype_refs(toks: &[Token]) -> Vec<usize> {
                         _ => {}
                     }
                 }
-                depth += 1;
+                let Some(next_depth) = depth.checked_add(1) else {
+                    return Vec::new();
+                };
+                depth = next_depth;
             }
             Token::SubtypeClose => match depth.checked_sub(1) {
                 Some(next) => depth = next,
@@ -1050,7 +1098,7 @@ pub fn payload_subtype_toks<'r>(
             open = Some(pos);
             break;
         }
-        chunk += 1;
+        chunk = chunk.checked_add(1)?;
     }
     let open = open?;
     if !matches!(record.tokens.get(open), Some(Token::SubtypeOpen)) {
@@ -1099,6 +1147,14 @@ pub(crate) fn definitions(
     })
 }
 
+/// Records whose payload names subtype-table entry `index`.
+pub(crate) fn records_naming_subtype(records: &[crate::sab::Record], index: usize) -> usize {
+    records
+        .iter()
+        .filter(|record| subtype_refs(record.tokens.as_slice()).any(|found| found == index))
+        .count()
+}
+
 /// Token positions of the stream's subtype definitions, in stream order.
 ///
 /// `{ref N}` references resolve to the `N`-th entry. Each entry holds the owning record's shared payload tokens and the
@@ -1115,30 +1171,47 @@ impl SubtypeTable {
         let parallelism = cadmpeg_core::parallelism();
         if records.len() >= 4_096 && parallelism > 1 {
             let workers = parallelism.min(12);
-            let chunk_len = records.len().div_ceil(workers);
-            let chunk_count = records.len().div_ceil(chunk_len);
-            let chunks = cadmpeg_core::parallelism::Schedule::at_once(workers).map(
-                chunk_count,
-                |chunk_idx| {
-                    let start = chunk_idx * chunk_len;
-                    let end = records.len().min(start + chunk_len);
-                    let mut local_defs = Vec::new();
-                    let mut open_stack = Vec::new();
-                    for record in &records[start..end] {
-                        Self::push_record_defs(&mut local_defs, &mut open_stack, record);
-                    }
-                    local_defs
-                },
-            );
-            let total: usize = chunks.iter().map(Vec::len).sum();
-            let mut defs = Vec::with_capacity(total);
-            for mut chunk in chunks {
-                defs.append(&mut chunk);
+            let chunk_dims = records
+                .len()
+                .checked_sub(1)
+                .and_then(|last| last.checked_div(workers))
+                .and_then(|idx| idx.checked_add(1))
+                .and_then(|chunk_len| {
+                    let chunk_count = records
+                        .len()
+                        .checked_sub(1)
+                        .and_then(|last| last.checked_div(chunk_len))
+                        .and_then(|idx| idx.checked_add(1))?;
+                    Some((chunk_len, chunk_count))
+                });
+            if let Some((chunk_len, chunk_count)) = chunk_dims {
+                let chunks = cadmpeg_core::parallelism::Schedule::at_once(workers).map(
+                    chunk_count,
+                    |chunk_idx| {
+                        let Some(start) = chunk_idx.checked_mul(chunk_len) else {
+                            return Vec::new();
+                        };
+                        let end = start
+                            .checked_add(chunk_len)
+                            .map_or(records.len(), |end| records.len().min(end));
+                        let mut local_defs = Vec::new();
+                        let mut open_stack = Vec::new();
+                        for record in &records[start..end] {
+                            Self::push_record_defs(&mut local_defs, &mut open_stack, record);
+                        }
+                        local_defs
+                    },
+                );
+                let total: usize = chunks.iter().map(Vec::len).sum();
+                let mut defs = Vec::with_capacity(total);
+                for mut chunk in chunks {
+                    defs.append(&mut chunk);
+                }
+                return Self {
+                    defs,
+                    save_format_version: None,
+                };
             }
-            return Self {
-                defs,
-                save_format_version: None,
-            };
         }
         Self::collect(records)
     }
@@ -1146,6 +1219,11 @@ impl SubtypeTable {
     /// Build the table over borrowed records without cloning the record table.
     pub fn from_record_refs(records: &[&crate::sab::Record]) -> Self {
         Self::collect(records.iter().copied())
+    }
+
+    /// Build the table over an iterator of borrowed records without allocating.
+    pub fn from_record_iter<'r>(records: impl IntoIterator<Item = &'r crate::sab::Record>) -> Self {
+        Self::collect(records)
     }
 
     fn collect<'r>(records: impl IntoIterator<Item = &'r crate::sab::Record>) -> Self {
@@ -1173,12 +1251,13 @@ impl SubtypeTable {
             match token {
                 Token::SubtypeOpen => {
                     let def_idx = definition_name(&record.tokens, pos).map(|_| {
+                        let idx = defs.len();
                         defs.push(SubtypeDef {
                             tokens: record.tokens.clone(),
                             start: pos,
                             end: 0,
                         });
-                        defs.len() - 1
+                        idx
                     });
                     open_stack.push(def_idx);
                 }
@@ -1353,9 +1432,12 @@ impl ReferenceReach {
     }
 
     fn visit(&mut self, table: &SubtypeTable, local_idx: usize, stack: &mut Vec<usize>) {
+        let Some(next_order) = self.next_order.checked_add(1) else {
+            return;
+        };
         self.order[local_idx] = self.next_order;
         self.low[local_idx] = self.next_order;
-        self.next_order += 1;
+        self.next_order = next_order;
         stack.push(local_idx);
         self.on_stack[local_idx] = true;
         let global_idx = self.global[local_idx];
@@ -1377,7 +1459,9 @@ impl ReferenceReach {
         let mut frames = vec![(root, 0usize)];
         while let Some(&mut (index, ref mut position)) = frames.last_mut() {
             if let Some(&target) = self.edges[index].get(*position) {
-                *position += 1;
+                if let Some(next_position) = position.checked_add(1) {
+                    *position = next_position;
+                }
                 let order = self.order[target];
                 if order == UNVISITED {
                     self.visit(table, target, &mut stack);
@@ -1408,10 +1492,12 @@ impl ReferenceReach {
                 break;
             }
         }
-        let mut below = 0;
-        let mut followed = 0;
+        let mut below = 0_usize;
+        let followed = members
+            .iter()
+            .filter(|&&member| self.followed[member])
+            .count();
         for &member in &members {
-            followed += usize::from(self.followed[member]);
             for &target in &self.edges[member] {
                 let other = self.component[target];
                 if other != UNVISITED && other != component {
@@ -1419,7 +1505,11 @@ impl ReferenceReach {
                 }
             }
         }
-        self.reach.push(followed + below);
+        let reach = match followed.checked_add(below) {
+            Some(total) => total,
+            None => usize::MAX,
+        };
+        self.reach.push(reach);
     }
 }
 
@@ -1868,7 +1958,7 @@ mod tests {
                 if name == "ref" {
                     continue;
                 }
-                constructions += 1;
+                constructions = constructions.checked_add(1)?;
                 let Some(scope) = super::subtype_span(toks, start) else {
                     continue;
                 };

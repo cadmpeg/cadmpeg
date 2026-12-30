@@ -6,7 +6,7 @@ use cadmpeg_core::convert::{f64_from_index, truncate_f64_to_usize};
 use cadmpeg_core::decode::ResourceLimit;
 
 use super::helix_surface::{line_profile, path_helix, radial_unit};
-use super::{finite_or_refusal, helix_differential, ModelCurveDifferential};
+use super::{finite_or_refusal, helix_differential, vector_sum, ModelCurveDifferential};
 use crate::geometry::helix::{
     HelixCurveConstruction, HelixSurfaceConstruction, HelixSurfaceProfile,
 };
@@ -143,7 +143,7 @@ pub fn helix_surface_nurbs(
     let path = path_helix(surface).ok_or(HelixNurbsError::NotFinite)?;
     let [start, end] = path.angle_range().finite_components();
     let (start, end) = (start.get(), end.get());
-    let axis = unit(path.axis().get())?;
+    let axis = path.axis().get().unit().ok_or(HelixNurbsError::NotFinite)?;
     match surface.profile() {
         HelixSurfaceProfile::Line(line) => {
             let direction = line.direction().get();
@@ -154,7 +154,7 @@ pub fn helix_surface_nurbs(
                     let [offset, turn] = line_profile(&path, direction, axis, parameter);
                     Ok(TrackSample {
                         point: sample.point + offset.scale(profile),
-                        tangent: sum(&[(1.0, sample.tangent), (profile, turn)]),
+                        tangent: vector_sum(&[(1.0, sample.tangent), (profile, turn)]),
                     })
                 }
             };
@@ -194,8 +194,8 @@ pub fn helix_surface_nurbs(
                                 radial_unit(&path, parameter).ok_or(HelixNurbsError::NotFinite)?;
                             Ok(TrackSample {
                                 point: sample.point
-                                    + sum(&[(-cosine, outward), (sine, axis)]).scale(radius),
-                                tangent: sum(&[
+                                    + vector_sum(&[(-cosine, outward), (sine, axis)]).scale(radius),
+                                tangent: vector_sum(&[
                                     (1.0, sample.tangent),
                                     (-cosine * radius, outward_turn),
                                 ]),
@@ -392,26 +392,6 @@ pub fn bezier_point(poles: &[Point3], fraction: f64) -> Point3 {
         point = point + Vector3::new(pole.x, pole.y, pole.z).scale(weight);
     }
     point
-}
-
-fn sum(terms: &[(f64, Vector3)]) -> Vector3 {
-    terms
-        .iter()
-        .fold(Vector3::new(0.0, 0.0, 0.0), |total, &(scale, vector)| {
-            Vector3::new(
-                total.x + vector.x * scale,
-                total.y + vector.y * scale,
-                total.z + vector.z * scale,
-            )
-        })
-}
-
-fn unit(vector: Vector3) -> Result<Vector3, HelixNurbsError> {
-    let length = vector.norm();
-    if length.is_nan() || length == 0.0 {
-        return Err(HelixNurbsError::NotFinite);
-    }
-    Ok(vector.scale(1.0 / length))
 }
 
 fn ordered([first, second]: [f64; 2]) -> [f64; 2] {

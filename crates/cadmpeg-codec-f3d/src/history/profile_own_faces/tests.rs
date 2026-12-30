@@ -350,6 +350,32 @@ fn a_deleted_face_with_every_name_needs_no_vertex_of_a_changed_neighbour() {
 }
 
 #[test]
+fn a_member_whose_nodes_do_not_read_takes_the_deleted_face_with_its_names() {
+    let selected = |tagged: &[i64], start: TravelStart, deleted: &[i64]| {
+        let mut topology = on_planes(tetrahedron_topology(), &[(100, 0.0), (101, 0.0)]);
+        topology.persistent_subentity_tags = tagged
+            .iter()
+            .map(|&face| face_name_tag(face, "face0", &[0]))
+            .collect();
+        let mut operand = member(110, 0);
+        operand.recipe_nodes.clear();
+        let case = Case {
+            start,
+            ..Case::deleting(topology, deleted)
+        };
+        let bound = bound(case, vec![operand]);
+        assert_eq!(is_native(&bound), bound.faces[0].is_empty());
+        bound.faces[0].clone()
+    };
+    let plane = TravelStart::ProfilePlane;
+    assert_eq!(selected(&[100], plane.clone(), &[100]), [100]);
+    assert!(selected(&[100], plane.clone(), &[101]).is_empty());
+    assert!(selected(&[100, 101], plane.clone(), &[100]).is_empty());
+    assert!(selected(&[103], plane, &[103]).is_empty(), "no plane");
+    assert!(selected(&[100], TravelStart::Offset(1.0), &[100]).is_empty());
+}
+
+#[test]
 fn the_faces_of_a_group_lie_on_one_plane() {
     let bound_at = |height: f64| {
         let mut second = member(111, 1);

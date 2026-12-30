@@ -10,9 +10,9 @@ use super::surface_local::{nurbs_surface_first_order, nurbs_surface_point_only};
 use super::{finite_or_refusal, nurbs_surface_evaluation_cost, EvaluationFailure, SurfacePartials};
 use crate::geometry::nurbs::NurbsSurface;
 use crate::identity_hash::FastBuildHasher;
-use crate::math::{Point2, Point3};
+use crate::math::{power_of_two_product, Point2, Point3};
 use crate::scalar::ParameterInterval;
-use crate::scalar::{ExtendedReal, FiniteReal};
+use crate::scalar::{power_of_two_bound, ExtendedReal, FiniteReal};
 use crate::scalar::{FinitePoint2, FinitePoint3, FiniteVector3};
 use cadmpeg_core::convert::f64_from_index;
 use cadmpeg_core::decode::{DecodeContext, ResourceLimit, WorkBudget};
@@ -69,21 +69,100 @@ fn nurbs_surface_foot(
     patch: &mut Option<LocalSpanPatch>,
     search: &FootSearch<2>,
 ) -> Result<Option<FootWithPartials>, EvaluationRefusal> {
-    let foot = surface_foot(search, point, start.coordinates(), |[u, v], _| {
+    if let Some(foot) = surface_foot(search, point, start.coordinates(), |[u, v], _| {
         let at = FinitePoint2::from_coordinates(u, v);
         value_or_refusal(nurbs_surface_partials_with_patch(
             admission, surface, at, span_hint, patch,
         ))
         .map(|partials| partials.map(FootJet::from))
-    })?;
-    Ok(foot.map(|foot| {
+    })? {
         let [u, v] = foot.parameters;
-        (
+        return Ok(Some((
             FinitePoint2::from_coordinates(u, v),
             foot.point,
             foot.partials,
-        )
-    }))
+        )));
+    }
+    nurbs_surface_foot_scaled(admission, surface, point, start, search)
+}
+
+fn nurbs_surface_foot_scaled(
+    admission: admission::EvaluationAdmission<'_, '_>,
+    surface: &NurbsSurface,
+    point: Point3,
+    start: FinitePoint2,
+    search: &FootSearch<2>,
+) -> Result<Option<FootWithPartials>, EvaluationRefusal> {
+    let mut max_coord = point.x.abs().max(point.y.abs()).max(point.z.abs());
+    for u in 0..surface.u_count() {
+        for v in 0..surface.v_count() {
+            if let Some(pole) = surface.pole(u, v) {
+                let p = pole.get();
+                max_coord = max_coord.max(p.x.abs()).max(p.y.abs()).max(p.z.abs());
+            }
+        }
+    }
+    let min_span = [surface.u_knots().as_slice(), surface.v_knots().as_slice()]
+        .into_iter()
+        .flat_map(|knots| knots.windows(2))
+        .map(|pair| pair[1] - pair[0])
+        .filter(|&width| width.is_finite() && width > 0.0)
+        .fold(1.0_f64, f64::min);
+    let (Some(pole_exp), Some(span_exp)) =
+        (power_of_two_bound(max_coord), power_of_two_bound(min_span))
+    else {
+        return Ok(None);
+    };
+    let Some(spread) = pole_exp.checked_sub(span_exp) else {
+        return Ok(None);
+    };
+    if spread <= 960 {
+        return Ok(None);
+    }
+    let shift = (spread - 960).min(1020);
+    let neg_shift = -shift;
+    let mut scaled_surface = surface.clone();
+    let Ok(()) = scaled_surface.try_map_control_points(|_, pole| {
+        let p = pole.get();
+        FinitePoint3::new(Point3::new(
+            power_of_two_product(p.x, neg_shift),
+            power_of_two_product(p.y, neg_shift),
+            power_of_two_product(p.z, neg_shift),
+        ))
+        .ok_or(())
+    }) else {
+        return Ok(None);
+    };
+    let scaled_point = Point3::new(
+        power_of_two_product(point.x, neg_shift),
+        power_of_two_product(point.y, neg_shift),
+        power_of_two_product(point.z, neg_shift),
+    );
+    let mut scaled_hint = None;
+    let mut scaled_patch = None;
+    let Some(foot) = surface_foot(search, scaled_point, start.coordinates(), |[u, v], _| {
+        let at = FinitePoint2::from_coordinates(u, v);
+        value_or_refusal(nurbs_surface_partials_with_patch(
+            admission,
+            &scaled_surface,
+            at,
+            &mut scaled_hint,
+            &mut scaled_patch,
+        ))
+        .map(|partials| partials.map(FootJet::from))
+    })?
+    else {
+        return Ok(None);
+    };
+    let [u, v] = foot.parameters;
+    let uv = FinitePoint2::from_coordinates(u, v);
+    let Some(unscaled_point) = finite_or_refusal(nurbs_surface_point_with_hint(
+        admission, surface, uv, &mut None,
+    ))?
+    else {
+        return Ok(None);
+    };
+    Ok(Some((uv, unscaled_point, None)))
 }
 
 fn value_or_refusal<T, R>(
@@ -288,6 +367,66 @@ pub(super) fn nurbs_surface_parameter_and_partials_near_point_cached(
     )
 }
 
+fn restart_near_point(
+    admission: admission::EvaluationAdmission<'_, '_>,
+    surface: &NurbsSurface,
+    point: Point3,
+    search: &FootSearch<2>,
+    reach: f64,
+    (span_hint, patch): (&mut SpanHint, &mut Option<LocalSpanPatch>),
+) -> Result<Option<FootWithPartials>, EvaluationRefusal> {
+    let (Some(u_deg), Some(v_deg)) = (
+        usize::try_from(surface.u_degree()).ok(),
+        usize::try_from(surface.v_degree()).ok(),
+    ) else {
+        return Ok(None);
+    };
+    let (u_knots, v_knots) = (surface.u_knots().as_slice(), surface.v_knots().as_slice());
+    let dense = |knots, deg, count| {
+        crate::geometry::nurbs::nonzero_knot_spans(knots, deg, count)
+            .is_some_and(|spans| spans.take(COARSE_AXIS).count() == COARSE_AXIS)
+    };
+    if !dense(u_knots, u_deg, surface.u_count()) && !dense(v_knots, v_deg, surface.v_count()) {
+        return Ok(None);
+    }
+    let mid = |knots: &[f64], first: usize, deg: usize| {
+        crate::scalar::interpolate(*knots.get(first + deg)?, *knots.get(first + deg + 1)?, 0.5)
+    };
+    let mut best_seed: Option<(FinitePoint2, f64)> = None;
+    let visited = super::pole_hull_bounds::visit_spans_near(
+        surface,
+        point,
+        reach,
+        |count| admission.work(count),
+        |[u_first, v_first], current_reach| {
+            let Some((u, v)) = mid(u_knots, u_first, u_deg).zip(mid(v_knots, v_first, v_deg))
+            else {
+                return Ok(());
+            };
+            let at = FinitePoint2::from_coordinates(u, v);
+            admission.work(1)?;
+            let Some(candidate) = finite_or_refusal(nurbs_surface_point_with_hint(
+                admission, surface, at, span_hint,
+            ))?
+            else {
+                return Ok(());
+            };
+            let distance = candidate.distance(point);
+            if best_seed.is_none_or(|(_, best)| distance < best) {
+                best_seed = Some((at, distance));
+                if distance.is_finite() && distance < *current_reach {
+                    *current_reach = distance;
+                }
+            }
+            Ok(())
+        },
+    )?;
+    let (Some(()), Some((seed, _))) = (visited, best_seed) else {
+        return Ok(None);
+    };
+    nurbs_surface_foot(admission, surface, point, seed, span_hint, patch, search)
+}
+
 /// The foot that a search from `seed` reaches, or from the place that
 /// `best_seed` gives over the domains of the surface.
 fn nurbs_surface_near_point(
@@ -305,6 +444,7 @@ fn nurbs_surface_near_point(
     const MAX_ITERATIONS: usize = 24;
     // resource-cap: MAX_LINE_SEARCH_STEPS = 4
     const MAX_LINE_SEARCH_STEPS: usize = 12;
+    const RESTART_DISTANCE: f64 = 1.0e-6;
     (|| {
         if !point.is_finite() {
             return Ok(None);
@@ -337,7 +477,28 @@ fn nurbs_surface_near_point(
             trials: MAX_LINE_SEARCH_STEPS,
             reach: 0.0,
         };
-        nurbs_surface_foot(admission, surface, point, start, span_hint, patch, &search)
+        let mut best =
+            nurbs_surface_foot(admission, surface, point, start, span_hint, patch, &search)?;
+        let best_dist = best.as_ref().map(|(_, pt, _)| pt.distance(point));
+        if seed.is_none() && best_dist.is_none_or(|d| d > RESTART_DISTANCE) {
+            match restart_near_point(
+                admission,
+                surface,
+                point,
+                &search,
+                best_dist.unwrap_or(f64::INFINITY),
+                (span_hint, patch),
+            ) {
+                Ok(Some(candidate))
+                    if best_dist.is_none_or(|prev| candidate.1.distance(point) < prev) =>
+                {
+                    best = Some(candidate);
+                }
+                Ok(_) | Err(EvaluationRefusal::WorkExhausted) => {}
+                Err(limit @ EvaluationRefusal::ResourceLimit(_)) => return Err(limit),
+            }
+        }
+        Ok(best)
     })()
     .or_else(EvaluationRefusal::absent)
 }

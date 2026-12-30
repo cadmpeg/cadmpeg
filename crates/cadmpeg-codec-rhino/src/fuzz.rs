@@ -4,6 +4,7 @@
 //! Each wrapper feeds arbitrary bytes to one internal parser and discards the
 //! result. The contract is that no input may panic.
 #![doc(hidden)]
+#![cfg_attr(not(test), deny(clippy::arithmetic_side_effects))]
 
 use crate::loss::Diagnostics;
 use std::mem::size_of;
@@ -27,7 +28,10 @@ const ARCHIVES: [ArchiveVersion; 10] = [
 ];
 
 fn selected_archive(selector: u8) -> ArchiveVersion {
-    ARCHIVES[usize::from(selector) % ARCHIVES.len()]
+    match usize::from(selector).checked_rem(ARCHIVES.len()) {
+        Some(index) => ARCHIVES[index],
+        None => ARCHIVES[0],
+    }
 }
 
 fn with_fuzz_context(data: &[u8], probe: impl FnOnce(&cadmpeg_core::decode::DecodeContext<'_>)) {
@@ -52,13 +56,16 @@ pub fn chunks(data: &[u8]) {
     if data.is_empty() {
         return;
     }
-    let selected_offset = data
+    let Some(selected_offset) = data
         .iter()
         .take(size_of::<usize>())
         .fold(0_usize, |value, byte| {
             value.rotate_left(8) ^ usize::from(*byte)
         })
-        % data.len();
+        .checked_rem(data.len())
+    else {
+        return;
+    };
     for archive in ARCHIVES {
         for offset in [0, selected_offset] {
             if let Ok(chunk) = chunks::chunk_at(data, offset, data.len(), archive, false) {
@@ -69,7 +76,9 @@ pub fn chunks(data: &[u8]) {
     let Ok(header) = chunks::parse_header(data) else {
         return;
     };
-    let mut offset = header.start_offset + file_header::LEN;
+    let Some(mut offset) = header.start_offset.checked_add(file_header::LEN) else {
+        return;
+    };
     for _ in 0..1024 {
         let Ok(chunk) = chunks::chunk_at(data, offset, data.len(), header.archive_version, false)
         else {
@@ -124,7 +133,7 @@ pub fn nurbs(data: &[u8]) {
             data,
             class,
             2..data.len(),
-            crate::settings::MillimeterScale::IDENTITY,
+            crate::curves::CurveSpace::Model(crate::settings::MillimeterScale::IDENTITY),
             selected_archive(data[1]),
         );
     });

@@ -65,11 +65,7 @@ impl ParameterLine {
     /// The surface parameters where a coedge with `sense` starts and ends.
     #[must_use]
     pub fn ends(&self, sense: Sense) -> [Point2; 2] {
-        let [first, last] = self.range.map(|t| self.at(t));
-        match sense {
-            Sense::Forward => [first, last],
-            Sense::Reversed => [last, first],
-        }
+        sense.along(self.range.map(|t| self.at(t)))
     }
 
     /// Moves the line by `shift`.

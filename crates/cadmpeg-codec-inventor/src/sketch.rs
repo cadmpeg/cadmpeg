@@ -1,6 +1,8 @@
 // SPDX-License-Identifier: Apache-2.0
 //! Typed planar-sketch records and closed neutral sketch graphs.
 
+#![cfg_attr(not(test), deny(clippy::arithmetic_side_effects))]
+
 use cadmpeg_core::decode::unique_index;
 use std::collections::{HashMap, HashSet};
 
@@ -30,7 +32,7 @@ use crate::pmdc::{
 };
 use crate::reader::Cursor;
 use crate::record_identity::{
-    push_identity, push_record, record_index, records_by_id, Located, RecordPayload,
+    push_identity, push_record, record_id, record_index, records_by_id, Located, RecordPayload,
 };
 use crate::record_issue::{RecordIssue, RecordIssueFamily};
 use crate::rse::{RseInventory, SegmentKind};
@@ -87,7 +89,7 @@ fn resolved_curve_flags(entity: &PmDcSketchEntity) -> u32 {
                 | LINE_CIRCLE_CONSTRUCTION_FLAG
                 | USED_REGION_FLAG
         }
-        PmDcSketchEntityKind::Ellipse { .. } => {
+        PmDcSketchEntityKind::Ellipse { .. } | PmDcSketchEntityKind::MemberCurve { .. } => {
             PROFILE_CURVE_FLAGS | CURVE_CONSTRUCTION_FLAG | REGION_CURVE_FLAG
         }
         PmDcSketchEntityKind::Spline { .. } => {
@@ -190,7 +192,6 @@ fn stated_construction(entity: &PmDcSketchEntity) -> Option<bool> {
     let marked = marks_construction(entity);
     let read = match entity.kind {
         PmDcSketchEntityKind::Point { .. } => false,
-        PmDcSketchEntityKind::MemberCurve { .. } => true,
         _ => marked || entity.entity_flags & !resolved_curve_flags(entity) == 0,
     };
     read.then_some(marked)
@@ -287,12 +288,13 @@ const SYMMETRIC_TYPE: [u8; 16] = [
     0x10, 0x7c, 0xdd, 0x0d, 0xd1, 0x11, 0x9c, 0xe6, 0x80, 0x00, 0x6f, 0xb1, 0xe1, 0x35, 0x54, 0xc7,
 ];
 
-const fn sketch_entity_id(time_low: u32) -> [u8; 16] {
-    let first = time_low.to_le_bytes();
-    [
-        first[0], first[1], first[2], first[3], 0xd0, 0x11, 0xd0, 0xd2, 0x00, 0x08, 0xcc, 0xbc,
-        0x06, 0x63, 0xdc, 0x09,
-    ]
+pub(crate) const fn sketch_entity_id(time_low: u32) -> [u8; 16] {
+    crate::pmdc::guid_with_tail(
+        time_low,
+        [
+            0xd0, 0x11, 0xd0, 0xd2, 0x00, 0x08, 0xcc, 0xbc, 0x06, 0x63, 0xdc, 0x09,
+        ],
+    )
 }
 
 #[derive(Debug, Default)]
@@ -501,6 +503,17 @@ pub(crate) struct SketchProjection {
     /// Native identifiers of the entity records without a curve that a
     /// neutral relation or entity states in full.
     pub(crate) stated_records: HashSet<String>,
+    sketch_losses: HashMap<SketchId, SketchNativeCounts>,
+}
+
+#[derive(Default)]
+struct SketchNativeCounts {
+    carrier_conflicts: usize,
+    degenerate_lines: usize,
+    rounded_lines: usize,
+    relation_map_native: usize,
+    relation_parameter_native: usize,
+    unprojected_paired: usize,
 }
 
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
@@ -870,7 +883,6 @@ pub(crate) fn inventory(
                             parsed: None,
                         });
                     }
-                    Err(CodecError::NotImplemented(_)) => {}
                     Err(error) => RecordIssue::admit(
                         ctx,
                         &mut inventory.issues,
@@ -903,32 +915,29 @@ pub(crate) fn inventory(
                         )
                     })
                 }
-                SketchRecordTag::Spline => match spline::parse(ctx, record.payload, version) {
-                    Ok(value) => push_record(
-                        ctx,
-                        &mut inventory.entities,
-                        value,
-                        segment.pair.token.key(),
-                        record,
-                        "admit Inventor PmDc spline record",
-                    ),
-                    Err(CodecError::NotImplemented(_)) => continue,
-                    Err(error) => Err(error),
-                },
-                SketchRecordTag::MemberCurve => {
-                    match member_curve::parse(ctx, record.payload, version) {
-                        Ok(value) => push_record(
+                SketchRecordTag::Spline => {
+                    spline::parse(ctx, record.payload, version).and_then(|value| {
+                        push_record(
+                            ctx,
+                            &mut inventory.entities,
+                            value,
+                            segment.pair.token.key(),
+                            record,
+                            "admit Inventor PmDc spline record",
+                        )
+                    })
+                }
+                SketchRecordTag::MemberCurve => member_curve::parse(ctx, record.payload, version)
+                    .and_then(|value| {
+                        push_record(
                             ctx,
                             &mut inventory.entities,
                             value,
                             segment.pair.token.key(),
                             record,
                             "admit Inventor PmDc rational curve record",
-                        ),
-                        Err(CodecError::NotImplemented(_)) => continue,
-                        Err(error) => Err(error),
-                    }
-                }
+                        )
+                    }),
                 SketchRecordTag::Entity(entity) => parse_entity(entity, record.payload, version)
                     .and_then(|value| {
                         push_record(
@@ -964,60 +973,52 @@ pub(crate) fn inventory(
                         )
                     })
                 }
-                SketchRecordTag::ProjectionLink => {
-                    match projection::parse_link(record.payload, version) {
-                        Ok(value) => push_record(
+                SketchRecordTag::ProjectionLink => projection::parse_link(record.payload, version)
+                    .and_then(|value| {
+                        push_record(
                             ctx,
                             &mut inventory.projection_links,
                             value,
                             segment.pair.token.key(),
                             record,
                             "admit Inventor PmDc projection link record",
-                        ),
-                        Err(CodecError::NotImplemented(_)) => continue,
-                        Err(error) => Err(error),
-                    }
-                }
-                SketchRecordTag::EdgeItem => {
-                    match projection::parse_edge_item(record.payload, version) {
-                        Ok(value) => push_record(
+                        )
+                    }),
+                SketchRecordTag::EdgeItem => projection::parse_edge_item(record.payload, version)
+                    .and_then(|value| {
+                        push_record(
                             ctx,
                             &mut inventory.edge_items,
                             value,
                             segment.pair.token.key(),
                             record,
                             "admit Inventor PmDc edge item record",
-                        ),
-                        Err(CodecError::NotImplemented(_)) => continue,
-                        Err(error) => Err(error),
-                    }
-                }
+                        )
+                    }),
                 SketchRecordTag::SelectorSource => {
-                    match projection::parse_selector_source(record.payload, version) {
-                        Ok(value) => push_record(
+                    projection::parse_selector_source(record.payload, version).and_then(|value| {
+                        push_record(
                             ctx,
                             &mut inventory.selector_sources,
                             value,
                             segment.pair.token.key(),
                             record,
                             "admit Inventor PmDc edge selector record",
-                        ),
-                        Err(CodecError::NotImplemented(_)) => continue,
-                        Err(error) => Err(error),
-                    }
+                        )
+                    })
                 }
-                SketchRecordTag::Pattern => match pattern::parse(record.payload, version) {
-                    Ok(value) => push_record(
-                        ctx,
-                        &mut inventory.patterns,
-                        value,
-                        segment.pair.token.key(),
-                        record,
-                        "admit Inventor PmDc sketch pattern record",
-                    ),
-                    Err(CodecError::NotImplemented(_)) => continue,
-                    Err(error) => Err(error),
-                },
+                SketchRecordTag::Pattern => {
+                    pattern::parse(record.payload, version).and_then(|value| {
+                        push_record(
+                            ctx,
+                            &mut inventory.patterns,
+                            value,
+                            segment.pair.token.key(),
+                            record,
+                            "admit Inventor PmDc sketch pattern record",
+                        )
+                    })
+                }
                 SketchRecordTag::BlockDefinition => {
                     // The block definitions of an assembly sketch stay native.
                     if segment.kind != SegmentKind::PmDc {
@@ -1071,34 +1072,38 @@ pub(crate) fn inventory(
 const NARROW_COUNT_SKETCH_MAJOR: u8 = 10;
 
 pub(crate) fn parse_sketch(source: View<'_>, version: u8) -> Result<PmDcSketchPayload, CodecError> {
-    let mut cursor = Cursor::new(source);
-    let header = state_content_header(&mut cursor, version)?;
-    let state = cursor.u32("sketch state")?.cast_signed();
-    // Segment major version 10 stores the count value as a u16.
-    let count_value = if version == NARROW_COUNT_SKETCH_MAJOR {
-        u32::from(cursor.u16("sketch count value")?)
-    } else {
-        cursor.u32("sketch count value")?
-    };
-    let entities = reference_list(&mut cursor, 8, "sketch entity array")?;
-    let transform = cursor.reference("sketch transform reference")?;
-    let direction = cursor.reference("sketch direction reference")?;
-    let values = [cursor.u32("sketch value 0")?, cursor.u32("sketch value 1")?];
-    let auxiliary = (cursor.remaining() != 0)
-        .then(|| reference_list(&mut cursor, 2, "sketch auxiliary list"))
-        .transpose()?;
-    cursor.finish("sketch")?;
-    Ok(PmDcSketchPayload {
-        save_version_major: version,
-        header,
-        state,
-        count_value,
-        entities,
-        transform,
-        direction,
-        values,
-        auxiliary,
-    })
+    crate::pmdc::parse_state_record(
+        source,
+        version,
+        "sketch state",
+        "sketch",
+        |cursor, header, state| {
+            // Segment major version 10 stores the count value as a u16.
+            let count_value = if version == NARROW_COUNT_SKETCH_MAJOR {
+                u32::from(cursor.u16("sketch count value")?)
+            } else {
+                cursor.u32("sketch count value")?
+            };
+            let entities = reference_list(cursor, 8, "sketch entity array")?;
+            let transform = cursor.reference("sketch transform reference")?;
+            let direction = cursor.reference("sketch direction reference")?;
+            let values = [cursor.u32("sketch value 0")?, cursor.u32("sketch value 1")?];
+            let auxiliary = (cursor.remaining() != 0)
+                .then(|| reference_list(cursor, 2, "sketch auxiliary list"))
+                .transpose()?;
+            Ok(PmDcSketchPayload {
+                save_version_major: version,
+                header,
+                state,
+                count_value,
+                entities,
+                transform,
+                direction,
+                values,
+                auxiliary,
+            })
+        },
+    )
 }
 
 #[derive(Debug, Clone, PartialEq)]
@@ -1275,7 +1280,12 @@ fn parse_entity(
             let zero_mask = cursor.u16("block instance zero mask")?;
             let mut placement = [[FiniteReal::ZERO; 3]; 3];
             for (index, cell) in placement.iter_mut().flatten().enumerate() {
-                let bit = 1u16 << index;
+                let shift = u32::try_from(index).map_err(CodecError::malformed)?;
+                let bit = 1_u16.checked_shl(shift).ok_or_else(|| {
+                    CodecError::malformed(
+                        "Inventor PmDc block instance mask index exceeds u16 width",
+                    )
+                })?;
                 *cell = match (value_mask & bit != 0, zero_mask & bit != 0) {
                     (false, false) => cursor.f64("block instance placement value")?,
                     (true, false) => FiniteReal::ONE,
@@ -1393,11 +1403,8 @@ fn parse_line(cursor: &mut Cursor<'_>) -> Result<PmDcSketchEntityKind, CodecErro
 fn parse_circle(cursor: &mut Cursor<'_>) -> Result<PmDcSketchEntityKind, CodecError> {
     let (points, auxiliary) = edge_prefix(cursor, 13, "circle")?;
     let center = cursor.reference("circle center reference")?;
-    let radius = cursor.f64("circle radius")?;
+    let radius = cursor.positive_f64("circle radius")?;
     let state = cursor.u8("circle state")?;
-    let radius = PositiveReal::new(radius.get()).ok_or_else(|| {
-        CodecError::Malformed("Inventor PmDc circle radius is not positive".into())
-    })?;
     Ok(PmDcSketchEntityKind::Circle {
         points,
         auxiliary,
@@ -1411,15 +1418,9 @@ fn parse_ellipse(cursor: &mut Cursor<'_>) -> Result<PmDcSketchEntityKind, CodecE
     let (points, auxiliary) = edge_prefix(cursor, 37, "ellipse")?;
     let center = cursor.reference("ellipse center reference")?;
     let major_direction = cursor.f64_array("ellipse major direction")?;
-    let major_radius = cursor.f64("ellipse major radius")?;
-    let minor_radius = cursor.f64("ellipse minor radius")?;
+    let major_radius = cursor.positive_f64("ellipse major radius")?;
+    let minor_radius = cursor.positive_f64("ellipse minor radius")?;
     let state = cursor.u8("ellipse state")?;
-    let major_radius = PositiveReal::new(major_radius.get()).ok_or_else(|| {
-        CodecError::Malformed("Inventor PmDc ellipse radius is not positive".into())
-    })?;
-    let minor_radius = PositiveReal::new(minor_radius.get()).ok_or_else(|| {
-        CodecError::Malformed("Inventor PmDc ellipse radius is not positive".into())
-    })?;
     Ok(PmDcSketchEntityKind::Ellipse {
         points,
         auxiliary,
@@ -1471,32 +1472,25 @@ fn parse_direction(source: View<'_>, version: u8) -> Result<PmDcDirectionPayload
 }
 
 fn reference_scalar_map(cursor: &mut Cursor<'_>) -> Result<PmDcReferenceScalarMap, CodecError> {
-    let (count, metadata) = cursor.list_head(6, 12, "constraint scalar map", Cursor::u32_array)?;
-    let mut entries = Vec::new();
-    for _ in 0..count {
-        entries.push((
-            cursor.reference("constraint scalar-map key")?,
-            cursor.f64("constraint scalar-map value")?,
-        ));
-    }
-    PmDcReferenceScalarMap::new(metadata, entries).ok_or_else(|| {
-        CodecError::Malformed("Inventor PmDc scalar map metadata disagrees with length".into())
-    })
+    crate::pmdc::paired_map(
+        cursor,
+        12,
+        "constraint scalar map",
+        "constraint scalar-map key",
+        |cursor| cursor.f64("constraint scalar-map value"),
+        "Inventor PmDc scalar map metadata disagrees with length",
+    )
 }
 
 fn reference_pair_map(cursor: &mut Cursor<'_>) -> Result<PmDcReferencePairMap, CodecError> {
-    let (count, metadata) =
-        cursor.list_head(6, 8, "constraint reference map", Cursor::u32_array)?;
-    let mut entries = Vec::new();
-    for _ in 0..count {
-        entries.push((
-            cursor.reference("constraint reference-map key")?,
-            cursor.reference("constraint reference-map value")?,
-        ));
-    }
-    PmDcReferencePairMap::new(metadata, entries).ok_or_else(|| {
-        CodecError::Malformed("Inventor PmDc pair map metadata disagrees with length".into())
-    })
+    crate::pmdc::paired_map(
+        cursor,
+        8,
+        "constraint reference map",
+        "constraint reference-map key",
+        |cursor| cursor.reference("constraint reference-map value"),
+        "Inventor PmDc pair map metadata disagrees with length",
+    )
 }
 
 fn parse_constraint_header(
@@ -1723,7 +1717,16 @@ fn count_removed(unresolved: usize, before: usize, after: usize) -> Result<usize
     let removed = before
         .checked_sub(after)
         .ok_or_else(|| CodecError::malformed("Inventor projected count exceeds prior count"))?;
-    Ok(unresolved + removed)
+    unresolved
+        .checked_add(removed)
+        .ok_or_else(|| CodecError::malformed("Inventor unresolved count overflows"))
+}
+
+fn checked_inc(count: &mut usize, what: &str) -> Result<(), CodecError> {
+    *count = count
+        .checked_add(1)
+        .ok_or_else(|| CodecError::malformed(format_args!("{what} overflows")))?;
+    Ok(())
 }
 
 fn release_admitted(unresolved: usize, admitted: usize) -> Result<usize, CodecError> {
@@ -1932,11 +1935,11 @@ pub(crate) fn project(
             entity.identity.record_ordinal,
         );
         if raw_entities.get(&key).and_then(Option::as_ref).is_none() {
-            unresolved_entities += 1;
+            checked_inc(&mut unresolved_entities, "Inventor unresolved entity count")?;
             continue;
         }
         let Some(sketch_ordinal) = entity.sketch.index().checked_sub(1) else {
-            unresolved_entities += 1;
+            checked_inc(&mut unresolved_entities, "Inventor unresolved entity count")?;
             continue;
         };
         let sketch_key = (entity.identity.segment_token.as_str(), sketch_ordinal);
@@ -1950,18 +1953,18 @@ pub(crate) fn project(
             .map(|sketch| &sketch.identity)
             .or(block)
         else {
-            unresolved_entities += 1;
+            checked_inc(&mut unresolved_entities, "Inventor unresolved entity count")?;
             continue;
         };
         if !members_by_key
             .get(&(key.0, sketch_ordinal))
             .is_some_and(|ordinals| ordinals.contains(&key.1))
         {
-            unresolved_entities += 1;
+            checked_inc(&mut unresolved_entities, "Inventor unresolved entity count")?;
             continue;
         }
         if curve::is_non_geometric(entity) {
-            unresolved_entities += 1;
+            checked_inc(&mut unresolved_entities, "Inventor unresolved entity count")?;
             if block.is_some() {
                 continue;
             }
@@ -2016,7 +2019,7 @@ pub(crate) fn project(
         match line_decision(entity) {
             read::LineDecision::Project => {}
             read::LineDecision::CarrierConflict => {
-                unresolved_entities += 1;
+                checked_inc(&mut unresolved_entities, "Inventor unresolved entity count")?;
                 if let Some(id) = sketch_id(sketch) {
                     carrier_conflicts.push(id);
                 }
@@ -2025,7 +2028,7 @@ pub(crate) fn project(
             read::LineDecision::Degenerate {
                 rounded: is_rounded,
             } => {
-                unresolved_entities += 1;
+                checked_inc(&mut unresolved_entities, "Inventor unresolved entity count")?;
                 if let Some(id) = sketch_id(sketch) {
                     if is_rounded {
                         rounded.push(id.clone());
@@ -2036,11 +2039,11 @@ pub(crate) fn project(
             }
         }
         let Some(curve) = read_geometry(entity, &raw_entities) else {
-            unresolved_entities += 1;
+            checked_inc(&mut unresolved_entities, "Inventor unresolved entity count")?;
             continue;
         };
         let (Some(entity_id), Some(sketch_id)) = (entity_id(entity), sketch_id(sketch)) else {
-            unresolved_entities += 1;
+            checked_inc(&mut unresolved_entities, "Inventor unresolved entity count")?;
             continue;
         };
         let read_entity = read::ReadEntity {
@@ -2062,7 +2065,10 @@ pub(crate) fn project(
                     .and_then(Option::as_ref)
                     .is_some()
                 {
-                    unresolved_projection_sources += 1;
+                    checked_inc(
+                        &mut unresolved_projection_sources,
+                        "Inventor unresolved projection source count",
+                    )?;
                 }
             }
         }
@@ -2083,7 +2089,7 @@ pub(crate) fn project(
             sketch.identity.record_ordinal,
         );
         if raw_sketches.get(&key).and_then(Option::as_ref).is_none() {
-            unresolved_sketches += 1;
+            checked_inc(&mut unresolved_sketches, "Inventor unresolved sketch count")?;
             continue;
         }
         let mut raw_referenced_entities = Vec::new();
@@ -2113,39 +2119,37 @@ pub(crate) fn project(
         }
         let incomplete = referenced_entities.len() != raw_referenced_entities.len();
         let Some(axes) = placement_axes(sketch, &transforms, &directions) else {
-            unresolved_sketches += 1;
+            checked_inc(&mut unresolved_sketches, "Inventor unresolved sketch count")?;
             continue;
         };
-        let Some(stored) = read::SketchAxes::new(axes.origin, axes.normal, axes.u_axis) else {
-            unresolved_sketches += 1;
+        let Some(stored) = read::PlaneFrame::new(axes.origin, axes.normal, axes.u_axis) else {
+            checked_inc(&mut unresolved_sketches, "Inventor unresolved sketch count")?;
             continue;
         };
         let Some(id) = sketch_id(&sketch.identity) else {
-            unresolved_sketches += 1;
+            checked_inc(&mut unresolved_sketches, "Inventor unresolved sketch count")?;
             continue;
         };
         let Ok(owner) = crate::record_identity::history_feature_id(&sketch.identity) else {
-            unresolved_sketches += 1;
+            checked_inc(&mut unresolved_sketches, "Inventor unresolved sketch count")?;
             continue;
         };
         if incomplete {
             incomplete_sketch_ids.insert(id.clone());
         }
-        let profile_entities = referenced_entities
+        let mut profile_entities = referenced_entities
             .iter()
             .copied()
             .filter(|entity| !entity.construction_unread())
             .collect::<Vec<_>>();
-        let mut loops = build_profiles(&profile_entities);
         for &at in placed_by_sketch.get(&id).into_iter().flatten() {
-            let placed = &block_curves[at];
-            loops.extend(build_profiles(
-                &placed
+            profile_entities.extend(
+                block_curves[at]
                     .iter()
-                    .filter(|entity| !entity.construction_unread())
-                    .collect::<Vec<_>>(),
-            ));
+                    .filter(|entity| !entity.construction_unread()),
+            );
         }
+        let loops = build_profiles(&profile_entities);
         ctx.charge_entities(1, "project Inventor sketch")?;
         read_sketches.push(read::ReadSketch {
             id,
@@ -2178,22 +2182,7 @@ pub(crate) fn project(
         previous_entity_count,
         read_entities.len(),
     )?;
-    let read_by_native = read_entities
-        .iter()
-        .filter_map(|entity| entity.native_ref.as_deref().map(|native| (native, entity)))
-        .collect::<HashMap<_, _>>();
-    let mut read_by_key = HashMap::new();
-    for raw in &inventory.entities {
-        if let Some(read) = read_by_native.get(raw.id().as_str()) {
-            read_by_key.insert(
-                (
-                    raw.identity.segment_token.as_str(),
-                    raw.identity.record_ordinal,
-                ),
-                *read,
-            );
-        }
-    }
+    let mut read_by_key = read_entities_by_key(inventory, &read_entities);
     let links = block::linked_curves(inventory, &raw_entities, &block_curves);
     read_by_key.extend(links.iter().map(|(key, curve)| (*key, *curve)));
     let axis_lines = inventory
@@ -2205,6 +2194,7 @@ pub(crate) fn project(
     let mut relations = Vec::new();
     let mut relation_map_native = 0usize;
     let mut relation_parameter_native = 0usize;
+    let mut sketch_losses = HashMap::<SketchId, SketchNativeCounts>::new();
     let mut projected_constraint_keys = HashSet::new();
     for constraint in &inventory.constraints {
         let key = (
@@ -2229,8 +2219,29 @@ pub(crate) fn project(
                 }
                 projected_constraint_keys.insert(key);
                 match projected.fallback {
-                    Some(NativeFallback::Map) => relation_map_native += 1,
-                    Some(NativeFallback::Parameter) => relation_parameter_native += 1,
+                    Some(NativeFallback::Map) => {
+                        checked_inc(&mut relation_map_native, "Inventor relation map count")?;
+                        checked_inc(
+                            &mut sketch_losses
+                                .entry(projected.relation.sketch.clone())
+                                .or_default()
+                                .relation_map_native,
+                            "Inventor sketch relation map count",
+                        )?;
+                    }
+                    Some(NativeFallback::Parameter) => {
+                        checked_inc(
+                            &mut relation_parameter_native,
+                            "Inventor relation parameter count",
+                        )?;
+                        checked_inc(
+                            &mut sketch_losses
+                                .entry(projected.relation.sketch.clone())
+                                .or_default()
+                                .relation_parameter_native,
+                            "Inventor sketch relation parameter count",
+                        )?;
+                    }
                     None => {}
                 }
                 relations.push(projected.relation);
@@ -2413,8 +2424,14 @@ pub(crate) fn project(
     unresolved_constraints = release_admitted(unresolved_constraints, admitted_point_relations)?;
     let native_spline_points =
         count_off_curve_spline_points(&relations, &raw_constraint_by_native, &read_entities)?;
-    let (paired, unprojected_paired) =
-        project_paired_points(ctx, inventory, &raw_entities, &read_entities)?;
+    let (paired, unprojected_paired) = project_paired_points(
+        ctx,
+        inventory,
+        &raw_entities,
+        &raw_sketches,
+        &read_entities,
+        &mut sketch_losses,
+    )?;
     relations.extend(paired);
     let mut stated_records = HashSet::new();
     let block_instances = block_instances
@@ -2422,28 +2439,16 @@ pub(crate) fn project(
         .filter(|instance| closed_sketch_ids.contains(&instance.sketch))
         .collect::<Vec<_>>();
     for instance in &block_instances {
-        unresolved_entities = release_admitted(unresolved_entities, 1 + instance.links.len())?;
+        let entity_count = 1_usize
+            .checked_add(instance.links.len())
+            .ok_or_else(|| CodecError::malformed("Inventor block instance link count overflows"))?;
+        unresolved_entities = release_admitted(unresolved_entities, entity_count)?;
         unresolved_constraints = release_admitted(unresolved_constraints, 1)?;
         stated_records.insert(instance.native_ref.clone());
         stated_records.extend(instance.links.iter().cloned());
     }
     let stated_patterns = {
-        let read_by_native = read_entities
-            .iter()
-            .filter_map(|entity| Some((entity.native_ref.as_deref()?, entity)))
-            .collect::<HashMap<_, _>>();
-        let read_by_key = inventory
-            .entities
-            .iter()
-            .filter_map(|raw| {
-                let read = *read_by_native.get(raw.id().as_str())?;
-                let identity = &raw.identity;
-                Some((
-                    (identity.segment_token.as_str(), identity.record_ordinal),
-                    read,
-                ))
-            })
-            .collect::<HashMap<_, _>>();
+        let read_by_key = read_entities_by_key(inventory, &read_entities);
         pattern::transfer(
             inventory,
             &raw_entities,
@@ -2475,18 +2480,51 @@ pub(crate) fn project(
             native_ref: stated.anchor.id(),
         });
     }
-    let native_carrier_conflicts = carrier_conflicts
-        .iter()
-        .filter(|sketch| closed_sketch_ids.contains(sketch))
-        .count();
-    let native_degenerate_lines = degenerate
-        .iter()
-        .filter(|sketch| closed_sketch_ids.contains(sketch))
-        .count();
-    let native_rounded_lines = rounded
-        .iter()
-        .filter(|sketch| closed_sketch_ids.contains(sketch))
-        .count();
+    let mut native_carrier_conflicts = 0_usize;
+    for sketch in &carrier_conflicts {
+        if closed_sketch_ids.contains(sketch) {
+            checked_inc(
+                &mut native_carrier_conflicts,
+                "Inventor carrier conflict count",
+            )?;
+            checked_inc(
+                &mut sketch_losses
+                    .entry((*sketch).clone())
+                    .or_default()
+                    .carrier_conflicts,
+                "Inventor sketch carrier conflict count",
+            )?;
+        }
+    }
+    let mut native_degenerate_lines = 0_usize;
+    for sketch in &degenerate {
+        if closed_sketch_ids.contains(sketch) {
+            checked_inc(
+                &mut native_degenerate_lines,
+                "Inventor degenerate line count",
+            )?;
+            checked_inc(
+                &mut sketch_losses
+                    .entry((*sketch).clone())
+                    .or_default()
+                    .degenerate_lines,
+                "Inventor sketch degenerate line count",
+            )?;
+        }
+    }
+    let mut native_rounded_lines = 0_usize;
+    for sketch in &rounded {
+        if closed_sketch_ids.contains(sketch) {
+            checked_inc(&mut native_rounded_lines, "Inventor rounded line count")?;
+            checked_inc(
+                &mut sketch_losses
+                    .entry((*sketch).clone())
+                    .or_default()
+                    .rounded_lines,
+                "Inventor sketch rounded line count",
+            )?;
+        }
+    }
     let unresolved_construction = read_entities
         .iter()
         .filter(|entity| closed_sketch_ids.contains(&entity.sketch) && entity.construction_unread())
@@ -2591,7 +2629,30 @@ pub(crate) fn project(
         relation_parameter_native,
         native_spline_points,
         stated_records,
+        sketch_losses,
     })
+}
+
+fn read_entities_by_key<'a>(
+    inventory: &'a SketchInventory,
+    read_entities: &'a [read::ReadEntity],
+) -> HashMap<(&'a str, u32), &'a read::ReadEntity> {
+    let by_native = read_entities
+        .iter()
+        .filter_map(|entity| Some((entity.native_ref.as_deref()?, entity)))
+        .collect::<HashMap<_, _>>();
+    inventory
+        .entities
+        .iter()
+        .filter_map(|raw| {
+            let read = *by_native.get(raw.id().as_str())?;
+            let identity = &raw.identity;
+            Some((
+                (identity.segment_token.as_str(), identity.record_ordinal),
+                read,
+            ))
+        })
+        .collect()
 }
 
 pub(crate) fn exclude_face_placed(
@@ -2638,14 +2699,38 @@ pub(crate) fn exclude_face_placed(
     if face_ids.is_empty() {
         return Ok(());
     }
-    let sketches_before = reads.sketches.len() + reads.partial_sketches.len();
+    let closed_before = reads.sketches.len();
+    let partial_before = reads.partial_sketches.len();
+    let face_closed_ids: HashSet<SketchId> = reads
+        .sketches
+        .iter()
+        .filter(|sketch| face_ids.contains(&sketch.id))
+        .map(|sketch| sketch.id.clone())
+        .collect();
     reads
         .sketches
         .retain(|sketch| !face_ids.contains(&sketch.id));
     reads
         .partial_sketches
         .retain(|sketch| !face_ids.contains(&sketch.id));
-    let face_sketches = sketches_before - reads.sketches.len() - reads.partial_sketches.len();
+    let removed_partial = partial_before
+        .checked_sub(reads.partial_sketches.len())
+        .ok_or_else(|| CodecError::malformed("Inventor partial sketch count grew"))?;
+    let face_sketches = closed_before
+        .checked_sub(reads.sketches.len())
+        .and_then(|removed| removed.checked_add(removed_partial))
+        .ok_or_else(|| CodecError::malformed("Inventor face sketch count overflows"))?;
+    reads
+        .open_entities
+        .retain(|entity| !face_ids.contains(&entity.sketch));
+    reads
+        .block_instances
+        .retain(|instance| !face_ids.contains(&instance.sketch));
+    let removed_construction = reads
+        .entities
+        .iter()
+        .filter(|entity| face_closed_ids.contains(&entity.sketch) && entity.construction_unread())
+        .count();
     let removed_entities: HashSet<String> = reads
         .entities
         .iter()
@@ -2701,16 +2786,23 @@ pub(crate) fn exclude_face_placed(
             })
             .count()
     };
+    let face_sketch_keys: HashSet<(&str, u32)> = inventory
+        .sketches
+        .iter()
+        .filter(|sketch| face_records.contains(&sketch.id()))
+        .map(|sketch| {
+            (
+                sketch.identity.segment_token.as_str(),
+                sketch.identity.record_ordinal,
+            )
+        })
+        .collect();
     let face_entity_records = inventory
         .entities
         .iter()
         .filter(|entity| {
             entity.sketch.record_ordinal().is_some_and(|ordinal| {
-                inventory.sketches.iter().any(|sketch| {
-                    sketch.identity.segment_token == entity.identity.segment_token
-                        && sketch.identity.record_ordinal == ordinal
-                        && face_records.contains(&sketch.id())
-                })
+                face_sketch_keys.contains(&(entity.identity.segment_token.as_str(), ordinal))
             })
         })
         .map(Located::id)
@@ -2722,22 +2814,70 @@ pub(crate) fn exclude_face_placed(
     reads
         .entities
         .retain(|entity| !face_ids.contains(&entity.sketch));
-    let face_entities = entities_before - reads.entities.len();
+    let face_entities = entities_before
+        .checked_sub(reads.entities.len())
+        .ok_or_else(|| CodecError::malformed("Inventor entity count grew"))?;
     let constraints_before = reads.constraints.len();
     reads
         .constraints
         .retain(|constraint| !face_ids.contains(&constraint.design.sketch));
-    let face_constraints = constraints_before - reads.constraints.len();
+    let face_constraints = constraints_before
+        .checked_sub(reads.constraints.len())
+        .ok_or_else(|| CodecError::malformed("Inventor constraint count grew"))?;
     reads
         .projected_edges
         .retain(|(native, _)| !removed_entities.contains(native));
-    projection.unresolved_projection_sources = projection
-        .unresolved_projection_sources
-        .checked_sub(give_back)
-        .ok_or_else(|| CodecError::malformed("Inventor excluded count exceeds prior count"))?;
-    projection.assembly_face_sketches += face_sketches;
-    projection.assembly_face_entities += face_entities;
-    projection.assembly_face_constraints += face_constraints;
+    let sub_excluded = |count: &mut usize, removed: usize| -> Result<(), CodecError> {
+        *count = count
+            .checked_sub(removed)
+            .ok_or_else(|| CodecError::malformed("Inventor excluded count exceeds prior count"))?;
+        Ok(())
+    };
+    sub_excluded(&mut projection.unresolved_sketches, removed_partial)?;
+    sub_excluded(
+        &mut projection.unresolved_construction,
+        removed_construction,
+    )?;
+    for id in &face_ids {
+        if let Some(removed) = projection.sketch_losses.remove(id) {
+            sub_excluded(
+                &mut projection.native_carrier_conflicts,
+                removed.carrier_conflicts,
+            )?;
+            sub_excluded(
+                &mut projection.native_degenerate_lines,
+                removed.degenerate_lines,
+            )?;
+            sub_excluded(&mut projection.native_rounded_lines, removed.rounded_lines)?;
+            sub_excluded(
+                &mut projection.relation_map_native,
+                removed.relation_map_native,
+            )?;
+            sub_excluded(
+                &mut projection.relation_parameter_native,
+                removed.relation_parameter_native,
+            )?;
+            sub_excluded(
+                &mut projection.unprojected_paired,
+                removed.unprojected_paired,
+            )?;
+        }
+    }
+    sub_excluded(&mut projection.unresolved_projection_sources, give_back)?;
+    projection.assembly_face_sketches = projection
+        .assembly_face_sketches
+        .checked_add(face_sketches)
+        .ok_or_else(|| CodecError::malformed("Inventor assembly face sketch count overflows"))?;
+    projection.assembly_face_entities = projection
+        .assembly_face_entities
+        .checked_add(face_entities)
+        .ok_or_else(|| CodecError::malformed("Inventor assembly face entity count overflows"))?;
+    projection.assembly_face_constraints = projection
+        .assembly_face_constraints
+        .checked_add(face_constraints)
+        .ok_or_else(|| {
+            CodecError::malformed("Inventor assembly face constraint count overflows")
+        })?;
     projection.native_spline_points = projection
         .native_spline_points
         .checked_sub(face_off_curve)
@@ -2749,7 +2889,9 @@ fn project_paired_points(
     ctx: &DecodeContext<'_>,
     inventory: &SketchInventory,
     raw_entities: &HashMap<(&str, u32), Option<&PmDcSketchEntity>>,
+    raw_sketches: &HashMap<(&str, u32), Option<&PmDcSketch>>,
     read_entities: &[read::ReadEntity],
+    sketch_losses: &mut HashMap<SketchId, SketchNativeCounts>,
 ) -> Result<(Vec<read::PendingConstraint>, usize), CodecError> {
     let by_id = read_entities
         .iter()
@@ -2775,7 +2917,22 @@ fn project_paired_points(
             &by_id,
             &mut pending,
         )? {
-            unprojected += 1;
+            checked_inc(&mut unprojected, "Inventor unprojected paired point count")?;
+            if let Some(id) = record
+                .sketch
+                .record_ordinal()
+                .and_then(|ordinal| {
+                    raw_sketches
+                        .get(&(record.identity.segment_token.as_str(), ordinal))
+                        .and_then(Option::as_ref)
+                })
+                .and_then(|sketch| sketch_id(&sketch.identity))
+            {
+                checked_inc(
+                    &mut sketch_losses.entry(id).or_default().unprojected_paired,
+                    "Inventor sketch unprojected paired point count",
+                )?;
+            }
         }
     }
     Ok((pending, unprojected))
@@ -3115,10 +3272,7 @@ fn read_entity_named<'a>(
     by_native: &HashMap<&str, &'a read::ReadEntity>,
 ) -> Option<&'a read::ReadEntity> {
     let ordinal = reference.index().checked_sub(1)?;
-    let native = format!(
-        "inventor:pmdc:sketch-entity#{}-{ordinal}",
-        constraint.identity.segment_token
-    );
+    let native = record_id("sketch-entity", &constraint.identity.segment_token, ordinal);
     by_native.get(native.as_str()).copied()
 }
 
@@ -3466,7 +3620,7 @@ fn resolve_parameter(
 
 fn parameter_native_id(token: &str, reference: PmDcReference) -> Option<String> {
     let ordinal = reference.record_ordinal()?;
-    Some(format!("inventor:pmdc:parameter#{token}-{ordinal}"))
+    Some(record_id("parameter", token, ordinal))
 }
 
 fn native_operand(
@@ -3478,12 +3632,10 @@ fn native_operand(
         kind: cadmpeg_core::nonblank_literal!("record_reference"),
         field,
         index: reference.index(),
-        record: reference.index().checked_sub(1).map(|ordinal| {
-            format!(
-                "inventor:pmdc:sketch-entity#{}-{ordinal}",
-                constraint.identity.segment_token
-            )
-        }),
+        record: reference
+            .index()
+            .checked_sub(1)
+            .map(|ordinal| record_id("sketch-entity", &constraint.identity.segment_token, ordinal)),
     }
 }
 
@@ -3598,7 +3750,7 @@ fn read_placed_geometry(
                     };
                     let start_angle = arc_end_angle(center_cm, stored_radius, start)?;
                     let end_angle = arc_end_angle(center_cm, stored_radius, end)?;
-                    let sweep = (end_angle - start_angle).rem_euclid(std::f64::consts::TAU);
+                    let sweep = f64::rem_euclid(end_angle - start_angle, std::f64::consts::TAU);
                     if sweep == 0.0 {
                         return None;
                     }
@@ -3660,7 +3812,7 @@ fn read_placed_geometry(
                     minor_radius.get(),
                     end,
                 )?;
-                let sweep = (last - first).rem_euclid(std::f64::consts::TAU);
+                let sweep = f64::rem_euclid(last - first, std::f64::consts::TAU);
                 if sweep == 0.0 {
                     return None;
                 }
@@ -3790,8 +3942,11 @@ fn line_carrier_matches(
     else {
         return false;
     };
+    let Some(neg_exponent) = exponent.checked_neg() else {
+        return false;
+    };
     let [Some(dx), Some(dy)] = direction.map(|value| {
-        cadmpeg_ir::scalar::scale_power_of_two(value, -exponent)
+        cadmpeg_ir::scalar::scale_power_of_two(value, neg_exponent)
             .map(cadmpeg_ir::scalar::FiniteReal::get)
     }) else {
         return false;
@@ -3804,13 +3959,19 @@ fn line_carrier_matches(
     ) else {
         return false;
     };
+    let Some(neg_offset_exponent) = offset_exponent.checked_neg() else {
+        return false;
+    };
     let [Some(x), Some(y)] = [from_origin.x, from_origin.y].map(|value| {
-        cadmpeg_ir::scalar::scale_power_of_two(value, -offset_exponent)
+        cadmpeg_ir::scalar::scale_power_of_two(value, neg_offset_exponent)
             .map(cadmpeg_ir::scalar::FiniteReal::get)
     }) else {
         return false;
     };
-    let Some(scaled_span) = cadmpeg_ir::scalar::scale_power_of_two(span_scale, -span_exponent)
+    let Some(neg_span_exponent) = span_exponent.checked_neg() else {
+        return false;
+    };
+    let Some(scaled_span) = cadmpeg_ir::scalar::scale_power_of_two(span_scale, neg_span_exponent)
         .map(cadmpeg_ir::scalar::FiniteReal::get)
     else {
         return false;
@@ -3818,7 +3979,10 @@ fn line_carrier_matches(
     let right = dy * x;
     let determinant = dx.mul_add(y, -right) - dy.mul_add(x, -right);
     let carrier_error = determinant.abs() / dx.hypot(dy) / scaled_span;
-    cadmpeg_ir::scalar::scale_power_of_two(carrier_error, offset_exponent - span_exponent)
+    let Some(exponent_delta) = offset_exponent.checked_sub(span_exponent) else {
+        return false;
+    };
+    cadmpeg_ir::scalar::scale_power_of_two(carrier_error, exponent_delta)
         .is_some_and(|error| error.get() <= EPS_SKETCH_LINE_CARRIER_MATCHES_E10)
 }
 
@@ -4004,10 +4168,13 @@ fn placement_axes(
             sketch.direction.index().checked_sub(1)?,
         ))
         .and_then(Option::as_ref)?;
-    let (placement, _) = transform
+    let (placement, scale) = transform
         .matrix
         .placement()?
         .scaled_rigid(EPS_SKETCH_PROJECT_PLACEMENT_E10)?;
+    if (scale.get() - 1.0).abs() > EPS_SKETCH_PROJECT_PLACEMENT_E10 {
+        return None;
+    }
     let [u_axis, _, normal] = placement.linear_columns();
     let u_axis = u_axis.get().unit()?;
     let normal = normal.get().unit()?;
@@ -4031,9 +4198,9 @@ pub(crate) fn project_placement(
     sketch: &PmDcSketch,
     transforms: &HashMap<(&str, u32), Option<&PmDcTransform>>,
     directions: &HashMap<(&str, u32), Option<&PmDcDirection>>,
-) -> Option<read::SketchAxes> {
+) -> Option<read::PlaneFrame> {
     let axes = placement_axes(sketch, transforms, directions)?;
-    read::SketchAxes::new(axes.origin, axes.normal, axes.u_axis)
+    read::PlaneFrame::new(axes.origin, axes.normal, axes.u_axis)
 }
 
 fn build_profiles(entities: &[&read::ReadEntity]) -> Vec<Vec<read::CurveUse>> {
@@ -5087,6 +5254,59 @@ pub(crate) mod tests {
             .push(block_instance(9, [0x010a, 0x00d3], &[5.0, 0.0]));
         inventory.entities.extend(block_definition());
         inventory
+    }
+
+    #[test]
+    fn project_joins_a_host_arc_and_placed_block_line_into_one_profile() {
+        let mut inventory = half_disc_inventory();
+        inventory
+            .entities
+            .retain(|entity| !matches!(entity.kind, PmDcSketchEntityKind::Line { .. }));
+        inventory.constraints.clear();
+        let mut sketch = PmDcSketchPayload::clone(&inventory.sketches[0]);
+        let (marker, metadata, mut references) = sketch.entities.clone().into_parts();
+        references.retain(|reference| !matches!(reference.index(), 7 | 9));
+        references.push(PmDcReference::new(10, false).expect("instance reference"));
+        sketch.entities =
+            PmDcReferenceList::new(marker, metadata, references).expect("sketch entity list");
+        inventory.sketches[0] = Located::new(
+            sketch,
+            crate::record_identity::RecordTypeId::from_bytes(SKETCH_TYPE),
+            cadmpeg_ir::identity_key!("segment"),
+            2,
+        );
+        inventory
+            .entities
+            .push(block_instance(9, [0x0111, 0x00ca], &[0.0, 0.0]));
+        let point = |ordinal, position| {
+            let parsed = parse(&point_bytes(ordinal, 41, position), |_, source| {
+                parse_entity(SketchEntityTag::Point, source, 22).expect("point")
+            });
+            located(parsed, POINT_TYPE, ordinal)
+        };
+        let mut line = parse(&line_bytes(22, 41, &[21, 22]), |_, source| {
+            parse_entity(SketchEntityTag::Line, source, 22).expect("line")
+        });
+        let PmDcSketchEntityKind::Line {
+            origin, direction, ..
+        } = &mut line.kind
+        else {
+            panic!("generated line")
+        };
+        *origin = [real(-1.0), real(0.0)];
+        *direction = [real(2.0), real(0.0)];
+        inventory.entities.extend([
+            point(20, [-1.0, 0.0]),
+            point(21, [1.0, 0.0]),
+            located(line, LINE_TYPE, 22),
+        ]);
+        let arena = DecodeArena::new();
+        let (ctx, _) = DecodeContext::from_root_bytes(&[], &arena, &DecodePolicy::service())
+            .expect("projection context");
+        let projected = project(&ctx, &inventory, &[]).expect("sketch projection");
+        assert_eq!(projected.reads.sketches.len(), 1);
+        assert_eq!(projected.reads.sketches[0].profiles.len(), 1);
+        assert_eq!(projected.reads.sketches[0].profiles[0].len(), 2);
     }
 
     #[test]

@@ -8,6 +8,8 @@
 //! two-face bind, and the face loops close. When the display triangles name
 //! the two faces of every edge, they give the loops of each run instead.
 
+#![cfg_attr(not(test), deny(clippy::arithmetic_side_effects))]
+
 use std::collections::{BTreeMap, BTreeSet};
 use std::sync::OnceLock;
 
@@ -71,7 +73,6 @@ struct Spine {
 
 pub(crate) struct DisplaySpine {
     pub(crate) face_start: usize,
-    pub(crate) face_count: usize,
     pub(crate) vertices: Vec<[f64; 3]>,
 }
 
@@ -79,18 +80,32 @@ pub(crate) fn display_spine(main: &[u8]) -> Option<DisplaySpine> {
     if let Some(spine) = parse_spine(main) {
         return Some(DisplaySpine {
             face_start: spine.face_start,
-            face_count: spine.face_count,
             vertices: spine.vertices,
         });
     }
     analytic::display_spine(main)
 }
 
+/// The point-run tables of one face run. `display_spine` still names the single largest run.
+pub(crate) fn display_run(
+    main: &[u8],
+    face_start: usize,
+    face_count: usize,
+) -> Option<DisplaySpine> {
+    let run = FbbFaceRun::try_new(face_start, face_count)?;
+    let tables = analytic::parse_tables_with_mode(main, &run, true)
+        .or_else(|| analytic::parse_tables(main, &run))?;
+    Some(DisplaySpine {
+        face_start: tables.face_start,
+        vertices: tables.vertices,
+    })
+}
+
 pub(crate) fn stored_vertices(main: &[u8]) -> Vec<[f64; 3]> {
     crate::container::fbb_run_ranges(main)
         .into_iter()
         .filter_map(|range| {
-            let run = FbbFaceRun::try_new(range.start, range.len() / fbb_row::LEN)?;
+            let run = FbbFaceRun::try_new(range.start, range.len().checked_div(fbb_row::LEN)?)?;
             analytic::parse_tables(main, &run)
         })
         .flat_map(|tables| tables.vertices)
@@ -303,7 +318,10 @@ fn planes_from_frames(
     let mut planes = Vec::with_capacity(trims.len());
     for (trim, &start) in trims.iter().zip(chain) {
         let frame = trim.frame_vector?.get();
-        let origin = read_point(surfaces, start.checked_add(analytic_plane::BOUNDS + 24)?)?;
+        let origin = read_point(
+            surfaces,
+            start.checked_add(analytic_plane::BOUNDS)?.checked_add(24)?,
+        )?;
         planes.push(Plane {
             origin,
             normal: unit(frame)?,
@@ -355,6 +373,16 @@ fn close(spine: &Spine, mut planes: Vec<Plane>) -> Option<ClosedSolid> {
         }
         incident.push(common_planes(row, &planes)?);
         ends.push((start, end));
+    }
+    let components = cadmpeg_ir::disjoint_set::labels(
+        planes.len(),
+        incident
+            .iter()
+            .enumerate()
+            .flat_map(|(edge, faces)| [(faces[0], edge), (faces[1], edge)]),
+    );
+    if components.iter().any(|&group| group != 0) {
+        return None;
     }
     orient_outward(&spine.vertices, &mut planes)?;
     let rings = face_rings(&ends, &incident, &spine.vertices, &planes)?;
@@ -516,10 +544,11 @@ pub(super) fn polygon_normal(ring: &[[f64; 3]]) -> Option<[f64; 3]> {
     }
     let mut normal = [0.0; 3];
     for (index, current) in ring.iter().enumerate() {
-        let next = if index + 1 == ring.len() {
+        let next_index = index.checked_add(1)?;
+        let next = if next_index == ring.len() {
             ring.first()?
         } else {
-            ring.get(index.checked_add(1)?)?
+            ring.get(next_index)?
         };
         normal[0] += (current[1] - next[1]) * (current[2] + next[2]);
         normal[1] += (current[2] - next[2]) * (current[0] + next[0]);
@@ -756,7 +785,10 @@ mod tests {
         ];
         let mut bytes = Vec::new();
         for (index, center) in centers.into_iter().take(count).enumerate() {
-            let tag = u32::try_from(index).unwrap_or(0).saturating_add(1);
+            let tag = u32::try_from(index)
+                .expect("plane index fits u32")
+                .checked_add(1)
+                .expect("plane tag does not overflow u32");
             bytes.extend(plane_record(tag, center));
         }
         bytes
@@ -925,7 +957,7 @@ mod tests {
                 last
             } else {
                 let t = f32::from(u8::try_from(index).expect("sample index"))
-                    / f32::from(n.saturating_sub(1));
+                    / f32::from(n.checked_sub(1).expect("sample count at least two"));
                 let angle = start + (end - start) * t;
                 [10.0 * angle.cos(), 10.0 * angle.sin(), z]
             };
@@ -994,5 +1026,63 @@ mod tests {
         }
         let (main, surfaces) = store(&trims, 6, false);
         assert!(decode_tables(&main, &surfaces).expect("decode").is_none());
+    }
+
+    #[test]
+    fn a_cube_with_a_closed_void_does_not_close_as_one_shell() {
+        let cube_vertices = |lo: f64, hi: f64| -> Vec<[f64; 3]> {
+            vec![
+                [lo, lo, lo],
+                [hi, lo, lo],
+                [hi, hi, lo],
+                [lo, hi, lo],
+                [lo, lo, hi],
+                [hi, lo, hi],
+                [hi, hi, hi],
+                [lo, hi, hi],
+            ]
+        };
+        let cube_edges = [
+            (0, 1),
+            (1, 2),
+            (2, 3),
+            (3, 0),
+            (4, 5),
+            (5, 6),
+            (6, 7),
+            (7, 4),
+            (0, 4),
+            (1, 5),
+            (2, 6),
+            (3, 7),
+        ];
+        let cube_planes = [
+            ([0.0, 0.0, 0.0], [0.0, 0.0, -1.0]),
+            ([0.0, 0.0, 1.0], [0.0, 0.0, 1.0]),
+            ([0.0, 0.0, 0.0], [0.0, -1.0, 0.0]),
+            ([1.0, 0.0, 0.0], [1.0, 0.0, 0.0]),
+            ([0.0, 1.0, 0.0], [0.0, 1.0, 0.0]),
+            ([0.0, 0.0, 0.0], [-1.0, 0.0, 0.0]),
+        ];
+        let mut vertices = cube_vertices(0.0, 10.0);
+        vertices.extend(cube_vertices(3.0, 7.0));
+        let mut rows = Vec::new();
+        let mut planes = Vec::new();
+        for (base, (lo, hi)) in [(0usize, (0.0, 10.0)), (8usize, (3.0, 7.0))] {
+            for (a, b) in cube_edges {
+                rows.push(vec![vertices[base + a], vertices[base + b]]);
+            }
+            for (unit_origin, normal) in cube_planes {
+                let origin = unit_origin.map(|c| if c == 0.0 { lo } else { hi });
+                planes.push(super::Plane { origin, normal });
+            }
+        }
+        let spine = super::Spine {
+            face_start: 0,
+            face_count: planes.len(),
+            rows,
+            vertices,
+        };
+        assert!(super::close(&spine, planes).is_none());
     }
 }

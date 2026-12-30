@@ -1,15 +1,17 @@
 // SPDX-License-Identifier: Apache-2.0
 //! Bounded graphic names with a type-free leading or compact-typed frame.
 
+#![cfg_attr(not(test), deny(clippy::arithmetic_side_effects))]
+
 use super::compact::{CompactIndexAtom, CompactIndexTarget, PositionedIndex};
 use cadmpeg_core::decode::u64_from_index;
-use std::ops::Add;
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 enum Form<O, T> {
     Leading,
     Typed {
         offset: O,
+        code_offset: O,
         code: CompactIndexTarget<T>,
     },
 }
@@ -20,7 +22,7 @@ pub(crate) struct NameField<S, O = u64, T = Option<u64>> {
     value: S,
 }
 
-impl<S: AsRef<str>, O: Copy + From<u8> + Add<Output = O>, T> NameField<S, O, T> {
+impl<S: AsRef<str>, O: Copy + From<u8>, T> NameField<S, O, T> {
     pub(crate) fn offset(&self) -> O {
         match self.form {
             Form::Leading => O::from(0),
@@ -31,10 +33,12 @@ impl<S: AsRef<str>, O: Copy + From<u8> + Add<Output = O>, T> NameField<S, O, T> 
     pub(crate) fn code(&self) -> Option<PositionedIndex<'_, T, O>> {
         match &self.form {
             Form::Leading => None,
-            Form::Typed { offset, code } => Some(PositionedIndex {
+            Form::Typed {
+                code_offset, code, ..
+            } => Some(PositionedIndex {
                 atom: code.atom,
                 target: &code.target,
-                offset: *offset + O::from(1),
+                offset: *code_offset,
             }),
         }
     }
@@ -59,13 +63,23 @@ impl<T> NameField<String, u64, T> {
             None if offset == 0 => Form::Leading,
             None => return Err("payload_offset: payload-leading name must start at zero"),
             Some(code) => {
-                let byte_len = 4
-                    + cadmpeg_core::decode::u64_from_index(code.atom.raw().len())
-                    + cadmpeg_core::decode::u64_from_index(text.len());
+                let byte_len = 4_u64
+                    .checked_add(cadmpeg_core::decode::u64_from_index(code.atom.raw().len()))
+                    .and_then(|len| {
+                        len.checked_add(cadmpeg_core::decode::u64_from_index(text.len()))
+                    })
+                    .ok_or("payload_offset: name frame extent overflow")?;
                 offset
                     .checked_add(byte_len)
                     .ok_or("payload_offset: name frame extent overflow")?;
-                Form::Typed { offset, code }
+                let code_offset = offset
+                    .checked_add(1_u64)
+                    .ok_or("payload_offset: name frame extent overflow")?;
+                Form::Typed {
+                    offset,
+                    code_offset,
+                    code,
+                }
             }
         };
         Ok(Self { form, value })
@@ -96,8 +110,16 @@ impl NameField<String, usize, ()> {
 }
 
 pub(crate) fn scan(bytes: &[u8]) -> Vec<NameField<&str, usize, ()>> {
+    scan_from(bytes, 0)
+}
+
+/// Names whose frames start at `from` or later.
+///
+/// A leading `0x03` is a name only at byte 0 of `bytes`, so this scans the
+/// full buffer from `from` instead of a suffix.
+pub(crate) fn scan_from(bytes: &[u8], from: usize) -> Vec<NameField<&str, usize, ()>> {
     let mut fields = Vec::new();
-    if bytes.first() == Some(&3) {
+    if from == 0 && bytes.first() == Some(&3) {
         if let Some(value) = name_text(bytes, 1) {
             fields.push(NameField {
                 form: Form::Leading,
@@ -105,28 +127,35 @@ pub(crate) fn scan(bytes: &[u8]) -> Vec<NameField<&str, usize, ()>> {
             });
         }
     }
-    for start in bytes
-        .len()
-        .checked_sub(5)
-        .into_iter()
-        .flat_map(|last| 0..last)
-    {
+    let Some(last) = bytes.len().checked_sub(5) else {
+        return fields;
+    };
+    for start in from..last {
         if bytes[start] != 0x66 {
             continue;
         }
-        let Some(atom) = bytes.get(start + 1..).and_then(CompactIndexAtom::read) else {
+        let Some(atom_start) = start.checked_add(1_usize) else {
             continue;
         };
-        let marker = start + 1 + atom.raw().len();
+        let Some(atom) = bytes.get(atom_start..).and_then(CompactIndexAtom::read) else {
+            continue;
+        };
+        let Some(marker) = atom_start.checked_add(atom.raw().len()) else {
+            continue;
+        };
         if bytes.get(marker) != Some(&3) {
             continue;
         }
-        let Some(value) = name_text(bytes, marker + 1) else {
+        let Some(length_offset) = marker.checked_add(1_usize) else {
+            continue;
+        };
+        let Some(value) = name_text(bytes, length_offset) else {
             continue;
         };
         fields.push(NameField {
             form: Form::Typed {
                 offset: start,
+                code_offset: atom_start,
                 code: atom.into(),
             },
             value,

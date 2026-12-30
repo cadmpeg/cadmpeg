@@ -1,5 +1,6 @@
 // SPDX-License-Identifier: Apache-2.0
 //! Resolved section point coordinates from variables, dimensions, and equations.
+#![cfg_attr(not(test), deny(clippy::arithmetic_side_effects))]
 
 use super::axis::SectionAxis;
 use cadmpeg_core::decode::DecodeContext;
@@ -179,7 +180,10 @@ fn append_unique_auxiliary_coordinate_constraints(
             continue;
         }
         appended = true;
-        index += 1;
+        let Some(next) = index.checked_add(1_usize) else {
+            break;
+        };
+        index = next;
     }
     appended
 }
@@ -670,7 +674,7 @@ pub(in crate::decode) fn resolved_section_coordinates_with_losses(
         &equations,
         &stored_coordinates,
         &unsigned_dimension_candidates,
-        losses,
+        &mut Vec::new(),
     )?;
     for ((point, coordinate), value) in unsigned_coordinates {
         push_coordinate_equation(
@@ -878,17 +882,22 @@ pub(in crate::decode) fn section_linear_distance_coordinate(
     })()
 }
 
+pub(in crate::decode) fn resolved_section_points_from_coordinates(
+    coordinates: &BTreeMap<u32, [Option<f64>; 2]>,
+) -> BTreeMap<u32, [f64; 2]> {
+    coordinates
+        .iter()
+        .filter_map(|(&point, &[u, v])| Some((point, [u?, v?])))
+        .collect()
+}
+
 pub(in crate::decode) fn resolved_section_points(
     ctx: &DecodeContext<'_>,
     definition: &crate::feature::definitions::FeatureDefinition,
 ) -> Result<BTreeMap<u32, [f64; 2]>, CodecError> {
-    let mut resolved = BTreeMap::new();
-    for (point, [u, v]) in resolved_section_coordinates(ctx, definition)? {
-        if let (Some(u), Some(v)) = (u, v) {
-            resolved.insert(point, [u, v]);
-        }
-    }
-    Ok(resolved)
+    Ok(resolved_section_points_from_coordinates(
+        &resolved_section_coordinates(ctx, definition)?,
+    ))
 }
 
 #[cfg(test)]

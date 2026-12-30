@@ -3,13 +3,16 @@
 //! prototype, the owner, and the references of each entity, after the catalog
 //! opener that closes the run, and then the display properties of each entity.
 
+#![cfg_attr(not(test), deny(clippy::arithmetic_side_effects))]
+
 use std::collections::{BTreeSet, HashSet};
 
 use cadmpeg_core::decode::WorkBudget;
 
-use super::super::stream_form::{ByteOrder, StreamForm};
+use super::super::stream_form::StreamForm;
 use super::super::{CATALOG_OPEN, SCHEMA_PROGRAM_PREFIX};
 use super::{DesignRecord, Table};
+use crate::wire::tokens::ByteOrder;
 
 const CATALOG_NAME: &[u8] = b"CATCatalogManager";
 
@@ -102,7 +105,7 @@ impl<'a> StoredTypes<'a> {
                 self.links.push(Reference::Document(link));
                 u32::try_from(self.links.len()).ok()
             }
-            WIDE_TYPE => Some(form.order.selector(bytes, at + 1)?.0),
+            WIDE_TYPE => Some(form.order.selector(bytes, at.checked_add(1)?)?.0),
             0x81 => Some(0),
             _ => None,
         }
@@ -173,7 +176,8 @@ pub(super) fn read<'a>(
         };
         let mut records = Vec::with_capacity(expected.len());
         for (index, record) in expected.iter().enumerate() {
-            let Some(object) = reader.record(record, expected.get(index + 1)) else {
+            let next = index.checked_add(1).and_then(|next| expected.get(next));
+            let Some(object) = reader.record(record, next) else {
                 break;
             };
             records.push(object);
@@ -243,9 +247,14 @@ impl<'a> Reader<'a, '_> {
     }
 
     fn take(&mut self, byte: u8) -> bool {
-        let found = self.peek() == Some(byte);
-        self.at += usize::from(found);
-        found
+        if self.peek() != Some(byte) {
+            return false;
+        }
+        let Some(next) = self.at.checked_add(1) else {
+            return false;
+        };
+        self.at = next;
+        true
     }
 
     fn selector(&mut self) -> Option<u32> {
@@ -277,10 +286,10 @@ impl<'a> Reader<'a, '_> {
             return self.node();
         }
         let lead = self.peek()?;
-        self.at += 1;
+        self.at = self.at.checked_add(1)?;
         let bits = self.form.object_slot_bits();
-        let slots = lead & ((1 << bits) - 1);
-        let Slot(class) = self.class(u32::from(lead >> bits), expected.class)?;
+        let slots = lead & 1_u8.checked_shl(bits)?.checked_sub(1)?;
+        let Slot(class) = self.class(u32::from(lead.checked_shr(bits)?), expected.class)?;
         let Slot(prototype) = self.slot(slots & PROTOTYPE_SLOT != 0)?;
         if slots & MEMBER_SLOT != 0 {
             if !self.take(NULL) {
@@ -302,7 +311,7 @@ impl<'a> Reader<'a, '_> {
     }
 
     fn node(&mut self) -> Option<ObjectRecord<'a>> {
-        self.at += 1;
+        self.at = self.at.checked_add(1)?;
         let Slot(owner) = self.slot(true)?;
         let fields = [NODE_ENTITY, NODE_CHILDREN]
             .into_iter()
@@ -370,7 +379,7 @@ impl<'a> Reader<'a, '_> {
         let form = self
             .peek()
             .filter(|form| matches!(form, 0x05 | 0x07 | 0x09));
-        self.at += usize::from(form.is_some());
+        self.at = self.at.checked_add(usize::from(form.is_some()))?;
         let mut stored = match self.peek()? {
             LINK => Some(Reference::Document(self.framed()?)),
             0xf6 => {
@@ -434,10 +443,11 @@ impl<'a> Reader<'a, '_> {
             loop {
                 let field = open.last_mut()?;
                 let form = FORMS.get(field.next).copied();
-                field.next += 1;
+                field.next = field.next.checked_add(1)?;
                 self.at = field.at;
                 self.table.truncate(field.entries);
-                for (role, _) in fields.drain(open.len() - 1..) {
+                let keep = open.len().checked_sub(1)?;
+                for (role, _) in fields.drain(keep..) {
                     stored.remove(role);
                 }
                 self.reads.charge().then_some(())?;
@@ -461,7 +471,12 @@ impl<'a> Reader<'a, '_> {
         let Some(lead) = self.peek() else {
             return false;
         };
-        let class = u32::from(lead >> self.form.object_slot_bits());
+        let Some(class) = lead
+            .checked_shr(self.form.object_slot_bits())
+            .map(u32::from)
+        else {
+            return false;
+        };
         if next.unnamed && lead == NULL {
             return true;
         }

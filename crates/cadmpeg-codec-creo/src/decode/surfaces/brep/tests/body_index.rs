@@ -547,6 +547,64 @@ fn construction_planes_are_ineligible_face_references_even_in_nd_layout() {
     }
 }
 
+/// An `ActDatums` boundary plane of feature 4 with a complete frame, followed by
+/// the visible surface `next_surface`.
+fn boundary_plane(id: u32, next_surface: u32) -> crate::datum::boundary_planes::BoundaryPlane {
+    let row = crate::surface::SurfaceRow {
+        next_surface,
+        ..feature_four_plane_row(id, 0)
+    };
+    crate::datum::boundary_planes::BoundaryPlane {
+        parameter: crate::surface::SurfaceParameterRecord {
+            surface_id: id,
+            body: Vec::new(),
+            scalar_tokens: Vec::new(),
+            opaque_spans: Vec::new(),
+            scalar_frames: Vec::new(),
+            carrier: crate::surface::SurfaceParameterCarrier::Unresolved(
+                crate::surface::SurfaceKind::Plane,
+            ),
+            type26_minor_radius: crate::surface::InlineType26MinorRadius::Absent,
+            boundary: crate::surface::SurfaceBodyBoundary::CompoundClose,
+            offset: row.offset,
+            body_offset: row.offset,
+        },
+        local_system: Some(crate::surface::PlaneLocalSystem {
+            surface_id: id,
+            body: Vec::new(),
+            slots: [1.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 1.0, 0.0, 0.0, 0.0, 2.0].map(Some),
+            layout: Some(crate::scalar::PlaneSupportFrameLayout::DirectNormalTriples),
+            classification: crate::surface::LocalSystemClassification::Unclassified,
+            row_offset: row.offset,
+            offset: row.offset,
+        }),
+        row,
+        admitted: false,
+    }
+}
+
+#[test]
+fn a_boundary_plane_of_the_material_chain_is_a_face_reference() {
+    use super::super::is_neutral_face_reference;
+    use crate::decode::surfaces::NativeSurfaceNamespaces;
+    let mut scan = crate::test_support::empty_container_scan();
+    scan.framing.layout = crate::container::Layout::Nd;
+    scan.surfaces.rows.push(feature_four_plane_row(50, 1));
+    // Surface 99 has no visible row, so plane 42 continues no material chain.
+    scan.planes
+        .datum_boundary_planes
+        .extend([boundary_plane(41, 50), boundary_plane(42, 99)]);
+    crate::datum::boundary_planes::BoundaryPlane::mark_admitted(
+        &mut scan.planes.datum_boundary_planes,
+        &scan.surfaces.rows,
+        &scan.surfaces.nonvisible_rows,
+        &scan.planes.datum_cylinders,
+    );
+    let namespaces = NativeSurfaceNamespaces::new(&scan);
+    assert!(is_neutral_face_reference(&scan, &namespaces, 41));
+    assert!(!is_neutral_face_reference(&scan, &namespaces, 42));
+}
+
 #[test]
 fn wire_only_components_use_body_rows_and_refuse_conflicting_bodies() {
     let component = FaceComponent::new_for_test(vec![1, 2, 3], vec![10]).expect("wire component");

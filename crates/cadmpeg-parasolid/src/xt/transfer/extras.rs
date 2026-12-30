@@ -56,7 +56,10 @@ pub fn extras_from_records(primary: &PrimaryRecords<'_>) -> PrimaryExtras {
     for node in primary.nodes() {
         match node.kind() {
             node_type::BODY => {
-                if let Some(kind) = node.byte("body_type") {
+                if let Some(kind) = node
+                    .byte("body_type")
+                    .or_else(|| node.integer("body_type").and_then(|v| u8::try_from(v).ok()))
+                {
                     body_types.insert(node.index(), kind);
                 }
             }

@@ -1093,3 +1093,167 @@ fn pattern_tables_repeated_copy_names_keep_stored_order_and_seed_ownership() {
         );
     }
 }
+
+#[test]
+fn curve_smart_pattern_assigns_copy_instance_links() {
+    use crate::face_names::ProducerLink;
+    use crate::feature_list::{Kind, Listed};
+    use crate::test_support::Object;
+    use cadmpeg_ir::design::names::{InstanceIndex, NameKind, TopoName};
+
+    let mut classes = dressup_pattern_classes("CLSID_JMPattern3dCurve");
+    classes.push("CLSID_JMTopologyProxy");
+    let proxy_form = u16::try_from(
+        classes
+            .iter()
+            .position(|&name| name == "CLSID_JMTopologyProxy")
+            .unwrap(),
+    )
+    .unwrap();
+    let double_form = u16::try_from(
+        classes
+            .iter()
+            .position(|&name| name == "Double Value Object")
+            .unwrap(),
+    )
+    .unwrap();
+    let curve_form = u16::try_from(
+        classes
+            .iter()
+            .position(|&name| name == "CLSID_JMPattern3dCurve")
+            .unwrap(),
+    )
+    .unwrap();
+    let radius_m = 0.0115;
+    let pitch_m = TAU * radius_m / 3.0;
+    let listed = [
+        Listed {
+            object: 10,
+            kind: Kind::Function(Some("JMProtrusionFunction".to_owned())),
+            suppressed: Some(false),
+        },
+        Listed {
+            object: 13,
+            kind: Kind::Function(Some("JMProtrusionFunction".to_owned())),
+            suppressed: Some(false),
+        },
+        Listed {
+            object: 11,
+            kind: Kind::Group,
+            suppressed: Some(false),
+        },
+    ];
+    let mut group_body = crate::test_support::pattern_tables::smart_body(
+        [3, 1],
+        &[0, 1, 1],
+        &[13, 10],
+        &[(31, 1), (30, 2)],
+    );
+    let fn_name = b"JMSmartPatternFunction\0";
+    let name_end = crate::proxy::counted_name_end(&group_body, fn_name).unwrap();
+    group_body[name_end + 68..name_end + 72].copy_from_slice(&300_u32.to_le_bytes());
+    let mut objects = vec![
+        Object {
+            id: 10,
+            form: 1,
+            flags: 0,
+            body: crate::test_support::part_body("JMProtrusionFunction"),
+        },
+        Object {
+            id: 13,
+            form: 1,
+            flags: 0,
+            body: crate::test_support::part_body("JMProtrusionFunction"),
+        },
+        Object {
+            id: 11,
+            form: 2,
+            flags: 0,
+            body: group_body,
+        },
+        Object {
+            id: 30,
+            form: 2,
+            flags: 0,
+            body: crate::test_support::pattern_tables::smart_results(&[41, 40]),
+        },
+        Object {
+            id: 31,
+            form: 2,
+            flags: 0,
+            body: crate::test_support::pattern_tables::smart_results(&[43, 42]),
+        },
+        Object {
+            id: 40,
+            form: 1,
+            flags: 0,
+            body: crate::test_support::part_body("JMProtrusionFunction"),
+        },
+        Object {
+            id: 41,
+            form: 1,
+            flags: 0,
+            body: crate::test_support::part_body("JMProtrusionFunction"),
+        },
+        Object {
+            id: 42,
+            form: 1,
+            flags: 0,
+            body: crate::test_support::part_body("JMProtrusionFunction"),
+        },
+        Object {
+            id: 43,
+            form: 1,
+            flags: 0,
+            body: crate::test_support::part_body("JMProtrusionFunction"),
+        },
+        Object {
+            id: 290,
+            form: proxy_form,
+            flags: 0,
+            body: curve_circle_proxy_body(radius_m),
+        },
+        Object {
+            id: 291,
+            form: double_form,
+            flags: 0,
+            body: curve_double_body(3.0),
+        },
+        Object {
+            id: 292,
+            form: double_form,
+            flags: 0,
+            body: curve_double_body(pitch_m),
+        },
+        Object {
+            id: 300,
+            form: curve_form,
+            flags: 0,
+            body: curve_driver_body(3, pitch_m, radius_m, 0x0022, 1.0, [290, 291, 292]),
+        },
+    ];
+    objects.sort_by_key(|object| object.id);
+    let (_, links, losses) = project_with_losses(&classes, &objects, &listed);
+    assert!(losses
+        .iter()
+        .any(|loss| loss.code.local_code() == "feature.pattern-curve-assumed"));
+    assert!(!losses
+        .iter()
+        .any(|loss| loss.code.local_code() == "feature.pattern-unread"));
+    for (copy, seed, position) in [(43, 13, 1), (42, 10, 1), (41, 13, 2), (40, 10, 2)] {
+        assert_eq!(
+            links.get(copy),
+            Some(&ProducerLink::Instance {
+                group: feature_id(11),
+                instance: InstanceIndex(vec![position]),
+                of: Box::new(TopoName::Generated {
+                    kind: NameKind::Face,
+                    feature: feature_id(seed),
+                    role: None,
+                    generator: None,
+                    index: None,
+                }),
+            })
+        );
+    }
+}

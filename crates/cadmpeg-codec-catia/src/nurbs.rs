@@ -4,7 +4,8 @@
 //! decode/transfer paths: knot expansion and pole counting, degree-5 jet to
 //! B-spline conversion, and circular interval canonicalization.
 
-use cadmpeg_core::text::NamedCount;
+#![cfg_attr(not(test), deny(clippy::arithmetic_side_effects))]
+
 use cadmpeg_ir::eval;
 use cadmpeg_ir::eval::admission::EvaluationAdmission;
 use cadmpeg_ir::eval::edge_range::{self, within_domain};
@@ -64,10 +65,19 @@ fn pcurve_weights_are_positive(nurbs: &PcurveNurbs) -> bool {
     }
 }
 
+#[derive(Debug, Clone, Copy)]
+pub(crate) enum BoundedScanKind {
+    Catalog,
+    ObjectGraph,
+    RelationDependencies,
+    B5Population,
+}
+
 #[derive(Debug, Clone, Default)]
 pub(crate) struct LaneRefusals {
     notes: Vec<cadmpeg_ir::report::loss::LossNote>,
     unbound_offset_supports: Vec<usize>,
+    ambiguous_offset_supports: Vec<usize>,
     given_up: Vec<RefusedFrame>,
     refused: usize,
     charged: std::collections::BTreeSet<(&'static str, usize)>,
@@ -97,6 +107,10 @@ impl LaneRefusals {
         Self::default()
     }
 
+    pub(crate) fn has_given_up_at(&self, kind: &'static str, offset: usize) -> bool {
+        self.charged.contains(&(kind, offset))
+    }
+
     pub(crate) fn take_notes(&mut self) -> Vec<cadmpeg_ir::report::loss::LossNote> {
         self.refused = 0;
         let mut notes = std::mem::take(&mut self.notes);
@@ -107,6 +121,16 @@ impl LaneRefusals {
                     "{} offset surface record(s), the first at byte {first}, are not transferred: \
                      the support is not a carrier that the offset applies to.",
                     unbound.len()
+                )),
+            );
+        }
+        let ambiguous = std::mem::take(&mut self.ambiguous_offset_supports);
+        if let Some(&first) = ambiguous.first() {
+            notes.push(
+                crate::loss::CatiaLossCode::GeometryOffsetSupportUnbound.note(format!(
+                    "{} offset surface record(s), the first at byte {first}, are not transferred: \
+                     more than one spline carrier matches the parameter box.",
+                    ambiguous.len()
                 )),
             );
         }
@@ -124,7 +148,11 @@ impl LaneRefusals {
         self.notes.extend_from_slice(&read.notes);
         self.unbound_offset_supports
             .extend_from_slice(&read.unbound_offset_supports);
-        self.refused += read.refused;
+        self.ambiguous_offset_supports
+            .extend_from_slice(&read.ambiguous_offset_supports);
+        if let Some(next) = self.refused.checked_add(read.refused) {
+            self.refused = next;
+        }
         for frame in &read.given_up {
             if self.charged.insert((frame.kind, frame.offset)) {
                 self.given_up.push(frame.clone());
@@ -133,7 +161,14 @@ impl LaneRefusals {
     }
 
     pub(crate) fn note_count(&self) -> usize {
-        self.notes.len() + self.refused + usize::from(!self.unbound_offset_supports.is_empty())
+        [
+            self.notes.len(),
+            self.refused,
+            usize::from(!self.unbound_offset_supports.is_empty()),
+            usize::from(!self.ambiguous_offset_supports.is_empty()),
+        ]
+        .into_iter()
+        .sum()
     }
 
     pub(crate) fn take_given_up(
@@ -174,7 +209,9 @@ impl LaneRefusals {
         cause: cadmpeg_ir::unknown::part::Cause,
         why: cadmpeg_ir::report::loss::LossNote,
     ) {
-        self.refused += 1;
+        if let Some(next) = self.refused.checked_add(1) {
+            self.refused = next;
+        }
         if self.charged.insert((frame.kind, frame.offset)) {
             self.given_up.push(RefusedFrame {
                 kind: frame.kind,
@@ -206,6 +243,59 @@ impl LaneRefusals {
         {
             frame.dropped.extend(records);
         }
+    }
+
+    pub(crate) fn push_note(
+        &mut self,
+        code: crate::loss::CatiaLossCode,
+        message: impl Into<String>,
+    ) {
+        self.notes.push(code.note(message));
+    }
+
+    pub(crate) fn push_counted(
+        &mut self,
+        code: crate::loss::CatiaLossCode,
+        count: usize,
+        message: impl Into<String>,
+    ) {
+        self.notes.push(code.note_count(count, message));
+    }
+
+    pub(crate) fn push_bounded(&mut self, kind: BoundedScanKind, count: usize, limit: usize) {
+        if count == 0 {
+            return;
+        }
+        let (code, subject, unit, skipped) = match kind {
+            BoundedScanKind::Catalog => (
+                crate::loss::CatiaLossCode::SourceCatalogScanBounded,
+                "The 7C02 catalog scan",
+                "walked entry bytes per input byte",
+                "later catalog candidates were not read, and the object classes they name stay unresolved",
+            ),
+            BoundedScanKind::ObjectGraph => (
+                crate::loss::CatiaLossCode::SourceObjectGraphScanBounded,
+                "The 7C08 object-graph scan",
+                "walked record bytes per input byte",
+                "later object-graph candidates were not read, and the features they state are absent",
+            ),
+            BoundedScanKind::RelationDependencies => (
+                crate::loss::CatiaLossCode::HistoryRelationDependenciesBounded,
+                "The relation parameter dependencies",
+                "kept text bytes per input byte",
+                "relations keep no parameter dependencies, and their expression symbols stay unresolved",
+            ),
+            BoundedScanKind::B5Population => (
+                crate::loss::CatiaLossCode::TopologyB5PopulationBounded,
+                "The B5 topology populations of one object stream",
+                "attached geometry bytes per stream byte",
+                "topology runs were read without the isolated geometry frames they reference, and those surfaces stay unresolved for them",
+            ),
+        };
+        self.push_note(
+            code,
+            format!("{subject} reached its bound of {limit} {unit}; {count} {skipped}."),
+        );
     }
 
     pub(crate) fn push_pcurve_circle_plane_mismatch(&mut self, source_offset: usize) {
@@ -258,21 +348,6 @@ impl LaneRefusals {
             crate::loss::CatiaLossCode::GeometryRuledSheetExtended.note(format!(
                 "For emitted sheet face at source offset {face}, {reading} ruled V window [{}, {}] from stored window [{}, {}]; largest extension {max_extension_mm:.9} mm.",
                 recovered[0], recovered[1], original[0], original[1],
-            )),
-        );
-    }
-
-    pub(crate) fn push_rolling_result_window(
-        &mut self,
-        source_offset: usize,
-        stated: [f64; 2],
-        chart_end: f64,
-    ) {
-        self.notes.push(
-            crate::loss::CatiaLossCode::GeometryRollingResultWindowInferred.note(format!(
-                "Retained the rolling-ball chart [0, {chart_end}] at source offset \
-                 {source_offset} instead of the stated result V window [{}, {}]",
-                stated[0], stated[1],
             )),
         );
     }
@@ -334,37 +409,6 @@ impl LaneRefusals {
         );
     }
 
-    pub(crate) fn push_trim_interval_from_carrier_bounds(
-        &mut self,
-        record: usize,
-        bounds: [f64; 2],
-    ) {
-        self.notes.push(
-            crate::loss::CatiaLossCode::TopologyTrimIntervalFromCarrierBounds.note(format!(
-                "For scalar trim record at byte {record}, inferred the varying interval [{}, {}] from the carrier bounds.", bounds[0], bounds[1]
-            )),
-        );
-    }
-
-    pub(crate) fn push_endpoint_station_reading_inferred(
-        &mut self,
-        record: usize,
-        curve: usize,
-        parameter: f64,
-        first_tag: bool,
-    ) {
-        let reading = if first_tag {
-            "first-scalar tag"
-        } else {
-            "final-scalar tag"
-        };
-        self.notes.push(
-            crate::loss::CatiaLossCode::TopologyEndpointStationReadingInferred.note(format!(
-                "For incidence allocation {record} and curve allocation {curve}, chose the {reading} reading of an ambiguous three-lane endpoint station; native parameter {parameter}."
-            )),
-        );
-    }
-
     pub(crate) fn push_sampled_endpoint_station_inferred(
         &mut self,
         incidence: impl std::fmt::Display,
@@ -378,31 +422,6 @@ impl LaneRefusals {
         );
     }
 
-    pub(crate) fn push_shared_boundary_reconciled(
-        &mut self,
-        [vertex, seed, retry, replaced]: [usize; 4],
-        max_gap_mm: f64,
-    ) {
-        self.notes.push(
-            crate::loss::CatiaLossCode::TopologySharedBoundaryReconciled.note(format!(
-                "Chose reconciled native shared-boundary readings for emitted faces with vertex repair on {vertex} faces, seed alignment on {seed} faces, and shared-edge retry on {retry} faces. Replaced shared curves on {replaced} previously admitted faces. Largest discrepancy was {max_gap_mm:.9} mm. Faces can occur in more than one path count."
-            )),
-        );
-    }
-
-    pub(crate) fn push_two_edge_binding_inferred(&mut self, owner_pos: usize, singleton: bool) {
-        let sense_evidence = if singleton {
-            "the class-61 singleton occurrence bit"
-        } else {
-            "the recovered loop winding"
-        };
-        self.notes.push(
-            crate::loss::CatiaLossCode::TopologyTwoEdgeBindingInferred.note(format!(
-                "For the two-edge face at owner offset {owner_pos}, inferred pcurve binding from endpoint proximity and face sense from {sense_evidence}."
-            )),
-        );
-    }
-
     pub(crate) fn push_sheet_surface_fitted(
         &mut self,
         rolling_ball: usize,
@@ -410,9 +429,12 @@ impl LaneRefusals {
         ruled: usize,
         extrusion: usize,
     ) {
-        self.notes.push(crate::loss::CatiaLossCode::GeometrySheetSurfaceFitted.note(format!(
-            "Transferred fitted B-spline surfaces for {rolling_ball} rolling-ball, {offset} offset, {ruled} ruled, and {extrusion} extrusion sheet faces. The fits use sampled geometric checks."
-        )));
+        self.push_note(
+            crate::loss::CatiaLossCode::GeometrySheetSurfaceFitted,
+            format!(
+                "Transferred fitted B-spline surfaces for {rolling_ball} rolling-ball, {offset} offset, {ruled} ruled, and {extrusion} extrusion sheet faces. The fits use sampled geometric checks."
+            ),
+        );
     }
 
     pub(crate) fn push_surface_extrapolation_not_transferred(
@@ -432,10 +454,13 @@ impl LaneRefusals {
         source: usize,
         parameters: [f64; 8],
     ) {
-        self.notes.push(crate::loss::CatiaLossCode::GeometrySurfaceParametersNotTransferred.note(format!(
-            "Surface record at offset {source}: local U limits {:?}, local V limits {:?}, and affine map coefficients {:?} are omitted from the neutral NURBS carrier, which retains its full knot domains.",
-            &parameters[..2], &parameters[2..4], &parameters[4..],
-        )));
+        self.push_note(
+            crate::loss::CatiaLossCode::GeometrySurfaceParametersNotTransferred,
+            format!(
+                "Surface record at offset {source}: local U limits {:?}, local V limits {:?}, and affine map coefficients {:?} are omitted from the neutral NURBS carrier, which retains its full knot domains.",
+                &parameters[..2], &parameters[2..4], &parameters[4..],
+            ),
+        );
     }
 
     pub(crate) fn push_plane_bounds_not_transferred(&mut self, face: usize, bounds: [[f64; 2]; 2]) {
@@ -468,9 +493,11 @@ impl LaneRefusals {
             } else {
                 CatiaLossCode::GeometryNurbsInteriorMultiplicityInferred
             };
+            let interior = degree
+                .checked_sub(2)
+                .map_or_else(|| "unknown".to_owned(), |value| value.to_string());
             self.notes.push(code.note(format!(
-                "NURBS surface at offset {source} expands a degree-{degree} multi-span axis with interior multiplicity {}.",
-                degree - 2
+                "NURBS surface at offset {source} expands a degree-{degree} multi-span axis with interior multiplicity {interior}."
             )));
         }
     }
@@ -524,30 +551,6 @@ impl LaneRefusals {
         self.notes.push(
             crate::loss::CatiaLossCode::GeometryDirectrixCurveFitted.note(format!(
                 "Fitted the non-exact {role} on a {surface_kind} carrier at {locator_kind} {locator}; measured max distance {max_error_mm:.6} mm."
-            )),
-        );
-    }
-
-    pub(crate) fn push_extrusion_parameter_map(
-        &mut self,
-        source: usize,
-        from: [f64; 2],
-        result: [f64; 2],
-        ring_bounds: Option<[[f64; 2]; 2]>,
-        extended_base: bool,
-        identity_continuation: bool,
-    ) {
-        let reading = if identity_continuation {
-            "identity continuation"
-        } else {
-            "affine source/result correspondence"
-        };
-        self.notes.push(
-            crate::loss::CatiaLossCode::GeometryParameterMapAccuracyInferred.note(format!(
-                "Inferred the class-14 offset-extrusion {reading} \
-                 {from:?} to {result:?} at offset {source}; included face-ring rectangle \
-                 {ring_bounds:?} in the retained chart; evaluated beyond the declared \
-                 base chart: {extended_base}"
             )),
         );
     }
@@ -636,26 +639,6 @@ impl LaneRefusals {
         );
     }
 
-    pub(crate) fn push_e5_nurbs_form_assumed(&mut self, faces: usize) {
-        self.notes.push(
-            crate::loss::CatiaLossCode::GeometryE5NurbsFormAssumed
-                .note(format!(
-                    "{faces} standard freeform face(s) use an E5 NURBS surface in an extended or short form; its stored knots and poles are used."
-                ))
-                .with_count(cadmpeg_core::decode::u64_from_index(faces)),
-        );
-    }
-
-    pub(crate) fn push_e5_rolling_ball_form_assumed(&mut self, faces: usize) {
-        self.notes.push(
-            crate::loss::CatiaLossCode::GeometryE5FormAssumed
-                .note(format!(
-                    "{faces} standard freeform face(s) use an E5 rolling-ball record with maximal limits wider than its section or knots wider than its spine range; its stored stations are used."
-                ))
-                .with_count(cadmpeg_core::decode::u64_from_index(faces)),
-        );
-    }
-
     pub(crate) fn push_repeated_owner_slot_inferred(&mut self, rows: usize) {
         self.notes.push(
             crate::loss::CatiaLossCode::TopologyRepeatedOwnerSlotInferred.note(format!(
@@ -700,20 +683,6 @@ impl LaneRefusals {
         );
     }
 
-    pub(crate) fn push_edge_curve_misses_vertex(
-        &mut self,
-        widened: usize,
-        unranged: usize,
-        largest_mm: f64,
-    ) {
-        let edges = widened + unranged;
-        self.notes.push(
-            crate::loss::CatiaLossCode::TopologyEdgeCurveMissesVertex.note(format!(
-                "The curve of {edges} standard edge(s) misses a stored vertex by at most {largest_mm:.6} mm; {widened} edge(s) state the miss as their tolerance and {unranged} edge(s) keep the curve without a parameter range."
-            )),
-        );
-    }
-
     pub(crate) fn push_nested_spine_withheld(
         &mut self,
         e5_faces: usize,
@@ -739,6 +708,22 @@ impl LaneRefusals {
         self.notes.push(
             crate::loss::CatiaLossCode::TopologyBoundaryDirectionAssumed.note(format!(
                 "{boundaries} standard face boundary(ies) close in both directions and no stored use directs them; each runs with its first edge row."
+            )),
+        );
+    }
+
+    pub(crate) fn push_axial_line_sign_assumed(&mut self, source_offset: usize) {
+        self.notes.push(
+            crate::loss::CatiaLossCode::TopologyBoundaryDirectionAssumed.note(format!(
+                "The axial parameter line at byte {source_offset} omits its direction sign and carrier bounds admit both readings; the positive direction was assumed."
+            )),
+        );
+    }
+
+    pub(crate) fn push_surface_wrapper_assumed(&mut self, source_offset: usize, class: u8) {
+        self.notes.push(
+            crate::loss::CatiaLossCode::GeometrySurfaceWrapperAssumed.note(format!(
+                "The class-{class:02x} surface wrapper at byte {source_offset} does not match a documented grammar; its first reference was followed."
             )),
         );
     }
@@ -848,34 +833,6 @@ impl LaneRefusals {
         );
     }
 
-    pub(crate) fn push_catalog_scan_bounded(&mut self, bounded_candidates: usize) {
-        if bounded_candidates == 0 {
-            return;
-        }
-        self.notes.push(
-            crate::loss::CatiaLossCode::SourceCatalogScanBounded.note(format!(
-                "The 7C02 catalog scan reached its bound of {} walked entry bytes per input \
-                 byte; {bounded_candidates} later catalog candidates were not read, and the \
-                 object classes they name stay unresolved.",
-                crate::catalog::MAX_CATALOG_WALK_BYTES_PER_INPUT_BYTE
-            )),
-        );
-    }
-
-    pub(crate) fn push_object_graph_scan_bounded(&mut self, bounded_candidates: usize) {
-        if bounded_candidates == 0 {
-            return;
-        }
-        self.notes.push(
-            crate::loss::CatiaLossCode::SourceObjectGraphScanBounded.note(format!(
-                "The 7C08 object-graph scan reached its bound of {} walked record bytes per \
-                 input byte; {bounded_candidates} later object-graph candidates were not read, \
-                 and the features they state are absent.",
-                crate::object_graph::MAX_GRAPH_WALK_BYTES_PER_INPUT_BYTE
-            )),
-        );
-    }
-
     pub(crate) fn push_object_head_form_assumed(&mut self, assumed_heads: usize) {
         if assumed_heads == 0 {
             return;
@@ -898,45 +855,6 @@ impl LaneRefusals {
                 "{unread} entity table(s) before an object graph have no single reading of their \
                  entity identities; the graph keeps its object records without the entities, \
                  and the features that the entities define are absent.",
-            )),
-        );
-    }
-
-    pub(crate) fn push_relation_dependencies_bounded(
-        &mut self,
-        bounded_relations: usize,
-        bytes_per_input_byte: usize,
-    ) {
-        if bounded_relations == 0 {
-            return;
-        }
-        self.notes.push(
-            crate::loss::CatiaLossCode::HistoryRelationDependenciesBounded.note(format!(
-                "The relation parameter dependencies reached their bound of {bytes_per_input_byte} kept \
-                 text bytes per input byte; {bounded_relations} relations keep no parameter \
-                 dependencies, and their expression symbols stay unresolved."
-            )),
-        );
-    }
-
-    pub(crate) fn push_b5_faces_withheld(&mut self, face_object_ids: &[u32]) {
-        self.notes.push(
-            crate::loss::CatiaLossCode::TopologyB5FacesWithheld.note(format!(
-                "The B5 topology plan is withheld: {} b5 03 5f face record(s) have no admitted \
-                 carrier sense or a flipped loop, by object id: {}. The graph stays native.",
-                face_object_ids.len(),
-                NamedCount::of(face_object_ids)
-            )),
-        );
-    }
-
-    pub(crate) fn push_b5_pcurves_unspanned(&mut self, pcurve_object_ids: &[u32]) {
-        self.notes.push(
-            crate::loss::CatiaLossCode::GeometryPcurveSourceUseUntransferred.note(format!(
-                "{} B5 pcurve(s) store an interval that is not a span of their curve or lie on a \
-                 rolling ball of unknown width, by object id: {}. The edge uses that name them state no pcurve.",
-                pcurve_object_ids.len(),
-                NamedCount::of(pcurve_object_ids)
             )),
         );
     }
@@ -974,21 +892,14 @@ impl LaneRefusals {
         );
     }
 
-    pub(crate) fn push_b5_population_bounded(
-        &mut self,
-        bounded_runs: usize,
-        bytes_per_stream_byte: usize,
-    ) {
-        if bounded_runs == 0 {
-            return;
-        }
+    pub(crate) fn push_b5_implicit_pcurves_ambiguous(&mut self, count: usize) {
         self.notes.push(
-            crate::loss::CatiaLossCode::TopologyB5PopulationBounded.note(format!(
-                "The B5 topology populations of one object stream reached their bound of \
-                 {bytes_per_stream_byte} attached geometry bytes per stream byte; {bounded_runs} \
-                 topology runs were read without the isolated geometry frames they reference, \
-                 and those surfaces stay unresolved for them."
-            )),
+            crate::loss::CatiaLossCode::TopologyB5GraphAmbiguous.note_count(
+                count,
+                format!(
+                    "{count} implicit B5 pcurve(s) bind to more than one surface and were dropped."
+                ),
+            ),
         );
     }
 
@@ -1029,13 +940,21 @@ impl LaneRefusals {
             .extend_from_slice(source_offsets);
     }
 
-    /// Withdraws previously recorded unbound offset records that were later
-    /// bound through another route (for example, the allocation journal).
+    pub(crate) fn push_offset_supports_ambiguous(&mut self, source_offsets: &[usize]) {
+        self.ambiguous_offset_supports
+            .extend_from_slice(source_offsets);
+    }
+
+    /// Withdraws previously recorded unbound or ambiguous offset records that
+    /// were later bound through another route (for example, the allocation
+    /// journal).
     pub(crate) fn remove_offset_supports_unbound(
         &mut self,
         bound_offsets: &std::collections::HashSet<usize>,
     ) {
         self.unbound_offset_supports
+            .retain(|offset| !bound_offsets.contains(offset));
+        self.ambiguous_offset_supports
             .retain(|offset| !bound_offsets.contains(offset));
     }
 
@@ -1125,37 +1044,158 @@ pub(crate) fn give_up_refused<T>(
     }
 }
 
+pub(crate) enum SurfaceWeights {
+    Raw(Vec<f64>),
+    Checked(Vec<cadmpeg_ir::scalar::NonZeroReal>),
+}
+
+pub(crate) fn read_surface_poles(
+    ctx: &cadmpeg_core::decode::DecodeContext<'_>,
+    view: &mut cadmpeg_core::decode::View<'_>,
+    count: usize,
+    tag: &'static str,
+) -> Result<Option<Vec<Point3>>, cadmpeg_core::CodecError> {
+    let mut poles = ctx.alloc_filled(count, Point3::new(0.0, 0.0, 0.0), tag)?;
+    for slot in &mut poles {
+        let (Some(x), Some(y), Some(z)) = (view.f64_le(), view.f64_le(), view.f64_le()) else {
+            return Ok(None);
+        };
+        *slot = Point3::new(x, y, z);
+    }
+    Ok(Some(poles))
+}
+
+pub(crate) fn read_surface_weights(
+    ctx: &cadmpeg_core::decode::DecodeContext<'_>,
+    view: &mut cadmpeg_core::decode::View<'_>,
+    count: usize,
+    tag: &'static str,
+) -> Result<Option<Vec<f64>>, cadmpeg_core::CodecError> {
+    let mut weights = ctx.alloc_filled(count, 0.0_f64, tag)?;
+    for slot in &mut weights {
+        let Some(weight) = view.f64_le() else {
+            return Ok(None);
+        };
+        *slot = weight;
+    }
+    Ok(Some(weights))
+}
+
+fn grid_rows<T>(values: Vec<T>, row_len: usize) -> Result<Vec<Vec<T>>, cadmpeg_core::CodecError> {
+    if row_len == 0 || !values.len().is_multiple_of(row_len) {
+        return Err(cadmpeg_core::CodecError::malformed(
+            "CATIA NURBS pole grid is ragged",
+        ));
+    }
+    let capacity = values
+        .len()
+        .checked_div(row_len)
+        .ok_or_else(|| cadmpeg_core::CodecError::malformed("CATIA NURBS pole grid is ragged"))?;
+    let mut rows = Vec::with_capacity(capacity);
+    let mut iter = values.into_iter();
+    while iter.len() > 0 {
+        rows.push(iter.by_ref().take(row_len).collect());
+    }
+    Ok(rows)
+}
+
+pub(crate) fn assemble_nurbs_surface(
+    [u, v]: [cadmpeg_ir::geometry::nurbs::NurbsSurfaceAxis; 2],
+    v_count: usize,
+    (poles, weights): (Vec<Point3>, Option<SurfaceWeights>),
+    field_prefix: &str,
+    refusal: &mut LaneRefusals,
+    record: &dyn std::fmt::Display,
+    give_up: Option<SourceFrame<'_>>,
+) -> Result<Option<NurbsSurface>, cadmpeg_core::CodecError> {
+    let checked = finite_poles(&format!("{field_prefix} poles"), poles).and_then(|poles| {
+        let weights = match weights {
+            Some(SurfaceWeights::Raw(raw)) => {
+                Some(usable_weights(&format!("{field_prefix} weights"), raw)?)
+            }
+            Some(SurfaceWeights::Checked(checked)) => Some(checked),
+            None => None,
+        };
+        Ok((poles, weights))
+    });
+    let result = match checked {
+        Ok((poles, weights)) => {
+            let pole_rows = grid_rows(poles, v_count)?;
+            let weight_rows = weights
+                .map(|weights| grid_rows(weights, v_count))
+                .transpose()?;
+            NurbsSurface::from_checked_lanes(
+                u,
+                v,
+                cadmpeg_ir::geometry::nurbs::NurbsSurfaceLanes::new(pole_rows, weight_rows),
+                false,
+            )
+        }
+        Err(error) => Err(error),
+    };
+    Ok(match give_up {
+        Some(frame) => give_up_refused(result, refusal, record, frame),
+        None => note_refusal(result, refusal, record),
+    })
+}
+
+pub(crate) fn clamped_uniform_knots(
+    breaks: &[f64],
+    end_multiplicity: usize,
+    inner_multiplicity: usize,
+) -> Vec<f64> {
+    let mut knots = Vec::new();
+    for (index, &at) in breaks.iter().enumerate() {
+        let end = index == 0 || index.checked_add(1) == Some(breaks.len());
+        knots.extend(std::iter::repeat_n(
+            at,
+            if end {
+                end_multiplicity
+            } else {
+                inner_multiplicity
+            },
+        ));
+    }
+    knots
+}
+
+fn validate_lane<In: Copy, Out>(
+    values: Vec<In>,
+    check: fn(In) -> Option<Out>,
+    err: impl Fn(usize, In) -> NurbsError,
+) -> Result<Vec<Out>, NurbsError> {
+    values
+        .into_iter()
+        .enumerate()
+        .map(|(index, value)| check(value).ok_or_else(|| err(index, value)))
+        .collect()
+}
+
 pub(crate) fn finite_poles(
     field: &str,
     poles: Vec<Point3>,
 ) -> Result<Vec<FinitePoint3>, NurbsError> {
-    poles
-        .into_iter()
-        .enumerate()
-        .map(|(index, pole)| {
-            FinitePoint3::new(pole).ok_or_else(|| NurbsError::NonFinitePole {
-                field: field.to_owned(),
-                index,
-            })
-        })
-        .collect()
+    validate_lane(poles, FinitePoint3::new, |index, _| {
+        NurbsError::NonFinitePole {
+            field: field.to_owned(),
+            index,
+        }
+    })
 }
 
 pub(crate) fn usable_weights(
     field: &str,
     weights: Vec<f64>,
 ) -> Result<Vec<cadmpeg_ir::scalar::NonZeroReal>, NurbsError> {
-    weights
-        .into_iter()
-        .enumerate()
-        .map(|(index, weight)| {
-            cadmpeg_ir::scalar::NonZeroReal::new(weight).ok_or_else(|| NurbsError::UnusableWeight {
-                field: field.to_owned(),
-                index,
-                weight,
-            })
-        })
-        .collect()
+    validate_lane(
+        weights,
+        cadmpeg_ir::scalar::NonZeroReal::new,
+        |index, weight| NurbsError::UnusableWeight {
+            field: field.to_owned(),
+            index,
+            weight,
+        },
+    )
 }
 
 pub(crate) fn reverse_pcurve_geometry(
@@ -1228,7 +1268,13 @@ pub(crate) fn reverse_curve_geometry(
             let sweep = range[1] - range[0];
             let tangent = axis.cross(reference);
             let end = range[1];
-            let reference = reference.scale(end.cos()) + tangent.scale(end.sin());
+            let rotated_x = reference.scale(end.cos());
+            let rotated_y = tangent.scale(end.sin());
+            let reference = cadmpeg_ir::math::Vector3::new(
+                rotated_x.x + rotated_y.x,
+                rotated_x.y + rotated_y.y,
+                rotated_x.z + rotated_y.z,
+            );
             let frame = UnitVector3::new(reference).and_then(|reference| {
                 OrthonormalFrame3::from_units(circle_curve.frame().axis().reversed(), reference)
             });
@@ -1311,7 +1357,7 @@ pub(crate) fn canonical_model_curve_range(
         }
         return normalized;
     }
-    (|| match geometry {
+    let resolved = (|| match geometry {
         CurveGeometry::Solved(SolvedCurveGeometry::Nurbs(nurbs)) => {
             let domain = cadmpeg_ir::geometry::nurbs::nurbs_curve_parameter_domain(nurbs)?;
             let [lower, upper] = domain.endpoints();
@@ -1339,7 +1385,11 @@ pub(crate) fn canonical_model_curve_range(
             }
         }
         _ => Some(range),
-    })()
+    })();
+    if resolved.is_none() {
+        refusal.push_range(record, range);
+    }
+    resolved
 }
 
 /// The surfaces beside a curve that its definition states.
@@ -1426,8 +1476,20 @@ pub(crate) fn reverse_procedural_definition(
         {
             return None;
         }
-        let major_at_end = major.scale(angle_sum.cos()) + minor.scale(angle_sum.sin());
-        let minor_at_end = major.scale(angle_sum.sin()) - minor.scale(angle_sum.cos());
+        let major_cos = major.scale(angle_sum.cos());
+        let minor_sin = minor.scale(angle_sum.sin());
+        let major_sin = major.scale(angle_sum.sin());
+        let minor_cos = minor.scale(angle_sum.cos());
+        let major_at_end = cadmpeg_ir::math::Vector3::new(
+            major_cos.x + minor_sin.x,
+            major_cos.y + minor_sin.y,
+            major_cos.z + minor_sin.z,
+        );
+        let minor_at_end = cadmpeg_ir::math::Vector3::new(
+            major_sin.x - minor_cos.x,
+            major_sin.y - minor_cos.y,
+            major_sin.z - minor_cos.z,
+        );
         let major = major_at_end.scale(radial_scale_at_sum);
         let minor = minor_at_end.scale(radial_scale_at_sum);
         let center = center.translated(pitch.get(), sum_revolutions);
@@ -1503,17 +1565,19 @@ pub(crate) fn quintic_jet_bspline<const N: usize>(
     let mut full_knots = Vec::new();
 
     full_knots.extend([knots[0]; 6]);
-    for index in 0..knots.len() - 1 {
-        let h = knots[index + 1] - knots[index];
+    let last_span = knots.len().checked_sub(1)?;
+    for index in 0..last_span {
+        let next = index.checked_add(1)?;
+        let h = knots[next] - knots[index];
         if !h.is_finite() || h <= 0.0 {
             return None;
         }
         let p0 = points[index];
-        let p1 = points[index + 1];
+        let p1 = points[next];
         let d0 = first[index];
-        let d1 = first[index + 1];
+        let d1 = first[next];
         let dd0 = second[index];
-        let dd1 = second[index + 1];
+        let dd1 = second[next];
         // Scale derivatives before squaring the span. In particular, h*h
         // can overflow while h*h*dd is finite, including when dd is zero.
         let tangent = |derivative: f64| {
@@ -1544,7 +1608,7 @@ pub(crate) fn quintic_jet_bspline<const N: usize>(
             std::array::from_fn(|axis| p1[axis] - tangent(d1[axis])),
             p1,
         ]);
-        full_knots.extend([knots[index + 1]; 6]);
+        full_knots.extend([knots[next]; 6]);
     }
     if !full_knots.iter().copied().all(f64::is_finite) {
         return None;
@@ -1626,13 +1690,15 @@ pub(crate) fn exact_isocurve(
     [uv0, uv1]: [[f64; 2]; 2],
     range: [f64; 2],
 ) -> Option<NurbsCurve> {
-    let constant = |axis: usize| uv0[axis] == uv1[axis] && uv0[1 - axis] != uv1[1 - axis];
-    let (axis, fixed) = match (constant(0), constant(1)) {
-        (true, _) => (SurfaceParameterAxis::U, 0),
-        (_, true) => (SurfaceParameterAxis::V, 1),
+    let (axis, fixed, other) = match (
+        uv0[0] == uv1[0] && uv0[1] != uv1[1],
+        uv0[1] == uv1[1] && uv0[0] != uv1[0],
+    ) {
+        (true, _) => (SurfaceParameterAxis::U, 0_usize, 1_usize),
+        (_, true) => (SurfaceParameterAxis::V, 1_usize, 0_usize),
         _ => return None,
     };
-    let (at, start, end) = (uv0[fixed], uv0[1 - fixed], uv1[1 - fixed]);
+    let (at, start, end) = (uv0[fixed], uv0[other], uv1[other]);
     let (degree, knots, count) = match axis {
         SurfaceParameterAxis::U => (surface.u_degree(), surface.u_knots(), surface.u_count()),
         SurfaceParameterAxis::V => (surface.v_degree(), surface.v_knots(), surface.v_count()),
@@ -1740,7 +1806,14 @@ mod tests {
             canonical_model_curve_range(&geometry, [-1.0e-4, 1.0], &mut refusal, "test curve"),
             None
         );
-        assert!(refusal.take_notes().is_empty());
+        let out_of_domain = refusal.take_notes();
+        assert!(
+            !out_of_domain.is_empty()
+                && out_of_domain
+                    .iter()
+                    .all(|note| note.message.contains("test curve states")),
+            "{out_of_domain:?}"
+        );
 
         assert_eq!(
             canonical_model_curve_range(&geometry, [1.0, 0.0], &mut refusal, "test curve"),
@@ -2275,6 +2348,24 @@ mod tests {
         let mut refusal = LaneRefusals::new();
         refusal.push_offset_supports_unbound(&[100, 200]);
         refusal.remove_offset_supports_unbound(&std::collections::HashSet::from([100, 200]));
+        assert_eq!(refusal.note_count(), 0);
+        assert!(refusal.take_notes().is_empty());
+
+        let mut refusal = LaneRefusals::new();
+        refusal.push_offset_supports_ambiguous(&[300, 400]);
+        assert_eq!(refusal.note_count(), 1);
+        refusal.remove_offset_supports_unbound(&std::collections::HashSet::from([300]));
+        assert_eq!(refusal.ambiguous_offset_supports, vec![400]);
+        let notes = refusal.take_notes();
+        assert_eq!(notes.len(), 1);
+        assert_eq!(
+            notes[0].code,
+            crate::loss::CatiaLossCode::GeometryOffsetSupportUnbound.kind()
+        );
+
+        let mut refusal = LaneRefusals::new();
+        refusal.push_offset_supports_ambiguous(&[300, 400]);
+        refusal.remove_offset_supports_unbound(&std::collections::HashSet::from([300, 400]));
         assert_eq!(refusal.note_count(), 0);
         assert!(refusal.take_notes().is_empty());
 

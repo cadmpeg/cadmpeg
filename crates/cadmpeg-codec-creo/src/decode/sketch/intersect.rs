@@ -1,5 +1,6 @@
 // SPDX-License-Identifier: Apache-2.0
 //! Section carrier intersection, trim vertices, and coordinate reconciliation.
+#![cfg_attr(not(test), deny(clippy::arithmetic_side_effects))]
 
 use super::axis::SectionAxis;
 
@@ -277,18 +278,18 @@ pub(in crate::decode) fn resolved_trim_vertex_coordinates(
                 .flatten()
                 .map(|value| value.abs())
                 .fold(1.0, f64::max);
-            let matched = if distances[0] <= EPS_SKETCH_INTERSECTION_GEOMETRY * scale
+            let opposite = if distances[0] <= EPS_SKETCH_INTERSECTION_GEOMETRY * scale
                 && distances[1] > EPS_SKETCH_INTERSECTION_GEOMETRY * scale
             {
-                0
+                1_usize
             } else if distances[1] <= EPS_SKETCH_INTERSECTION_GEOMETRY * scale
                 && distances[0] > EPS_SKETCH_INTERSECTION_GEOMETRY * scale
             {
-                1
+                0_usize
             } else {
                 continue;
             };
-            additions.push((trim.vertices[missing_index], stored[1 - matched]));
+            additions.push((trim.vertices[missing_index], stored[opposite]));
         }
         let crate::feature::definitions::ReconciledPoints {
             points: additions,
@@ -400,6 +401,12 @@ pub(in crate::decode) fn trimmed_section_segment_geometry_with_missing_line(
         {
             return None;
         }
+    } else if matches!(
+        segment.kind,
+        crate::feature::definitions::FeatureSegmentKind::Arc(_)
+    ) && segment.arc_orientation != Some(0)
+    {
+        return None;
     } else if let Some(carrier) = section_arc_carrier(radii, points, segment)
         .or_else(|| saved_section_arc_carrier(definition, segment))
     {
@@ -448,12 +455,8 @@ pub(in crate::decode) fn section_xyz_in_model(
     transform: &crate::placement::FeatureSectionTransform,
     point: [f64; 3],
 ) -> [f64; 3] {
-    std::array::from_fn(|axis| {
-        transform.origin()[axis]
-            + point[0] * transform.u_axis()[axis]
-            + point[1] * transform.v_axis()[axis]
-            + point[2] * transform.normal()[axis]
-    })
+    let base = section_point_in_model(transform, [point[0], point[1]]);
+    std::array::from_fn(|axis| base[axis] + point[2] * transform.normal()[axis])
 }
 
 #[cfg(test)]

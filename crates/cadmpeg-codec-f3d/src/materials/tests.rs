@@ -669,6 +669,7 @@ fn face_appearance_bindings_stay_unique_when_one_appearance_binds_many_faces() {
             owner: crate::materials::EntryOwner::Unknown,
             common_form: true,
         }],
+        &std::collections::BTreeSet::new(),
     )
     .expect("unique face appearance");
 
@@ -724,6 +725,7 @@ fn face_appearance_bindings_stay_unique_when_one_appearance_binds_many_faces() {
             owner: crate::materials::EntryOwner::Unknown,
             common_form: true,
         }],
+        &std::collections::BTreeSet::new(),
     )
     .expect("a face material attribute with two GUID operands selects none");
     let [loss] = losses.as_slice() else {
@@ -790,8 +792,12 @@ fn legacy_face_assignment_color_precedes_appearance_base_but_not_brep_color() {
     };
 
     let mut ir = make_ir();
-    crate::decode::resolve_face_appearance_bindings(&mut ir, std::slice::from_ref(&assignment))
-        .expect("legacy face assignment");
+    crate::decode::resolve_face_appearance_bindings(
+        &mut ir,
+        std::slice::from_ref(&assignment),
+        &std::collections::BTreeSet::new(),
+    )
+    .expect("legacy face assignment");
     assert_eq!(ir.geometry.faces[0].color, Some(assignment_color));
     assert_eq!(ir.model.appearance_bindings.len(), 1);
 
@@ -800,6 +806,7 @@ fn legacy_face_assignment_color_precedes_appearance_base_but_not_brep_color() {
     crate::decode::resolve_face_appearance_bindings(
         &mut explicit,
         std::slice::from_ref(&assignment),
+        &std::collections::BTreeSet::new(),
     )
     .expect("explicit face color");
     assert_eq!(explicit.geometry.faces[0].color, Some(explicit_color));
@@ -809,6 +816,7 @@ fn legacy_face_assignment_color_precedes_appearance_base_but_not_brep_color() {
     crate::decode::resolve_face_appearance_bindings(
         &mut no_asset,
         std::slice::from_ref(&assignment),
+        &std::collections::BTreeSet::new(),
     )
     .expect("face color independent of appearance lookup");
     assert_eq!(no_asset.geometry.faces[0].color, Some(assignment_color));
@@ -852,6 +860,7 @@ fn duplicate_face_assignments_with_conflicting_colors_state_none() {
     let losses = crate::decode::resolve_face_appearance_bindings(
         &mut ir,
         &[assignment(0.25), assignment(0.75)],
+        &std::collections::BTreeSet::new(),
     )
     .expect("the face states no colour");
     assert_eq!(ir.geometry.faces[0].color, None);

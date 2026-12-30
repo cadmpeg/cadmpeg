@@ -211,7 +211,7 @@ fn bind_loft_with(
             work,
             scan,
             &mut groups,
-            &headers,
+            &crate::design::decode::operands::face_sources::indexed_operand_headers(&headers),
             &resolution,
             (&scopes, &mut []),
         )

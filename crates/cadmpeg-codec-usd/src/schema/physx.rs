@@ -7,6 +7,8 @@
 //! joint degree of freedom, on the mimic joint's axes, or on another
 //! attribute of the schema resolves when the attribute is read.
 
+#![cfg_attr(not(test), deny(clippy::arithmetic_side_effects))]
+
 mod mujoco;
 mod newton;
 mod table;
@@ -61,14 +63,14 @@ impl Dim {
 
     const NONE: Self = Self::new(0, 0, 0, 0, false);
 
-    const fn over(self, other: Self) -> Self {
-        Self::new(
-            self.length - other.length,
-            self.mass - other.mass,
-            self.angle - other.angle,
-            self.time - other.time,
+    fn over(self, other: Self) -> Option<Self> {
+        Some(Self::new(
+            self.length.checked_sub(other.length)?,
+            self.mass.checked_sub(other.mass)?,
+            self.angle.checked_sub(other.angle)?,
+            self.time.checked_sub(other.time)?,
             self.degrees || other.degrees,
-        )
+        ))
     }
 
     pub(crate) fn dimension(self) -> cadmpeg_ir::design::units::Quantity {
@@ -102,7 +104,12 @@ impl Unit {
             Self::None => Vec::new(),
             Self::Fixed(dim) => vec![dim],
             Self::Joint { linear, angular } => vec![linear, angular],
-            Self::MimicGearing => vec![Dim::NONE, DEGREES.over(DISTANCE), DISTANCE.over(DEGREES)],
+            Self::MimicGearing => {
+                let mut out = vec![Dim::NONE];
+                out.extend(DEGREES.over(DISTANCE));
+                out.extend(DISTANCE.over(DEGREES));
+                out
+            }
             Self::Switched { off, on, .. } => vec![off, on],
             Self::Mode {
                 force,
@@ -343,6 +350,8 @@ pub(crate) fn read(
             let targets = prim.relationship_targets(&name);
             if !targets.is_empty() {
                 out.push((name, Read::Targets(targets)));
+            } else if !prim.authored_relationship_targets(&name).is_empty() {
+                out.push((name, Read::Targets(Vec::new())));
             }
             continue;
         }
@@ -418,7 +427,7 @@ fn resolve(
                     .and_then(JointType::of)
                     .map_or(follower, JointType::freedom),
             };
-            of(follower).over(of(reference))
+            of(follower).over(of(reference))?
         }
         Unit::Switched { switch, off, on } => {
             if crate::schema::boolean(prim, switch, issues).unwrap_or(false) {

@@ -6,13 +6,15 @@
 //! parameter-space packets, consolidated plane carriers, and consolidated UV
 //! pcurves.
 
+#![cfg_attr(not(test), deny(clippy::arithmetic_side_effects))]
+
 use cadmpeg_core::decode::View;
 use cadmpeg_core::CodecError;
 use cadmpeg_ir::geometry::{SolvedSurfaceGeometry, SurfaceGeometry};
 use cadmpeg_ir::math::Point3;
 use cadmpeg_ir::scalar::FinitePoint3;
 use cadmpeg_ir::scalar::IncreasingParameterInterval;
-use cadmpeg_ir::scalar::{FiniteReal, NonZeroLength, PositiveLength, PositiveReal};
+use cadmpeg_ir::scalar::{FiniteReal, PositiveLength, PositiveReal};
 use cadmpeg_ir::scalar::{FiniteVector, OrthonormalFrame3};
 use serde::{Deserialize, Serialize};
 use std::collections::{BTreeMap, HashMap};
@@ -125,13 +127,14 @@ pub(crate) enum B2ParameterPointPayload {
 
 impl B2ParameterPointPayload {
     pub(crate) const fn byte_len(&self, operand: CompactUnsigned) -> u8 {
-        let count = match self {
-            Self::Scalar { .. } => 1,
-            Self::TwoScalars { .. } => 2,
-            Self::ThreeScalars { .. } => 3,
-            Self::FiveScalars { .. } => 5,
+        let payload_len: u8 = match self {
+            Self::Scalar { .. } => 9,
+            Self::TwoScalars { .. } => 17,
+            Self::ThreeScalars { .. } => 25,
+            Self::FiveScalars { .. } => 41,
         };
-        operand.byte_len() + 1 + 8 * count
+        // wrapping-exception: CompactUnsigned::byte_len is in 1..=5 and payload_len is at most 41 (sum <= 46 <= u8::MAX).
+        operand.byte_len().wrapping_add(payload_len)
     }
 
     fn line(&self, control: u8) -> Option<LineRecord> {
@@ -155,20 +158,27 @@ impl B2ParameterPointPayload {
 }
 
 /// Stored scalar layout of a consolidated class-`0x27` plane.
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, cadmpeg_derive::WireCode)]
 #[serde(try_from = "u8", into = "u8")]
+#[wire(repr = u8, error_fmt = "unknown plane selector {value:#04x}")]
 pub(crate) enum B2PlaneCarrierLayout {
     /// Point and bounds; U is implicit +X.
+    #[wire(code = 0xec)]
     ImplicitX,
     /// Point, stored U-X component, and bounds; U-Y is zero.
+    #[wire(code = 0xe4)]
     DirectionX,
     /// Point, both stored XY components of U, and bounds.
+    #[wire(code = 0xc4)]
     DirectionXY,
     /// Point and bounds; U is implicit +Y.
+    #[wire(code = 0xdc)]
     ImplicitY,
     /// Point, stored U-Y component, and bounds; U-X is zero.
+    #[wire(code = 0xd4)]
     DirectionY,
     /// Origin XYZ and bounds; U is implicit +Y.
+    #[wire(code = 0xd8)]
     SpatialImplicitY,
 }
 
@@ -190,35 +200,6 @@ impl B2PlaneCarrierLayout {
                 Self::DirectionY => x == 0.0,
                 Self::DirectionXY => true,
             }
-    }
-}
-
-impl From<B2PlaneCarrierLayout> for u8 {
-    fn from(value: B2PlaneCarrierLayout) -> Self {
-        match value {
-            B2PlaneCarrierLayout::ImplicitX => 0xec,
-            B2PlaneCarrierLayout::DirectionX => 0xe4,
-            B2PlaneCarrierLayout::DirectionXY => 0xc4,
-            B2PlaneCarrierLayout::ImplicitY => 0xdc,
-            B2PlaneCarrierLayout::DirectionY => 0xd4,
-            B2PlaneCarrierLayout::SpatialImplicitY => 0xd8,
-        }
-    }
-}
-
-impl TryFrom<u8> for B2PlaneCarrierLayout {
-    type Error = String;
-
-    fn try_from(value: u8) -> Result<Self, Self::Error> {
-        match value {
-            0xec => Ok(Self::ImplicitX),
-            0xe4 => Ok(Self::DirectionX),
-            0xc4 => Ok(Self::DirectionXY),
-            0xdc => Ok(Self::ImplicitY),
-            0xd4 => Ok(Self::DirectionY),
-            0xd8 => Ok(Self::SpatialImplicitY),
-            other => Err(format!("unknown plane selector {other:#04x}")),
-        }
     }
 }
 
@@ -553,17 +534,19 @@ pub(in crate::families) fn b2_use_metadata_from_records(
                         .and_then(|byte| byte.checked_sub(0x80)),
                 ) {
                     let count = usize::from(count);
-                    let mut at = frame.payload + 1;
+                    let mut at = frame.payload.checked_add(1_usize);
                     let mut parsed = [0u32; 127];
-                    let mut valid = true;
-                    for value in parsed.iter_mut().take(count) {
-                        let Some(reference) = compact_int(data, &mut at) else {
-                            valid = false;
-                            break;
-                        };
-                        *value = reference;
+                    let mut valid = at.is_some();
+                    if let Some(cursor) = &mut at {
+                        for value in parsed.iter_mut().take(count) {
+                            let Some(reference) = compact_int(data, cursor) else {
+                                valid = false;
+                                break;
+                            };
+                            *value = reference;
+                        }
                     }
-                    if valid && at == end {
+                    if valid && at == Some(end) {
                         Some(parsed[..count].to_vec())
                     } else {
                         None
@@ -643,7 +626,7 @@ fn edge_nodes<'a>(
         let tail = *data.get(terminal_at)?;
         let terminal = allocation_reference(data, &mut at)?;
         let terminal_allowed = at == frame.end
-            && at == terminal_at + 1
+            && Some(at) == terminal_at.checked_add(1_usize)
             && (matches!(
                 (terminal.encoding, terminal.value),
                 (
@@ -725,12 +708,17 @@ pub(crate) fn b2_reference_lists_from_records(
     let mut lists = Vec::new();
     for frame in family_frames_from_records(records, ConsolidatedFamily::B, 0x37) {
         if frame.header_token != 5
-            || !matches!(frame.end - frame.payload, 0x22 | 0x24 | 0x26)
+            || !matches!(
+                frame.end.checked_sub(frame.payload),
+                Some(0x22 | 0x24 | 0x26)
+            )
             || frame.end.checked_sub(8).and_then(|at| f64_le(data, at)) != Some(FiniteReal::ONE)
         {
             continue;
         }
-        let refs_end = frame.end - 8;
+        let Some(refs_end) = frame.end.checked_sub(8_usize) else {
+            continue;
+        };
         let mut at = frame.payload;
         let mut references = Vec::new();
         let mut valid = true;
@@ -751,9 +739,12 @@ pub(crate) fn b2_reference_lists_from_records(
     lists
 }
 
-pub(in crate::families) fn b2_counted_owner_payload(
+pub(in crate::families) fn counted_owner_payload_and_tail(
     payload: &[u8],
-) -> Option<Vec<(u32, AllocationReferenceEncoding)>> {
+) -> Option<(
+    Vec<(u32, AllocationReferenceEncoding)>,
+    super::counted_owner_tail::CountedOwnerTail,
+)> {
     let count = payload.first().and_then(|lead| lead.checked_sub(0x80))?;
     if count == 0 {
         return None;
@@ -764,12 +755,14 @@ pub(in crate::families) fn b2_counted_owner_payload(
         let reference = allocation_reference(payload, &mut at)?;
         refs.push((reference.value, reference.encoding));
     }
-    let tail = payload.get(at..)?;
-    if tail.is_empty() {
-        return None;
-    }
-    super::counted_owner_tail::CountedOwnerTail::new(tail.to_vec())?;
-    Some(refs)
+    let tail = super::counted_owner_tail::CountedOwnerTail::new(payload.get(at..)?.to_vec())?;
+    Some((refs, tail))
+}
+
+pub(in crate::families) fn b2_counted_owner_payload(
+    payload: &[u8],
+) -> Option<Vec<(u32, AllocationReferenceEncoding)>> {
+    counted_owner_payload_and_tail(payload).map(|(refs, _)| refs)
 }
 
 pub(crate) fn b2_counted_owners_from_records(
@@ -781,35 +774,13 @@ pub(crate) fn b2_counted_owners_from_records(
         if b2_owner_packet_from_frame(data, frame, source_index).is_some() {
             continue;
         }
-        let Some(count) = data
-            .get(frame.payload)
-            .and_then(|lead| lead.checked_sub(0x80))
+        let Some((refs, tail)) = data
+            .get(frame.payload..frame.end)
+            .and_then(counted_owner_payload_and_tail)
         else {
             continue;
         };
-        if count == 0 {
-            continue;
-        }
-        let mut at = frame.payload + 1;
-        let mut references = Vec::new();
-        let mut reference_encodings = Vec::new();
-        let mut valid = true;
-        for _ in 0..count {
-            let Some(reference) = allocation_reference(data, &mut at) else {
-                valid = false;
-                break;
-            };
-            references.push(reference.value);
-            reference_encodings.push(reference.encoding);
-        }
-        if !valid || at >= frame.end {
-            continue;
-        }
-        let Some(tail) =
-            super::counted_owner_tail::CountedOwnerTail::new(data[at..frame.end].to_vec())
-        else {
-            continue;
-        };
+        let (references, reference_encodings) = refs.into_iter().unzip();
         owners.push(B2CountedOwner {
             pos: frame.pos,
             source_index,
@@ -870,7 +841,12 @@ pub(crate) fn b2_owner_identity_targets_from_records(
     let mut allocation = Vec::<usize>::new();
     let mut targets = Vec::new();
     for (index, record) in records.iter().enumerate() {
-        if index > 0 && !crate::wire::records::records_are_contiguous(&records[index - 1..=index]) {
+        if index > 0
+            && !index
+                .checked_sub(1_usize)
+                .and_then(|prev| records.get(prev..=index))
+                .is_some_and(crate::wire::records::records_are_contiguous)
+        {
             allocation.clear();
         }
         if ends_allocation_group(data, record) {
@@ -1035,7 +1011,16 @@ pub(crate) fn b2_owner_charts_from_records(
                 return None;
             }
             let owner = owners.get(&(owner_record.source_index(), owner_record.byte_offset()))?;
-            let bridge = owner_chart_bridge(data, references, carrier_kind)?;
+            let mut frames = family_frames_from_records(
+                std::slice::from_ref(references),
+                ConsolidatedFamily::B,
+                0x37,
+            );
+            let bridge_frame = frames.next()?;
+            if frames.next().is_some() {
+                return None;
+            }
+            let bridge = parse_owner_chart_bridge(data, bridge_frame, carrier_kind, true)?;
             let points = [
                 parameter_points.get(&side_05.byte_offset())?,
                 parameter_points.get(&side_09.byte_offset())?,
@@ -1063,17 +1048,30 @@ pub(crate) fn b2_owner_charts_from_records(
     charts
 }
 
-fn owner_chart_bridge(
+pub(in crate::families) fn read_count5_owner_chart_tail(
     data: &[u8],
-    record: &ConsolidatedRecord,
-    carrier: B2OwnerChartCarrier,
-) -> Option<B2OwnerChartBridge> {
-    let mut frames =
-        family_frames_from_records(std::slice::from_ref(record), ConsolidatedFamily::B, 0x37);
-    let frame = frames.next()?;
-    if frames.next().is_some() {
+    at: &mut usize,
+) -> Option<(PositiveLength, [u8; 2], [u8; 2])> {
+    let mut view = View::over_retained(data.get(*at..)?);
+    if view.u8()? != 0x05 {
         return None;
     }
+    let radius = PositiveLength::new(FiniteReal::new(view.f64_le()?)?.get())?;
+    let middle = [view.u8()?, view.u8()?];
+    if view.take(8)? != [0; 8] {
+        return None;
+    }
+    let terminal = [view.u8()?, view.u8()?];
+    *at = at.checked_add(21)?;
+    Some((radius, middle, terminal))
+}
+
+fn parse_owner_chart_bridge(
+    data: &[u8],
+    frame: ConsolidatedFrame,
+    carrier: B2OwnerChartCarrier,
+    require_unit_carrier_ref: bool,
+) -> Option<B2OwnerChartBridge> {
     if frame.header_token != 5 {
         return None;
     }
@@ -1082,7 +1080,7 @@ fn owner_chart_bridge(
         0x88 => 8,
         _ => return None,
     };
-    let mut at = frame.payload + 1;
+    let mut at = frame.payload.checked_add(1_usize)?;
     let mut references = [None; 8];
     for slot in references.iter_mut().take(count) {
         let reference = allocation_reference(data, &mut at)?;
@@ -1092,7 +1090,7 @@ fn owner_chart_bridge(
         });
     }
     let carrier_reference = references[0]?;
-    if carrier_reference.value != 1
+    if (require_unit_carrier_ref && carrier_reference.value != 1)
         || (count == 8
             && carrier_reference.encoding != AllocationReferenceEncoding::BackwardDistance)
     {
@@ -1107,21 +1105,16 @@ fn owner_chart_bridge(
     if carrier_selector != expected_selector {
         return None;
     }
-    at += 1;
+    at = at.checked_add(1_usize)?;
     if count == 5 {
-        let unit_token = *data.get(at)?;
-        let construction_radius = PositiveLength::new(f64_le(data, at + 1)?.get())?;
+        let (construction_radius, middle_bytes, terminal_bytes) =
+            read_count5_owner_chart_tail(data, &mut at)?;
         let middle_controls = [
-            CatiaOwnerChartMiddleControl::from_byte(*data.get(at + 9)?)?,
-            CatiaOwnerChartMiddleControl::from_byte(*data.get(at + 10)?)?,
+            CatiaOwnerChartMiddleControl::from_byte(middle_bytes[0])?,
+            CatiaOwnerChartMiddleControl::from_byte(middle_bytes[1])?,
         ];
-        let zeros = data.get(at + 11..at + 19)?;
-        let terminal_control = CatiaOwnerChartTerminalControl::from_byte(*data.get(at + 19)?)?;
-        if unit_token != 0x05
-            || zeros != [0; 8]
-            || data.get(at + 20) != Some(&0x05)
-            || at + 21 != frame.end
-        {
+        let terminal_control = CatiaOwnerChartTerminalControl::from_byte(terminal_bytes[0])?;
+        if terminal_bytes[1] != 0x05 || at != frame.end {
             return None;
         }
         let [Some(carrier_surface), Some(support_surface_0), Some(support_surface_1), Some(support_pcurve_0), Some(support_pcurve_1), ..] =
@@ -1139,14 +1132,14 @@ fn owner_chart_bridge(
             construction_radius,
         })
     } else {
-        let control_tokens: [u8; 3] = data.get(at..at + 3)?.try_into().ok()?;
-        let zeros = data.get(at + 3..at + 11)?;
-        let terminal_control = *data.get(at + 11)?;
+        let control_tokens: [u8; 3] = data.get(at..at.checked_add(3_usize)?)?.try_into().ok()?;
+        let zeros = data.get(at.checked_add(3_usize)?..at.checked_add(11_usize)?)?;
+        let terminal_control = *data.get(at.checked_add(11_usize)?)?;
         if control_tokens != [0x09, 0x05, 0x05]
             || zeros != [0; 8]
             || terminal_control != 0x01
-            || data.get(at + 12) != Some(&0x05)
-            || at + 13 != frame.end
+            || data.get(at.checked_add(12_usize)?) != Some(&0x05)
+            || at.checked_add(13_usize)? != frame.end
         {
             return None;
         }
@@ -1169,23 +1162,30 @@ pub(crate) fn b2_rolling_ball_constructions_from_records(
     let mut constructions = Vec::new();
     for (index, record) in records.iter().enumerate() {
         let candidate = (|| {
-            if record.family() != ConsolidatedFamily::B
-                || record.class() != 0x37
-                || record.header_token() != 5
-            {
+            let mut frames = family_frames_from_records(
+                std::slice::from_ref(record),
+                ConsolidatedFamily::B,
+                0x37,
+            );
+            let frame = frames.next()?;
+            let B2OwnerChartBridge::SupportedSurface {
+                pos,
+                carrier_surface,
+                support_surfaces,
+                support_pcurves,
+                middle_controls,
+                terminal_control,
+                construction_radius,
+            } = parse_owner_chart_bridge(data, frame, B2OwnerChartCarrier::A32, false)?
+            else {
                 return None;
-            }
-            let payload = record.payload()?;
-            if payload.len() != 28 || data.get(payload.start) != Some(&0x85) {
-                return None;
-            }
-            let mut at = payload.start + 1;
+            };
             let references = [
-                allocation_reference(data, &mut at)?,
-                allocation_reference(data, &mut at)?,
-                allocation_reference(data, &mut at)?,
-                allocation_reference(data, &mut at)?,
-                allocation_reference(data, &mut at)?,
+                carrier_surface,
+                support_surfaces[0],
+                support_surfaces[1],
+                support_pcurves[0],
+                support_pcurves[1],
             ];
             if references.iter().any(|reference| {
                 reference.encoding != AllocationReferenceEncoding::BackwardDistance
@@ -1193,19 +1193,6 @@ pub(crate) fn b2_rolling_ball_constructions_from_records(
             }) {
                 return None;
             }
-            if data.get(at..at + 2) != Some(&[0x11, 0x05][..])
-                || data.get(at + 12..at + 20) != Some(&[0; 8][..])
-                || data.get(at + 20..at + 22) != Some(&[0x01, 0x05][..])
-                || at + 22 != payload.end
-            {
-                return None;
-            }
-            let construction_radius = PositiveLength::new(f64_le(data, at + 2)?.get())?;
-            let middle_controls = [
-                CatiaOwnerChartMiddleControl::from_byte(*data.get(at + 10)?)?,
-                CatiaOwnerChartMiddleControl::from_byte(*data.get(at + 11)?)?,
-            ];
-            let terminal_control = CatiaOwnerChartTerminalControl::from_byte(*data.get(at + 20)?)?;
             let target = |slot: usize, family: ConsolidatedFamily, class: u8| {
                 let distance = usize::try_from(references[slot].value).ok()?;
                 let target_index = index.checked_sub(distance)?;
@@ -1217,7 +1204,7 @@ pub(crate) fn b2_rolling_ball_constructions_from_records(
                 .then_some(target.byte_offset())
             };
             Some(B2RollingBallConstruction {
-                pos: record.byte_offset(),
+                pos,
                 source_index: record.source_index(),
                 carrier_pos: target(0, ConsolidatedFamily::A, 0x32)?,
                 support_surface_positions: [
@@ -1283,7 +1270,11 @@ fn is_chart_boundary(
     boundary: f64,
     range: [f64; 2],
 ) -> bool {
-    if is_constant_line(point, 1 - side_axis, [boundary, range[0], range[1]]) {
+    if is_constant_line(
+        point,
+        usize::from(side_axis == 0),
+        [boundary, range[0], range[1]],
+    ) {
         return true;
     }
     let half_span = range[1] * 0.5 - range[0] * 0.5;
@@ -1297,7 +1288,7 @@ fn is_chart_boundary(
             if axis == side_axis
                 && near(first, -half_span)
                 && near(origin[axis], midpoint)
-                && near(origin[1 - axis], boundary)
+                && near(origin[usize::from(axis == 0)], boundary)
     )
 }
 
@@ -1310,7 +1301,7 @@ fn b2_fixed_owner_packet(
     if data.get(frame.payload) != Some(&0x89) {
         return None;
     }
-    let mut at = frame.payload + 1;
+    let mut at = frame.payload.checked_add(1_usize)?;
     let mut references = [0u32; 9];
     let mut identity_encodings = [B2OwnerIdentityEncoding::RawU8; 9];
     for (index, (reference, identity_encoding)) in references
@@ -1329,7 +1320,7 @@ fn b2_fixed_owner_packet(
             }
             B2OwnerReferenceEncoding::WidthCodedStrong => {
                 let value = u32::from(*data.get(at)?);
-                at += 1;
+                at = at.checked_add(1_usize)?;
                 (value, B2OwnerIdentityEncoding::RawU8)
             }
             B2OwnerReferenceEncoding::AllCompact => compact_owner_identity(data, &mut at)?,
@@ -1382,21 +1373,8 @@ fn b2_owner_numeric_tail(data: &[u8]) -> Option<CatiaOwnerNumericTail> {
     if header[0] != 0x84 || !matches!(header[1], 0x41 | 0xc1) || header[4] != 0x0d {
         return None;
     }
-
-    let values = read_f64_array::<4>(data, 5)?.map(FiniteReal::get);
-    let lower = [values[0], values[1]];
-    let upper = [values[2], values[3]];
-    if data.get(37) != Some(&0x01) {
-        return None;
-    }
-    let mut view = View::over_retained(data);
-    view.seek(38)?;
-    let mut bounds = [[0.0; 2]; 3];
-    for bound in &mut bounds {
-        bound[0] = view.f32_le()?;
-        bound[1] = view.f32_le()?;
-    }
-    CatiaOwnerNumericTail::new(header, lower, upper, bounds)
+    let parsed = super::counted_owner_tail::read_owner_numeric_bounds(data, 5)?;
+    CatiaOwnerNumericTail::new(header, parsed.lower, parsed.upper, parsed.bounds)
 }
 
 pub(crate) fn b2_class5b5c_records_from_records(
@@ -1434,7 +1412,7 @@ pub(in crate::families) fn b2_face_nodes_5f_from_records<'a>(
         if data.get(frame.payload) != Some(&0x82) {
             return None;
         }
-        let mut at = frame.payload + 1;
+        let mut at = frame.payload.checked_add(1_usize)?;
         let (target_encoding, target) = if data.get(at) == Some(&0x0a) {
             (
                 B2FaceNode5fTargetEncoding::TaggedU16Strong,
@@ -1536,9 +1514,14 @@ pub(crate) fn b2_adjacent_face_counted_owners_from_records(
     }
     let mut adjacent = Vec::new();
     for (&(source_index, _), &(face_index, face_node)) in &nodes {
-        if let Some(next_record) = records.get(face_index + 1) {
+        if let Some((next_index, next_record)) = face_index
+            .checked_add(1_usize)
+            .and_then(|next_index| Some((next_index, records.get(next_index)?)))
+        {
             if next_record.source_index() == source_index
-                && records_are_contiguous(&records[face_index..=face_index + 1])
+                && records
+                    .get(face_index..=next_index)
+                    .is_some_and(records_are_contiguous)
             {
                 let owner_pos = (source_index, next_record.byte_offset());
                 if let Some((_, owner)) = owners.get(&owner_pos) {
@@ -1562,7 +1545,10 @@ pub(crate) fn b2_adjacent_face_counted_owners_from_records(
             && face_node.terminal[1] == 0x03
         {
             let loop_ordinal = usize::from(face_node.terminal[0] >> 2);
-            if let Some(target_loop_idx) = face_index.checked_add(1 + loop_ordinal) {
+            if let Some(target_loop_idx) = loop_ordinal
+                .checked_add(1_usize)
+                .and_then(|offset| face_index.checked_add(offset))
+            {
                 if let Some(target_record) = records.get(target_loop_idx) {
                     let owner_pos = (source_index, target_record.byte_offset());
                     if target_record.source_index() != source_index
@@ -1579,8 +1565,11 @@ pub(crate) fn b2_adjacent_face_counted_owners_from_records(
                             continue;
                         }
                         let surf_ordinal = usize::try_from(face_node.target).ok();
-                        let target_surf_idx =
-                            surf_ordinal.and_then(|ordinal| face_index.checked_add(1 + ordinal));
+                        let target_surf_idx = surf_ordinal.and_then(|ordinal| {
+                            ordinal
+                                .checked_add(1_usize)
+                                .and_then(|offset| face_index.checked_add(offset))
+                        });
                         let owner_surf_dist = owner
                             .references
                             .last()
@@ -1626,11 +1615,11 @@ pub(crate) fn b2_parameter_points_from_records<'a>(
             return None;
         }
         let bytes = data.get(frame.payload..frame.end)?;
-        let mut at = 0;
+        let mut at = 0_usize;
         let operand = CompactUnsigned::read(bytes, &mut at)?;
         let control = *bytes.get(at)?;
-        at += 1;
-        let payload = match bytes.len() - at {
+        at = at.checked_add(1_usize)?;
+        let payload = match bytes.len().checked_sub(at)? {
             8 => B2ParameterPointPayload::Scalar {
                 value: f64_le(bytes, at)?,
             },
@@ -1681,18 +1670,22 @@ pub(crate) fn b2_plane_carriers_from_records(
         let Some(&marker) = data.get(range.start) else {
             continue;
         };
-        let Some(&selector) = data.get(range.start + 1) else {
+        let Some(&selector) = range.start.checked_add(1_usize).and_then(|at| data.get(at)) else {
             continue;
         };
         if marker != 0xb4 {
             continue;
         }
-        let Some(lane) = data.get(range.start + 2..range.end) else {
+        let Some(lane) = range
+            .start
+            .checked_add(2_usize)
+            .and_then(|start| data.get(start..range.end))
+        else {
             continue;
         };
         let payload = if let Ok(layout) = B2PlaneCarrierLayout::try_from(selector) {
             let count = layout.scalar_count();
-            if lane.len() != count * size_of::<f64>() {
+            if count.checked_mul(size_of::<f64>()) != Some(lane.len()) {
                 continue;
             }
             let Some(scalars) = finite_f64_lane(lane) else {
@@ -1799,7 +1792,7 @@ pub(in crate::families) fn b2_class25_descriptors_from_records(
             let mut at = frame.payload;
             let record_id = compact_int(data, &mut at)?;
             let control = *data.get(at)?;
-            at += 1;
+            at = at.checked_add(1_usize)?;
             if !matches!(control, 0x02 | 0x0a) {
                 return None;
             }
@@ -1943,7 +1936,7 @@ pub(in crate::families) fn b2_spatial_circles_from_records<'a>(
 
 fn parse_b2_spatial_circle(data: &[u8], frame: ConsolidatedFrame) -> Option<B2SpatialCircle> {
     let values = read_f64_array::<14>(data, frame.payload)?;
-    if frame.end.checked_sub(frame.payload)? != 14 * size_of::<f64>() {
+    if frame.end.checked_sub(frame.payload)? != 14_usize.checked_mul(size_of::<f64>())? {
         return None;
     }
     let center = FinitePoint3::from_coordinates(values[0], values[1], values[2]);
@@ -2056,28 +2049,41 @@ pub(crate) fn b2_revolutions_from_records<'a>(
         }) else {
             continue;
         };
-        if frame.end - p != 0xae
-            || data.get(p + 131..p + 133) != Some(&[0x05, 0x05])
-            || f64_le(data, p + 141) != Some(FiniteReal::ONE)
-            || f64_le(data, p + 149) != Some(FiniteReal::ONE)
-            || f64_le(data, p + 157) != Some(FiniteReal::ZERO)
-            || data.get(p + 165) != Some(&0x01)
+        if frame.end.checked_sub(p) != Some(0xae)
+            || p.checked_add(131_usize)
+                .zip(p.checked_add(133_usize))
+                .and_then(|(s, e)| data.get(s..e))
+                != Some(&[0x05, 0x05])
+            || p.checked_add(141_usize).and_then(|at| f64_le(data, at)) != Some(FiniteReal::ONE)
+            || p.checked_add(149_usize).and_then(|at| f64_le(data, at)) != Some(FiniteReal::ONE)
+            || p.checked_add(157_usize).and_then(|at| f64_le(data, at)) != Some(FiniteReal::ZERO)
+            || p.checked_add(165_usize).and_then(|at| data.get(at)) != Some(&0x01)
         {
             continue;
         }
-        let Some(profile_reference) = View::u16_le_at(data, p + 1) else {
+        let Some(profile_reference) = p
+            .checked_add(1_usize)
+            .and_then(|at| View::u16_le_at(data, at))
+        else {
             continue;
         };
-        let Some(axis_frame) = read_f64_array::<12>(data, p + 3) else {
+        let Some(axis_frame) = p
+            .checked_add(3_usize)
+            .and_then(|at| read_f64_array::<12>(data, at))
+        else {
             continue;
         };
-        let Some(bounds) = read_f64_array::<4>(data, p + 99) else {
+        let Some(bounds) = p
+            .checked_add(99_usize)
+            .and_then(|at| read_f64_array::<4>(data, at))
+        else {
             continue;
         };
-        let Some(angular_scale) = f64_le(data, p + 133) else {
+        let Some(angular_scale) = p.checked_add(133_usize).and_then(|at| f64_le(data, at)) else {
             continue;
         };
-        let Some(mean_angle_parameter) = f64_le(data, p + 166) else {
+        let Some(mean_angle_parameter) = p.checked_add(166_usize).and_then(|at| f64_le(data, at))
+        else {
             continue;
         };
         let origin = FinitePoint3::from_coordinates(axis_frame[0], axis_frame[1], axis_frame[2]);
@@ -2179,7 +2185,7 @@ pub(crate) fn b2_line_profiles_from_records<'a>(
     records: &'a [ConsolidatedRecord],
 ) -> impl Iterator<Item = B2LineProfile> + 'a {
     family_frames_from_records(records, ConsolidatedFamily::B, 0x0e).filter_map(|frame| {
-        if frame.end - frame.payload != 9 * 8 {
+        if frame.end.checked_sub(frame.payload) != Some(9 * 8) {
             return None;
         }
         let values = read_f64_array::<9>(data, frame.payload)?;
@@ -2244,25 +2250,12 @@ pub(in crate::families) fn b2_cone_geometry(cone: &ConeChart) -> SurfaceGeometry
 
 #[must_use]
 pub(in crate::families) fn b2_sphere_geometry(sphere: &SphereChart) -> SurfaceGeometry {
-    SurfaceGeometry::Solved(SolvedSurfaceGeometry::Sphere(
-        cadmpeg_ir::geometry::analytic::SphereSurface::new(
-            sphere.center,
-            sphere.frame.into(),
-            NonZeroLength::from(sphere.radius),
-        ),
-    ))
+    SurfaceGeometry::Solved(SolvedSurfaceGeometry::Sphere(sphere.surface()))
 }
 
 #[must_use]
 pub(in crate::families) fn b2_torus_geometry(torus: &TorusChart) -> SurfaceGeometry {
-    SurfaceGeometry::Solved(SolvedSurfaceGeometry::Torus(
-        cadmpeg_ir::geometry::analytic::TorusSurface::new(
-            torus.center,
-            torus.frame.into(),
-            torus.major_radius,
-            NonZeroLength::from(torus.minor_radius),
-        ),
-    ))
+    SurfaceGeometry::Solved(SolvedSurfaceGeometry::Torus(torus.surface()))
 }
 
 /// Decode standalone `b2 03 28` analytic cylinder supports.
@@ -2296,8 +2289,10 @@ pub(crate) fn b2_circles_from_records<'a>(
     std::iter::from_fn(move || loop {
         let frame = frames.next()?;
         let pos = frame.pos;
-        let Some(layout) = u8::try_from(frame.end - frame.payload)
-            .ok()
+        let Some(layout) = frame
+            .end
+            .checked_sub(frame.payload)
+            .and_then(|len| u8::try_from(len).ok())
             .and_then(|layout| {
                 crate::families::b2::records::CatiaCircleLayout::try_from(layout).ok()
             })
@@ -2314,11 +2309,20 @@ pub(crate) fn b2_circles_from_records<'a>(
         let Some(values) = read_f64_array::<5>(data, at) else {
             continue;
         };
-        let values_end = at + 5 * size_of::<f64>();
-        if values_end + 9 != frame.end || data.get(values_end) != Some(&0x01) {
+        let Some(values_end) = 5_usize
+            .checked_mul(size_of::<f64>())
+            .and_then(|len| at.checked_add(len))
+        else {
+            continue;
+        };
+        if values_end.checked_add(9_usize) != Some(frame.end) || data.get(values_end) != Some(&0x01)
+        {
             continue;
         }
-        let Some(chart_shift) = f64_le(data, values_end + 1) else {
+        let Some(chart_shift) = values_end
+            .checked_add(1_usize)
+            .and_then(|at| f64_le(data, at))
+        else {
             continue;
         };
         let center_pair = FiniteVector::from([values[0], values[1]]);
@@ -2363,10 +2367,10 @@ pub(in crate::families) fn b2_edge_parameters_from_records<'a>(
 ) -> impl Iterator<Item = B2EdgeParameters> + 'a {
     family_frames_from_records(records, ConsolidatedFamily::B, 0x23).filter_map(move |frame| {
         let pos = frame.pos;
-        if frame.end - frame.payload != 0x4e {
+        if frame.end.checked_sub(frame.payload) != Some(0x4e) {
             return None;
         }
-        let values = read_f64_array::<9>(data, frame.payload + 6)?;
+        let values = read_f64_array::<9>(data, frame.payload.checked_add(6_usize)?)?;
         let tolerance = values[2];
         let values = values.map(FiniteReal::get);
         let range = IncreasingParameterInterval::new([values[0], values[1]])?;
@@ -2426,10 +2430,17 @@ pub(in crate::families) fn b2_offset_supports_from_records(
     offsets
 }
 
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(in crate::families) enum OffsetSupportBinding {
+    Bound(usize),
+    Missing,
+    Ambiguous,
+}
+
 pub(in crate::families) fn offset_support_carriers(
     offsets: &[B2OffsetSupport],
     carriers: &[FreeformSurface],
-) -> Vec<Option<usize>> {
+) -> Vec<OffsetSupportBinding> {
     const RELATIVE_PARAMETER_TOLERANCE: f64 = 1e-3;
     let mut bindings = Vec::new();
     for offset in offsets {
@@ -2468,45 +2479,32 @@ pub(in crate::families) fn offset_support_carriers(
                 ambiguous = true;
             }
         }
-        bindings.push(if ambiguous { None } else { selected });
+        bindings.push(if ambiguous {
+            OffsetSupportBinding::Ambiguous
+        } else {
+            selected.map_or(OffsetSupportBinding::Missing, OffsetSupportBinding::Bound)
+        });
     }
     bindings
 }
 
 /// Selected class of a fixed-nine owner identity target.
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, cadmpeg_derive::WireCode)]
 #[serde(try_from = "u8", into = "u8")]
+#[wire(repr = u8, error_fmt = "target_class {value:#x} is not 0x5d or 0x5e")]
 pub(crate) enum CatiaOwnerIdentityClass {
     /// Class-`0x5d` vertex record.
+    #[wire(code = 0x5d)]
     Vertex,
     /// Class-`0x5e` edge record.
+    #[wire(code = 0x5e)]
     Edge,
 }
 
-impl From<CatiaOwnerIdentityClass> for u8 {
-    fn from(value: CatiaOwnerIdentityClass) -> Self {
-        match value {
-            CatiaOwnerIdentityClass::Vertex => 0x5d,
-            CatiaOwnerIdentityClass::Edge => 0x5e,
-        }
-    }
-}
-
-impl TryFrom<u8> for CatiaOwnerIdentityClass {
-    type Error = String;
-
-    fn try_from(value: u8) -> Result<Self, Self::Error> {
-        match value {
-            0x5d => Ok(Self::Vertex),
-            0x5e => Ok(Self::Edge),
-            other => Err(format!("target_class {other:#x} is not 0x5d or 0x5e")),
-        }
-    }
-}
-
 /// Payload-layout discriminator of a consolidated arc-length circle.
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, cadmpeg_derive::WireCode)]
 #[serde(try_from = "u8", into = "u8")]
+#[wire(repr = u8, start = 0x32, error_fmt = "layout {value:#x} is not 0x32..=0x34")]
 pub(crate) enum CatiaCircleLayout {
     /// Identity packed in six bits (`0x32`).
     PackedSix,
@@ -2516,58 +2514,17 @@ pub(crate) enum CatiaCircleLayout {
     Word,
 }
 
-impl From<CatiaCircleLayout> for u8 {
-    fn from(value: CatiaCircleLayout) -> Self {
-        match value {
-            CatiaCircleLayout::PackedSix => 0x32,
-            CatiaCircleLayout::Byte => 0x33,
-            CatiaCircleLayout::Word => 0x34,
-        }
-    }
-}
-
-impl TryFrom<u8> for CatiaCircleLayout {
-    type Error = String;
-
-    fn try_from(value: u8) -> Result<Self, Self::Error> {
-        match value {
-            0x32 => Ok(Self::PackedSix),
-            0x33 => Ok(Self::Byte),
-            0x34 => Ok(Self::Word),
-            other => Err(format!("layout {other:#x} is not 0x32..=0x34")),
-        }
-    }
-}
-
 /// Reference-token dialect of a consolidated surface of revolution.
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, cadmpeg_derive::WireCode)]
 #[serde(try_from = "u8", into = "u8")]
+#[wire(repr = u8, error_fmt = "reference_token {value:#x} is not 0x08 or 0x0a")]
 pub(crate) enum CatiaRevolutionReferenceToken {
     /// Reference lead `0x08` followed by a two-byte value.
+    #[wire(code = 0x08)]
     Lead08,
     /// Reference lead `0x0a` followed by a two-byte value.
+    #[wire(code = 0x0a)]
     Lead0a,
-}
-
-impl From<CatiaRevolutionReferenceToken> for u8 {
-    fn from(value: CatiaRevolutionReferenceToken) -> Self {
-        match value {
-            CatiaRevolutionReferenceToken::Lead08 => 0x08,
-            CatiaRevolutionReferenceToken::Lead0a => 0x0a,
-        }
-    }
-}
-
-impl TryFrom<u8> for CatiaRevolutionReferenceToken {
-    type Error = String;
-
-    fn try_from(value: u8) -> Result<Self, Self::Error> {
-        match value {
-            0x08 => Ok(Self::Lead08),
-            0x0a => Ok(Self::Lead0a),
-            other => Err(format!("reference_token {other:#x} is not 0x08 or 0x0a")),
-        }
-    }
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -2617,34 +2574,14 @@ impl CatiaOwnerChartTerminalControl {
 }
 
 /// Record class of a consolidated B-family class-`0x5b` or class-`0x5c` frame.
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, cadmpeg_derive::WireCode)]
 #[serde(try_from = "u8", into = "u8")]
+#[wire(repr = u8, start = 0x5b, error_fmt = "class {value:#x} is not 0x5b or 0x5c")]
 pub(crate) enum CatiaClass5b5c {
     /// Class `0x5b`.
     Class5b,
     /// Class `0x5c`.
     Class5c,
-}
-
-impl From<CatiaClass5b5c> for u8 {
-    fn from(value: CatiaClass5b5c) -> Self {
-        match value {
-            CatiaClass5b5c::Class5b => 0x5b,
-            CatiaClass5b5c::Class5c => 0x5c,
-        }
-    }
-}
-
-impl TryFrom<u8> for CatiaClass5b5c {
-    type Error = String;
-
-    fn try_from(value: u8) -> Result<Self, Self::Error> {
-        match value {
-            0x5b => Ok(Self::Class5b),
-            0x5c => Ok(Self::Class5c),
-            other => Err(format!("class {other:#x} is not 0x5b or 0x5c")),
-        }
-    }
 }
 
 pub(crate) struct PackedRoster<'a> {
@@ -2659,8 +2596,16 @@ impl PackedRoster<'_> {
     }
 
     pub(crate) fn member_bit(&self, index: usize) -> bool {
-        let bit = index + 4;
-        self.packed[bit / 8] & (1 << (bit % 8)) != 0
+        let Some(bit) = index.checked_add(4_usize) else {
+            return false;
+        };
+        let Some(&byte) = self.packed.get(bit / 8) else {
+            return false;
+        };
+        let Ok(shift) = u32::try_from(bit % 8) else {
+            return false;
+        };
+        1_u8.checked_shl(shift).is_some_and(|mask| byte & mask != 0)
     }
 }
 
@@ -2672,20 +2617,23 @@ pub(crate) fn packed_roster(payload: &[u8]) -> Option<PackedRoster<'_>> {
     if count == 0 {
         return None;
     }
-    let mut at = 1;
+    let mut at = 1_usize;
     for _ in 0..count {
         allocation_reference(payload, &mut at)?;
     }
-    let width = (count + 4).div_ceil(8);
+    let total_bits = count.checked_add(4_usize)?;
+    let width = total_bits.div_ceil(8);
     let tail = payload.get(at..)?;
-    let zero_prefix = tail.len() == width + 2 && tail.first() == Some(&0);
+    let zero_prefix = Some(tail.len()) == width.checked_add(2_usize) && tail.first() == Some(&0);
     let tail = if zero_prefix { tail.get(1..)? } else { tail };
     let (&terminal, packed) = tail.split_last()?;
-    let used_last_bits = (count + 4) % 8;
-    if terminal != 0x03
-        || packed.len() != width
-        || used_last_bits != 0 && packed.last()? >> used_last_bits != 0
-    {
+    let used_last_bits = u32::try_from(total_bits % 8).ok()?;
+    let has_trailing_bits = used_last_bits != 0
+        && packed
+            .last()?
+            .checked_shr(used_last_bits)
+            .is_none_or(|bits| bits != 0);
+    if terminal != 0x03 || packed.len() != width || has_trailing_bits {
         return None;
     }
     Some(PackedRoster {

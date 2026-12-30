@@ -8,19 +8,19 @@ use cadmpeg_ir::math::Vector3;
 use cadmpeg_ir::scalar::FinitePoint3;
 
 use crate::design::extrude::{
-    ExtrudeClass, ReadDirection, ReadDirectionSource, ReadExtent, ReadExtrude, ReadInnerTaper,
-    ReadSide, ReadTermination, SideNames,
+    ExtrudeClass, ReadDirection, ReadDirectionSource, ReadExtrude, ReadInnerTaper, ReadSide,
+    ReadTermination, SideNames,
 };
-use crate::design::operand::ReadProfile;
+use crate::design::operand::{ReadExtent, ReadProfile};
 
 use super::{
-    face_maker_loops, geometry_limit, kinds, stated_boolean, symmetric_span, Angle, BodyForm,
+    extent_span, face_maker_loops, geometry_limit, kinds, stated_boolean, Angle, BodyForm,
     Construction, ConstructionInput, Dimension, Extrude, ExtrudeDirection, ExtrudeDraft,
     ExtrudeOrigin, FeatureOperation, HoleDraft, InputReference, Length, Limit, LoopNesting,
     LossNote, NativeOption, SketchPlane, SolidOutput, Span, Stating, UnitVector3,
 };
 
-const EPS_OFFSET_PERPENDICULAR: f64 = 1e-9;
+use crate::native::PERPENDICULAR_TOLERANCE as EPS_OFFSET_PERPENDICULAR;
 
 pub(super) fn state(
     read: &ReadExtrude,
@@ -36,34 +36,22 @@ pub(super) fn state(
     let direction = stated_direction(&read.direction, read, stating, &mut dropped);
     let travel = travel_direction(read, stating);
     let against = travel.map(UnitVector3::reversed);
-    let (span, first, second) = match &read.extent {
-        ReadExtent::OneSided { side } => (
-            Some(Span::one_side(side_limit(
+    let (first, second) = match &read.extent {
+        ReadExtent::OneSided(side) | ReadExtent::Symmetric(side) => (Some(side), None),
+        ReadExtent::TwoSided { first, second } => (Some(first), Some(second)),
+    };
+    let span = extent_span(
+        &read.extent,
+        |side, reversed, dropped| {
+            side_limit(
                 side,
                 stating,
-                travel,
-                &mut dropped,
-            ))),
-            Some(side),
-            None,
-        ),
-        ReadExtent::TwoSided { first, second } => (
-            Some(Span::between(
-                side_limit(second, stating, against, &mut dropped),
-                side_limit(first, stating, travel, &mut dropped),
-            )),
-            Some(first),
-            Some(second),
-        ),
-        ReadExtent::Symmetric { side } => (
-            symmetric_span(&side_limit(side, stating, travel, &mut dropped)).or_else(|| {
-                dropped.push("mirrored termination");
-                None
-            }),
-            Some(side),
-            None,
-        ),
-    };
+                if reversed { against } else { travel },
+                dropped,
+            )
+        },
+        &mut dropped,
+    );
     let draft = stated_draft(read, stating, part_extrusion, span.as_ref(), first, second);
     let class = read.face_maker.as_deref();
     let mapped = class.and_then(face_maker_loops);
@@ -303,7 +291,7 @@ fn stated_draft(
             Some(stating.dimension(side.names.taper, value, value.get()))
         })
     };
-    let symmetric = matches!(read.extent, ReadExtent::Symmetric { .. });
+    let symmetric = matches!(read.extent, ReadExtent::Symmetric(_));
     let holes = if part_extrusion {
         read.inner_wire_taper.map(|mode| match mode {
             ReadInnerTaper::Inverted => HoleDraft::WithRegion,

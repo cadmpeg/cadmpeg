@@ -589,6 +589,7 @@ mod schema;
 mod document_admission;
 mod grouped_identity;
 mod message_names;
+mod occurrence_keys;
 
 fn component_path_carrier(
     role: &str,

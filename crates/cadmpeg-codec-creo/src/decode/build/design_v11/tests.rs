@@ -389,3 +389,156 @@ fn finished_body_proves_only_unique_surface_producers_active() {
     ir.geometry.faces.clear();
     assert!(active_features(&ir, &bodies, &timeline, &names).is_empty());
 }
+
+#[test]
+fn parameter_only_model_without_unit_reports_assumed_length_unit() {
+    let mut scan = crate::container::scan_bytes_ok(crate::test_support::build_prt("params", &[]));
+    scan.framing.principal_unit = None;
+    let mut carriers = SourceUnitCarriers::default();
+    carriers.admit_parameter(crate::decode::parameter::test_support::dimension(
+        1,
+        crate::feature::definitions::DimensionValue::Resolved(10.0),
+    ));
+    let (mut ir, definition) = part(&[]);
+    let mut losses = Vec::new();
+    crate::decode::with_service_context(|ctx| {
+        project(ctx, &scan, &carriers, &mut ir, &definition, &mut losses)
+    })
+    .expect("project");
+    assert!(
+        losses.iter().any(|loss| {
+            loss.code == crate::loss::CreoLossCode::GeometryLengthUnitAssumed.kind()
+        }),
+        "expected GeometryLengthUnitAssumed for parameter-only model without unit: {losses:?}"
+    );
+}
+
+#[test]
+fn legacy_length_scale_keeps_mm_value_without_assumed_unit_note() {
+    let mut scan = crate::container::scan_bytes_ok(crate::test_support::build_prt("legacy", &[]));
+    let scale = cadmpeg_ir::scalar::PositiveReal::new(25.4).expect("scale");
+    scan.framing.principal_unit = Some(PrincipalUnitSystem::LegacyLengthScale(scale));
+    let mut carriers = SourceUnitCarriers::new(Some(scale));
+    carriers.admit_parameter(crate::decode::parameter::test_support::dimension(
+        1,
+        crate::feature::definitions::DimensionValue::Resolved(1.0),
+    ));
+    let (mut ir, definition) = part(&[]);
+    let mut losses = Vec::new();
+    crate::decode::with_service_context(|ctx| {
+        project(ctx, &scan, &carriers, &mut ir, &definition, &mut losses)
+    })
+    .expect("project");
+    let param = &ir.design.parameters[0];
+    let serialized = json::to_string(&param.definition).expect("json");
+    assert!(
+        serialized.contains("25.4[mm]"),
+        "LegacyLengthScale(25.4) must keep scaled mm value: {serialized}"
+    );
+    assert!(
+        !losses.iter().any(|loss| {
+            loss.code == crate::loss::CreoLossCode::GeometryLengthUnitAssumed.kind()
+        }),
+        "conflict-free LegacyLengthScale must not emit GeometryLengthUnitAssumed: {losses:?}"
+    );
+}
+
+#[test]
+fn only_an_assumed_hole_sense_charges_the_direction_note() {
+    use crate::decode::operation::{Hole, HoleForm, HolePlacement};
+    use cadmpeg_ir::math::{Point3, Vector3};
+    use cadmpeg_ir::scalar::{FinitePoint3, NonzeroVector3};
+    let hole = |assumed| {
+        Operation::Hole(Hole {
+            entry: None,
+            placements: vec![HolePlacement::Directed {
+                position: FinitePoint3::new(Point3::new(0., 0., 0.)).unwrap(),
+                direction: NonzeroVector3::new(Vector3::new(0., 0., 1.)).unwrap(),
+            }],
+            direction_from_axis: assumed,
+            form: HoleForm::Simple,
+            diameter: None,
+            depth: None,
+            flat_bottom: false,
+            extent: crate::decode::operation::HoleExtent::Stored,
+        })
+    };
+    for assumed in [false, true] {
+        let (_, losses) = project_model(vec![record(42, hole(assumed))], vec![]);
+        assert_eq!(
+            losses
+                .iter()
+                .any(|loss| loss.code
+                    == crate::loss::CreoLossCode::FeatureHoleDirectionAssumed.kind()),
+            assumed
+        );
+    }
+}
+
+#[test]
+fn hole_depth_and_section_losses_follow_only_the_operands_used() {
+    use crate::decode::operation::{Hole, HoleExtent, HoleForm};
+    use crate::loss::CreoLossCode;
+    use cadmpeg_ir::scalar::NonZeroLength;
+    for (extent, expected) in [
+        (HoleExtent::Stored, None),
+        (HoleExtent::ThroughAll, None),
+        (
+            HoleExtent::Measured,
+            Some(CreoLossCode::FeatureHoleDepthComputed),
+        ),
+        (
+            HoleExtent::SectionLength,
+            Some(CreoLossCode::FeatureHoleLengthInferred),
+        ),
+    ] {
+        for depth in [None, NonZeroLength::new(12.0)] {
+            let hole = Hole {
+                entry: None,
+                placements: Vec::new(),
+                direction_from_axis: false,
+                form: HoleForm::Simple,
+                diameter: None,
+                depth,
+                flat_bottom: false,
+                extent,
+            };
+            let (_, losses) = project_model(vec![record(42, Operation::Hole(hole))], vec![]);
+            for code in [
+                CreoLossCode::FeatureHoleDepthComputed,
+                CreoLossCode::FeatureHoleLengthInferred,
+            ] {
+                assert_eq!(
+                    losses.iter().any(|loss| loss.code == code.kind()),
+                    depth.is_some() && expected == Some(code)
+                );
+            }
+        }
+    }
+    for form in [
+        HoleForm::Simple,
+        HoleForm::Counterbore {
+            diameter: None,
+            depth: None,
+        },
+    ] {
+        let unresolved = matches!(form, HoleForm::Counterbore { .. });
+        let hole = Hole {
+            entry: None,
+            placements: Vec::new(),
+            direction_from_axis: false,
+            form,
+            diameter: None,
+            depth: None,
+            flat_bottom: false,
+            extent: HoleExtent::Stored,
+        };
+        let (_, losses) = project_model(vec![record(42, Operation::Hole(hole))], vec![]);
+        assert_eq!(
+            losses
+                .iter()
+                .any(|loss| loss.code == CreoLossCode::FeatureHoleSectionUnresolved.kind()),
+            unresolved
+        );
+    }
+}

@@ -349,3 +349,96 @@ fn departures_on_a_blend_measured_on_forks_are_those_measured_in_order() {
     };
     assert_eq!(bits(&run(4)), bits(&in_order));
 }
+
+#[test]
+fn measure_departures_parallel_forks_do_not_drain_outer_budget() {
+    use cadmpeg_core::parallelism::Schedule;
+
+    const OUTER_BUDGET: usize = 100_000;
+    let (ir, blend, rail) = blend_and_rail();
+    let index = cadmpeg_ir::index::ModelIndex::new_model_only(&ir);
+    let lane = section_line(1.0);
+    crate::test_support::with_decode_context(|ctx| {
+        let budget = GeometryWorkBudget::from_context(ctx, OUTER_BUDGET);
+        let mut statements = (0..16)
+            .map(|_| MatchedPcurve {
+                curve: &rail,
+                surface: &blend,
+                geometry: &lane,
+                interval: [0.0, 1.0],
+                trimmed: false,
+                ends: Some([
+                    Point3::new(0.0, BLEND_RADIUS, 0.0),
+                    Point3::new(0.0, BLEND_RADIUS, 1.0),
+                ]),
+                edge_endpoints: [
+                    Point3::new(0.0, BLEND_RADIUS, 0.0),
+                    Point3::new(0.0, BLEND_RADIUS, 1.0),
+                ],
+                edge_tolerance: None,
+                raised: Some(1.0),
+                departure: None,
+            })
+            .collect::<Vec<_>>();
+        measure_departures(
+            &index,
+            &budget,
+            &mut statements,
+            Schedule {
+                workers: 4,
+                serial_span: std::time::Duration::ZERO,
+            },
+            None,
+        )
+        .unwrap();
+        assert_eq!(budget.remaining(), OUTER_BUDGET);
+        assert!(statements
+            .iter()
+            .all(|statement| statement.departure.is_some()));
+    });
+}
+
+#[test]
+fn restate_departures_counts_unmeasured_statement_under_exhausted_work_limit() {
+    use super::super::{restate_departures_within, DepartureStatement};
+    use cadmpeg_ir::geometry::pcurve::{Pcurve, PcurveGeneralForm, PcurveMetadata};
+    use cadmpeg_ir::ids::PcurveId;
+
+    let (mut ir, blend, rail) = blend_and_rail();
+    let pcurve_id = PcurveId::mint("test:model:entity#synthetic:rail-pcurve").unwrap();
+    let metadata = PcurveMetadata::General {
+        form: PcurveGeneralForm::default(),
+    };
+    ir.geometry.pcurves.push(Pcurve {
+        id: pcurve_id.clone(),
+        geometry: section_line(1.0),
+        metadata: metadata.clone(),
+    });
+    let statement = DepartureStatement {
+        curve: rail,
+        surface: blend.clone(),
+        interval: [0.0, 1.0],
+        trimmed: false,
+        edge_endpoints: [
+            Point3::new(0.0, BLEND_RADIUS, 0.0),
+            Point3::new(0.0, BLEND_RADIUS, 1.0),
+        ],
+        edge_tolerance: None,
+        raised: 1.0,
+        stated: metadata,
+    };
+    let expected_uncertified = statement.restated(None);
+    let unmeasured = crate::test_support::with_decode_context(|ctx| {
+        restate_departures_within(
+            ctx,
+            &mut ir,
+            &[(pcurve_id, statement)],
+            (&[blend], &std::collections::BTreeMap::new()),
+            1,
+            None,
+        )
+        .unwrap()
+    });
+    assert_eq!(unmeasured, 1);
+    assert_eq!(ir.geometry.pcurves[0].metadata, expected_uncertified);
+}

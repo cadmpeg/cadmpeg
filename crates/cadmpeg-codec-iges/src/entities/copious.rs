@@ -1,45 +1,38 @@
 // SPDX-License-Identifier: Apache-2.0
 //! Copious point, linear-path, and presentation tuple projection.
 
+#![cfg_attr(not(test), deny(clippy::arithmetic_side_effects))]
+
 use super::free_edge::{FreeEdge, FreeSpan};
-use super::geometry::{entry_transform, points_coincide};
+use super::geometry::{
+    entry_transform, points_coincide, WireProjectionInput, WireProjectionOutcome,
+};
 use cadmpeg_ir::unknown::part::Cause;
 
 use crate::copious_form::expected_interpretation;
 use crate::directory::{DirectoryEntry, UseFlag};
-use crate::global::{GlobalTable, ProjectedGlobal};
-use crate::parameter::ParameterRecord;
-use cadmpeg_core::decode::DecodeContext;
+use crate::global::GlobalTable;
 use cadmpeg_core::CodecError;
 use cadmpeg_ir::geometry::{
     nurbs::{KnotVector, NurbsCurve},
     CurveGeometry, SolvedCurveGeometry,
 };
-use cadmpeg_ir::ids::{EdgeId, VertexId};
 use cadmpeg_ir::math::Point3;
 use cadmpeg_ir::report::loss::LossNote;
 use cadmpeg_ir::scalar::FiniteReal;
 use cadmpeg_ir::topology::{Point, Vertex};
-use cadmpeg_ir::CadIr;
 use std::collections::BTreeSet;
 use std::fmt;
 
 // resource-cap: MAX_COPIOUS_TUPLES = 2
 const MAX_COPIOUS_TUPLES: usize = 1_000_000;
 
-fn copious_note(entry: &DirectoryEntry, reason: fmt::Arguments<'_>) -> LossNote {
-    super::attributed_note(
-        entry,
-        if presentation_form(entry.form) {
-            crate::loss::IgesLossCode::EntityNotProjected
-        } else {
-            crate::loss::IgesLossCode::GeometryNotProjected
-        },
-        format_args!(
-            "IGES entity type {} form {} was not projected: {reason}",
-            entry.entity_type, entry.form
-        ),
-    )
+fn copious_domain(entry: &DirectoryEntry) -> super::LossDomain {
+    if presentation_form(entry.form) {
+        super::LossDomain::Entity
+    } else {
+        super::LossDomain::CopiousGeometry
+    }
 }
 
 fn push_copious_loss(
@@ -48,34 +41,7 @@ fn push_copious_loss(
     cause: Cause,
     reason: fmt::Arguments<'_>,
 ) {
-    super::give_up(losses, entry, cause, copious_note(entry, reason));
-}
-
-pub(super) struct CopiousProjectionOutcome {
-    decoded: BTreeSet<u32>,
-    losses: Vec<LossNote>,
-    wire_edges: Vec<EdgeId>,
-    free_vertices: Vec<VertexId>,
-}
-
-impl CopiousProjectionOutcome {
-    pub(super) fn merge_into(
-        self,
-        decoded: &mut BTreeSet<u32>,
-        losses: &mut Vec<LossNote>,
-        wire_edges: &mut Vec<EdgeId>,
-        free_vertices: &mut Vec<VertexId>,
-    ) {
-        for sequence in self.decoded {
-            decoded.insert(sequence);
-        }
-
-        losses.extend(self.losses);
-
-        wire_edges.extend(self.wire_edges);
-
-        free_vertices.extend(self.free_vertices);
-    }
+    super::push_domain_loss(losses, entry, copious_domain(entry), cause, reason);
 }
 
 /// Whether a Type 106 entity of `form` is a centerline, section lines, or a
@@ -93,16 +59,20 @@ fn presentation_use_flag_valid(form: i64, use_flag: Option<UseFlag>) -> bool {
 }
 
 pub(super) fn project(
-    ir: &mut CadIr,
-    directory: &[DirectoryEntry],
-    parameters: &[ParameterRecord],
-    global: &ProjectedGlobal,
+    input: &mut WireProjectionInput<'_, '_>,
     limits: super::geometry::ProjectionLimits,
-    ctx: &DecodeContext<'_>,
-    sequences: &mut super::geometry::SourceSequences,
-) -> Result<CopiousProjectionOutcome, CodecError> {
-    let records = crate::parameter::by_directory(parameters);
-    let entries = crate::directory::by_sequence(directory);
+) -> Result<WireProjectionOutcome, CodecError> {
+    let WireProjectionInput {
+        ir,
+        directory,
+        entries,
+        records,
+        global,
+        ctx,
+        sequences,
+    } = input;
+    let (directory, global, ctx) = (*directory, *global, *ctx);
+    let (ir, sequences) = (&mut **ir, &mut **sequences);
     let mut decoded = BTreeSet::new();
     let mut losses = Vec::new();
     let mut wire_edges = Vec::new();
@@ -208,7 +178,7 @@ pub(super) fn project(
             );
             continue;
         }
-        if matches!(entry.form, 20 | 21 | 31..=38) && tuple_count % 2 != 0 {
+        if matches!(entry.form, 20 | 21 | 31..=38) && !tuple_count.is_multiple_of(2) {
             push_copious_loss(
                 &mut losses,
                 entry,
@@ -217,7 +187,7 @@ pub(super) fn project(
             );
             continue;
         }
-        if entry.form == 40 && (tuple_count < 3 || tuple_count % 2 == 0) {
+        if entry.form == 40 && (tuple_count < 3 || tuple_count.is_multiple_of(2)) {
             push_copious_loss(
                 &mut losses,
                 entry,
@@ -230,32 +200,30 @@ pub(super) fn project(
             || (matches!(entry.form, 11..=13)
                 && tuple_count == 1
                 && matches!(global.global_table(), GlobalTable::V4_0));
-        let transform =
-            match entry_transform(entry, &entries, &records, global.matrix_context(), ctx) {
-                Ok(transform) => transform,
-                Err(error) => {
-                    let message = error.non_resource()?;
-                    let stem = crate::ids::Stem::directory(entry.sequence);
-                    let record: Option<cadmpeg_ir::ids::Identity> = if presentation_form(entry.form)
-                    {
-                        None
-                    } else if projects_as_points {
-                        (tuple_count == 1)
-                            .then(|| crate::ids::point(&stem.tail_index(1_usize)).into())
-                    } else {
-                        Some(crate::ids::curve(&stem).into())
-                    };
-                    super::give_up_needing(
-                        &mut losses,
-                        entry,
-                        record,
-                        message.needs(),
-                        message.cause(),
-                        copious_note(entry, format_args!("{message}")),
-                    );
-                    continue;
-                }
-            };
+        let transform = match entry_transform(entry, entries, records, global.matrix_context(), ctx)
+        {
+            Ok(transform) => transform,
+            Err(error) => {
+                let message = error.non_resource()?;
+                let stem = crate::ids::Stem::directory(entry.sequence);
+                let record: Option<cadmpeg_ir::ids::Identity> = if presentation_form(entry.form) {
+                    None
+                } else if projects_as_points {
+                    (tuple_count == 1).then(|| crate::ids::point(&stem.tail_index(1_usize)).into())
+                } else {
+                    Some(crate::ids::curve(&stem).into())
+                };
+                super::give_up_needing(
+                    &mut losses,
+                    entry,
+                    record,
+                    message.needs(),
+                    message.cause(),
+                    copious_domain(entry).note(entry, format_args!("{message}")),
+                );
+                continue;
+            }
+        };
         let (tuple_start, tuple_width, common_z) = match interpretation {
             1 => {
                 let Some(z) = record.number(3).and_then(FiniteReal::new) else {
@@ -311,9 +279,9 @@ pub(super) fn project(
             );
             continue;
         };
-        let definition_points = (0..tuple_count)
-            .map(|index| {
-                let tuple = &values[index * tuple_width..(index + 1) * tuple_width];
+        let definition_points = values
+            .chunks_exact(tuple_width)
+            .map(|tuple| {
                 let z = match common_z {
                     Some(z) => z,
                     None => tuple[2],
@@ -345,12 +313,15 @@ pub(super) fn project(
         }
         if projects_as_points {
             for (index, position) in positions.into_iter().enumerate() {
+                let Some(tail) = index.checked_add(1_usize) else {
+                    return Err(CodecError::malformed("copious-data point index overflow"));
+                };
                 let point = crate::ids::point(
-                    &crate::ids::Stem::directory(entry.sequence).tail_index(index + 1),
+                    &crate::ids::Stem::directory(entry.sequence).tail_index(tail),
                 );
                 sequences.record_point(&point, &crate::ids::Stem::directory(entry.sequence));
                 let vertex = crate::ids::vertex(
-                    &crate::ids::Stem::directory(entry.sequence).tail_index(index + 1),
+                    &crate::ids::Stem::directory(entry.sequence).tail_index(tail),
                 );
 
                 ctx.charge_entities(1, "iges_geometry_copious")?;
@@ -370,7 +341,12 @@ pub(super) fn project(
         }
         let points: Vec<_> = positions.iter().map(|position| position.get()).collect();
         let resolution = global.minimum_resolution_mm();
-        if entry.form == 63 && !points_coincide(points[0], points[points.len() - 1], resolution) {
+        if entry.form == 63
+            && points
+                .first()
+                .zip(points.last())
+                .is_some_and(|(&first, &last)| !points_coincide(first, last, resolution))
+        {
             let cause = if resolution > 0.0 {
                 Cause::Unreadable
             } else {
@@ -439,8 +415,17 @@ pub(super) fn project(
             None
         };
         let mut knots = vec![0.0, 0.0];
-        let Some(interior) = (1..points.len() - 1)
-            .chain([points.len() - 1, points.len() - 1])
+        let Some(last_index) = points.len().checked_sub(1_usize) else {
+            push_copious_loss(
+                &mut losses,
+                entry,
+                Cause::Unreadable,
+                format_args!("copious-data curve has no points"),
+            );
+            continue;
+        };
+        let Some(interior) = (1..last_index)
+            .chain([last_index, last_index])
             .map(cadmpeg_core::convert::f64_from_index)
             .collect::<Option<Vec<_>>>()
         else {
@@ -453,9 +438,24 @@ pub(super) fn project(
             continue;
         };
         knots.extend(interior);
-        let parameter_end = knots[knots.len() - 1];
-        let start = positions[0];
-        let end = positions[positions.len() - 1];
+        let Some(&parameter_end) = knots.last() else {
+            push_copious_loss(
+                &mut losses,
+                entry,
+                Cause::Unreadable,
+                format_args!("copious-data curve has no knots"),
+            );
+            continue;
+        };
+        let (Some(&start), Some(&end)) = (positions.first(), positions.last()) else {
+            push_copious_loss(
+                &mut losses,
+                entry,
+                Cause::Unreadable,
+                format_args!("copious-data curve has no endpoints"),
+            );
+            continue;
+        };
         let knots = knots
             .into_iter()
             .map(FiniteReal::new)
@@ -484,7 +484,7 @@ pub(super) fn project(
         decoded.insert(entry.sequence);
     }
 
-    Ok(CopiousProjectionOutcome {
+    Ok(WireProjectionOutcome {
         decoded,
         losses,
         wire_edges,

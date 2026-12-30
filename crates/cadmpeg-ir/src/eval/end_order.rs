@@ -124,6 +124,27 @@ pub fn sense_at_vertices(
     Some(order.sense().or_else(nearer).unwrap_or(Sense::Forward))
 }
 
+/// Whether the images of a chain of ranges lead from the start to the end of an
+/// edge: the first image starts at the start, each image starts where the one
+/// before it ends, and the last one ends at the end. `meets` tells whether the
+/// two points at the joint with that index are one, where joint `n` lies before
+/// image `n`. A chain without an image leads nowhere.
+#[must_use]
+pub fn chain_follows(
+    images: &[[Point3; 2]],
+    [start, end]: [Point3; 2],
+    meets: impl Fn(usize, Point3, Point3) -> bool,
+) -> bool {
+    let mut at = start;
+    for (joint, [first, last]) in images.iter().enumerate() {
+        if !meets(joint, at, *first) {
+            return false;
+        }
+        at = *last;
+    }
+    !images.is_empty() && meets(images.len(), at, end)
+}
+
 /// The direction of a range along a closed edge, where the ends do not tell it.
 /// `probe` is the image of the range a fraction of its length from its first
 /// end; `early` and `late` are the edge points the same fraction from the start

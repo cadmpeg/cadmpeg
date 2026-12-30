@@ -13,7 +13,7 @@ use cadmpeg_ir::eval::admission::EvaluationAdmission;
 use cadmpeg_ir::geometry::nurbs::homogeneous::HomogeneousSpline;
 use cadmpeg_ir::geometry::pcurve::image::CurveImage;
 use cadmpeg_ir::geometry::pcurve::{Pcurve, PcurveGeometry, PcurveMetadata};
-use cadmpeg_ir::geometry::periods::{Joint, LoopWalk};
+use cadmpeg_ir::geometry::periods::LoopWalk;
 use cadmpeg_ir::geometry::revolved::{RevolvedForm, RevolvedProfile};
 use cadmpeg_ir::geometry::{SolvedCurveGeometry, SurfaceGeometry};
 use cadmpeg_ir::ids::{CoedgeId, EdgeId, LoopId, PcurveId, VertexId};
@@ -144,10 +144,7 @@ impl Trace {
             Path::Stated(spline) => return super::spline_ends(spline).map(Point2::from),
             Path::Projected { projection, .. } => projection.ends(),
         };
-        match self.sense {
-            Sense::Forward => [start, end],
-            Sense::Reversed => [end, start],
-        }
+        self.sense.along([start, end])
     }
 
     fn shift(&mut self, shift: [f64; 2]) {
@@ -481,17 +478,6 @@ pub(super) fn state(
 }
 
 impl FaceChart<'_, '_> {
-    /// Whether a use with the tolerance `tolerance` that starts at the height `v`
-    /// goes on from the use before it.
-    fn meets(&self, joint: Joint, v: f64, tolerance: f64) -> bool {
-        let climb = match self.form.profile {
-            RevolvedProfile::Ruled { .. } => 1.0,
-            RevolvedProfile::Circular { radius, .. } => radius.abs().max(1.0),
-        };
-        joint.gap[0].abs() * self.form.radius_at(v).abs().max(1.0) <= tolerance
-            && joint.gap[1].abs() * climb <= tolerance
-    }
-
     /// The traces of a loop, each moved by the whole periods that start it where
     /// the one before it ends. A stated pcurve keeps its place, and the first
     /// trace starts within the first turn where the loop has none.
@@ -503,7 +489,10 @@ impl FaceChart<'_, '_> {
         for trace in &traced {
             let ends = trace.ends().map(<[f64; 2]>::from);
             let joint = walk.joint(ends);
-            if !self.meets(joint, ends[0][1], trace.tolerance.max(before)) {
+            if !self
+                .form
+                .meets(joint.gap, ends[0][1], trace.tolerance.max(before))
+            {
                 return Err(format!(
                     "coedge {} starts {:?} from the end of the coedge before it in the \
                      parameters of its surface",
@@ -525,7 +514,8 @@ impl FaceChart<'_, '_> {
             return Err("a loop of the face has no edge".into());
         };
         let tolerance = first.tolerance.max(last);
-        if closing.shift != [0.0; 2] || !self.meets(closing, first.ends()[0].v, tolerance) {
+        if closing.shift != [0.0; 2] || !self.form.meets(closing.gap, first.ends()[0].v, tolerance)
+        {
             return Err(format!(
                 "the loop of coedge {} does not close in the parameters of its surface",
                 first.coedge.as_str()

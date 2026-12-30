@@ -3,6 +3,7 @@
 
 use super::{design_stream, push_constant_finding, Ctx};
 use crate::design;
+use crate::design::decode::dimension_frames::typed::paired_part_precedes;
 use crate::design::decode::dimension_frames::{annotation_can_follow_parameter, CompanionBounds};
 use cadmpeg_core::decode::u64_from_index;
 use cadmpeg_f3d_native::records;
@@ -264,6 +265,8 @@ pub(super) fn validate_dimension_annotation_frames(ctx: &Ctx, findings: &mut Vec
                                 })
                         })
                 }),
+            None if frame.typed_paired_flag().is_some() => governing_owner
+                .is_some_and(|owner| paired_part_precedes(frame.paired_byte_offset(), owner)),
             None => {
                 governing_owner.is_some_and(|owner| {
                     scopes_by_index

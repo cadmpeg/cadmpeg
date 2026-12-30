@@ -73,7 +73,7 @@ fn check_fold(matcher: &Matcher<'_>, picks: &[Picked], linear: f64) -> Option<&'
     let topology = matcher.topology()?;
     let edges = picks
         .iter()
-        .map(|pick| picked_edge(matcher, topology, pick))
+        .map(|pick| picked_edge(matcher, &topology, pick))
         .collect::<Option<Vec<&Edge>>>()?;
     let straight = edges.iter().all(|edge| match &edge.carrier {
         EdgeCarrier::Curve(curve) | EdgeCarrier::Bounded(curve, _) => topology

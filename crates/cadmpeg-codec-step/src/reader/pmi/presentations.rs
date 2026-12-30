@@ -1,5 +1,6 @@
 // SPDX-License-Identifier: Apache-2.0
 //! Presentations: callouts, annotation occurrences, and what they depict.
+#![cfg_attr(not(test), deny(clippy::arithmetic_side_effects))]
 
 use std::collections::{BTreeMap, BTreeSet, HashSet};
 
@@ -648,7 +649,11 @@ impl Reader<'_, '_> {
             .flat_map(|id| self.planes.get(id).into_iter().flatten())
             .collect::<Vec<_>>();
         let first = planes.first().map(|plane| plane.transform);
-        let plane = first.filter(|first| planes.iter().all(|plane| plane.transform == *first));
+        let plane = first.filter(|first| {
+            planes
+                .iter()
+                .all(|plane| frames::transforms_agree(plane.transform, *first))
+        });
         let held = planes
             .iter()
             .filter(|plane| plane.name.is_none() || plane.name.as_deref() == name)
@@ -681,22 +686,25 @@ impl Reader<'_, '_> {
         if located.is_empty() {
             located.extend(carriers.iter().filter_map(|carrier| carrier.placement));
         }
+        let mut ambiguous_carrier = false;
         let carrier = match located[..] {
             [] => None,
             [first, ref others @ ..] if others.iter().all(|other| *other == first) => Some(first),
             _ => {
-                if plane.is_none() {
-                    self.losses.push(
-                        StepLossCode::PresentationAnnotationPlacementAmbiguous.note(format!(
-                            "presentation annotation #{} has {} reachable placement carriers with no unique placement",
-                            unit.id,
-                            located.len()
-                        )),
-                    );
-                }
+                ambiguous_carrier = true;
+                self.losses.push(
+                    StepLossCode::PresentationAnnotationPlacementAmbiguous.note(format!(
+                        "presentation annotation #{} has {} reachable placement carriers with no unique placement",
+                        unit.id,
+                        located.len()
+                    )),
+                );
                 None
             }
         };
+        if ambiguous_carrier {
+            return None;
+        }
         if let (Some(plane), None) = (plane, carrier) {
             self.typed.extend(held);
             return Some(Placement::plane(plane));
@@ -832,24 +840,17 @@ impl Reader<'_, '_> {
 
     fn holds_set_name(&mut self, set: u64, presentation: Option<&str>) -> bool {
         let exchange = self.source.exchange;
-        let name = exchange
-            .records()
-            .get(set)
-            .and_then(|record| match record.simple_name() {
-                Some(_) => record.parameter(0),
-                None => named_parameter(record, "REPRESENTATION_ITEM", 0),
-            });
-        let name = name.and_then(|value| {
-            decode_text(
+        let name = exchange.records().get(set).and_then(|record| {
+            super::super::decode_metadata_name(
                 exchange,
-                value,
-                self.losses,
+                record,
                 set,
+                &[],
                 "presented geometry name",
-                StepLossCode::MetadataStringInvalid,
+                self.losses,
             )
         });
-        match name.filter(|name| !name.is_empty() && presentation != Some(name.as_str())) {
+        match name.filter(|name| presentation != Some(name.as_str())) {
             Some(name) => {
                 self.charge(set, &format!("is named {name:?}, which no member holds"));
                 false
@@ -1025,8 +1026,7 @@ impl Reader<'_, '_> {
             let named = record
                 .parameter(0)
                 .is_none_or(|name| !matches!(name, Value::String(text) if text.is_empty()));
-            let items = representation::item_values(record)
-                .or_else(|| record.parameter(1).and_then(ValueExt::list));
+            let items = representation::item_values(record);
             let read = items.unwrap_or_default().iter().all(|item| {
                 item.reference().is_some_and(|item| {
                     self.typed.contains(&item)
@@ -1129,19 +1129,14 @@ fn read_planes(source: &Source<'_>, losses: &mut Vec<LossNote>) -> BTreeMap<u64,
         let Some(transform) = transform else {
             continue;
         };
-        let name = named_parameter(record, "REPRESENTATION_ITEM", 0)
-            .or_else(|| record.parameter(0).filter(|_| simple))
-            .and_then(|value| {
-                decode_text(
-                    source.exchange,
-                    value,
-                    losses,
-                    id,
-                    "annotation plane name",
-                    StepLossCode::MetadataStringInvalid,
-                )
-            })
-            .filter(|name| !name.is_empty());
+        let name = super::super::decode_metadata_name(
+            source.exchange,
+            record,
+            id,
+            &[],
+            "annotation plane name",
+            losses,
+        );
         for element in elements.and_then(ValueExt::list).unwrap_or_default() {
             if let Some(element) = element.reference() {
                 let rows = planes.entry(element).or_default();
@@ -1242,27 +1237,22 @@ fn is_placeholder(record: &RawRecord) -> bool {
 }
 
 fn is_terminator(record: &RawRecord) -> bool {
-    let mut partials = record.partials.iter();
-    partials.any(|partial| {
-        matches!(
-            partial.name.as_str(),
-            "TERMINATOR_SYMBOL" | "LEADER_TERMINATOR" | "DIMENSION_CURVE_TERMINATOR"
-        )
-    })
+    record.has_any_partial(&[
+        "TERMINATOR_SYMBOL",
+        "LEADER_TERMINATOR",
+        "DIMENSION_CURVE_TERMINATOR",
+    ])
 }
 
 pub(in crate::reader) fn drawn_item(record: &RawRecord) -> Option<u64> {
-    let by_curves = record.partials.iter().any(|partial| {
-        matches!(
-            partial.name.as_str(),
-            "ANNOTATION_CURVE_OCCURRENCE"
-                | "ANNOTATION_FILL_AREA_OCCURRENCE"
-                | "TESSELLATED_ANNOTATION_OCCURRENCE"
-                | "LEADER_CURVE"
-                | "DIMENSION_CURVE"
-                | "PROJECTION_CURVE"
-        )
-    }) || matches!(
+    let by_curves = record.has_any_partial(&[
+        "ANNOTATION_CURVE_OCCURRENCE",
+        "ANNOTATION_FILL_AREA_OCCURRENCE",
+        "TESSELLATED_ANNOTATION_OCCURRENCE",
+        "LEADER_CURVE",
+        "DIMENSION_CURVE",
+        "PROJECTION_CURVE",
+    ]) || matches!(
         record.simple_name(),
         Some("ANNOTATION_OCCURRENCE" | "DRAUGHTING_ANNOTATION_OCCURRENCE")
     );
@@ -1361,10 +1351,11 @@ fn symbol_placement(record: &RawRecord) -> Option<u64> {
 
 fn glyph_placement(exchange: &Exchange, record: &RawRecord) -> Option<u64> {
     let simple = usize::from(record.simple_name().is_some());
-    if let Some(value) = named_parameter(record, "DEFINED_CHARACTER_GLYPH", simple + 1) {
+    let offset = simple.checked_add(1)?;
+    if let Some(value) = named_parameter(record, "DEFINED_CHARACTER_GLYPH", offset) {
         return value.reference();
     }
-    if let Some(value) = named_parameter(record, "DEFINED_SYMBOL", simple + 1) {
+    if let Some(value) = named_parameter(record, "DEFINED_SYMBOL", offset) {
         return symbol_placement(exchange.records().get(value.reference()?)?);
     }
     let elements = named_parameter(record, "GEOMETRIC_SET", simple).and_then(ValueExt::list)?;

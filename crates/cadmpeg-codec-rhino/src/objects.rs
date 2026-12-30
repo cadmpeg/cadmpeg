@@ -1,9 +1,11 @@
 // SPDX-License-Identifier: Apache-2.0
 //! Rhino object-record identity and framing.
 
+#![cfg_attr(not(test), deny(clippy::arithmetic_side_effects))]
+
 use crate::chunks::{
-    bounded_count, chunk_at, direct_checksum_note, warn_checksum, warn_direct_checksum,
-    ArchiveVersion, BoundedReader, Chunk, FramingError,
+    bounded_count, checksum_note, chunk_at, warn_checksum, ArchiveVersion, BoundedReader, Chunk,
+    FramingError,
 };
 use crate::class_wrapper::{
     parse_class_wrapper_with_userdata, parse_userdata, require_long, require_short_zero,
@@ -286,7 +288,7 @@ pub(crate) fn parse_user_string_list(
     for _ in 0..count_bytes {
         let entry = chunk_at(bytes, reader.position(), list.body().end, archive, false)?;
         require_long(&entry, ANONYMOUS)?;
-        warn_checksum(bytes, &entry, "user-string entry", warnings)?;
+        warn_checksum(bytes, &entry, &[], "user-string entry", warnings)?;
         entry_ranges.push(entry.range());
         let mut entry_reader = BoundedReader::new(bytes, entry.body().start, entry.body().end)?;
         let entry_major = entry_reader.i32()?;
@@ -301,10 +303,10 @@ pub(crate) fn parse_user_string_list(
         let value = settings::utf16_retained(ctx, &mut entry_reader, "Rhino user-string value")?;
         entry_reader.skip_remaining()?;
         values.push((key, value));
-        reader.skip(entry.next_offset() - reader.position())?;
+        reader.advance_past(&entry)?;
     }
     reader.skip_remaining()?;
-    warn_direct_checksum(bytes, &list, &entry_ranges, "user-string list", warnings)?;
+    warn_checksum(bytes, &list, &entry_ranges, "user-string list", warnings)?;
     Ok(values)
 }
 
@@ -1077,14 +1079,14 @@ fn parse_per_object_mesh_userdata(
         )?;
         mesh_reader.skip_remaining()?;
         outer_reader.skip_remaining()?;
-        warn_direct_checksum(
+        warn_checksum(
             bytes,
             &inner,
             subd_range.as_slice(),
             "per-object mesh userdata mesh child",
             &mut crc_warnings,
         )?;
-        warn_direct_checksum(
+        warn_checksum(
             bytes,
             &outer,
             &[inner.range()],
@@ -1344,13 +1346,11 @@ pub(crate) fn parse_object_record(
         let descriptor = parse_history(bytes, item, archive)?;
         let checksum = match (&descriptor.header_range, &descriptor.data_range) {
             (Some(header), Some(data)) => {
-                direct_checksum_note(bytes, item, &[header.clone(), data.clone()])?
+                checksum_note(bytes, item, &[header.clone(), data.clone()])?
             }
-            (Some(header), None) => {
-                direct_checksum_note(bytes, item, std::slice::from_ref(header))?
-            }
-            (None, Some(data)) => direct_checksum_note(bytes, item, std::slice::from_ref(data))?,
-            (None, None) => direct_checksum_note(bytes, item, &[])?,
+            (Some(header), None) => checksum_note(bytes, item, std::slice::from_ref(header))?,
+            (None, Some(data)) => checksum_note(bytes, item, std::slice::from_ref(data))?,
+            (None, None) => checksum_note(bytes, item, &[])?,
         };
         if let Some(note) = checksum {
             warnings.push_coded(
@@ -1390,7 +1390,7 @@ pub(crate) fn parse_object_record(
             .and_then(|value| value.rendering.as_ref())
             .map(|value| value.range.clone());
         let children = rendering_range.as_slice();
-        if let Some(note) = direct_checksum_note(bytes, item, children)? {
+        if let Some(note) = checksum_note(bytes, item, children)? {
             warnings.push_coded(
                 crate::loss::RhinoLossCode::IntegrityFailure,
                 format_args!("{note}"),

@@ -1,10 +1,12 @@
 // SPDX-License-Identifier: Apache-2.0
 //! Compact-index lanes with token positions derived from their framing.
 
+#![cfg_attr(not(test), deny(clippy::arithmetic_side_effects))]
+
 use super::compact::{
-    CompactIndexAtom, CompactIndexTarget, CountedIndexMembers, LocatedCompactIndex, PositionedIndex,
+    CheckedOffset, CompactIndexAtom, CompactIndexTarget, CountedIndexMembers, LocatedCompactIndex,
+    PositionedIndex,
 };
-use std::ops::Add;
 
 pub(crate) mod scan;
 
@@ -17,6 +19,8 @@ const ABR_TERMINATOR: [u8; 7] = [0x02, 0x11, b'A', b'B', b'R', 0xff, 0x03];
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub(crate) struct CountedLane<T = (), O = usize> {
     offset: O,
+    anchor_offset: O,
+    members_offset: O,
     anchor: CompactIndexTarget<T>,
     members: CountedIndexMembers<CompactIndexTarget<T>>,
 }
@@ -26,40 +30,31 @@ impl<T, O> CountedLane<T, O> {
         self.members.declared_count()
     }
     fn byte_len(&self) -> u16 {
-        COUNTED_PREFIX
-            + u16::from(self.anchor.atom.byte_len())
-            + self
-                .members
-                .as_slice()
-                .iter()
-                .map(|index| u16::from(index.atom.byte_len()))
-                .sum::<u16>()
-            + COUNTED_TERMINATOR_LEN
+        [
+            COUNTED_PREFIX,
+            u16::from(self.anchor.atom.byte_len()),
+            super::compact::compact_targets_byte_len(self.members.as_slice().iter().map(Some)),
+            COUNTED_TERMINATOR_LEN,
+        ]
+        .into_iter()
+        .sum()
     }
 }
 
-impl<T, O: Copy + Add<Output = O> + From<u16>> CountedLane<T, O> {
+impl<T, O: CheckedOffset> CountedLane<T, O> {
     pub(crate) fn offset(&self) -> O {
         self.offset
     }
     pub(crate) fn anchor(&self) -> PositionedIndex<'_, T, O> {
-        PositionedIndex {
-            atom: self.anchor.atom,
-            target: &self.anchor.target,
-            offset: self.offset + O::from(COUNTED_PREFIX),
-        }
+        self.anchor.positioned(self.anchor_offset)
     }
     pub(crate) fn members(&self) -> impl Iterator<Item = PositionedIndex<'_, T, O>> + Clone {
-        let mut offset = self.anchor().offset + O::from(u16::from(self.anchor.atom.byte_len()));
-        self.members.as_slice().iter().map(move |index| {
-            let position = PositionedIndex {
-                atom: index.atom,
-                target: &index.target,
-                offset,
-            };
-            offset = offset + O::from(u16::from(index.atom.byte_len()));
-            position
-        })
+        super::compact::positioned_compact_stream(
+            self.members.as_slice(),
+            self.members_offset,
+            |index| index.atom.byte_len(),
+            |index, offset| index.positioned(offset),
+        )
     }
 }
 
@@ -68,7 +63,7 @@ impl<T> CountedLane<T, usize> {
         CountedLane::<T, u64>::new(
             self.anchor,
             self.members,
-            base.checked_add(cadmpeg_core::decode::u64_from_index(self.offset))?,
+            super::checked_relocate(base, self.offset)?,
         )
     }
 }
@@ -84,6 +79,8 @@ impl<O> CountedLane<(), O> {
             .try_map(|index| index.try_resolve(&mut resolve))?;
         Some(CountedLane {
             offset: self.offset,
+            anchor_offset: self.anchor_offset,
+            members_offset: self.members_offset,
             anchor,
             members,
         })
@@ -93,50 +90,37 @@ impl<O> CountedLane<(), O> {
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub(crate) struct AbrLane<T = (), O = usize> {
     offset: O,
+    slot_offsets: [O; 16],
     slots: [Option<CompactIndexTarget<T>>; 16],
 }
 
 impl<T, O> AbrLane<T, O> {
     fn byte_len(&self) -> u16 {
-        1 + self
-            .slots
-            .iter()
-            .map(|slot| {
-                slot.as_ref()
-                    .map_or(1, |index| u16::from(index.atom.byte_len()))
-            })
-            .sum::<u16>()
-            + ABR_TERMINATOR_LEN
+        [
+            1_u16,
+            super::compact::compact_targets_byte_len(self.slots.iter().map(Option::as_ref)),
+            ABR_TERMINATOR_LEN,
+        ]
+        .into_iter()
+        .sum()
     }
 }
 
-impl<T, O: Copy + Add<Output = O> + From<u16>> AbrLane<T, O> {
+impl<T, O: Copy> AbrLane<T, O> {
     pub(crate) fn offset(&self) -> O {
         self.offset
     }
     pub(crate) fn slots(&self) -> [LocatedCompactIndex<O, Option<&CompactIndexTarget<T>>>; 16] {
-        let mut offset = self.offset + O::from(1);
-        self.slots.each_ref().map(|slot| {
-            let position = LocatedCompactIndex {
-                atom: slot.as_ref(),
-                offset,
-            };
-            offset = offset
-                + O::from(
-                    slot.as_ref()
-                        .map_or(1, |index| u16::from(index.atom.byte_len())),
-                );
-            position
+        std::array::from_fn(|i| LocatedCompactIndex {
+            atom: self.slots[i].as_ref(),
+            offset: self.slot_offsets[i],
         })
     }
 }
 
 impl<T> AbrLane<T, usize> {
     pub(crate) fn into_absolute(self, base: u64) -> Option<AbrLane<T, u64>> {
-        AbrLane::<T, u64>::new(
-            self.slots,
-            base.checked_add(cadmpeg_core::decode::u64_from_index(self.offset))?,
-        )
+        AbrLane::<T, u64>::new(self.slots, super::checked_relocate(base, self.offset)?)
     }
 }
 
@@ -160,6 +144,7 @@ impl<O> AbrLane<(), O> {
         }
         Ok(Some(AbrLane {
             offset: self.offset,
+            slot_offsets: self.slot_offsets,
             slots,
         }))
     }
@@ -173,8 +158,13 @@ macro_rules! checked_origins {
                 members: CountedIndexMembers<CompactIndexTarget<T>>,
                 offset: $offset,
             ) -> Option<Self> {
+                let anchor_offset = offset.checked_add(<$offset>::from(COUNTED_PREFIX))?;
+                let members_offset =
+                    anchor_offset.checked_add(<$offset>::from(anchor.atom.byte_len()))?;
                 let lane = Self {
                     offset,
+                    anchor_offset,
+                    members_offset,
                     anchor,
                     members,
                 };
@@ -187,7 +177,18 @@ macro_rules! checked_origins {
                 slots: [Option<CompactIndexTarget<T>>; 16],
                 offset: $offset,
             ) -> Option<Self> {
-                let lane = Self { offset, slots };
+                let mut cursor = offset.checked_add(1)?;
+                let mut slot_offsets = [offset; 16];
+                for (slot_offset, slot) in slot_offsets.iter_mut().zip(&slots) {
+                    *slot_offset = cursor;
+                    let width = slot.as_ref().map_or(1_u8, |index| index.atom.byte_len());
+                    cursor = cursor.checked_add(<$offset>::from(width))?;
+                }
+                let lane = Self {
+                    offset,
+                    slot_offsets,
+                    slots,
+                };
                 offset.checked_add(<$offset>::from(lane.byte_len()))?;
                 Some(lane)
             }

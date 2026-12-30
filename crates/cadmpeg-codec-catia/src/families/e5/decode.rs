@@ -1,6 +1,8 @@
 // SPDX-License-Identifier: Apache-2.0
 //! E5-stream decode route: surface carriers and topology transfer.
 
+#![cfg_attr(not(test), deny(clippy::arithmetic_side_effects))]
+
 use cadmpeg_core::decode::{u64_from_index, WorkBudget};
 
 use super::conics::{great_circle, plane_conic, E5Arc};
@@ -67,7 +69,7 @@ const EPS_E5_DECODE_POSITION: f64 = 1.0e-8;
 const EPS_E5_DECODE_GEOMETRY: f64 = 1.0e-9;
 const EPS_E5_DECODE_EXACT_GEOMETRY: f64 = 1.0e-12;
 
-const E5_ENDPOINT_MATCH_TOLERANCE: f64 = 2e-3;
+const E5_ENDPOINT_MATCH_TOLERANCE: f64 = crate::families::ENDPOINT_MATCH_TOLERANCE_MM;
 const E5_ISOPARAMETRIC_DIRECTION_TOLERANCE: f64 = EPS_E5_DECODE_POSITION;
 const E5_PARAMETER_RELATIVE_TOLERANCE: f64 = EPS_E5_DECODE_GEOMETRY;
 const E5_CARRIER_AXIS_COSINE_TOLERANCE: f64 = EPS_E5_DECODE_GEOMETRY;
@@ -103,11 +105,15 @@ pub(in crate::families) fn try_decode_e5(
     };
     let stream = records.bytes(&scan.data);
     let mut surfaces = crate::families::e5::records::e5_surfaces(
+        ctx,
         stream,
         &|at| records.file_offset(at).unwrap_or(at),
         refusal,
     )?;
     for jet in crate::families::e5::records::e5_rolling_ball_jets(stream) {
+        if jet.chord_angles > 0 {
+            refusal.push_rolling_ball_chord_angles(jet.record_id, jet.chord_angles);
+        }
         let construction = crate::resource::compose_index_id(
             &cadmpeg_ir::identity_namespace!("catia", "e5", "procedural-surf"),
             surfaces.len(),
@@ -305,7 +311,7 @@ pub(in crate::families) fn try_decode_e5(
                         topology,
                         boundary,
                         &surface_for_ref,
-                        admission,
+                        (admission, refusal),
                         &mut unused_surfaces,
                     )? {
                         return Ok(None);
@@ -549,6 +555,20 @@ pub(in crate::families) fn try_decode_e5(
         if let Err(error) = link_payload_carriers(&ir, &mut unknowns[payload_index], &mut annotations) {
             return Some(Err(error));
         }
+        let mut face_families = crate::face_family::FaceFamilies::default();
+        let e5_allocations = crate::families::e5::graph::body_allocations(stream);
+        for body in &ir.geometry.bodies {
+            if let Some(record_id) = body
+                .id
+                .as_str()
+                .strip_prefix("catia:e5:body#")
+                .and_then(|id| id.parse::<u32>().ok())
+            {
+                if let Some(&allocation_end) = e5_allocations.get(&record_id) {
+                    face_families.record_e5_allocation(body.id.clone(), allocation_end);
+                }
+            }
+        }
         let annotations = annotations.build();
         Some(Ok(FamilyOutput {
             ir,
@@ -561,7 +581,7 @@ body
             unknowns,
             given_up: Vec::new(),
             admitted_model_entities: admission.admitted(),
-            face_families: crate::face_family::FaceFamilies::default(),
+            face_families,
         }))
     })()
     .transpose()
@@ -669,12 +689,18 @@ impl E5Carriers {
     }
 
     fn charge_reread(&self, topology: &E5Topology) {
-        let members = topology
-            .faces
-            .iter()
-            .flat_map(|face| &face.loops)
-            .map(|loop_| loop_.members.len() + 1)
-            .sum();
+        let mut members = 0_usize;
+        for loop_ in topology.faces.iter().flat_map(|face| &face.loops) {
+            debug_assert!(loop_.members.len() < usize::MAX);
+            if let Some(per_loop) = loop_.members.len().checked_add(1_usize) {
+                debug_assert!(usize::MAX
+                    .checked_sub(members)
+                    .is_some_and(|room| room >= per_loop));
+                if let Some(next) = members.checked_add(per_loop) {
+                    members = next;
+                }
+            }
+        }
         self.rereads.charge_by(members);
     }
 
@@ -1599,7 +1625,10 @@ fn transfer_e5_topology(
     topology: &E5Topology,
     mut boundary: E5BoundaryPlan<'_>,
     surface_for_ref: &HashMap<u32, (SurfaceId, &E5Surface)>,
-    admission: &mut FamilyEntityAdmission<'_, '_>,
+    (admission, refusal): (
+        &mut FamilyEntityAdmission<'_, '_>,
+        &mut crate::nurbs::LaneRefusals,
+    ),
     unused_surfaces: &mut Vec<Surface>,
 ) -> Result<bool, cadmpeg_core::CodecError> {
     let mut vertex_for_ref = HashMap::new();
@@ -1637,7 +1666,7 @@ fn transfer_e5_topology(
         unused_surfaces,
     );
 
-    let Some(e5_ownership) = resolve_e5_ownership(ctx, topology)? else {
+    let Some(e5_ownership) = resolve_e5_ownership(ctx, topology, surface_for_ref)? else {
         return Ok(false);
     };
     let E5Ownership { bodies, face_shell } = e5_ownership;
@@ -1655,7 +1684,7 @@ fn transfer_e5_topology(
     }
     macro_rules! try_e5 {
         ($value:expr) => {
-            match crate::families::pass_or_limit($value) {
+            match crate::families::pass_or_limit($value, refusal, stringify!($value)) {
                 Some(Ok(())) => {}
                 Some(Err(error)) => return Err(error),
                 None => return Ok(false),
@@ -2209,7 +2238,9 @@ fn plan_e5_boundary<'a>(
         } else {
             match sides.first() {
                 Some(side) if !edge_curves.contains_key(&edge_ref) => {
-                    cofacet_curves += 1;
+                    cofacet_curves = cofacet_curves.checked_add(1_u64).ok_or_else(|| {
+                        cadmpeg_core::CodecError::malformed("cofacet curve count overflow")
+                    })?;
                     side
                 }
                 _ => continue,
@@ -2454,6 +2485,7 @@ fn drop_unowned_e5_constructions(
 fn resolve_e5_ownership(
     ctx: &cadmpeg_core::decode::DecodeContext<'_>,
     topology: &crate::families::e5::graph::E5Topology,
+    surface_for_ref: &HashMap<u32, (SurfaceId, &E5Surface)>,
 ) -> Result<Option<E5Ownership>, cadmpeg_core::CodecError> {
     let mut body_faces = Vec::new();
     for body in &topology.bodies {
@@ -2463,7 +2495,7 @@ fn resolve_e5_ownership(
         }
         body_faces.push((body.record_id, faces));
     }
-    let Some(mut bodies) = e5_ownership_plan(ctx, topology, &body_faces)? else {
+    let Some(mut bodies) = e5_ownership_plan(ctx, topology, &body_faces, surface_for_ref)? else {
         return Ok(None);
     };
     for (plan, body) in bodies.iter_mut().zip(&topology.bodies) {
@@ -4047,6 +4079,7 @@ fn e5_ownership_plan(
     ctx: &cadmpeg_core::decode::DecodeContext<'_>,
     topology: &crate::families::e5::graph::E5Topology,
     body_faces: &[(u32, Vec<u32>)],
+    surface_for_ref: &HashMap<u32, (SurfaceId, &E5Surface)>,
 ) -> Result<Option<Vec<E5BodyPlan>>, cadmpeg_core::CodecError> {
     if body_faces.is_empty() || body_faces.iter().any(|(_, faces)| faces.is_empty()) {
         return Ok(None);
@@ -4097,8 +4130,17 @@ fn e5_ownership_plan(
             return Ok(None);
         }
         let mut edge_uses = Vec::new();
+        let mut whole = vec![false; faces.len()];
         for face in &faces_by_body[body] {
             let face_index = face_indices[&face.record_id];
+            whole[face_index] = surface_for_ref
+                .get(&face.surface)
+                .is_some_and(|(_, surface)| {
+                    surface
+                        .geometry
+                        .solved()
+                        .is_some_and(SolvedSurfaceGeometry::sphere_or_torus)
+                });
             for loop_ in &face.loops {
                 edge_uses.extend(
                     loop_
@@ -4108,7 +4150,7 @@ fn e5_ownership_plan(
                 );
             }
         }
-        let groups = face_groups(ctx, faces.len(), &edge_uses)?;
+        let groups = face_groups(ctx, faces.len(), &edge_uses, &whole)?;
         let components = cadmpeg_ir::disjoint_set::groups(&groups.labels)
             .into_iter()
             .map(|group| group.into_iter().map(|face| faces[face]).collect())
@@ -4201,7 +4243,7 @@ mod route_tests {
             topology,
             boundary,
             &surface_for_ref,
-            admission,
+            (admission, &mut crate::nurbs::LaneRefusals::new()),
             &mut Vec::new(),
         )
         .expect("transfer E5 topology")
@@ -4961,10 +5003,12 @@ mod route_tests {
             vertex_refs: Vec::new(),
         };
 
+        let none = HashMap::new();
         let plan = e5_ownership_plan(
             &ctx,
             &topology(vec![face(1, 10)], vec![10]),
             &[(1, vec![1])],
+            &none,
         )
         .expect("build the E5 ownership plan")
         .expect("required invariant");
@@ -4975,6 +5019,7 @@ mod route_tests {
             &ctx,
             &topology(vec![face(1, 10), face(2, 10)], vec![10]),
             &[(1, vec![1, 2])],
+            &none,
         )
         .expect("build the E5 ownership plan")
         .expect("required invariant");
@@ -4985,6 +5030,7 @@ mod route_tests {
             &ctx,
             &topology(vec![face(1, 10), face(2, 11)], vec![10, 11]),
             &[(1, vec![1, 2])],
+            &none,
         )
         .expect("build the E5 ownership plan")
         .expect("required invariant");
@@ -4995,6 +5041,7 @@ mod route_tests {
             &ctx,
             &topology(vec![face(1, 10), face(2, 10), face(3, 11)], vec![10, 11]),
             &[(1, vec![1, 2, 3])],
+            &none,
         )
         .expect("build the E5 ownership plan")
         .expect("required invariant");
@@ -5005,6 +5052,7 @@ mod route_tests {
             &ctx,
             &topology(vec![face(1, 10), face(2, 10)], vec![10]),
             &[(1, vec![1]), (2, vec![2])],
+            &none,
         )
         .expect("build the E5 ownership plan")
         .is_none());
@@ -5012,14 +5060,62 @@ mod route_tests {
             &ctx,
             &topology(vec![face(1, 10)], vec![10, 11]),
             &[(1, vec![1])],
+            &none,
         )
         .expect("build the E5 ownership plan")
         .is_none());
         assert!(
-            e5_ownership_plan(&ctx, &topology(Vec::new(), Vec::new()), &[])
+            e5_ownership_plan(&ctx, &topology(Vec::new(), Vec::new()), &[], &none)
                 .expect("build the E5 ownership plan")
                 .is_none()
         );
+
+        let edgeless = E5Face {
+            record_id: 1,
+            surface: 101,
+            trailer_sign: crate::families::e5::graph::Sign::Positive,
+            loops: Vec::new(),
+        };
+        let frame = cadmpeg_ir::scalar::OrthonormalFrame3::completing(
+            cadmpeg_ir::scalar::UnitVector3::new(cadmpeg_ir::math::Vector3::new(1.0, 0.0, 0.0))
+                .expect("x"),
+            cadmpeg_ir::scalar::UnitVector3::new(cadmpeg_ir::math::Vector3::new(0.0, 1.0, 0.0))
+                .expect("y"),
+        )
+        .expect("frame");
+        let sphere_surface = E5Surface {
+            geometry: SurfaceGeometry::Solved(SolvedSurfaceGeometry::Sphere(
+                cadmpeg_ir::geometry::analytic::SphereSurface::new(
+                    cadmpeg_ir::scalar::FinitePoint3::new(Point3::new(0.0, 0.0, 0.0))
+                        .expect("center"),
+                    frame,
+                    cadmpeg_ir::scalar::NonZeroLength::new(5.0).expect("radius"),
+                ),
+            )),
+            ..E5Surface::unread(101)
+        };
+        let unread_surface = E5Surface::unread(101);
+        let surface_id = SurfaceId::mint("catia:e5:s#101").expect("surface id");
+        let with_sphere = HashMap::from([(101, (surface_id.clone(), &sphere_surface))]);
+        let with_unread = HashMap::from([(101, (surface_id, &unread_surface))]);
+        let plan = e5_ownership_plan(
+            &ctx,
+            &topology(vec![edgeless.clone()], Vec::new()),
+            &[(1, vec![1])],
+            &with_sphere,
+        )
+        .expect("build the E5 ownership plan")
+        .expect("edgeless sphere plan");
+        assert_eq!(plan[0].kind, BodyKind::Solid);
+        let plan = e5_ownership_plan(
+            &ctx,
+            &topology(vec![edgeless], Vec::new()),
+            &[(1, vec![1])],
+            &with_unread,
+        )
+        .expect("build the E5 ownership plan")
+        .expect("edgeless unread plan");
+        assert_eq!(plan[0].kind, BodyKind::Sheet);
     }
 
     #[test]

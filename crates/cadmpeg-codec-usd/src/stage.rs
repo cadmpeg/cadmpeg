@@ -9,6 +9,8 @@
 //! did not open stay as [`External`] arcs on the prim. Attribute and metadata
 //! lookups resolve the strongest opinion over the sites.
 
+#![cfg_attr(not(test), deny(clippy::arithmetic_side_effects))]
+
 use std::collections::{BTreeMap, BTreeSet};
 
 use cadmpeg_core::decode::DecodeContext;
@@ -76,6 +78,19 @@ pub(crate) struct Prim<'l> {
     /// instance of the same arcs (§8.3).
     pub(crate) instance_key: Option<String>,
     pub(crate) in_instance: Option<(usize, String)>,
+    /// For a prim at or below an instance that is itself below an instance,
+    /// the key of the prototype of the inner instance, and the path below it.
+    pub(crate) nested: Option<(String, String)>,
+    /// The nodes whose sites place an instance below another instance.
+    placing: Vec<usize>,
+}
+
+impl<'l> Prim<'l> {
+    /// Whether `site` places this instance, and is no part of its prototype.
+    pub(crate) fn is_placed_by(&self, site: &Site<'l>) -> bool {
+        site.origin == Origin::Local && site.specifier.is_some()
+            || self.placing.contains(&site.node)
+    }
 }
 
 #[derive(Debug, Default, Clone)]
@@ -708,7 +723,7 @@ pub(crate) fn compose<'l>(
             .flatten()
             .map(|(layer, spec)| local_site(spec, &path, *layer))
             .collect();
-        if let Some(index) = composer.prim(&path, name, None, &seeds, None)? {
+        if let Some(index) = composer.prim(&path, name, None, &seeds, None, None)? {
             roots.push(index);
         }
     }
@@ -796,7 +811,9 @@ fn selected_variants<'l>(
         for set in &body.variant_sets {
             for variant in &set.variants {
                 if Some(&variant.name) != chosen.get(&set.name) {
-                    *unselected += 1;
+                    if let Some(next) = unselected.checked_add(1) {
+                        *unselected = next;
+                    }
                     continue;
                 }
                 let place = *places.entry(&set.name).or_insert(nodes.len());
@@ -885,6 +902,7 @@ impl<'l> Composer<'_, '_, 'l, '_> {
         parent: Option<usize>,
         seeds: &[Site<'l>],
         in_instance: Option<(usize, String)>,
+        nested: Option<(String, String)>,
     ) -> Result<Option<usize>, CodecError> {
         let _depth = self.ctx.enter_nested("usd_compose_prim")?;
         let Expansion {
@@ -914,18 +932,35 @@ impl<'l> Composer<'_, '_, 'l, '_> {
             external,
             instance_key: None,
             in_instance,
+            nested,
+            placing: Vec::new(),
         };
         if prim.metadata_bool("active") == Some(false) {
             self.tally.excluded.insert(path.to_owned());
             return Ok(None);
         }
         self.ctx.charge_entities(1, "usd_stage_prim")?;
-        let instance = prim.metadata_bool("instanceable") == Some(true)
+        let instanceable = prim.metadata_bool("instanceable") == Some(true);
+        let instance = instanceable
             && prim.in_instance.is_none()
             && (prim.sites.iter().any(|site| site.origin == Origin::Arc)
                 || !prim.external.is_empty());
         if instance {
             prim.instance_key = Some(instance_key(&prim, self.layers));
+        }
+        let placing: BTreeSet<usize> = prim
+            .sites
+            .iter()
+            .filter(|site| seeds.iter().any(|seed| std::ptr::eq(seed.body, site.body)))
+            .map(|site| site.node)
+            .collect();
+        let inner = instanceable
+            && prim.in_instance.is_some()
+            && (prim.sites.iter().any(|site| !placing.contains(&site.node))
+                || !prim.external.is_empty());
+        if inner {
+            prim.placing = placing.into_iter().collect();
+            prim.nested = Some((instance_key(&prim, self.layers), String::new()));
         }
         let index = self.prims.len();
         let child_scope = if instance {
@@ -933,7 +968,8 @@ impl<'l> Composer<'_, '_, 'l, '_> {
         } else {
             prim.in_instance.clone()
         };
-        let children = self.child_seeds(&prim, instance);
+        let inner_scope = prim.nested.clone();
+        let children = self.child_seeds(&prim, instance || inner);
         self.prims.push(prim);
         let mut child_indices = Vec::new();
         for (child_name, seeds) in children {
@@ -942,15 +978,22 @@ impl<'l> Composer<'_, '_, 'l, '_> {
             } else {
                 format!("{path}/{child_name}")
             };
-            let scope = child_scope.as_ref().map(|(root, relative)| {
-                let relative = if relative.is_empty() {
+            let below = |relative: &str| {
+                if relative.is_empty() {
                     child_name.clone()
                 } else {
                     format!("{relative}/{child_name}")
-                };
-                (*root, relative)
-            });
-            if let Some(child) = self.prim(&child_path, &child_name, Some(index), &seeds, scope)? {
+                }
+            };
+            let scope = child_scope
+                .as_ref()
+                .map(|(root, relative)| (*root, below(relative)));
+            let nested = inner_scope
+                .as_ref()
+                .map(|(key, relative)| (key.clone(), below(relative)));
+            if let Some(child) =
+                self.prim(&child_path, &child_name, Some(index), &seeds, scope, nested)?
+            {
                 child_indices.push(child);
             }
         }
@@ -965,7 +1008,7 @@ impl<'l> Composer<'_, '_, 'l, '_> {
         let mut seeds: BTreeMap<String, Vec<Site<'l>>> = BTreeMap::new();
         let mut order: Option<&'l [String]> = None;
         for site in &prim.sites {
-            if instance && site.origin == Origin::Local && site.specifier.is_some() {
+            if instance && prim.is_placed_by(site) {
                 if !site.body.children.is_empty() {
                     self.tally.instance_overrides.insert(prim.path.clone());
                 }
@@ -1023,12 +1066,20 @@ impl<'l> Composer<'_, '_, 'l, '_> {
             }
             let next = selections(&expansion.sites);
             if next == chosen {
-                self.tally.unselected_variants += expansion.unselected;
+                self.tally.unselected_variants = self
+                    .tally
+                    .unselected_variants
+                    .checked_add(expansion.unselected)
+                    .ok_or_else(|| CodecError::malformed("unselected variant tally overflows"))?;
                 return Ok(expansion);
             }
             chosen = next;
         }
-        self.tally.unselected_variants += expansion.unselected.max(1);
+        self.tally.unselected_variants = self
+            .tally
+            .unselected_variants
+            .checked_add(expansion.unselected.max(1))
+            .ok_or_else(|| CodecError::malformed("unselected variant tally overflows"))?;
         Ok(expansion)
     }
 
@@ -1055,7 +1106,10 @@ impl<'l> Composer<'_, '_, 'l, '_> {
         let references = ["references", "payload"].map(|key| self.references(&node, key));
         let variants = selected_variants(&node, chosen, &mut out.unselected);
         let index = out.nodes;
-        out.nodes += 1;
+        out.nodes = out
+            .nodes
+            .checked_add(1)
+            .ok_or_else(|| CodecError::malformed("stage node count overflows"))?;
         out.sites.extend(node.into_iter().map(|site| Site {
             node: index,
             ..site
@@ -1215,7 +1269,9 @@ impl<'l> Composer<'_, '_, 'l, '_> {
 /// (§8.3).
 fn instance_key(prim: &Prim<'_>, layers: &Layers<'_>) -> String {
     let mut parts = Vec::new();
-    for site in prim.sites.iter().filter(|site| site.origin == Origin::Arc) {
+    let placed =
+        |site: &&Site<'_>| site.origin == Origin::Arc && !prim.placing.contains(&site.node);
+    for site in prim.sites.iter().filter(placed) {
         if site.specifier.is_some() {
             match layers
                 .all

@@ -6,6 +6,8 @@
 //! parent. A trailing tie has no field once a side is stored, so it is dropped.
 //! A name that is not one of these forms is left unread.
 
+#![cfg_attr(not(test), deny(clippy::arithmetic_side_effects))]
+
 use std::collections::{BTreeMap, BTreeSet};
 
 use cadmpeg_ir::design::dimension::Dimension;
@@ -110,6 +112,42 @@ pub(super) fn extrude_face(record: &Value, operation: &FeatureOperation) -> Opti
 pub(super) struct FaceCatalog<'a> {
     pub(super) faces: &'a BTreeMap<u64, ExtrudeFace>,
     pub(super) order: &'a BTreeMap<u64, usize>,
+    pub(super) bodies: &'a super::bind::BodyNames,
+}
+
+/// Owned persistent-name catalog retained from the decoded history so cached
+/// body face names can be entered into `design.names` and evaluation deltas
+/// using the exact same parser as feature picks.
+#[derive(Default)]
+pub(crate) struct FaceNameCatalog {
+    faces: BTreeMap<u64, ExtrudeFace>,
+    order: BTreeMap<u64, usize>,
+    bodies: super::bind::BodyNames,
+}
+
+impl FaceNameCatalog {
+    pub(super) fn new(
+        faces: BTreeMap<u64, ExtrudeFace>,
+        order: BTreeMap<u64, usize>,
+        bodies: super::bind::BodyNames,
+    ) -> Self {
+        Self {
+            faces,
+            order,
+            bodies,
+        }
+    }
+
+    pub(crate) fn parse_face(&self, name: &str) -> Option<TopoName> {
+        parse_face(
+            name,
+            FaceCatalog {
+                faces: &self.faces,
+                order: &self.order,
+                bodies: &self.bodies,
+            },
+        )
+    }
 }
 
 /// How a stored name of one kind of element reads.
@@ -147,7 +185,7 @@ pub(super) fn parse_face(name: &str, catalog: FaceCatalog<'_>) -> Option<TopoNam
         }
         return Some(parsed);
     }
-    generated(body, catalog.faces)
+    generated(body, catalog.faces).or_else(|| body_face(body, catalog.bodies))
 }
 
 pub(super) fn face_selection(
@@ -248,6 +286,24 @@ fn generated(name: &str, faces: &BTreeMap<u64, ExtrudeFace>) -> Option<TopoName>
     })
 }
 
+/// A face name of the form `<body_name>:face:<n>`, resolved through the unique
+/// unsplit maker feature of `<body_name>`.
+fn body_face(name: &str, bodies: &super::bind::BodyNames) -> Option<TopoName> {
+    let (body_name, index) = name.rsplit_once(":face:")?;
+    if body_name.is_empty() || index.is_empty() || !index.bytes().all(|b| b.is_ascii_digit()) {
+        return None;
+    }
+    let index: u32 = index.parse().ok()?;
+    let feature = bodies.maker(body_name)?;
+    Some(TopoName::Generated {
+        kind: NameKind::Face,
+        feature: make::feature_id(&feature.to_string()),
+        role: None,
+        generator: None,
+        index: Some(index),
+    })
+}
+
 fn split_marker(item: &str) -> Option<(u64, SplitSide)> {
     let rest = item.strip_prefix('F')?;
     let (id, role) = rest.split_once(":split:")?;
@@ -270,9 +326,14 @@ pub(crate) fn trailing_tie(name: &str) -> (&str, Option<&str>) {
     let Some(index) = name.rfind('#') else {
         return (name, None);
     };
-    let digits = &name[index + 1..];
+    let Some(digits) = index.checked_add(1).and_then(|start| name.get(start..)) else {
+        return (name, None);
+    };
     if !digits.is_empty() && digits.bytes().all(|byte| byte.is_ascii_digit()) {
-        (&name[..index], Some(digits))
+        match name.get(..index) {
+            Some(stem) => (stem, Some(digits)),
+            None => (name, None),
+        }
     } else {
         (name, None)
     }
@@ -287,7 +348,7 @@ pub(crate) fn peel_qualifiers(name: &str) -> Option<(&str, Vec<&str>)> {
     }
     let open = name.rfind("#[")?;
     let stem = name.get(..open).filter(|stem| !stem.is_empty())?;
-    let inner = name.get(open + 2..name.len() - 1)?;
+    let inner = name.get(open.checked_add(2)?..name.len().checked_sub(1)?)?;
     let items = split_items(inner)?;
     (!items.is_empty()).then_some((stem, items))
 }
@@ -328,8 +389,13 @@ mod tests {
     fn face_catalog<'a>(
         faces: &'a BTreeMap<u64, ExtrudeFace>,
         order: &'a BTreeMap<u64, usize>,
+        bodies: &'a crate::history::bind::BodyNames,
     ) -> FaceCatalog<'a> {
-        FaceCatalog { faces, order }
+        FaceCatalog {
+            faces,
+            order,
+            bodies,
+        }
     }
 
     fn timeline(ids: &[u64]) -> BTreeMap<u64, usize> {
@@ -345,7 +411,8 @@ mod tests {
         let mut faces = BTreeMap::new();
         faces.insert(2, face((false, false, false, false)));
         let order = timeline(&[2, 4, 6]);
-        let catalog = face_catalog(&faces, &order);
+        let bodies = crate::history::bind::BodyNames::default();
+        let catalog = face_catalog(&faces, &order, &bodies);
         let name = parse_face("F2:top#[F4:split:+,F6:split:-]#2", catalog).unwrap();
         let TopoName::Split {
             feature,
@@ -393,7 +460,7 @@ mod tests {
         let later = timeline(&[4, 10]);
         let lexical = parse_face(
             "F2:top#[F10:split:-,F4:split:+]",
-            face_catalog(&faces, &later),
+            face_catalog(&faces, &later, &bodies),
         )
         .unwrap();
         let TopoName::Split {

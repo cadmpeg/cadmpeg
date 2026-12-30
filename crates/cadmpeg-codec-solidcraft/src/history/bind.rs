@@ -4,6 +4,8 @@
 //! parameter that the feature owns. A count parameter is an integer only when
 //! a count dimension binds it and no real dimension does.
 
+#![cfg_attr(not(test), deny(clippy::arithmetic_side_effects))]
+
 use std::cell::Cell;
 use std::collections::BTreeSet;
 
@@ -208,6 +210,24 @@ pub(super) fn integer_names(scope: &Scope, features: &[Value]) -> BTreeSet<Strin
                     }
                 }
             }
+            Some("cell_grid") => {
+                if let Some(name) = count_name(scope, feature.get("sides")) {
+                    counts.insert(name);
+                }
+                for key in ["stagger", "snap_inset", "seed", "irregularity"] {
+                    if let Some(name) = unitless_name(scope, feature.get(key)) {
+                        reals.insert(name);
+                    }
+                }
+            }
+            Some("tab_slot") => {
+                if let Some(name) = count_name(scope, feature.get("count")) {
+                    counts.insert(name);
+                }
+                if let Some(name) = unitless_name(scope, feature.get("seed")) {
+                    reals.insert(name);
+                }
+            }
             Some("coil") => {
                 if let Some(name) = unitless_name(scope, feature.get("turns")) {
                     reals.insert(name);
@@ -269,7 +289,9 @@ impl BodyNames {
         });
         let named = targets.collect::<Option<_>>().and_then(make::named);
         named.or_else(|| {
-            self.unread.set(self.unread.get() + 1);
+            if let Some(next) = self.unread.get().checked_add(1) {
+                self.unread.set(next);
+            }
             make::unread(Value::from(names).to_string())
         })
     }

@@ -771,10 +771,7 @@ impl<'ir> FaceFrame<'_, 'ir> {
         let (Ok(curve), Ok([t0, t1])) = (&edge.curve, &edge.interval) else {
             return Ok(None);
         };
-        let interval = match coedge.sense {
-            Sense::Forward => [*t0, *t1],
-            Sense::Reversed => [*t1, *t0],
-        };
+        let interval = coedge.sense.along([*t0, *t1]);
         Ok(Some((curve.clone(), interval, UvSource::InvertedEdgeCurve)))
     }
 }

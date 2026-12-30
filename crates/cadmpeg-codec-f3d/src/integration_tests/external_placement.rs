@@ -101,3 +101,100 @@ fn unadmitted_existing_references_report_one_identity_warning_each() {
     ));
     assert_valid(&result);
 }
+
+#[test]
+fn control_one_follows_either_attribute_block_in_a_complete_placement() {
+    use crate::layout::legacy_attributed_external_placement_empty_attributes as empty;
+    use crate::layout::legacy_attributed_external_placement_members as members;
+    use crate::layout::legacy_attributed_external_placement_prefix as prefix;
+    use crate::test_support::streams_fixture::design_metastream_with_records;
+    use cadmpeg_f3d_native::records::feature::assembly_features::OCCURRENCE_PLACEMENT_TYPE_GUID;
+    use cadmpeg_ir::codec::Codec;
+
+    let role = "aaaabbbb-cccc-dddd-eeee-ffff00001111";
+    let matrix = crate::test_support::translation(2.0, 3.0, 4.0);
+    let properties = br#"{"docstruct":{"version":"1.0.0","type":"assembly-design","subtype":"synthetic","attributes":{}}}"#;
+    let mut properties_entry = u32::try_from(properties.len())
+        .unwrap()
+        .to_le_bytes()
+        .to_vec();
+    properties_entry.extend_from_slice(properties);
+    for properties in [false, true] {
+        for transform in [None, Some(matrix)] {
+            for (control, truncated, admitted) in
+                [(1_u16, false, true), (2, false, false), (1, true, false)]
+            {
+                let mut frame = crate::test_support::legacy_attributed_external_placement(
+                    role, properties, transform,
+                );
+                let bare_len = crate::test_support::legacy_attributed_external_placement(
+                    role, false, transform,
+                )
+                .len();
+                let attributes_len = empty::LEN + frame.len() - bare_len;
+                let control_at = prefix::LEN + attributes_len + members::CONTROL;
+                frame[control_at..control_at + 2].copy_from_slice(&control.to_le_bytes());
+                if truncated {
+                    frame.pop();
+                }
+                frame[crate::layout::indexed_design_record_header::CLASS_TAG..prefix::ENTITY]
+                    .copy_from_slice(b"256");
+                let meta = design_metastream_with_records(
+                    &[(OCCURRENCE_PLACEMENT_TYPE_GUID, "", 2, "Component", &[10])],
+                    &[(10, 0)],
+                );
+                let redirections = redirections_json("root.f3d", &[("part.f3d", role)]);
+                let archive = crate::test_support::zip_fixture::manifest_archive(&[
+                    ("Properties.dat", &properties_entry),
+                    ("FusionAssetName[Active]/Design1/BulkStream.dat", &frame),
+                    ("FusionAssetName[Active]/Design1/MetaStream.dat", &meta),
+                    ("RedirectionsStream.dat", redirections.as_bytes()),
+                ]);
+                let decoded = crate::F3dCodec
+                    .decode(&mut Cursor::new(archive), &DecodeOptions::default())
+                    .unwrap();
+                let native = crate::test_support::native_fixture::f3d_native(decoded.ir());
+                assert_eq!(native.xref_references.len(), 1);
+                let reference = &native.xref_references[0];
+                assert_eq!(reference.placement_source.is_some(), admitted);
+                assert_eq!(
+                    decoded.report().losses.iter().any(|loss| {
+                        loss.code == crate::loss::F3dLossCode::XrefPlacementUndecoded.kind()
+                    }),
+                    !admitted,
+                );
+                if admitted {
+                    assert_eq!(
+                        reference
+                            .transform
+                            .map(cadmpeg_f3d_native::records::xref::XrefPlacementTransform::rows),
+                        transform,
+                    );
+                    let occurrence = decoded
+                        .ir()
+                        .model
+                        .occurrences
+                        .iter()
+                        .find(|occurrence| {
+                            occurrence.native_ref
+                                == cadmpeg_ir::native::native_record_id(&reference.id)
+                        })
+                        .unwrap();
+                    let offset = if transform.is_some() {
+                        [20.0, 30.0, 40.0]
+                    } else {
+                        [0.0; 3]
+                    };
+                    assert_eq!(
+                        occurrence.transform.unwrap().affine_rows(),
+                        [
+                            [1.0, 0.0, 0.0, offset[0]],
+                            [0.0, 1.0, 0.0, offset[1]],
+                            [0.0, 0.0, 1.0, offset[2]],
+                        ]
+                    );
+                }
+            }
+        }
+    }
+}

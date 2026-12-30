@@ -62,7 +62,14 @@ pub(crate) fn same_ends<A: Copy, B: Copy>(
 
 #[cfg(test)]
 mod tests {
-    use super::{only_match, only_pair};
+    use super::{only_match, only_pair, sole};
+
+    #[test]
+    fn the_one_item_is_kept_only_when_it_is_alone() {
+        assert_eq!(sole(0..0), None);
+        assert_eq!(sole(0..1), Some(0));
+        assert_eq!(sole(0..2), None);
+    }
 
     #[test]
     fn a_second_pair_of_other_items_leaves_no_answer() {

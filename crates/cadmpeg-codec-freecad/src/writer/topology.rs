@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: Apache-2.0
 //! Neutral topology to text B-rep construction.
 
-use std::collections::{BTreeMap, BTreeSet};
+use std::collections::{BTreeMap, BTreeSet, HashMap};
 
 use cadmpeg_core::decode::DecodeContext;
 use cadmpeg_core::CodecError;
@@ -30,7 +30,7 @@ mod trims;
 
 // resource-cap: MAX_ARCS = N
 const MAX_ARCS: u32 = 64;
-const EPS_VERTEX: f64 = 1.0e-7;
+use crate::native::CONFUSION_MM as EPS_VERTEX;
 /// The share of a period by which a fitted boundary may pass the seam.
 const EPS_PERIOD: f64 = 1.0e-4;
 
@@ -76,6 +76,8 @@ struct Shapes<'s, 'a, 'ctx, 'arena> {
     curves: Vec<String>,
     curve2ds: Vec<String>,
     surfaces: Vec<String>,
+    surface_ids: HashMap<String, usize>,
+    surface_texts: HashMap<String, usize>,
     omitted: Vec<OmittedMember>,
     untrimmed: Vec<String>,
     /// The region being added lacks a face.
@@ -439,13 +441,36 @@ impl Shapes<'_, '_, '_, '_> {
             _ if !poles.is_empty() => return Err(unsupported("vertex loop")),
             _ => None,
         };
-        let surface_text = surface_text(geometry.as_ref(), trimmed.as_deref())?;
-        self.surfaces.push(surface_text);
+        let is_periodic_nurbs = matches!(
+            geometry.as_ref(),
+            SolvedSurfaceGeometry::Nurbs(surface) if surface.periodic_domains() != [None, None]
+        );
+        let cached = (!is_periodic_nurbs)
+            .then(|| self.surface_ids.get(surface.id.as_str()).copied())
+            .flatten();
+        let surface_index = match cached {
+            Some(index) => index,
+            None => {
+                let text = surface_text(geometry.as_ref(), trimmed.as_deref())?;
+                let index = match self.surface_texts.get(&text) {
+                    Some(&index) => index,
+                    None => {
+                        self.surfaces.push(text.clone());
+                        let index = self.surfaces.len();
+                        self.surface_texts.insert(text, index);
+                        index
+                    }
+                };
+                if !is_periodic_nurbs {
+                    self.surface_ids.insert(surface.id.to_string(), index);
+                }
+                index
+            }
+        };
         if !closes {
             self.untrimmed.push(face.id.to_string());
         }
         self.held.push(surface.id.to_string());
-        let surface_index = self.surfaces.len();
         if let Some(trimmed) = trimmed {
             self.state_trims(&written, sense, trimmed);
         }
@@ -662,6 +687,8 @@ fn new_shapes<'s, 'a, 'ctx, 'arena>(
         curves: Vec::new(),
         curve2ds: Vec::new(),
         surfaces: Vec::new(),
+        surface_ids: HashMap::new(),
+        surface_texts: HashMap::new(),
         omitted: Vec::new(),
         untrimmed: Vec::new(),
         open: false,

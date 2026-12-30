@@ -355,10 +355,9 @@ impl Deviations {
     pub fn of_limit(nominal: FiniteReal, limit: FiniteReal) -> Option<FiniteReal> {
         let (nominal, limit) = (nominal.get(), limit.get());
         let difference = limit - nominal;
-        let shortest = (0..17)
-            .filter_map(|digits| format!("{difference:.digits$e}").parse::<f64>().ok())
-            .find(|deviation| (nominal + deviation).to_bits() == limit.to_bits());
-        FiniteReal::new(shortest.unwrap_or(difference))
+        FiniteReal::new(crate::math::shortest_decimal(difference, |deviation| {
+            (nominal + deviation).to_bits() == limit.to_bits()
+        }))
     }
 }
 

@@ -10,6 +10,8 @@
 //! picks and their names as its native selection, and a body operand keeps the
 //! body names.
 
+#![cfg_attr(not(test), deny(clippy::arithmetic_side_effects))]
+
 use cadmpeg_ir::math::array::cross;
 use std::cell::{Cell, RefCell};
 use std::collections::{BTreeMap, BTreeSet};
@@ -74,7 +76,7 @@ pub(super) struct Inputs<'i> {
     pub(super) bodies: &'i super::bind::BodyNames,
     /// The count of the selections that are only native text.
     pub(super) unread: Cell<usize>,
-    /// Unknown non-null fields left out of a typed operation.
+    /// The fields of a typed operation that no native option holds.
     pub(super) omitted: RefCell<Vec<String>>,
 }
 
@@ -112,7 +114,9 @@ fn unit(vector: V3) -> Option<V3> {
 
 impl Inputs<'_> {
     fn unread<O: MemberOrder>(&self, source: &Value) -> Option<Selection<O>> {
-        self.unread.set(self.unread.get() + 1);
+        if let Some(next) = self.unread.get().checked_add(1) {
+            self.unread.set(next);
+        }
         make::unread(source.to_string())
     }
 
@@ -142,7 +146,7 @@ impl Inputs<'_> {
 
     /// The selection of named bodies, by the features that make them where the
     /// names say which.
-    fn bodies<O: MemberOrder>(&self, names: &Value) -> Option<Selection<O>> {
+    pub(super) fn bodies<O: MemberOrder>(&self, names: &Value) -> Option<Selection<O>> {
         match names {
             Value::String(_) => self.bodies.selection(std::slice::from_ref(names)),
             Value::Array(names) if !names.is_empty() => self.bodies.selection(names),
@@ -211,6 +215,10 @@ impl Inputs<'_> {
             )))),
             "construction_axis" => self.construction_axis(record),
             "sheet_contour" => self.sheet_contour(record),
+            "cell_grid" => self.cell_grid(record),
+            "living_hinge" => self.living_hinge(record),
+            "finger_joint" => self.finger_joint(record),
+            "tab_slot" => self.tab_slot(record),
             _ => None,
         }
     }
@@ -943,7 +951,9 @@ impl Inputs<'_> {
                 .iter()
                 .filter(|pick| matches!(pick.target, PickTarget::Native { .. }))
                 .count();
-            self.unread.set(self.unread.get() + count);
+            if let Some(next) = self.unread.get().checked_add(count) {
+                self.unread.set(next);
+            }
         }
         Some(selection)
     }
@@ -959,10 +969,10 @@ impl Inputs<'_> {
             return None;
         }
         let orientation = match record.get("orientation") {
-            None | Some(Value::Null) => SweepOrientation::FollowPath,
+            None | Some(Value::Null) => None,
             Some(Value::String(name)) => match name.as_str() {
-                "perpendicular" => SweepOrientation::FollowPath,
-                "parallel" => SweepOrientation::Fixed,
+                "perpendicular" => Some(SweepOrientation::FollowPath),
+                "parallel" => Some(SweepOrientation::Fixed),
                 _ => return None,
             },
             Some(_) => return None,
@@ -990,7 +1000,7 @@ impl Inputs<'_> {
             SweepSection::Profile(self.section(record)?),
             self.path_curves(record)?,
             SweepControls {
-                orientation: Some(orientation),
+                orientation,
                 twist,
                 scaling,
                 ..SweepControls::new()

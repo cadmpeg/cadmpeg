@@ -599,6 +599,12 @@ fn every_design_arena_is_classified_design() {
             "design.arrangements",
             "design.publications",
             "design.evaluations",
+            "design.welds",
+            "design.cable_routes",
+            "design.motion_studies",
+            "design.motion_traces",
+            "design.contact_sets",
+            "design.configuration_rules",
         ]
     );
 }

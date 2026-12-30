@@ -1,9 +1,11 @@
 // SPDX-License-Identifier: Apache-2.0
 //! The node sequence of a partition or plain stream.
 
+#![cfg_attr(not(test), deny(clippy::arithmetic_side_effects))]
+
 use super::{
-    base, node_type, own_definition, positive, read_definition, AssumedFieldLists, AssumedSchema,
-    BaseVersion, BorrowedField, DataType, SchemaBase, SchemaField, SchemaPlan,
+    base, node_type, positive, read_definition, AssumedFieldLists, AssumedSchema, BaseVersion,
+    BorrowedField, DataType, SchemaBase, SchemaField, SchemaPlan,
 };
 use crate::xmt::NonNullXmt;
 use cadmpeg_core::decode::View;
@@ -105,6 +107,15 @@ pub enum PrimaryRead<'a> {
     NotPrimary,
 }
 
+impl<'a> PrimaryRead<'a> {
+    fn into_framed(self) -> Option<PrimaryRecords<'a>> {
+        match self {
+            Self::Framed(records) => Some(records),
+            Self::UnestablishedBase { .. } | Self::NotPrimary => None,
+        }
+    }
+}
+
 /// A neutral-binary primary stream rewritten without its per-node user-field
 /// trailer words.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -131,11 +142,8 @@ pub fn strip_user_fields(stream: &[u8]) -> Result<Option<StrippedUserFields>, Co
     let Some(user_fields) = parsed.user_fields.filter(|&uf| uf != 0) else {
         return Ok(None);
     };
-    let Some(description) = std::str::from_utf8(parsed.description).ok() else {
-        return Ok(None);
-    };
     if !matches!(
-        crate::stream::description_kind(description.as_bytes()),
+        crate::stream::description_kind(parsed.description),
         DescriptionKind::Partition | DescriptionKind::Plain | DescriptionKind::Unresolved
     ) {
         return Ok(None);
@@ -211,10 +219,7 @@ pub(super) fn header(stream: &[u8], sequence: Sequence) -> HeaderRead {
     let Some(parsed) = crate::stream::read(stream, crate::stream::TransmitForm::Transmit) else {
         return HeaderRead::NotPrimary;
     };
-    let Some(description) = std::str::from_utf8(parsed.description).ok() else {
-        return HeaderRead::NotPrimary;
-    };
-    let admitted = match crate::stream::description_kind(description.as_bytes()) {
+    let admitted = match crate::stream::description_kind(parsed.description) {
         DescriptionKind::Partition | DescriptionKind::Plain | DescriptionKind::Unresolved => {
             sequence == Sequence::Transmit
         }
@@ -439,6 +444,10 @@ impl<'a> PrimaryRecords<'a> {
         &self.records
     }
 
+    pub(crate) const fn source_bytes(&self) -> &'a [u8] {
+        self.source
+    }
+
     /// Byte offset where framing stopped, or `None` when a terminator ended the sequence.
     #[must_use]
     pub fn stop_offset(&self) -> Option<usize> {
@@ -459,10 +468,7 @@ impl<'a> PrimaryRecords<'a> {
     ///
     /// Returns an error when an embedded field name is outside printable ASCII.
     pub fn read(stream: &'a [u8]) -> Result<Option<Self>, CodecError> {
-        match Self::read_source(stream)? {
-            PrimaryRead::Framed(records) => Ok(Some(records)),
-            PrimaryRead::UnestablishedBase { .. } | PrimaryRead::NotPrimary => Ok(None),
-        }
+        Ok(Self::read_source(stream)?.into_framed())
     }
 
     pub(crate) fn read_source(stream: &'a [u8]) -> Result<PrimaryRead<'a>, CodecError> {
@@ -480,10 +486,7 @@ impl<'a> PrimaryRecords<'a> {
     ///
     /// Returns an error when an embedded field name is outside printable ASCII.
     pub fn read_mesh_file(stream: &'a [u8]) -> Result<Option<Self>, CodecError> {
-        match Self::read_sequence(stream, Sequence::Mesh)? {
-            PrimaryRead::Framed(records) => Ok(Some(records)),
-            PrimaryRead::UnestablishedBase { .. } | PrimaryRead::NotPrimary => Ok(None),
-        }
+        Ok(Self::read_sequence(stream, Sequence::Mesh)?.into_framed())
     }
 
     /// Report whether `stream` frames at least one node record without
@@ -677,14 +680,13 @@ fn step(
             let Some(count) = view.u8() else {
                 return Ok(Step::Stop(StopReason::InvalidDefinition));
             };
-            read_definition(view, header.version, kind, count)?
+            read_definition(view, header.version, kind, count)
         } else {
-            match header.assumed {
-                Some(assumed) => base::assumed_fields(assumed.lists, kind),
-                None => base::fields(header.version, kind),
-            }
-            .map(|fields| own_definition(kind, fields))
-            .transpose()?
+            super::base_plan(
+                header.version,
+                header.assumed.map(|assumed| assumed.lists),
+                kind,
+            )?
         };
         let Some(definition) = definition else {
             return Ok(Step::Stop(StopReason::InvalidDefinition));

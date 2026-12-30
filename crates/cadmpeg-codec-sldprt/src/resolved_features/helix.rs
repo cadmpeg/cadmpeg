@@ -94,10 +94,14 @@ pub(crate) fn fitted(
             .properties
             .get("Clockwise")
             .is_some_and(|value| matches!(value.as_str(), "1" | "true" | "True"));
-        let stated_taper = parameters
-            .get("D6")
-            .and_then(|value| parse_angle_rad(value))
-            .filter(|angle| angle.get() > 0.0);
+        let stated_taper = if let Some(value) = parameters.get("D6") {
+            let Some(angle) = parse_angle_rad(value).filter(|angle| angle.get() > 0.0) else {
+                continue;
+            };
+            Some(angle)
+        } else {
+            None
+        };
         let mut meshes = Vec::new();
         for (lane, objects) in &lane_objects {
             let Some(span) = objects.span(record) else {
@@ -110,9 +114,12 @@ pub(crate) fn fitted(
                 }
             }
         }
-        let [points] = meshes.as_slice() else {
+        let Some(points) = meshes.first() else {
             continue;
         };
+        if !meshes.iter().skip(1).all(|other| other == points) {
+            continue;
+        }
         let (Some(first), Some(last)) = (points.first(), points.last()) else {
             continue;
         };
@@ -1004,6 +1011,27 @@ mod tests {
         }
     }
 
+    /// A stated taper that is negative or not an angle is not an absent taper.
+    #[test]
+    fn a_negative_or_unreadable_taper_leaves_the_helix_unfitted() {
+        for dimensions in [
+            &[("D3", "10"), ("D5", "2"), ("D6", "-0.01°"), ("D7", "0°")][..],
+            &[("D3", "10"), ("D5", "2"), ("D6", "nope"), ("D7", "0°")][..],
+        ] {
+            let (payload, history) = helix_with(dimensions);
+            let arena = cadmpeg_core::decode::DecodeArena::new();
+            let (ctx, _) = cadmpeg_core::decode::DecodeContext::from_root_bytes(
+                &payload,
+                &arena,
+                &cadmpeg_core::decode::DecodePolicy::service(),
+            )
+            .unwrap();
+            let lanes = [lane_of(payload.clone())];
+            let read = super::fitted(&ctx, std::slice::from_ref(&history), &lanes).unwrap();
+            assert!(!read.contains_key("coil"), "{dimensions:?} produced a fit");
+        }
+    }
+
     /// A helix of a pitch and turns shows no height.
     #[test]
     fn a_record_without_a_height_is_fitted_with_its_pitch_and_turns() {
@@ -1031,6 +1059,26 @@ mod tests {
                 fits
             );
         }
+    }
+
+    /// A second lane that stores the same helix is the same fit, not a second one.
+    #[test]
+    fn two_lanes_that_store_one_helix_keep_its_fit() {
+        let (payload, history) = helix_with(&[("D4", "5"), ("D5", "2"), ("D7", "0°")]);
+        let arena = cadmpeg_core::decode::DecodeArena::new();
+        let (ctx, _) = cadmpeg_core::decode::DecodeContext::from_root_bytes(
+            &payload,
+            &arena,
+            &cadmpeg_core::decode::DecodePolicy::service(),
+        )
+        .unwrap();
+        let lanes = [lane_of(payload.clone()), lane_of(payload.clone())];
+        let read = super::fitted(&ctx, std::slice::from_ref(&history), &lanes).unwrap();
+        let radius = read.get("coil").map(|fit| fit.radius.get());
+        assert!(
+            radius.is_some_and(|radius| (radius - 10.0).abs() < 1.0e-2),
+            "{radius:?}"
+        );
     }
 
     #[test]

@@ -1,5 +1,6 @@
 // SPDX-License-Identifier: Apache-2.0
 //! Booleans and compounds stated from the records their properties stored.
+#![cfg_attr(not(test), deny(clippy::arithmetic_side_effects))]
 
 use std::collections::BTreeSet;
 
@@ -51,7 +52,8 @@ pub(super) fn combine(
         }),
         ..Combine::new(tools)
     }));
-    let unstated = reading.skipped || (reading.repeated > 0 && read.op == ReadCombineOp::Cut);
+    let unstated = reading.skipped
+        || (reading.repeated == RepeatedTarget::Present && read.op == ReadCombineOp::Cut);
     (operation, unstated)
 }
 
@@ -76,11 +78,17 @@ pub(super) fn compound(
     (operation, reading.skipped)
 }
 
+#[derive(PartialEq, Eq)]
+enum RepeatedTarget {
+    Absent,
+    Present,
+}
+
 struct Reading<'a, 'c> {
     stating: &'a Stating<'c>,
     once: bool,
     targets: Vec<Picked>,
-    repeated: usize,
+    repeated: RepeatedTarget,
     dropped: bool,
     skipped: bool,
 }
@@ -91,7 +99,7 @@ impl<'a, 'c> Reading<'a, 'c> {
             stating,
             once,
             targets: Vec::new(),
-            repeated: 0,
+            repeated: RepeatedTarget::Absent,
             dropped: false,
             skipped: false,
         }
@@ -127,7 +135,7 @@ impl<'a, 'c> Reading<'a, 'c> {
             });
             match picked {
                 Some(picked) if self.targets.contains(&picked) => {
-                    self.repeated += 1;
+                    self.repeated = RepeatedTarget::Present;
                     self.dropped = true;
                 }
                 Some(picked) => picks.push(picked),

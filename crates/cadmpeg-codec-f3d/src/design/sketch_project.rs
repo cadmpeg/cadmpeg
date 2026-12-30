@@ -10,7 +10,7 @@ use crate::design::feature_project::sweep_loft::closed_spatial_sketch_profiles;
 use crate::design::geometry::closed_sketch_profiles;
 use crate::design::sketch_curves::SketchCurveIndex;
 use crate::design::sketches::{
-    Sketch, SketchEntity, SketchGeometry, SpatialSketch, SpatialSketchConstraint,
+    polygon_sides, Sketch, SketchEntity, SketchGeometry, SpatialSketch, SpatialSketchConstraint,
     SpatialSketchEntity, SpatialSketchGeometry,
 };
 use crate::design::solved_relation::{spatial_points_close, spatial_relation};
@@ -673,18 +673,17 @@ pub(crate) fn project_spatial_sketch_design(
         let Some(SketchCurveGeometry::Nurbs { geometry, .. }) = curve.geometry.as_ref() else {
             continue;
         };
-        let poles = geometry.poles();
-        if curve.owner_reference != Some(relation.owner_reference)
-            || poles.point_count() != members.len()
-        {
+        if curve.owner_reference != Some(relation.owner_reference) {
             continue;
         }
+        let poles = geometry.poles();
+        let Some(sides) = polygon_sides(members, poles.point_count(), poles.points().copied())
+        else {
+            continue;
+        };
         let mut segments = Vec::new();
         let mut complete = true;
-        for (member, (first, second)) in members[..members.len() - 1]
-            .iter()
-            .zip(poles.points().zip(poles.points().skip(1)))
-        {
+        for (member, [first, second]) in sides {
             let candidate = (|| {
                 let record = member.reference.record_index();
                 let member = curves_by_record.get(&(scope, record))?;
@@ -692,10 +691,10 @@ pub(crate) fn project_spatial_sketch_design(
                     return None;
                 }
                 match member.geometry.as_ref() {
-                    None => Some((record, [*first, *second])),
+                    None => Some((record, [first, second])),
                     Some(SketchCurveGeometry::Line { start, end, .. })
-                        if start.as_raw().distance(*first) <= search.linear_tolerance
-                            && end.as_raw().distance(*second) <= search.linear_tolerance =>
+                        if start.as_raw().distance(first) <= search.linear_tolerance
+                            && end.as_raw().distance(second) <= search.linear_tolerance =>
                     {
                         Some((record, [*start.as_raw(), *end.as_raw()]))
                     }
@@ -1026,6 +1025,7 @@ pub(crate) fn project_spatial_sketch_constraints(
     curves: &[SketchCurveIdentity],
     surfaces: &[SketchSurface],
     entities: &[crate::design::sketches::SpatialSketchEntity],
+    linear_tolerance: f64,
 ) -> Vec<crate::design::sketches::SpatialSketchConstraint> {
     use crate::design::sketches::SpatialSketchConstraintDefinition as Definition;
 
@@ -1123,14 +1123,14 @@ pub(crate) fn project_spatial_sketch_constraints(
                             surface: surface.id().clone(),
                         }
                     } else {
-                        spatial_relation(sole_kind, first, second, 0.0)?
+                        spatial_relation(sole_kind, first, second, linear_tolerance)?
                     }
                 }
                 SketchConstraintKind::Concentric => {
                     let [first, second] = semantic_entities.as_slice() else {
                         return None;
                     };
-                    spatial_relation(sole_kind, first, second, 0.0)?
+                    spatial_relation(sole_kind, first, second, linear_tolerance)?
                 }
                 SketchConstraintKind::SplineGroup if members.len() >= 2 => {
                     Definition::SplineGroup { entities: members }
@@ -1151,29 +1151,32 @@ pub(crate) fn project_spatial_sketch_constraints(
                     let [first, second] = semantic_entities.as_slice() else {
                         return None;
                     };
-                    let (point, line, position, start, end) =
-                        match (&first.geometry, &second.geometry) {
-                            (
-                                SpatialSketchGeometry::Point { position },
-                                SpatialSketchGeometry::Line { start, end },
-                            ) => (first, second, position, start, end),
-                            (
-                                SpatialSketchGeometry::Line { start, end },
-                                SpatialSketchGeometry::Point { position },
-                            ) => (second, first, position, start, end),
-                            _ => return None,
-                        };
-                    let midpoint = Point3::new(
-                        (start.x + end.x) * 0.5,
-                        (start.y + end.y) * 0.5,
-                        (start.z + end.z) * 0.5,
-                    );
-                    if !spatial_points_close(position.get(), midpoint, 0.0) {
+                    let (point, curve, position) = match (&first.geometry, &second.geometry) {
+                        (SpatialSketchGeometry::Point { position }, _) => (first, second, position),
+                        (_, SpatialSketchGeometry::Point { position }) => (second, first, position),
+                        _ => return None,
+                    };
+                    let midpoint = match &curve.geometry {
+                        SpatialSketchGeometry::Line { start, end } => Point3::new(
+                            (start.x + end.x) * 0.5,
+                            (start.y + end.y) * 0.5,
+                            (start.z + end.z) * 0.5,
+                        ),
+                        SpatialSketchGeometry::Arc {
+                            start_angle,
+                            end_angle,
+                            ..
+                        } => curve
+                            .geometry
+                            .conic_point(0.5 * (start_angle.get() + end_angle.get()))?,
+                        _ => return None,
+                    };
+                    if !spatial_points_close(position.get(), midpoint, linear_tolerance) {
                         return None;
                     }
                     Definition::Midpoint {
                         point: point.id().clone(),
-                        entity: line.id().clone(),
+                        entity: curve.id().clone(),
                     }
                 }
                 kind @ (SketchConstraintKind::Horizontal | SketchConstraintKind::Vertical) => {

@@ -5,6 +5,7 @@
 //! payload without a terminator is scanned for the same framed tags. Each entry
 //! point here selects the matching path and returns the records this module
 //! defines.
+#![cfg_attr(not(test), deny(clippy::arithmetic_side_effects))]
 
 use std::collections::{BTreeMap, BTreeSet};
 use std::num::NonZeroU32;
@@ -55,7 +56,7 @@ impl Entity51Record {
             .copied()
     }
 
-    fn states_the_fields_of(&self, other: &Self) -> bool {
+    pub(super) fn states_the_fields_of(&self, other: &Self) -> bool {
         self.sequence == other.sequence
             && self.definition_xmt == other.definition_xmt
             && self.leading_references == other.leading_references
@@ -74,6 +75,12 @@ pub struct FieldNamesRecord {
     pub xmt: NonNullXmt,
     /// Ordered stream-local character or Unicode value references.
     pub name_xmts: NameReferences,
+}
+
+impl FieldNamesRecord {
+    pub(super) fn states_the_fields_of(&self, other: &Self) -> bool {
+        self.name_xmts == other.name_xmts
+    }
 }
 
 pub(super) struct Settled<T> {
@@ -119,7 +126,7 @@ pub(super) fn settled_field_names(records: Vec<FieldNamesRecord>) -> Vec<FieldNa
     settle(
         records,
         |record| u32::from(record.xmt),
-        |held, record| held.name_xmts == record.name_xmts,
+        FieldNamesRecord::states_the_fields_of,
     )
     .records
 }
@@ -184,19 +191,30 @@ fn value_offsets_with_references(
     primary: Option<&PrimaryRecords<'_>>,
     references: &BTreeSet<u32>,
 ) -> Vec<usize> {
-    let mut candidates = BTreeMap::<u32, Vec<usize>>::new();
+    let mut candidates = BTreeMap::<(u16, u32), Vec<usize>>::new();
     match primary {
         Some(primary) => {
             for node in primary.nodes() {
                 if VALUE_NODE_TYPES.contains(&node.kind()) && references.contains(&node.index()) {
                     candidates
-                        .entry(node.index())
+                        .entry((node.kind(), node.index()))
                         .or_default()
                         .push(node.range().start);
                 }
             }
         }
-        None => candidates = value_records::value_record_candidates(bytes, references),
+        None => {
+            for (xmt, positions) in value_records::value_record_candidates(bytes, references) {
+                for offset in positions {
+                    if let Some(&tag) = offset.checked_add(1).and_then(|at| bytes.get(at)) {
+                        candidates
+                            .entry((u16::from(tag), xmt))
+                            .or_default()
+                            .push(offset);
+                    }
+                }
+            }
+        }
     }
     candidates
         .into_values()
@@ -227,7 +245,7 @@ const VALUE_NODE_TYPES: [u16; 9] = [
 pub fn referenced_value_xmts(bytes: &[u8], primary: Option<&PrimaryRecords<'_>>) -> BTreeSet<u32> {
     let referenced_lists = match primary.filter(|primary| primary.is_terminated()) {
         Some(primary) => {
-            attribute_nodes::name_lists(&attribute_nodes::declarations(bytes, primary))
+            attribute_nodes::name_lists(&attribute_nodes::declarations(bytes, primary).records)
         }
         None => {
             let identifiers = attribute_identifiers(bytes);
@@ -273,13 +291,19 @@ pub fn field_names_records_in(
         return attribute_nodes::field_names(primary);
     }
     let mut records = Vec::new();
-    let mut offset = 0;
+    let mut offset = 0_usize;
     while offset < bytes.len() {
         if let Some(record) = field_names_record_at(bytes, offset) {
-            offset += record.byte_len;
+            let Some(next) = offset.checked_add(record.byte_len) else {
+                break;
+            };
+            offset = next;
             records.push(record);
         } else {
-            offset += 1;
+            let Some(next) = offset.checked_add(1) else {
+                break;
+            };
+            offset = next;
         }
     }
     records
@@ -290,19 +314,19 @@ pub fn field_names_record_at(bytes: &[u8], offset: usize) -> Option<FieldNamesRe
     let mut at = offset.checked_add(2)?;
     (bytes.get(offset..at) == Some(&[0, 0x63])).then_some(())?;
     if bytes.get(at) == Some(&0xff) {
-        at += 1;
+        at = at.checked_add(1)?;
     }
     let count = usize::try_from(View::u32_be_at(bytes, at)?).ok()?;
-    at += 4;
+    at = at.checked_add(4)?;
     let xmt = NonNullXmt::try_from(read_xmt(bytes, &mut at)?).ok()?;
-    (count <= bytes.len().checked_sub(at)? / 2).then_some(())?;
+    (count <= bytes.len().checked_sub(at)?.checked_div(2)?).then_some(())?;
     let mut name_xmts = Vec::new();
     for _ in 0..count {
         name_xmts.push(NonNullXmt::try_from(read_xmt(bytes, &mut at)?).ok()?);
     }
     Some(FieldNamesRecord {
         offset,
-        byte_len: at - offset,
+        byte_len: at.checked_sub(offset)?,
         xmt,
         name_xmts: NameReferences::try_from(name_xmts).ok()?,
     })
@@ -320,7 +344,7 @@ pub fn entity_51_records_in(
     primary: Option<&PrimaryRecords<'_>>,
 ) -> Vec<Entity51Record> {
     if let Some(primary) = primary.filter(|primary| primary.is_terminated()) {
-        return attribute_nodes::attributes(primary);
+        return attribute_nodes::attributes(primary).records;
     }
     scanned_entity_51(bytes).records
 }
@@ -335,10 +359,13 @@ pub(super) struct ScannedEntity51 {
 pub(super) fn scanned_entity_51(bytes: &[u8]) -> ScannedEntity51 {
     let mut records = Vec::new();
     let mut refused = Vec::new();
-    let mut offset = 0;
+    let mut offset = 0_usize;
     while offset < bytes.len() {
         let Some(header) = entity_51_header_at(bytes, offset) else {
-            offset += 1;
+            let Some(next) = offset.checked_add(1) else {
+                break;
+            };
+            offset = next;
             continue;
         };
         let xmt = header.xmt;
@@ -351,7 +378,10 @@ pub(super) fn scanned_entity_51(bytes: &[u8]) -> ScannedEntity51 {
             offset = next;
         } else {
             refused.push((offset, xmt));
-            offset += 1;
+            let Some(next) = offset.checked_add(1) else {
+                break;
+            };
+            offset = next;
         }
     }
     ScannedEntity51 { records, refused }
@@ -387,13 +417,13 @@ fn entity_51_header_at(bytes: &[u8], offset: usize) -> Option<Entity51Header> {
     let mut at = offset.checked_add(2)?;
     (bytes.get(offset..at) == Some(&[0x00, 0x51])).then_some(())?;
     if bytes.get(at) == Some(&0xff) {
-        at += 1;
+        at = at.checked_add(1)?;
     }
     let flags = View::u32_be_at(bytes, at)?;
-    at += 4;
+    at = at.checked_add(4)?;
     let xmt = NonNullXmt::try_from(read_xmt(bytes, &mut at)?).ok()?;
     let sequence = NonZeroU32::new(View::u32_be_at(bytes, at)?)?;
-    at += 4;
+    at = at.checked_add(4)?;
     let definition_xmt = read_xmt(bytes, &mut at)?;
     let states_an_owner = || read_xmt(bytes, &mut { at }).is_some_and(|owner| owner > 1);
     (flags <= 0x20 && (flags > 0 || states_an_owner())).then_some(())?;
@@ -424,7 +454,7 @@ fn entity_51_record_from_frame(bytes: &[u8], frame: &Entity51Frame) -> Option<En
     for reference in &mut leading_references {
         if frame.prefixed {
             matches!(bytes.get(at), Some(0 | 1)).then_some(())?;
-            at += 1;
+            at = at.checked_add(1)?;
         }
         *reference = read_xmt(bytes, &mut at)?;
     }
@@ -432,13 +462,13 @@ fn entity_51_record_from_frame(bytes: &[u8], frame: &Entity51Frame) -> Option<En
     for _ in 5..header.reference_count {
         if frame.prefixed {
             matches!(bytes.get(at), Some(0 | 1)).then_some(())?;
-            at += 1;
+            at = at.checked_add(1)?;
         }
         trailing.push(read_xmt(bytes, &mut at)?);
     }
     Some(Entity51Record {
         offset: frame.offset,
-        byte_len: frame.end - frame.offset,
+        byte_len: frame.end.checked_sub(frame.offset)?,
         xmt: header.xmt,
         sequence: header.sequence,
         definition_xmt: header.definition_xmt,
@@ -463,7 +493,7 @@ fn reference_lane_end(
     let prefix = |at: &mut usize, least: u8| match bytes.get(*at) {
         _ if !prefixed => Ok(()),
         Some(byte) if (least..=1).contains(byte) => {
-            *at += 1;
+            *at = at.checked_add(1).ok_or(LaneFault::Invalid)?;
             Ok(())
         }
         Some(_) => Err(LaneFault::Invalid),
@@ -495,8 +525,10 @@ fn entity_51_reference_end(bytes: &[u8], start: usize, count: usize) -> Option<(
         (Err(_), Ok(prefixed)) => Some((prefixed, true)),
         (Ok(plain), Ok(prefixed)) => {
             let plain_joins = starts_a_record(bytes, plain);
-            let prefixed_joins =
-                starts_a_record(bytes, prefixed) || starts_a_record(bytes, prefixed - 1);
+            let prefixed_joins = starts_a_record(bytes, prefixed)
+                || prefixed
+                    .checked_sub(1)
+                    .is_some_and(|at| starts_a_record(bytes, at));
             let is_prefixed = if plain_joins == prefixed_joins {
                 !names_plain_pointers(bytes)
             } else {
@@ -553,10 +585,10 @@ pub(super) fn attribute_identifiers(
             let mut at = offset.checked_add(2)?;
             (bytes.get(offset..at) == Some(&[0x00, 0x4f])).then_some(())?;
             if bytes.get(at) == Some(&0xff) {
-                at += 1;
+                at = at.checked_add(1)?;
             }
             let name_len = usize::try_from(View::u32_be_at(bytes, at)?).ok()?;
-            at += 4;
+            at = at.checked_add(4)?;
             let xmt = NonNullXmt::try_from(read_xmt(bytes, &mut at)?).ok()?;
             let name_end = at.checked_add(name_len)?;
             Some(AttributeIdentifier {
@@ -649,21 +681,48 @@ fn definition_prefix_at(
     let mut at = offset.checked_add(2)?;
     (bytes.get(offset..at) == Some(&[0x00, 0x50])).then_some(())?;
     if bytes.get(at) == Some(&0xff) {
-        at += 1;
+        at = at.checked_add(1)?;
     }
     let field_count = View::u32_be_at(bytes, at)?;
-    at += 4;
+    at = at.checked_add(4)?;
     let xmt = NonNullXmt::try_from(read_xmt(bytes, &mut at)?).ok()?;
-    let next_definition_xmt = XmtTarget::from_wire(read_xmt(bytes, &mut at)?);
-    let identifier_xmt = NonNullXmt::try_from(read_xmt(bytes, &mut at)?).ok()?;
+    let next_at = at;
+    let next_definition_xmt = match read_xmt(bytes, &mut at) {
+        Some(raw) => XmtTarget::from_wire(raw),
+        None => {
+            let first = View::u16_be_at(bytes, next_at)?.cast_signed();
+            let mut id_at = next_at.checked_add(if first < 0 { 4 } else { 2 })?;
+            let id = NonNullXmt::try_from(read_xmt(bytes, &mut id_at)?).ok()?;
+            return identifiers.contains_key(&u32::from(id)).then_some(Err(xmt));
+        }
+    };
+    let identifier_at = at;
+    let Some(identifier_xmt) =
+        read_xmt(bytes, &mut at).and_then(|raw| NonNullXmt::try_from(raw).ok())
+    else {
+        let first = View::u16_be_at(bytes, identifier_at)?.cast_signed();
+        let mut tail_at = identifier_at.checked_add(if first < 0 { 4 } else { 2 })?;
+        let valid_type_id = View::u32_be_at(bytes, tail_at).is_some_and(|id| id != 0);
+        tail_at = tail_at.checked_add(4)?;
+        let actions_end = tail_at.checked_add(8)?;
+        let valid_actions = bytes.get(tail_at..actions_end).is_some_and(|actions| {
+            actions
+                .iter()
+                .all(|byte| AttributeAction::try_from(*byte).is_ok())
+        });
+        tail_at = actions_end;
+        let valid_names = read_xmt(bytes, &mut tail_at).is_some();
+        return (valid_type_id && valid_actions && valid_names).then_some(Err(xmt));
+    };
     let mut prefix = || -> Option<DefinitionPrefix> {
         let type_id = NonZeroU32::new(View::u32_be_at(bytes, at)?)?;
-        at += 4;
+        at = at.checked_add(4)?;
         let mut action_codes = [AttributeAction::Code0; 8];
-        for (action, byte) in action_codes.iter_mut().zip(bytes.get(at..at + 8)?) {
+        let actions_end = at.checked_add(8)?;
+        for (action, byte) in action_codes.iter_mut().zip(bytes.get(at..actions_end)?) {
             *action = AttributeAction::try_from(*byte).ok()?;
         }
-        at += 8;
+        at = actions_end;
         let field_names_xmt = XmtTarget::from_wire(read_xmt(bytes, &mut at)?);
         Some(DefinitionPrefix {
             offset,
@@ -703,10 +762,10 @@ pub(crate) fn attribute_record_end(bytes: &[u8], offset: usize) -> Option<usize>
     (bytes.get(offset) == Some(&0)).then_some(())?;
     let mut at = offset.checked_add(2)?;
     if bytes.get(at) == Some(&0xff) {
-        at += 1;
+        at = at.checked_add(1)?;
     }
     let count = usize::try_from(View::u32_be_at(bytes, at)?).ok()?;
-    at += 4;
+    at = at.checked_add(4)?;
     NonNullXmt::try_from(read_xmt(bytes, &mut at)?).ok()?;
     let end = at.checked_add(count.checked_mul(width)?)?;
     bytes.get(at..end).map(|_| end)

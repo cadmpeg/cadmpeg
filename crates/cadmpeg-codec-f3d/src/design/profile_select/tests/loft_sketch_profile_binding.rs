@@ -120,7 +120,7 @@ fn binding_with_regions(
             &cadmpeg_core::decode::test_support::service_decode_context(),
             scan,
             std::slice::from_ref(&profile_group),
-            &headers,
+            &crate::design::decode::operands::face_sources::indexed_operand_headers(&headers),
         )
         .unwrap()
     });
@@ -171,6 +171,7 @@ fn binding_with_regions(
         axis: None,
         axis_sense: None,
         face_against: None,
+        elsewhere: false,
     }];
     let losses = crate::test_support::zip_fixture::with_scan(&archive, |scan| {
         bind_loft_and_revolve_sketch_selections(
@@ -178,7 +179,7 @@ fn binding_with_regions(
             &super::super::ProfileGeometryWork::new(),
             scan,
             std::slice::from_mut(&mut profile_group),
-            &headers,
+            &crate::design::decode::operands::face_sources::indexed_operand_headers(&headers),
             &resolution,
             (&scopes, &mut revolutions),
         )

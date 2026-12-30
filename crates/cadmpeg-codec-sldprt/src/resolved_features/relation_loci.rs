@@ -232,6 +232,43 @@ pub(super) fn relation_contradicts_geometry(
     )
 }
 
+/// Returns the unique matching pair of line pieces, or the first pair in slice
+/// order when every matching pair lies on the same unordered pair of infinite
+/// lines. The bool is `true` when collinear pieces were collapsed.
+fn only_line_match<K: Copy + PartialEq>(
+    first: &[(K, Straight)],
+    second: &[(K, Straight)],
+    fits: impl Fn(Straight, Straight) -> bool,
+) -> Option<([K; 2], bool)> {
+    let same_line = |a: Straight, b: Straight| {
+        a.sine(b) <= EPS_RELATION_LOCI_SAME_DIMENSION_ANGLE_E9
+            && same_relation_dimension_length(a.distance(b.through), 0.0)
+    };
+    let fits = &fits;
+    let mut matches = first.iter().flat_map(|&(a, left)| {
+        second
+            .iter()
+            .filter(move |&&(b, right)| a != b && fits(left, right))
+            .map(move |&(b, right)| ([a, b], [left, right]))
+    });
+    let (chosen, chosen_lines) = matches.next()?;
+    let mut collinear = false;
+    for (pair, lines) in matches {
+        if pair == chosen || pair == [chosen[1], chosen[0]] {
+            continue;
+        }
+        let same_pair = (same_line(lines[0], chosen_lines[0])
+            && same_line(lines[1], chosen_lines[1]))
+            || (same_line(lines[0], chosen_lines[1]) && same_line(lines[1], chosen_lines[0]));
+        if !same_pair {
+            return None;
+        }
+        collinear = true;
+    }
+    Some((chosen, collinear))
+}
+
+#[cfg(test)]
 pub(super) fn typed_relation_definition(
     ctx: &DecodeContext<'_>,
     relation: &FeatureInputRelationInstance,
@@ -253,6 +290,7 @@ pub(super) fn typed_relation_definition(
         loci_by_marker,
         None,
     )
+    .map(|(definition, _)| definition)
 }
 
 pub(super) fn typed_relation_definition_with_profile_axis(
@@ -263,13 +301,19 @@ pub(super) fn typed_relation_definition_with_profile_axis(
     markers_by_id: &HashMap<&str, &SketchInputEntity>,
     loci_by_marker: &MarkerLoci,
     profile_axis: Option<ProfileAxis>,
-) -> Result<Option<SketchConstraintDefinitionInput>, CodecError> {
+) -> Result<
+    (
+        Option<SketchConstraintDefinitionInput>,
+        Option<cadmpeg_ir::report::loss::LossNote>,
+    ),
+    CodecError,
+> {
     use FeatureInputRelationFamily::{
         Angle, CircleDiameter, LineLineDistance, PointLineDistance, PointPointDistance,
         PointPointHorizontalDistance, PointPointVerticalDistance,
     };
     let Some(parameter) = parameter else {
-        return Ok(None);
+        return Ok((None, None));
     };
     let record = DimensionRecord {
         ctx,
@@ -279,17 +323,19 @@ pub(super) fn typed_relation_definition_with_profile_axis(
         loci_by_marker,
     };
     match relation.family {
-        PointPointDistance => record.point_distance(parameter, None),
-        PointPointHorizontalDistance => {
-            record.point_distance(parameter, Some(profile_axis.unwrap_or(ProfileAxis::U)))
-        }
-        PointPointVerticalDistance => {
-            record.point_distance(parameter, Some(profile_axis.unwrap_or(ProfileAxis::V)))
-        }
-        PointLineDistance => record.point_line_distance(parameter),
+        PointPointDistance => Ok((record.point_distance(parameter, None)?, None)),
+        PointPointHorizontalDistance => Ok((
+            record.point_distance(parameter, Some(profile_axis.unwrap_or(ProfileAxis::U)))?,
+            None,
+        )),
+        PointPointVerticalDistance => Ok((
+            record.point_distance(parameter, Some(profile_axis.unwrap_or(ProfileAxis::V)))?,
+            None,
+        )),
+        PointLineDistance => Ok((record.point_line_distance(parameter)?, None)),
         LineLineDistance => record.line_distance(parameter),
         Angle => record.line_angle(parameter),
-        CircleDiameter => record.circle_size(parameter),
+        CircleDiameter => Ok((record.circle_size(parameter)?, None)),
     }
 }
 
@@ -483,12 +529,28 @@ impl<'a> DimensionRecord<'a, '_> {
         (points, lines)
     }
 
+    fn note_collinear_choice(
+        &self,
+        pair: [Place<'_, SketchEntityId>; 2],
+    ) -> cadmpeg_ir::report::loss::LossNote {
+        crate::loss::SldprtLossCode::SketchSecondReading.note(format!(
+            "relation {} in sketch {}: multiple collinear line pieces fit; first pair ({}, {}) chosen in file order",
+            self.relation.id, self.profile.sketch, pair[0].0, pair[1].0
+        ))
+    }
+
     fn line_distance(
         &self,
         parameter: &Parameter,
-    ) -> Result<Option<SketchConstraintDefinitionInput>, CodecError> {
+    ) -> Result<
+        (
+            Option<SketchConstraintDefinitionInput>,
+            Option<cadmpeg_ir::report::loss::LossNote>,
+        ),
+        CodecError,
+    > {
         let Some(expected) = parameter.length().map(Length::get) else {
-            return Ok(None);
+            return Ok((None, None));
         };
         let fits = |first: Straight, second: Straight| {
             measure::line_distance(first, second)
@@ -508,7 +570,7 @@ impl<'a> DimensionRecord<'a, '_> {
         if !relation_uses_dynamic_operands(self.relation) {
             let known = [self.distance_line(0)?, self.distance_line(1)?];
             let Some(lines) = known_operands(&known, |id| self.profile.line(id)) else {
-                return Ok(None);
+                return Ok((None, None));
             };
             let pair = match lines {
                 [Some((first, at)), Some((second, to))] if first != second => {
@@ -525,17 +587,20 @@ impl<'a> DimensionRecord<'a, '_> {
                         profile_locus_point(&locus, self.profile.sketch_entities)
                     });
                     if marker.is_some() && on.is_none() {
-                        return Ok(None);
+                        return Ok((None, None));
                     }
                     only_operands(lines, || self.profile.lines(on), fits)
                 }
             };
-            return Ok(pair.map(definition));
+            return Ok((pair.map(definition), None));
         }
         let [first, second] = [self.line_candidates(0)?, self.line_candidates(1)?];
-        if let Some(mut pair) = only_match(&self.lines(&first), &self.lines(&second), fits) {
+        if let Some((mut pair, collinear)) =
+            only_line_match(&self.lines(&first), &self.lines(&second), fits)
+        {
             pair.sort_unstable();
-            return Ok(Some(definition(pair)));
+            let loss = collinear.then(|| self.note_collinear_choice(pair));
+            return Ok((Some(definition(pair)), loss));
         }
         let known = [self.curve(0)?, self.curve(1)?];
         let lines = known_operands(&known, |id| self.profile.line(id))
@@ -553,15 +618,21 @@ impl<'a> DimensionRecord<'a, '_> {
                 }
                 _ => None,
             });
-        Ok(pair.map(definition))
+        Ok((pair.map(definition), None))
     }
 
     fn line_angle(
         &self,
         parameter: &Parameter,
-    ) -> Result<Option<SketchConstraintDefinitionInput>, CodecError> {
+    ) -> Result<
+        (
+            Option<SketchConstraintDefinitionInput>,
+            Option<cadmpeg_ir::report::loss::LossNote>,
+        ),
+        CodecError,
+    > {
         let Some(expected) = parameter.angle().map(Angle::get) else {
-            return Ok(None);
+            return Ok((None, None));
         };
         let definition = |[first, second]: [Place<'_, SketchEntityId>; 2]| {
             SketchConstraintDefinitionInput::Angle {
@@ -586,12 +657,17 @@ impl<'a> DimensionRecord<'a, '_> {
                         .or_else(|| search(&fits))
                 }),
             };
-            return Ok(pair.map(definition));
+            return Ok((pair.map(definition), None));
         }
         let [first, second] = [self.line_candidates(0)?, self.line_candidates(1)?];
-        let pair = only_match(&self.lines(&first), &self.lines(&second), fits)
-            .or_else(|| only_operands(lines?, || self.profile.lines(None), fits));
-        Ok(pair.map(definition))
+        if let Some((pair, collinear)) =
+            only_line_match(&self.lines(&first), &self.lines(&second), fits)
+        {
+            let loss = collinear.then(|| self.note_collinear_choice(pair));
+            return Ok((Some(definition(pair)), loss));
+        }
+        let pair = lines.and_then(|lines| only_operands(lines, || self.profile.lines(None), fits));
+        Ok((pair.map(definition), None))
     }
 
     fn circle_size(

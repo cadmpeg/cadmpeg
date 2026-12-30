@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: Apache-2.0
 //! ENLARGE native fields without inferred authored construction roles.
 
-use super::{format_feature_history_id, try_visit_feature_history_operation_records};
+use super::collect_parameter_class_envelopes;
 use crate::container::Container;
 use crate::om::enlarge::{EnlargeEnvelope, PARAMETER_CLASS};
 use crate::om::reference_index::{FeatureReferenceToken, PayloadIndexToken};
@@ -102,50 +102,23 @@ impl Serialize for FeatureEnlargeConstructionEnvelope {
 pub(in crate::native) fn feature_enlarge_construction_envelopes(
     container: &Container,
 ) -> Result<Vec<FeatureEnlargeConstructionEnvelope>, CodecError> {
-    let mut envelopes = Vec::new();
-    try_visit_feature_history_operation_records(
+    collect_parameter_class_envelopes(
         container,
-        |section, section_key, entry_offset, operation_ordinal, record| {
-            let Some(field) = EnlargeEnvelope::read(record.payload_view()) else {
-                return Ok(());
-            };
-            if section
-                .types
-                .get(usize::from(field.parameter_class_index.get()) - 1)
-                .is_none_or(|class| class.name != PARAMETER_CLASS)
-            {
-                return Ok(());
-            }
-            let Some(source_offset) = entry_offset
-                .checked_add(u64_from_index(record.payload_offset()))
-                .filter(|offset| {
-                    offset
-                        .checked_add(u64_from_index(field.byte_len()))
-                        .is_some()
-                })
-            else {
-                return Ok(());
-            };
-            envelopes.push(FeatureEnlargeConstructionEnvelope {
-                id: format_feature_history_id(
-                    "enlarge-construction-envelope",
-                    section_key,
-                    operation_ordinal,
-                    None,
-                ),
-                operation_label: format_feature_history_id(
-                    "operation-label",
-                    section_key,
-                    operation_ordinal,
-                    None,
-                ),
-                field,
-                source_offset,
-            });
-            Ok(())
+        "enlarge-construction-envelope",
+        PARAMETER_CLASS,
+        |payload| {
+            let field = EnlargeEnvelope::read(payload)?;
+            let class_index = field.parameter_class_index;
+            let byte_len = field.byte_len();
+            Some((field, class_index, byte_len))
         },
-    )?;
-    Ok(envelopes)
+        |id, operation_label, field, source_offset| FeatureEnlargeConstructionEnvelope {
+            id,
+            operation_label,
+            field,
+            source_offset,
+        },
+    )
 }
 
 #[cfg(test)]

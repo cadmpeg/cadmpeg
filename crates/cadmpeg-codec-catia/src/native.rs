@@ -1,5 +1,6 @@
 // SPDX-License-Identifier: Apache-2.0
 //! CATIA-native ownership and design records retained outside the neutral model.
+#![cfg_attr(not(test), deny(clippy::arithmetic_side_effects))]
 
 use cadmpeg_core::text::is_decimal_digits;
 use cadmpeg_ir::native::bytes::NativeBytes;
@@ -9,7 +10,6 @@ use cadmpeg_core::decode::u64_from_index;
 use serde::{Deserialize, Serialize};
 use std::collections::{HashMap, HashSet};
 
-use crate::checked::Extents;
 use crate::families::b2::records::{
     CatiaCircleLayout, CatiaOwnerIdentityClass, CatiaRevolutionReferenceToken,
 };
@@ -212,7 +212,9 @@ use crate::object_graph::{
 use crate::relation_signature::{Clause, RelationSignature};
 use crate::storage_property::{self, CatiaStoragePropertyMember};
 use crate::value_block;
-use crate::wire::records::{ConsolidatedFrameFlag, ConsolidatedFrameWidth, ConsolidatedRecord};
+use crate::wire::records::{
+    ConsolidatedFamily, ConsolidatedFrameFlag, ConsolidatedFrameWidth, ConsolidatedRecord,
+};
 use crate::wire::tokens::ordinal_entry;
 
 mod wire_views;
@@ -236,6 +238,107 @@ fn admit_records<T>(
         admitted.push(record?);
     }
     Ok(admitted)
+}
+
+pub(super) fn collect_consolidated_raw_records<P, T>(
+    bytes: &[u8],
+    records: &[ConsolidatedRecord],
+    (family, class, flag, id_kind): (ConsolidatedFamily, u8, Option<ConsolidatedFrameFlag>, &str),
+    parse: impl Fn(&[u8]) -> Option<P>,
+    build: impl Fn(
+        String,
+        u64,
+        u64,
+        crate::wire::records::ConsolidatedRawFrame<u64>,
+        P,
+    ) -> Result<T, CodecError>,
+) -> Result<Vec<T>, CodecError> {
+    let mut output = Vec::new();
+    for record in records.iter().filter(|record| {
+        record.family() == family
+            && record.class() == class
+            && flag.is_none_or(|expected| record.flag() == expected)
+    }) {
+        let Some(payload) = record.payload().and_then(|range| bytes.get(range)) else {
+            continue;
+        };
+        let Some(parsed) = parse(payload) else {
+            continue;
+        };
+        let frame =
+            crate::wire::records::ConsolidatedRawFrame::from_record(record, payload.to_vec())?;
+        output.push(build(
+            format!("catia:consolidated:{id_kind}#{}", output.len()),
+            u64_from_index(record.source_index()),
+            u64_from_index(record.source_range().start),
+            frame.into(),
+            parsed,
+        )?);
+    }
+    Ok(output)
+}
+
+pub(super) struct E5RecordHeader {
+    pub(super) id: String,
+    pub(super) byte_offset: u64,
+    pub(super) byte_len: u64,
+    pub(super) record_id: u32,
+    pub(super) class_word: u16,
+}
+
+pub(super) fn derive_e5_records<T>(
+    ctx: &DecodeContext<'_>,
+    bytes: &[u8],
+    kind: &'static str,
+    operation: &'static str,
+    parse: impl Fn(E5RecordHeader, &[u8]) -> Option<T>,
+) -> Result<Vec<T>, CodecError> {
+    use crate::layout::e5_record_frame as header;
+    admit_records(
+        ctx,
+        crate::container::all_e5_record_spans(bytes)
+            .filter_map(|span| {
+                let frame = bytes.get(span.clone())?;
+                let record = E5RecordHeader {
+                    id: format!("catia:e5:{kind}#{}", span.start),
+                    byte_offset: u64_from_index(span.start),
+                    byte_len: u64_from_index(span.len()),
+                    record_id: View::u32_le_at(frame, header::RECORD_ID)?,
+                    class_word: View::u16_le_at(frame, header::CLASS)?,
+                };
+                parse(record, frame.get(header::LEN..)?)
+            })
+            .map(Ok),
+        operation,
+    )
+}
+
+pub(super) fn derive_consolidated_records<F, T>(
+    ctx: &DecodeContext<'_>,
+    bytes: &[u8],
+    records: &[ConsolidatedRecord],
+    (family, class, operation): (ConsolidatedFamily, u8, &'static str),
+    record_ok: impl Fn(&ConsolidatedRecord) -> bool,
+    parse: impl Fn(&[u8]) -> Option<F>,
+    admit: impl Fn(&DecodeContext<'_>, usize, &ConsolidatedRecord, &[u8], F) -> Result<T, CodecError>,
+) -> Result<Vec<T>, CodecError> {
+    admit_records(
+        ctx,
+        records
+            .iter()
+            .filter(|record| {
+                record.family() == family && record.class() == class && record_ok(record)
+            })
+            .filter_map(|record| {
+                let payload = bytes.get(record.payload()?)?;
+                Some((record, payload, parse(payload)?))
+            })
+            .enumerate()
+            .map(|(ordinal, (record, payload, parsed))| {
+                admit(ctx, ordinal, record, payload, parsed)
+            }),
+        operation,
+    )
 }
 
 fn slice_is_empty<T>(values: &&[T]) -> bool {
@@ -1604,11 +1707,16 @@ pub(crate) struct CatiaValueBlock {
 
 impl CatiaValueBlock {
     fn declared_len(&self) -> u64 {
-        u64_from_index(self.payload.len()) + u64_from_index(crate::layout::value_block_7c0b::LEN)
+        [
+            u64_from_index(self.payload.len()),
+            u64_from_index(crate::layout::value_block_7c0b::LEN),
+        ]
+        .into_iter()
+        .sum()
     }
 
     fn byte_len(&self) -> u64 {
-        self.declared_len() + 1
+        [self.declared_len(), 1_u64].into_iter().sum()
     }
 
     pub(crate) fn fields(&self) -> Vec<value_block::ValueField> {
@@ -2013,7 +2121,7 @@ where
 fn default_payload_entity_reference() -> CatiaPayloadEntityReference {
     CatiaPayloadEntityReference {
         payload_offset: 0,
-        reference: CatiaEntityReference::Unresolved { entity_id: 0 },
+        reference: CatiaEntityReference::unresolved(0),
     }
 }
 
@@ -2029,62 +2137,109 @@ fn stored_payload_entity_reference(
     }
 }
 
+#[derive(Debug, Clone, PartialEq, Eq)]
+enum ReferenceState<T> {
+    Null,
+    Unresolved,
+    Resolved(T),
+}
+
+impl<T> ReferenceState<T> {
+    fn from_parts(is_null: bool, resolved: Option<T>) -> Self {
+        match (is_null, resolved) {
+            (true, _) => Self::Null,
+            (false, None) => Self::Unresolved,
+            (false, Some(value)) => Self::Resolved(value),
+        }
+    }
+
+    fn is_null(&self) -> bool {
+        matches!(self, Self::Null)
+    }
+
+    fn resolved(&self) -> Option<&T> {
+        match self {
+            Self::Resolved(value) => Some(value),
+            Self::Null | Self::Unresolved => None,
+        }
+    }
+}
+
+impl<T: Serialize> Serialize for ReferenceState<T> {
+    fn serialize<S: serde::Serializer>(&self, serializer: S) -> Result<S::Ok, S::Error> {
+        use serde::ser::SerializeMap;
+        match self {
+            Self::Null => {
+                let mut map = serializer.serialize_map(Some(1))?;
+                map.serialize_entry("is_null", &true)?;
+                map.end()
+            }
+            Self::Unresolved => serializer.serialize_map(Some(0))?.end(),
+            Self::Resolved(value) => value.serialize(serializer),
+        }
+    }
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
+struct ResolvedEntity {
+    entity: String,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    class_name: Option<String>,
+}
+
 /// One stored entity identity and its optional same-graph resolution.
-#[derive(Debug, Clone, PartialEq, Eq, Deserialize)]
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(from = "CatiaEntityReferenceWire")]
-pub(crate) enum CatiaEntityReference {
-    /// The stored identity is zero and names no entity.
-    Null { entity_id: u32 },
-    /// Stored identity with no same-graph entity.
-    Unresolved { entity_id: u32 },
-    /// Same-graph entity selected by that identity.
-    Resolved {
-        entity_id: u32,
-        entity: String,
-        class_name: Option<String>,
-    },
+pub(crate) struct CatiaEntityReference {
+    entity_id: u32,
+    #[serde(flatten)]
+    state: ReferenceState<ResolvedEntity>,
 }
 
 impl CatiaEntityReference {
+    pub(crate) fn null(entity_id: u32) -> Self {
+        Self {
+            entity_id,
+            state: ReferenceState::Null,
+        }
+    }
+
+    pub(crate) fn unresolved(entity_id: u32) -> Self {
+        Self {
+            entity_id,
+            state: ReferenceState::Unresolved,
+        }
+    }
+
     pub(crate) fn resolved_or_unresolved(
         entity_id: u32,
         entity: Option<String>,
         class_name: Option<String>,
     ) -> Self {
-        match entity {
-            None => Self::Unresolved { entity_id },
-            Some(entity) => Self::Resolved {
-                entity_id,
-                entity,
-                class_name,
-            },
+        Self {
+            entity_id,
+            state: ReferenceState::from_parts(
+                false,
+                entity.map(|entity| ResolvedEntity { entity, class_name }),
+            ),
         }
     }
 
+    #[cfg(test)]
     pub(crate) fn entity_id(&self) -> u32 {
-        match *self {
-            Self::Null { entity_id }
-            | Self::Unresolved { entity_id }
-            | Self::Resolved { entity_id, .. } => entity_id,
-        }
+        self.entity_id
     }
 
     pub(crate) fn is_null(&self) -> bool {
-        matches!(self, Self::Null { .. })
+        self.state.is_null()
     }
 
     pub(crate) fn entity(&self) -> Option<&str> {
-        match self {
-            Self::Resolved { entity, .. } => Some(entity.as_str()),
-            Self::Null { .. } | Self::Unresolved { .. } => None,
-        }
+        self.state.resolved().map(|r| r.entity.as_str())
     }
 
     pub(crate) fn class_name(&self) -> Option<&str> {
-        match self {
-            Self::Resolved { class_name, .. } => class_name.as_deref(),
-            Self::Null { .. } | Self::Unresolved { .. } => None,
-        }
+        self.state.resolved().and_then(|r| r.class_name.as_deref())
     }
 
     fn text_len(&self) -> Option<usize> {
@@ -2095,17 +2250,7 @@ impl CatiaEntityReference {
 
     #[cfg(test)]
     fn with_entity_id(self, entity_id: u32) -> Self {
-        match self {
-            Self::Null { .. } => Self::Null { entity_id },
-            Self::Unresolved { .. } => Self::Unresolved { entity_id },
-            Self::Resolved {
-                entity, class_name, ..
-            } => Self::Resolved {
-                entity_id,
-                entity,
-                class_name,
-            },
-        }
+        Self { entity_id, ..self }
     }
 }
 
@@ -2128,76 +2273,36 @@ struct CatiaEntityReferenceWire {
     class_name: Option<String>,
 }
 
-#[derive(Serialize)]
-struct CatiaEntityReferenceWireRef<'a> {
-    entity_id: u32,
-    #[serde(skip_serializing_if = "std::ops::Not::not")]
-    is_null: bool,
-    #[serde(skip_serializing_if = "Option::is_none")]
-    entity: Option<&'a str>,
-    #[serde(skip_serializing_if = "Option::is_none")]
-    class_name: Option<&'a str>,
-}
-
-impl Serialize for CatiaEntityReference {
-    fn serialize<S>(&self, serializer: S) -> Result<S::Ok, S::Error>
-    where
-        S: serde::Serializer,
-    {
-        CatiaEntityReferenceWireRef {
-            entity_id: self.entity_id(),
-            is_null: self.is_null(),
-            entity: self.entity(),
-            class_name: self.class_name(),
-        }
-        .serialize(serializer)
-    }
-}
-
 #[cfg(test)]
 impl From<CatiaEntityReference> for CatiaEntityReferenceWire {
     fn from(value: CatiaEntityReference) -> Self {
-        match value {
-            CatiaEntityReference::Null { entity_id } => Self {
-                entity_id,
-                is_null: true,
-                entity: None,
-                class_name: None,
-            },
-            CatiaEntityReference::Unresolved { entity_id } => Self {
-                entity_id,
-                is_null: false,
-                entity: None,
-                class_name: None,
-            },
-            CatiaEntityReference::Resolved {
-                entity_id,
-                entity,
-                class_name,
-            } => Self {
-                entity_id,
-                is_null: false,
-                entity: Some(entity),
-                class_name,
-            },
+        let (is_null, entity, class_name) = match value.state {
+            ReferenceState::Null => (true, None, None),
+            ReferenceState::Unresolved => (false, None, None),
+            ReferenceState::Resolved(resolved) => {
+                (false, Some(resolved.entity), resolved.class_name)
+            }
+        };
+        Self {
+            entity_id: value.entity_id,
+            is_null,
+            entity,
+            class_name,
         }
     }
 }
 
 impl From<CatiaEntityReferenceWire> for CatiaEntityReference {
     fn from(wire: CatiaEntityReferenceWire) -> Self {
-        match (wire.is_null, wire.entity) {
-            (true, _) => Self::Null {
-                entity_id: wire.entity_id,
-            },
-            (false, None) => Self::Unresolved {
-                entity_id: wire.entity_id,
-            },
-            (false, Some(entity)) => Self::Resolved {
-                entity_id: wire.entity_id,
-                entity,
-                class_name: wire.class_name,
-            },
+        Self {
+            entity_id: wire.entity_id,
+            state: ReferenceState::from_parts(
+                wire.is_null,
+                wire.entity.map(|entity| ResolvedEntity {
+                    entity,
+                    class_name: wire.class_name,
+                }),
+            ),
         }
     }
 }
@@ -2559,30 +2664,22 @@ impl TryFrom<CatiaObjectRecordWire> for CatiaObjectRecord {
     }
 }
 
+#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
+struct ResolvedObjectTarget {
+    target: String,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    design_object: Option<String>,
+}
+
 /// One typed payload reference from a `7C09` record.
-#[derive(Debug, Clone, PartialEq, Eq, Deserialize)]
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(from = "CatiaObjectRecordReferenceWire")]
-pub(crate) enum CatiaObjectRecordReference {
-    /// The stored identity is zero and names no entity.
-    Null {
-        entity_id: u32,
-        payload_offset: u64,
-        source: CatiaObjectRecordReferenceSource,
-    },
-    /// Stored identity with no same-graph target.
-    Unresolved {
-        entity_id: u32,
-        payload_offset: u64,
-        source: CatiaObjectRecordReferenceSource,
-    },
-    /// Same-graph record selected by that identity.
-    Resolved {
-        entity_id: u32,
-        payload_offset: u64,
-        source: CatiaObjectRecordReferenceSource,
-        target: String,
-        design_object: Option<String>,
-    },
+pub(crate) struct CatiaObjectRecordReference {
+    entity_id: u32,
+    payload_offset: u64,
+    source: CatiaObjectRecordReferenceSource,
+    #[serde(flatten)]
+    state: ReferenceState<ResolvedObjectTarget>,
 }
 
 impl CatiaObjectRecordReference {
@@ -2594,67 +2691,44 @@ impl CatiaObjectRecordReference {
         target: Option<String>,
         design_object: Option<String>,
     ) -> Self {
-        match (is_null, target) {
-            (true, _) => Self::Null {
-                entity_id,
-                payload_offset,
-                source,
-            },
-            (false, None) => Self::Unresolved {
-                entity_id,
-                payload_offset,
-                source,
-            },
-            (false, Some(target)) => Self::Resolved {
-                entity_id,
-                payload_offset,
-                source,
-                target,
-                design_object,
-            },
+        Self {
+            entity_id,
+            payload_offset,
+            source,
+            state: ReferenceState::from_parts(
+                is_null,
+                target.map(|target| ResolvedObjectTarget {
+                    target,
+                    design_object,
+                }),
+            ),
         }
     }
 
     pub(crate) fn entity_id(&self) -> u32 {
-        match *self {
-            Self::Null { entity_id, .. }
-            | Self::Unresolved { entity_id, .. }
-            | Self::Resolved { entity_id, .. } => entity_id,
-        }
+        self.entity_id
     }
 
     pub(crate) fn payload_offset(&self) -> u64 {
-        match *self {
-            Self::Null { payload_offset, .. }
-            | Self::Unresolved { payload_offset, .. }
-            | Self::Resolved { payload_offset, .. } => payload_offset,
-        }
+        self.payload_offset
     }
 
     pub(crate) fn source(&self) -> &CatiaObjectRecordReferenceSource {
-        match self {
-            Self::Null { source, .. }
-            | Self::Unresolved { source, .. }
-            | Self::Resolved { source, .. } => source,
-        }
+        &self.source
     }
 
     pub(crate) fn is_null(&self) -> bool {
-        matches!(self, Self::Null { .. })
+        self.state.is_null()
     }
 
     pub(crate) fn target(&self) -> Option<&str> {
-        match self {
-            Self::Resolved { target, .. } => Some(target.as_str()),
-            Self::Null { .. } | Self::Unresolved { .. } => None,
-        }
+        self.state.resolved().map(|r| r.target.as_str())
     }
 
     pub(crate) fn design_object(&self) -> Option<&str> {
-        match self {
-            Self::Resolved { design_object, .. } => design_object.as_deref(),
-            Self::Null { .. } | Self::Unresolved { .. } => None,
-        }
+        self.state
+            .resolved()
+            .and_then(|r| r.design_object.as_deref())
     }
 }
 
@@ -2679,78 +2753,23 @@ struct CatiaObjectRecordReferenceWire {
     design_object: Option<String>,
 }
 
-#[derive(Serialize)]
-struct CatiaObjectRecordReferenceWireRef<'a> {
-    entity_id: u32,
-    payload_offset: u64,
-    source: &'a CatiaObjectRecordReferenceSource,
-    #[serde(skip_serializing_if = "std::ops::Not::not")]
-    is_null: bool,
-    #[serde(skip_serializing_if = "Option::is_none")]
-    target: Option<&'a str>,
-    #[serde(skip_serializing_if = "Option::is_none")]
-    design_object: Option<&'a str>,
-}
-
-impl Serialize for CatiaObjectRecordReference {
-    fn serialize<S>(&self, serializer: S) -> Result<S::Ok, S::Error>
-    where
-        S: serde::Serializer,
-    {
-        CatiaObjectRecordReferenceWireRef {
-            entity_id: self.entity_id(),
-            payload_offset: self.payload_offset(),
-            source: self.source(),
-            is_null: self.is_null(),
-            target: self.target(),
-            design_object: self.design_object(),
-        }
-        .serialize(serializer)
-    }
-}
-
 #[cfg(test)]
 impl From<CatiaObjectRecordReference> for CatiaObjectRecordReferenceWire {
     fn from(value: CatiaObjectRecordReference) -> Self {
-        match value {
-            CatiaObjectRecordReference::Null {
-                entity_id,
-                payload_offset,
-                source,
-            } => Self {
-                entity_id,
-                payload_offset,
-                source,
-                is_null: true,
-                target: None,
-                design_object: None,
-            },
-            CatiaObjectRecordReference::Unresolved {
-                entity_id,
-                payload_offset,
-                source,
-            } => Self {
-                entity_id,
-                payload_offset,
-                source,
-                is_null: false,
-                target: None,
-                design_object: None,
-            },
-            CatiaObjectRecordReference::Resolved {
-                entity_id,
-                payload_offset,
-                source,
-                target,
-                design_object,
-            } => Self {
-                entity_id,
-                payload_offset,
-                source,
-                is_null: false,
-                target: Some(target),
-                design_object,
-            },
+        let (is_null, target, design_object) = match value.state {
+            ReferenceState::Null => (true, None, None),
+            ReferenceState::Unresolved => (false, None, None),
+            ReferenceState::Resolved(resolved) => {
+                (false, Some(resolved.target), resolved.design_object)
+            }
+        };
+        Self {
+            entity_id: value.entity_id,
+            payload_offset: value.payload_offset,
+            source: value.source,
+            is_null,
+            target,
+            design_object,
         }
     }
 }
@@ -2839,22 +2858,23 @@ pub(crate) enum CatiaDesignObjectRelationSource {
     },
 }
 
+#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
+struct ResolvedDesignField {
+    field: String,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    field_class: Option<CatiaDesignClass>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    design_object: Option<String>,
+}
+
 /// One cell in a row-aligned design-object reference table.
-#[derive(Debug, Clone, PartialEq, Eq, Deserialize)]
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(from = "CatiaDesignReferenceCellWire")]
-pub(crate) enum CatiaDesignReferenceCell {
-    /// The stored identity is zero and names no entity.
-    Null { payload_offset: u64, entity_id: u32 },
-    /// Stored identity with no same-graph field.
-    Unresolved { payload_offset: u64, entity_id: u32 },
-    /// Same-graph field selected by that identity.
-    Resolved {
-        payload_offset: u64,
-        entity_id: u32,
-        field: String,
-        field_class: Option<CatiaDesignClass>,
-        design_object: Option<String>,
-    },
+pub(crate) struct CatiaDesignReferenceCell {
+    payload_offset: u64,
+    entity_id: u32,
+    #[serde(flatten)]
+    state: ReferenceState<ResolvedDesignField>,
 }
 
 impl CatiaDesignReferenceCell {
@@ -2866,120 +2886,59 @@ impl CatiaDesignReferenceCell {
         field_class: Option<CatiaDesignClass>,
         design_object: Option<String>,
     ) -> Self {
-        match (is_null, field) {
-            (true, _) => Self::Null {
-                payload_offset,
-                entity_id,
-            },
-            (false, None) => Self::Unresolved {
-                payload_offset,
-                entity_id,
-            },
-            (false, Some(field)) => Self::Resolved {
-                payload_offset,
-                entity_id,
-                field,
-                field_class,
-                design_object,
-            },
+        Self {
+            payload_offset,
+            entity_id,
+            state: ReferenceState::from_parts(
+                is_null,
+                field.map(|field| ResolvedDesignField {
+                    field,
+                    field_class,
+                    design_object,
+                }),
+            ),
         }
     }
 
     #[cfg(test)]
     fn payload_offset(&self) -> u64 {
-        match *self {
-            Self::Null { payload_offset, .. }
-            | Self::Unresolved { payload_offset, .. }
-            | Self::Resolved { payload_offset, .. } => payload_offset,
-        }
+        self.payload_offset
     }
 
     #[cfg(test)]
     fn entity_id(&self) -> u32 {
-        match *self {
-            Self::Null { entity_id, .. }
-            | Self::Unresolved { entity_id, .. }
-            | Self::Resolved { entity_id, .. } => entity_id,
-        }
+        self.entity_id
     }
 
     pub(crate) fn is_null(&self) -> bool {
-        matches!(self, Self::Null { .. })
+        self.state.is_null()
     }
 
     pub(crate) fn field(&self) -> Option<&str> {
-        match self {
-            Self::Resolved { field, .. } => Some(field.as_str()),
-            Self::Null { .. } | Self::Unresolved { .. } => None,
-        }
+        self.state.resolved().map(|r| r.field.as_str())
     }
 
     pub(crate) fn field_class(&self) -> Option<&CatiaDesignClass> {
-        match self {
-            Self::Resolved { field_class, .. } => field_class.as_ref(),
-            Self::Null { .. } | Self::Unresolved { .. } => None,
-        }
+        self.state.resolved().and_then(|r| r.field_class.as_ref())
     }
 
     fn design_object(&self) -> Option<&str> {
-        match self {
-            Self::Resolved { design_object, .. } => design_object.as_deref(),
-            Self::Null { .. } | Self::Unresolved { .. } => None,
-        }
+        self.state
+            .resolved()
+            .and_then(|r| r.design_object.as_deref())
     }
 
     #[cfg(test)]
     fn with_payload_offset(self, payload_offset: u64) -> Self {
-        match self {
-            Self::Null { entity_id, .. } => Self::Null {
-                payload_offset,
-                entity_id,
-            },
-            Self::Unresolved { entity_id, .. } => Self::Unresolved {
-                payload_offset,
-                entity_id,
-            },
-            Self::Resolved {
-                entity_id,
-                field,
-                field_class,
-                design_object,
-                ..
-            } => Self::Resolved {
-                payload_offset,
-                entity_id,
-                field,
-                field_class,
-                design_object,
-            },
+        Self {
+            payload_offset,
+            ..self
         }
     }
 
     #[cfg(test)]
     fn with_entity_id(self, entity_id: u32) -> Self {
-        match self {
-            Self::Null { payload_offset, .. } => Self::Null {
-                payload_offset,
-                entity_id,
-            },
-            Self::Unresolved { payload_offset, .. } => Self::Unresolved {
-                payload_offset,
-                entity_id,
-            },
-            Self::Resolved {
-                payload_offset,
-                field,
-                field_class,
-                design_object,
-                ..
-            } => Self::Resolved {
-                payload_offset,
-                entity_id,
-                field,
-                field_class,
-                design_object,
-            },
-        }
+        Self { entity_id, ..self }
     }
 }
 
@@ -3010,92 +2969,26 @@ struct CatiaDesignReferenceCellWire {
     design_object: Option<String>,
 }
 
-#[derive(Serialize)]
-struct CatiaDesignReferenceCellWireRef<'a> {
-    payload_offset: u64,
-    entity_id: u32,
-    #[serde(skip_serializing_if = "std::ops::Not::not")]
-    is_null: bool,
-    #[serde(skip_serializing_if = "Option::is_none")]
-    field: Option<&'a str>,
-    #[serde(skip_serializing_if = "Option::is_none")]
-    field_class: Option<&'a CatiaDesignClass>,
-    #[serde(skip_serializing_if = "Option::is_none")]
-    design_object: Option<&'a str>,
-}
-
-impl Serialize for CatiaDesignReferenceCell {
-    fn serialize<S>(&self, serializer: S) -> Result<S::Ok, S::Error>
-    where
-        S: serde::Serializer,
-    {
-        let (payload_offset, entity_id) = match self {
-            Self::Null {
-                payload_offset,
-                entity_id,
-            }
-            | Self::Unresolved {
-                payload_offset,
-                entity_id,
-            }
-            | Self::Resolved {
-                payload_offset,
-                entity_id,
-                ..
-            } => (*payload_offset, *entity_id),
-        };
-        CatiaDesignReferenceCellWireRef {
-            payload_offset,
-            entity_id,
-            is_null: self.is_null(),
-            field: self.field(),
-            field_class: self.field_class(),
-            design_object: self.design_object(),
-        }
-        .serialize(serializer)
-    }
-}
-
 #[cfg(test)]
 impl From<CatiaDesignReferenceCell> for CatiaDesignReferenceCellWire {
     fn from(value: CatiaDesignReferenceCell) -> Self {
-        match value {
-            CatiaDesignReferenceCell::Null {
-                payload_offset,
-                entity_id,
-            } => Self {
-                payload_offset,
-                entity_id,
-                is_null: true,
-                field: None,
-                field_class: None,
-                design_object: None,
-            },
-            CatiaDesignReferenceCell::Unresolved {
-                payload_offset,
-                entity_id,
-            } => Self {
-                payload_offset,
-                entity_id,
-                is_null: false,
-                field: None,
-                field_class: None,
-                design_object: None,
-            },
-            CatiaDesignReferenceCell::Resolved {
-                payload_offset,
-                entity_id,
-                field,
-                field_class,
-                design_object,
-            } => Self {
-                payload_offset,
-                entity_id,
-                is_null: false,
-                field: Some(field),
-                field_class,
-                design_object,
-            },
+        let (is_null, field, field_class, design_object) = match value.state {
+            ReferenceState::Null => (true, None, None, None),
+            ReferenceState::Unresolved => (false, None, None, None),
+            ReferenceState::Resolved(resolved) => (
+                false,
+                Some(resolved.field),
+                resolved.field_class,
+                resolved.design_object,
+            ),
+        };
+        Self {
+            payload_offset: value.payload_offset,
+            entity_id: value.entity_id,
+            is_null,
+            field,
+            field_class,
+            design_object,
         }
     }
 }
@@ -3544,10 +3437,10 @@ fn design_parallel_reference_table(
 const CLASS_TEXT_OPERATION: &str = "retain CATIA schema class text";
 
 fn charge_class_text(ctx: &DecodeContext<'_>, entry: &str, name: &str) -> Result<(), CodecError> {
-    ctx.retain_bytes(
-        u64_from_index(entry.len() + name.len()),
-        CLASS_TEXT_OPERATION,
-    )
+    let bytes = u64_from_index(entry.len())
+        .checked_add(u64_from_index(name.len()))
+        .ok_or_else(|| CodecError::malformed("class text length overflows"))?;
+    ctx.retain_bytes(bytes, CLASS_TEXT_OPERATION)
 }
 
 fn design_class(
@@ -3614,13 +3507,15 @@ fn payload_references(
 fn resolved_payload_references(
     payload: &ObjectPayload,
     records: &[CatiaObjectRecord],
-    record_indices: &HashMap<u32, usize>,
+    record_indices: &HashMap<u32, Option<usize>>,
 ) -> Vec<CatiaObjectRecordReference> {
     let mut references = Vec::new();
     for (entity_id, payload_offset, source) in payload_references(payload) {
         let target = record_indices
             .get(&entity_id)
-            .and_then(|index| records.get(*index));
+            .copied()
+            .flatten()
+            .and_then(|index| records.get(index));
         let record = CatiaObjectRecordReference::from_parts(
             entity_id,
             u64_from_index(payload_offset),
@@ -3641,9 +3536,10 @@ const NULL_ENTITY_ID: u32 = 0;
 fn resolved_storage_link(
     storage_ref: Option<u32>,
     records: &[CatiaObjectRecord],
-    record_indices: &HashMap<u32, usize>,
+    record_indices: &HashMap<u32, Option<usize>>,
 ) -> (Option<String>, Option<String>) {
-    let Some(index) = storage_ref.and_then(|identity| record_indices.get(&identity).copied())
+    let Some(index) =
+        storage_ref.and_then(|identity| record_indices.get(&identity).copied().flatten())
     else {
         return (None, None);
     };
@@ -3716,11 +3612,15 @@ fn entity_value_schema_selections(
         else {
             continue;
         };
-        let value_end = selector_indices
-            .get(rank + 1)
+        let value_end = rank
+            .checked_add(1)
+            .and_then(|next| selector_indices.get(next))
             .copied()
             .unwrap_or(fields.len());
-        let value_start_offset = fields.get(index + 1).map(value_field_offset);
+        let value_start = index
+            .checked_add(1)
+            .ok_or_else(|| CodecError::malformed("entity value selection index overflows"))?;
+        let value_start_offset = fields.get(value_start).map(value_field_offset);
         let value_end_offset = fields.get(value_end).map(value_field_offset);
         let mut selected = Vec::new();
         if let Some(start) = value_start_offset {
@@ -3739,12 +3639,16 @@ fn entity_value_schema_selections(
             .map(|packet| packets[packet].clone())
             .collect();
         charge_class_text(ctx, &catalog_entry.id, &catalog_entry.value)?;
+        let encoded_value = fields
+            .get(value_start..value_end)
+            .ok_or_else(|| CodecError::malformed("entity value selection range is invalid"))?
+            .to_vec();
         let selection = CatiaEntityValueSchemaSelection {
             offset: u64_from_index(*offset),
             ordinal: *ordinal,
             entry: catalog_entry.id.clone(),
             name: catalog_entry.value.clone(),
-            encoded_value: fields[index + 1..value_end].to_vec(),
+            encoded_value,
             packets: selected_packets,
         };
         selections.push(selection);
@@ -3788,7 +3692,8 @@ fn relation_expression(
 }
 
 fn relation_type_signature(source: &str) -> Option<CatiaRelationTypeSignature> {
-    let signature = RelationSignature::parse(source).filter(|signature| signature.exact)?;
+    let signature = RelationSignature::parse(source)
+        .filter(|signature| signature.exact && signature.outputs_match_result())?;
     let stated = |clauses: Vec<Clause<'_>>| {
         clauses
             .into_iter()
@@ -3835,7 +3740,10 @@ fn entity_suffix_framing(suffix: &[u8]) -> Option<CatiaEntitySuffixFraming> {
             payload: payload.to_vec().into(),
         },
         [lead @ 0xd1..=0xe4, low, 0x01] => CatiaEntitySuffixFraming::PagedAtomState01 {
-            value: u32::from(*lead - 0xd1) * 256 + u32::from(*low) + 1,
+            value: u32::from((*lead).checked_sub(0xd1)?)
+                .checked_mul(256)?
+                .checked_add(u32::from(*low))?
+                .checked_add(1)?,
         },
         _ => return None,
     };
@@ -3909,21 +3817,20 @@ impl CatiaEntityReferenceIndex<'_> {
         entity_id: u32,
     ) -> Result<CatiaEntityReference, CodecError> {
         if entity_id == NULL_ENTITY_ID {
-            return Ok(CatiaEntityReference::Null { entity_id });
+            return Ok(CatiaEntityReference::null(entity_id));
         }
         let key = (graph_id.to_owned(), entity_id);
         let Some(entity) = self.entities.get(&key) else {
-            return Ok(CatiaEntityReference::Unresolved { entity_id });
+            return Ok(CatiaEntityReference::unresolved(entity_id));
         };
-        Ok(CatiaEntityReference::Resolved {
+        Ok(CatiaEntityReference::resolved_or_unresolved(
             entity_id,
-            entity: entity.to_owned(),
-            class_name: self
-                .classes
+            Some(entity.to_owned()),
+            self.classes
                 .get(&key)
                 .map(|name| ctx.retain_text(name, CLASS_TEXT_OPERATION))
                 .transpose()?,
-        })
+        ))
     }
 }
 
@@ -4022,7 +3929,10 @@ impl<'a> RelationDependencies<'a> {
         let Some((retained, remaining)) = retained
             .and_then(|retained| Some((retained, self.remaining_bytes.checked_sub(retained)?)))
         else {
-            self.bounded_relations += 1;
+            self.bounded_relations = self
+                .bounded_relations
+                .checked_add(1)
+                .ok_or_else(|| CodecError::malformed("bounded relation count overflows"))?;
             return Ok(Vec::new());
         };
         self.remaining_bytes = remaining;
@@ -4073,41 +3983,71 @@ pub(crate) fn formula_input_index(
 
 pub(crate) fn comment_length(source: &str) -> Option<usize> {
     let body = source.strip_prefix("/*")?;
-    Some(body.find("*/").map_or(source.len(), |end| end + 4))
+    match body.find("*/") {
+        Some(end) => end.checked_add(4),
+        None => Some(source.len()),
+    }
 }
 
 pub(crate) fn relation_symbols(source: &str) -> Vec<(u64, String)> {
     let bytes = source.as_bytes();
     let mut symbols = Vec::new();
-    let mut at = 0;
+    let mut at = 0_usize;
     while at < bytes.len() {
         if bytes[at] == b'"' {
-            at += 1;
+            let Some(next) = at.checked_add(1) else {
+                break;
+            };
+            at = next;
             while bytes.get(at).is_some_and(|byte| *byte != b'"') {
-                at += 1;
+                let Some(next) = at.checked_add(1) else {
+                    return symbols;
+                };
+                at = next;
             }
-            at += usize::from(at < bytes.len());
+            let Some(next) = at.checked_add(usize::from(at < bytes.len())) else {
+                break;
+            };
+            at = next;
             continue;
         }
         if let Some(length) = source.get(at..).and_then(comment_length) {
-            at += length;
+            let Some(next) = at.checked_add(length) else {
+                break;
+            };
+            at = next;
             continue;
         }
         if bytes[at] != b'#' {
-            at += 1;
+            let Some(next) = at.checked_add(1) else {
+                break;
+            };
+            at = next;
             continue;
         }
         let start = at;
-        at += 1;
+        let Some(next) = at.checked_add(1) else {
+            break;
+        };
+        at = next;
         let digits_start = at;
         while bytes.get(at).is_some_and(u8::is_ascii_digit) {
-            at += 1;
+            let Some(next) = at.checked_add(1) else {
+                return symbols;
+            };
+            at = next;
         }
         if at == digits_start || bytes.get(at) != Some(&b'_') {
-            at = start + 1;
+            let Some(next) = start.checked_add(1) else {
+                break;
+            };
+            at = next;
             continue;
         }
-        at += 1;
+        let Some(next) = at.checked_add(1) else {
+            break;
+        };
+        at = next;
         symbols.push((u64_from_index(start), source[start..at].to_owned()));
     }
     symbols
@@ -4659,7 +4599,7 @@ macro_rules! define_catia_arenas {
         }
 
         impl CatiaArenaProjection {
-            fn from_owned(mut native: CatiaNative) -> Self {
+            fn from_owned(mut native: CatiaNative) -> Result<Self, cadmpeg_ir::NativeConvertError> {
                 $(
                     $(
                         define_catia_arenas!(
@@ -4672,7 +4612,7 @@ macro_rules! define_catia_arenas {
                         define_catia_arenas!(@prepare $field, native, $stored, $field);
                     )?
                 )*
-                Self {
+                Ok(Self {
                     $(
                         $(
                             $field: define_catia_arenas!(
@@ -4687,15 +4627,18 @@ macro_rules! define_catia_arenas {
                             ),
                         )?
                     )*
-                }
+                })
             }
 
-            fn record_count(&self) -> usize {
-                0 $($(
-                    + define_catia_arenas!(@len self, $field, $stored)
-                )?)* $($(
-                    + define_catia_arenas!(@len self, $field, $owner)
+            fn record_count(&self) -> Option<usize> {
+                let mut total = 0_usize;
+                $($(
+                    total = total.checked_add(define_catia_arenas!(@len self, $field, $stored))?;
                 )?)*
+                $($(
+                    total = total.checked_add(define_catia_arenas!(@len self, $field, $owner))?;
+                )?)*
+                Some(total)
             }
 
             fn retain_identities(&mut self, keep: impl Fn(&str) -> bool) {
@@ -4752,16 +4695,21 @@ macro_rules! define_catia_arenas {
         let $binding = edge_node_wires(std::mem::take(&mut $native.consolidated_edge_nodes), &$native.consolidated_vertex_identities);
     };
     (@prepare entity_records, $native:ident, $kind:ident, $binding:ident) => {
-        let $binding = std::mem::take(&mut $native.entity_records).into_iter()
-                .map(CatiaEntityRecordWire::from).collect::<Vec<_>>();
+        let $binding = std::mem::take(&mut $native.entity_records)
+            .into_iter()
+            .map(CatiaEntityRecordWire::try_from)
+            .collect::<Result<Vec<_>, _>>()
+            .map_err(cadmpeg_ir::NativeConvertError::InvalidOwner)?;
     };
     (@prepare object_graph_records, $native:ident, $kind:ident, $binding:ident) => {
         let $binding = std::mem::take(&mut $native.object_graph_records).into_iter()
                 .map(CatiaObjectRecordWire::from).collect::<Vec<_>>();
     };
     (@prepare value_blocks, $native:ident, $kind:ident, $binding:ident) => {
-        let $binding = std::mem::take(&mut $native.value_blocks).into_iter()
-                .map(CatiaValueBlockWire::from).collect::<Vec<_>>();
+        let $binding = std::mem::take(&mut $native.value_blocks)
+            .into_iter()
+            .map(CatiaValueBlockWire::from)
+            .collect::<Vec<_>>();
     };
     (@stored_value stored, $native:ident, consolidated_edge_nodes, $binding:ident) => { $binding };
     (@stored_value stored, $native:ident, entity_records, $binding:ident) => { $binding };
@@ -5102,15 +5050,16 @@ fn legacy_relation_roles(
     Option<CatiaLegacyRelationParameter>,
     String,
 )> {
-    let signature = RelationSignature::parse(source)?;
+    let signature = RelationSignature::parse(source)
+        .filter(|signature| signature.exact && signature.outputs_match_result())?;
     let stated = |clause: Clause<'_>| CatiaLegacyRelationParameter {
         parameter: clause.parameter.to_owned(),
         value_type: clause.value_type.to_owned(),
     };
-    let output = match (signature.result_type, signature.outputs.as_slice()) {
-        ("VoidType", [output]) => Some(stated(*output)),
-        ("VoidType", _) | (_, [_, ..]) => return None,
-        (_, []) => None,
+    let output = match signature.outputs.as_slice() {
+        [] => None,
+        [only] => Some(stated(*only)),
+        [_, _, ..] => return None,
     };
     Some((
         signature.inputs.into_iter().map(stated).collect(),
@@ -5141,7 +5090,7 @@ fn legacy_typed_values(run: usize, record: &DesignRecord<'_>) -> Vec<CatiaLegacy
 fn legacy_entity_runs(
     stored_runs: &[StoredRun<'_>],
     container: impl Fn(&StoredRun<'_>) -> Option<CatiaOuterContainerBinding>,
-) -> Vec<CatiaLegacyEntityRun> {
+) -> Result<Vec<CatiaLegacyEntityRun>, CodecError> {
     let mut converted = Vec::<CatiaLegacyEntityRun>::new();
     for stored in stored_runs {
         let index = converted.len();
@@ -5200,10 +5149,14 @@ fn legacy_entity_runs(
                 })
                 .collect::<Vec<_>>(),
         });
+        let byte_len = run
+            .catalog_offset
+            .checked_sub(byte_offset)
+            .ok_or_else(|| CodecError::malformed("legacy entity run ends before it starts"))?;
         converted.push(CatiaLegacyEntityRun {
             id: format!("catia:legacy:entity-run#{index:08}"),
             byte_offset: u64_from_index(byte_offset),
-            byte_len: u64_from_index(run.catalog_offset - byte_offset),
+            byte_len: u64_from_index(byte_len),
             catalog_offset: u64_from_index(run.catalog_offset),
             schema_program,
             outer_container: container(stored),
@@ -5213,7 +5166,7 @@ fn legacy_entity_runs(
             typed_values,
         });
     }
-    converted
+    Ok(converted)
 }
 
 fn consolidated_class5b5c_records(
@@ -5284,49 +5237,67 @@ fn consolidated_cylinders(
         .collect()
 }
 
+fn map_consolidated_records<S, T>(
+    kind: &str,
+    items: impl IntoIterator<Item = S>,
+    span: impl Fn(&S) -> (usize, usize),
+    build: impl Fn(String, u64, u64, S) -> T,
+) -> Result<Vec<T>, CodecError> {
+    items
+        .into_iter()
+        .enumerate()
+        .map(|(index, item)| {
+            let (pos, end) = span(&item);
+            let byte_len = end.checked_sub(pos).ok_or_else(|| {
+                CodecError::malformed("consolidated record ends before it starts")
+            })?;
+            Ok(build(
+                format!("catia:consolidated:{kind}#{index:00}"),
+                u64_from_index(pos),
+                u64_from_index(byte_len),
+                item,
+            ))
+        })
+        .collect()
+}
+
 fn consolidated_parameter_points(
     bytes: &[u8],
     records: &[ConsolidatedRecord],
-) -> Vec<CatiaConsolidatedParameterPoint> {
-    let mut points = Vec::new();
-    for (index, point) in
-        crate::families::b2::records::b2_parameter_points_from_records(bytes, records).enumerate()
-    {
-        let value = CatiaConsolidatedParameterPoint {
-            id: format!("catia:consolidated:parameter-point#{index:00}"),
-            byte_offset: u64_from_index(point.pos),
-            byte_len: u64_from_index(point.end - point.pos),
+) -> Result<Vec<CatiaConsolidatedParameterPoint>, CodecError> {
+    map_consolidated_records(
+        "parameter-point",
+        crate::families::b2::records::b2_parameter_points_from_records(bytes, records),
+        |point| (point.pos, point.end),
+        |id, byte_offset, byte_len, point| CatiaConsolidatedParameterPoint {
+            id,
+            byte_offset,
+            byte_len,
             operand: point.operand,
             control: point.control,
             payload: point.payload,
-        };
-        points.push(value);
-    }
-    points
+        },
+    )
 }
 
 fn consolidated_plane_carriers(
     bytes: &[u8],
     records: &[ConsolidatedRecord],
-) -> Vec<CatiaConsolidatedPlaneCarrier> {
-    let mut carriers = Vec::new();
-    for (index, carrier) in
-        crate::families::b2::records::b2_plane_carriers_from_records(bytes, records)
-            .into_iter()
-            .enumerate()
-    {
-        let value = CatiaConsolidatedPlaneCarrier {
-            id: format!("catia:consolidated:plane-carrier#{index:00}"),
-            byte_offset: u64_from_index(carrier.pos),
-            byte_len: u64_from_index(carrier.end - carrier.pos),
+) -> Result<Vec<CatiaConsolidatedPlaneCarrier>, CodecError> {
+    map_consolidated_records(
+        "plane-carrier",
+        crate::families::b2::records::b2_plane_carriers_from_records(bytes, records),
+        |carrier| (carrier.pos, carrier.end),
+        |id, byte_offset, byte_len, carrier| CatiaConsolidatedPlaneCarrier {
+            id,
+            byte_offset,
+            byte_len,
             width: carrier.width,
             flag: carrier.flag,
             header_token: carrier.header_token,
             payload: carrier.payload,
-        };
-        carriers.push(value);
-    }
-    carriers
+        },
+    )
 }
 
 fn consolidated_reference_lists(
@@ -5769,7 +5740,8 @@ impl CatiaNative {
                 ]
             })
             .collect();
-        let streams = legacy_entity::RunStreams::of(bytes);
+        let streams =
+            legacy_entity::RunStreams::of_charged(&ctx, bytes).expect("scan the legacy runs");
         let runs = streams.runs();
         Self::decode_with_record_sources(
             &ctx,
@@ -5777,7 +5749,10 @@ impl CatiaNative {
             &DesignSource::new(&ctx, bytes, &runs, None).expect("restate the legacy runs"),
             &sources,
             &runs,
-            &crate::families::consolidated::records::EdgeBlockCache::default(),
+            (
+                &crate::families::consolidated::records::EdgeBlockCache::default(),
+                None,
+            ),
             &mut crate::nurbs::LaneRefusals::new(),
         )
         .expect("decode the records")
@@ -5789,7 +5764,10 @@ impl CatiaNative {
         design: &DesignSource<'_>,
         sources: &[Vec<crate::wire::records::SourceExtent>],
         legacy: &[StoredRun<'_>],
-        edge_blocks: &crate::families::consolidated::records::EdgeBlockCache,
+        (edge_blocks, pre_scanned): (
+            &crate::families::consolidated::records::EdgeBlockCache,
+            Option<object_graph::InventoryScan>,
+        ),
         refusal: &mut crate::nurbs::LaneRefusals,
     ) -> Result<Self, cadmpeg_core::CodecError> {
         let consolidated_records = crate::wire::records::consolidated_records_in_sources(
@@ -5802,7 +5780,7 @@ impl CatiaNative {
             design,
             &consolidated_records,
             legacy,
-            edge_blocks,
+            (edge_blocks, pre_scanned),
             refusal,
         )?;
         native.sampled_parameter_maps =
@@ -5816,7 +5794,10 @@ impl CatiaNative {
         design: &DesignSource<'_>,
         consolidated_records: &[ConsolidatedRecord],
         legacy: &[StoredRun<'_>],
-        edge_blocks: &crate::families::consolidated::records::EdgeBlockCache,
+        (edge_blocks, pre_scanned): (
+            &crate::families::consolidated::records::EdgeBlockCache,
+            Option<object_graph::InventoryScan>,
+        ),
         refusal: &mut crate::nurbs::LaneRefusals,
     ) -> Result<Self, cadmpeg_core::CodecError> {
         let outer_directory = container::parse_outer_stream_directory(bytes);
@@ -5832,10 +5813,15 @@ impl CatiaNative {
             let id = format!("catia:outer:finjpl#{index}");
             let family = finjpl_family(segment.kind()).to_owned();
             let data = bytes[segment.range.clone()].to_vec();
+            let byte_len = segment
+                .range
+                .end
+                .checked_sub(segment.range.start)
+                .ok_or_else(|| CodecError::malformed("FINJPL segment ends before it starts"))?;
             finjpl_segments.push(CatiaFinjplSegment {
                 id,
                 byte_offset: u64_from_index(segment.range.start),
-                byte_len: u64_from_index(segment.range.end - segment.range.start),
+                byte_len: u64_from_index(byte_len),
                 type_word: segment.type_word,
                 family,
                 name: segment.name,
@@ -5850,7 +5836,11 @@ impl CatiaNative {
             let declaration =
                 run.container(outer_directory.as_ref()?, &outer_container_declarations)?;
             Some(CatiaOuterContainerBinding::from_source(declaration))
-        });
+        })?;
+        let inventory = match pre_scanned {
+            Some(inventory) => inventory,
+            None => object_graph::InventoryScan::read(ctx, design.bytes())?,
+        };
         let ObjectLayer {
             catalogs,
             object_graphs,
@@ -5860,7 +5850,7 @@ impl CatiaNative {
             bounded_graphs,
             assumed_heads,
             unread_entity_tables,
-        } = ObjectLayer::read(ctx, design.bytes(), |byte_offset, byte_len| {
+        } = ObjectLayer::from_scan(ctx, inventory, |byte_offset, byte_len| {
             if let Some(run) = design.run_of(byte_offset) {
                 return GraphPlace {
                     finjpl_segment: None,
@@ -5888,8 +5878,16 @@ impl CatiaNative {
                 legacy_run: None,
             }
         })?;
-        refusal.push_catalog_scan_bounded(bounded_catalogs);
-        refusal.push_object_graph_scan_bounded(bounded_graphs);
+        refusal.push_bounded(
+            crate::nurbs::BoundedScanKind::Catalog,
+            bounded_catalogs,
+            crate::catalog::MAX_CATALOG_WALK_BYTES_PER_INPUT_BYTE,
+        );
+        refusal.push_bounded(
+            crate::nurbs::BoundedScanKind::ObjectGraph,
+            bounded_graphs,
+            crate::object_graph::MAX_GRAPH_WALK_BYTES_PER_INPUT_BYTE,
+        );
         refusal.push_object_head_form_assumed(assumed_heads);
         refusal.push_entity_tables_unread(unread_entity_tables);
         let catalogs_by_graph = named_records::graph_catalogs(&catalogs, &object_graphs);
@@ -5952,27 +5950,22 @@ impl CatiaNative {
             )?;
         }
         let inline_fields = inline_field::derive(&object_graphs, &entity_records, &catalogs);
-        refusal.push_relation_dependencies_bounded(
+        refusal.push_bounded(
+            crate::nurbs::BoundedScanKind::RelationDependencies,
             relation_dependencies.bounded_relations,
             MAX_RELATION_DEPENDENCY_BYTES_PER_INPUT_BYTE,
         );
-        let framed = [
-            Extents::new(
-                object_graphs
-                    .iter()
-                    .map(|graph| (graph.byte_offset, graph.byte_len)),
-            ),
-            Extents::new(
-                parsed_value_blocks
-                    .iter()
-                    .map(|block| (u64_from_index(block.pos), u64_from_index(block.total_len()))),
-            ),
-            Extents::new(
-                catalogs
-                    .iter()
-                    .map(|catalog| (catalog.byte_offset, catalog.byte_len)),
-            ),
-        ];
+        let framed = object_graph::framed_inventory_extents(
+            object_graphs
+                .iter()
+                .map(|graph| (graph.byte_offset, graph.byte_len)),
+            parsed_value_blocks
+                .iter()
+                .map(|block| (u64_from_index(block.pos), u64_from_index(block.total_len()))),
+            catalogs
+                .iter()
+                .map(|catalog| (catalog.byte_offset, catalog.byte_len)),
+        );
         alias_rows.retain(|row| {
             let Some(row_start) = row.row_byte_offset() else {
                 return false;
@@ -6021,17 +6014,21 @@ impl CatiaNative {
             .rev()
             .map(|catalog| (catalog.byte_offset, catalog))
             .collect::<HashMap<_, _>>();
-        let graphs_by_end = object_graphs
-            .iter()
-            .rev()
-            .filter_map(|graph| Some((graph.byte_offset.checked_add(graph.byte_len)?, graph)))
-            .collect::<HashMap<_, _>>();
+        let mut graphs_by_end = HashMap::new();
+        for graph in object_graphs.iter().rev() {
+            let end = graph
+                .byte_offset
+                .checked_add(graph.byte_len)
+                .ok_or_else(|| CodecError::malformed("object graph extent overflows"))?;
+            graphs_by_end.insert(end, graph);
+        }
         let mut value_blocks = Vec::new();
         for block in parsed_value_blocks {
-            let Some(catalog_pos) = block.pos.checked_add(block.total_len()).map(u64_from_index)
-            else {
-                continue;
-            };
+            let catalog_pos = block
+                .pos
+                .checked_add(block.total_len())
+                .map(u64_from_index)
+                .ok_or_else(|| CodecError::malformed("value block extent overflows"))?;
             let Some(catalog) = catalogs_by_offset.get(&catalog_pos).copied() else {
                 continue;
             };
@@ -6047,10 +6044,10 @@ impl CatiaNative {
         let consolidated_class5b5c_records =
             consolidated_class5b5c_records(bytes, consolidated_records)?;
         let consolidated_parameter_points =
-            consolidated_parameter_points(bytes, consolidated_records);
+            consolidated_parameter_points(bytes, consolidated_records)?;
         let consolidated_chamfers =
-            consolidated_chamfers(bytes, consolidated_records, &consolidated_parameter_points);
-        let object_chamfers = object_chamfers(bytes);
+            consolidated_chamfers(bytes, consolidated_records, &consolidated_parameter_points)?;
+        let object_chamfers = object_chamfers(bytes)?;
         let consolidated_cones = consolidated_cones(bytes, consolidated_records);
         let consolidated_cylinders = consolidated_cylinders(bytes, consolidated_records);
         let consolidated_class60_records = class60::records(bytes, consolidated_records)?;
@@ -6064,7 +6061,7 @@ impl CatiaNative {
             consolidated_owner_packets(bytes, consolidated_records, &compact_endpoints)?;
         resolve_owner_chart_support_aliases(&mut consolidated_owner_packets, &alias_rows);
         let consolidated_pcurves = consolidated_pcurves(bytes, consolidated_records);
-        let consolidated_plane_carriers = consolidated_plane_carriers(bytes, consolidated_records);
+        let consolidated_plane_carriers = consolidated_plane_carriers(bytes, consolidated_records)?;
         let consolidated_reference_lists =
             consolidated_reference_lists(bytes, consolidated_records);
         let consolidated_revolutions =
@@ -6197,7 +6194,7 @@ impl CatiaNative {
         ctx: &cadmpeg_core::decode::DecodeContext<'_>,
         namespace: &mut cadmpeg_ir::NativeNamespace,
     ) -> Result<(), cadmpeg_ir::NativeConvertError> {
-        let projection = CatiaArenaProjection::from_owned(self);
+        let projection = CatiaArenaProjection::from_owned(self)?;
         store_projection(ctx, &projection, namespace)
     }
 
@@ -6207,29 +6204,38 @@ impl CatiaNative {
         namespace: &mut cadmpeg_ir::NativeNamespace,
         referenced: &HashSet<&str, cadmpeg_ir::identity_hash::FastBuildHasher>,
     ) -> Result<(usize, usize), cadmpeg_ir::NativeConvertError> {
-        let mut projection = CatiaArenaProjection::from_owned(self);
-        let held = projection.record_count();
+        let mut projection = CatiaArenaProjection::from_owned(self)?;
+        let held = projection.record_count().ok_or_else(|| {
+            cadmpeg_ir::NativeConvertError::InvalidOwner(
+                "CATIA arena record count overflows".to_owned(),
+            )
+        })?;
         projection.retain_identities(|id| referenced.contains(id));
         store_projection(ctx, &projection, namespace)?;
         namespace
             .arenas_mut()
             .retain(|_, records| !records.is_empty());
-        Ok((projection.record_count(), held))
+        let retained = projection.record_count().ok_or_else(|| {
+            cadmpeg_ir::NativeConvertError::InvalidOwner(
+                "CATIA arena record count overflows".to_owned(),
+            )
+        })?;
+        Ok((retained, held))
     }
 }
 
 #[cfg(test)]
 mod test_only;
 
+pub(crate) fn feature_id(native_id: &str) -> Result<FeatureId, CodecError> {
+    neutral_history_id(native_id, &cadmpeg_ir::identity_component!("feature")).map(FeatureId::from)
+}
+
 pub(crate) fn member_feature_id(
     graph_offset: u64,
     entity_id: u32,
 ) -> Result<FeatureId, CodecError> {
-    neutral_history_id(
-        &crate::native::design_object_id(graph_offset, entity_id),
-        &cadmpeg_ir::identity_component!("feature"),
-    )
-    .map(FeatureId::from)
+    feature_id(&design_object_id(graph_offset, entity_id))
 }
 
 #[cfg(test)]

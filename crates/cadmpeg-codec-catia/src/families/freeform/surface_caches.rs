@@ -4,6 +4,7 @@
 //! An extrusion has an exact NURBS form. A rolling-ball jet and an offset have
 //! a fit, which states its measured distance from the construction. A cache
 //! keeps the parameters of its construction.
+#![cfg_attr(not(test), deny(clippy::arithmetic_side_effects))]
 
 use std::collections::{BTreeMap, BTreeSet, HashMap, HashSet, VecDeque};
 

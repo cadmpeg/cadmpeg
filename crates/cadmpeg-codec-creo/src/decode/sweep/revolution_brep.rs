@@ -1,9 +1,11 @@
 // SPDX-License-Identifier: Apache-2.0
 //! Resolved revolution B-rep transfer.
 
+#![cfg_attr(not(test), deny(clippy::arithmetic_side_effects))]
+
 use super::super::feature_history::axes::revolution_axis_for_transfer;
 use super::super::sketch::intersect::section_point_in_model;
-use super::super::sketch_ids::model_sketch_id;
+use super::super::sketch_ids::{definition_id_counts, model_sketch_id_with_counts};
 use super::super::uniqueness::{
     unique_feature_definition_for_transform, unique_section_transforms,
 };
@@ -71,7 +73,8 @@ pub(in super::super) fn transfer_resolved_revolution_breps(
     losses: &mut Vec<cadmpeg_ir::report::loss::LossNote>,
     source_carriers: &mut crate::decode::source_carriers::SourceUnitCarriers,
 ) -> Result<usize, cadmpeg_core::CodecError> {
-    let mut transferred = 0;
+    let counts = definition_id_counts(scan);
+    let mut transferred = 0_usize;
     for transform in unique_section_transforms(&scan.features.section_transforms) {
         let Some(feature_id) = transform.feature_id else {
             continue;
@@ -116,7 +119,7 @@ pub(in super::super) fn transfer_resolved_revolution_breps(
             skip("has no resolved axis; its B-rep was skipped");
             continue;
         };
-        let Some(sketch_id) = model_sketch_id(scan, definition) else {
+        let Some(sketch_id) = model_sketch_id_with_counts(&counts, definition) else {
             skip("has no sketch of its section; its B-rep was skipped");
             continue;
         };
@@ -180,7 +183,12 @@ pub(in super::super) fn transfer_resolved_revolution_breps(
         let mut boundary_rows = Vec::new();
         let mut complete = true;
         for (index, segment) in profile.iter().enumerate() {
-            let next = (index + 1) % profile.len();
+            let next = index
+                .checked_add(1)
+                .and_then(|next| next.checked_rem(profile.len()))
+                .ok_or_else(|| {
+                    cadmpeg_core::CodecError::malformed("revolution profile index overflow")
+                })?;
             if vertex_curves[index].is_none() && vertex_curves[next].is_none() {
                 complete = false;
                 break;
@@ -328,7 +336,12 @@ pub(in super::super) fn transfer_resolved_revolution_breps(
             .zip(boundaries)
             .enumerate()
         {
-            let next = (index + 1) % count;
+            let next = index
+                .checked_add(1)
+                .and_then(|next| next.checked_rem(count))
+                .ok_or_else(|| {
+                    cadmpeg_core::CodecError::malformed("revolution segment index overflow")
+                })?;
             let surface_id: SurfaceId =
                 revolution_identity(feature_id, format_args!("surface:{index}"))?;
             let face_id: FaceId = revolution_identity(feature_id, format_args!("face:{index}"))?;
@@ -361,7 +374,21 @@ pub(in super::super) fn transfer_resolved_revolution_breps(
                 let coedge_id: CoedgeId =
                     revolution_identity(feature_id, format_args!("coedge:{index}:{boundary_key}"))?;
                 let radial_index = match boundary {
-                    RevolutionBoundary::Start => (index + count - 1) % count,
+                    RevolutionBoundary::Start => {
+                        if index == 0 {
+                            count.checked_sub(1).ok_or_else(|| {
+                                cadmpeg_core::CodecError::malformed(
+                                    "revolution radial index underflow",
+                                )
+                            })?
+                        } else {
+                            index.checked_sub(1).ok_or_else(|| {
+                                cadmpeg_core::CodecError::malformed(
+                                    "revolution radial index underflow",
+                                )
+                            })?
+                        }
+                    }
                     RevolutionBoundary::End => next,
                 };
                 let radial_boundary = boundary.opposite().key();
@@ -439,7 +466,9 @@ pub(in super::super) fn transfer_resolved_revolution_breps(
         ));
         ctx.charge_entities(1, "admit Creo model bodies")?;
         source_carriers.admit_body(ir, Body::new(body_id, BodyKind::Solid))?;
-        transferred += 1;
+        transferred = transferred.checked_add(1).ok_or_else(|| {
+            cadmpeg_core::CodecError::malformed("revolution B-rep transfer count overflow")
+        })?;
     }
     Ok(transferred)
 }

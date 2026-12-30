@@ -1,6 +1,8 @@
 // SPDX-License-Identifier: Apache-2.0
 //! Datum-CSYS descriptor identities and bounded source positions.
 
+#![cfg_attr(not(test), deny(clippy::arithmetic_side_effects))]
+
 use serde::{Deserialize, Serialize};
 
 #[derive(Debug, Clone, PartialEq, Eq, Deserialize)]
@@ -42,25 +44,26 @@ pub(crate) struct CsysDescriptor {
 
 impl CsysDescriptor {
     fn identity_bounds(bytes: &[u8]) -> Option<(usize, usize)> {
-        let mut candidate = None;
-        let mut at = 0;
-        while at < bytes.len() {
-            if !is_identity_byte(bytes[at]) {
-                at += 1;
-                continue;
-            }
-            let start = at;
-            while at < bytes.len() && is_identity_byte(bytes[at]) {
-                at += 1;
-            }
-            if (30..=32).contains(&(at - start)) {
-                if candidate.is_some() {
-                    return None;
-                }
-                candidate = Some((start, at));
-            }
-        }
-        candidate
+        let mut at = 0_usize;
+        super::unique_candidate(
+            std::iter::from_fn(|| {
+                let tail = bytes.get(at..)?;
+                let rel_start = tail.iter().position(|&b| is_identity_byte(b))?;
+                let start = at.checked_add(rel_start)?;
+                let run_len = tail
+                    .get(rel_start..)?
+                    .iter()
+                    .take_while(|&&b| is_identity_byte(b))
+                    .count();
+                let end = start.checked_add(run_len)?;
+                at = end;
+                Some((start, end))
+            })
+            .filter(|(start, end)| {
+                end.checked_sub(*start)
+                    .is_some_and(|len| (30..=32).contains(&len))
+            }),
+        )
     }
 
     pub(super) fn read(bytes: &[u8]) -> Option<Self> {
@@ -103,6 +106,7 @@ impl CsysDescriptor {
 pub(crate) struct LocatedCsysDescriptor {
     descriptor: CsysDescriptor,
     source_offset: u64,
+    identity_source_offset: u64,
 }
 
 impl LocatedCsysDescriptor {
@@ -110,7 +114,7 @@ impl LocatedCsysDescriptor {
         descriptor: CsysDescriptor,
         source_offset: u64,
     ) -> Result<Self, &'static str> {
-        source_offset
+        let identity_source_offset = source_offset
             .checked_add(cadmpeg_core::decode::u64_from_index(
                 descriptor.prefix.len(),
             ))
@@ -118,6 +122,7 @@ impl LocatedCsysDescriptor {
         Ok(Self {
             descriptor,
             source_offset,
+            identity_source_offset,
         })
     }
     pub(crate) fn descriptor(&self) -> &CsysDescriptor {
@@ -127,36 +132,16 @@ impl LocatedCsysDescriptor {
         self.source_offset
     }
     pub(crate) fn identity_source_offset(&self) -> u64 {
-        self.source_offset + cadmpeg_core::decode::u64_from_index(self.descriptor.prefix.len())
+        self.identity_source_offset
     }
 }
 
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, cadmpeg_derive::WireCode)]
 #[serde(try_from = "u8", into = "u8")]
 #[repr(u8)]
+#[wire(repr = u8, error = "reference_ordinal must be 5, 6, or 7")]
 pub(crate) enum CsysDescriptorSlot {
     Five = 5,
     Six = 6,
     Seven = 7,
-}
-
-impl TryFrom<u8> for CsysDescriptorSlot {
-    type Error = &'static str;
-    fn try_from(value: u8) -> Result<Self, Self::Error> {
-        match value {
-            5 => Ok(Self::Five),
-            6 => Ok(Self::Six),
-            7 => Ok(Self::Seven),
-            _ => Err("reference_ordinal must be 5, 6, or 7"),
-        }
-    }
-}
-impl From<CsysDescriptorSlot> for u8 {
-    fn from(value: CsysDescriptorSlot) -> Self {
-        match value {
-            CsysDescriptorSlot::Five => 5,
-            CsysDescriptorSlot::Six => 6,
-            CsysDescriptorSlot::Seven => 7,
-        }
-    }
 }

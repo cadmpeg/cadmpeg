@@ -81,6 +81,19 @@ impl PlanarSegment {
         }
     }
 
+    /// The length of the line, or the radius times the sweep of the arc.
+    pub fn length(&self) -> f64 {
+        match *self {
+            Self::Line { start, end } => gap(start, end),
+            Self::Arc {
+                radius,
+                start_angle,
+                end_angle,
+                ..
+            } => radius.get() * (end_angle - start_angle).abs(),
+        }
+    }
+
     /// The segment from its last end to its first.
     #[must_use]
     pub const fn reversed(self) -> Self {

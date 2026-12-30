@@ -142,3 +142,88 @@ fn a_primitive_collider_has_a_capsule_axis_and_a_rigid_box_placement() {
     assert!(findings[0].0.ends_with("#capsule"), "{findings:?}");
     assert!(findings[1].0.ends_with("#cuboid"), "{findings:?}");
 }
+
+#[test]
+fn material_data_cites_its_own_sources_over_a_rising_thickness_range() {
+    use cadmpeg_core::json;
+    use cadmpeg_core::serde_erase::json;
+
+    let found = |sources: serde_json::Value, thickness: [f64; 2]| {
+        let mut ir = unit_cube().expect("valid unit cube fixture");
+        let material = json!({
+            "id": "test:model:material#0", "name": "Steel",
+            "data": {
+                "designation": "S235", "family": "metal",
+                "other_designations": [], "similar_to": [], "sources": sources,
+                "properties": [{
+                    "value": {"kind": "yield_strength", "pressure": 235.0e6},
+                    "conditions": {"thickness": thickness},
+                    "basis": "minimum", "source": "standard",
+                }],
+            },
+        });
+        ir.model.physical_materials = vec![json::from_value(material).unwrap()];
+        referential_findings(&ir)
+            .iter()
+            .any(|finding| finding.rule.as_str() == "physics.material-data-invalid")
+    };
+    let source = json!({"key": "standard"});
+    assert!(!found(json!([source]), [3.0, 16.0]));
+    assert!(found(json!([source]), [16.0, 3.0]));
+    assert!(found(json!([]), [3.0, 16.0]));
+    assert!(found(json!([source, source]), [3.0, 16.0]));
+}
+
+#[test]
+fn material_data_rejects_a_reversed_temperature_range() {
+    use cadmpeg_core::json;
+    use cadmpeg_core::serde_erase::json;
+
+    let found = |temperature_range: [f64; 2]| {
+        let mut ir = unit_cube().expect("valid unit cube fixture");
+        let material = json!({
+            "id": "test:model:material#0", "name": "Steel",
+            "data": {
+                "designation": "A", "family": "metal",
+                "other_designations": [], "similar_to": [],
+                "sources": [{"key": "lab"}],
+                "properties": [{
+                    "value": {
+                        "kind": "thermal_expansion",
+                        "axes": "principal",
+                        "expansion": [10.0e-6, 20.0e-6, 30.0e-6],
+                    },
+                    "conditions": {
+                        "temperature_range": temperature_range,
+                        "thickness": [null, null],
+                    },
+                    "source": "lab",
+                }],
+            },
+        });
+        ir.model.physical_materials = vec![json::from_value(material).unwrap()];
+        referential_findings(&ir)
+            .iter()
+            .any(|finding| finding.rule.as_str() == "physics.material-data-invalid")
+    };
+    assert!(!found([293.15, 353.15]));
+    assert!(found([353.15, 293.15]));
+}
+
+#[test]
+fn an_articulation_names_an_existing_joint() {
+    let mut ir = unit_cube().expect("valid unit cube fixture");
+    let body = ir.geometry.bodies[0].id.clone();
+    ir.model
+        .articulations
+        .push(cadmpeg_ir::physics::Articulation {
+            id: cadmpeg_ir::ids::ArticulationId::mint("test:model:articulation#0").unwrap(),
+            root: PhysicsTarget::Body { body }.into(),
+            joint: Some(
+                cadmpeg_ir::design::ids::FeatureId::mint("test:design:feature#missing").unwrap(),
+            ),
+        });
+    let findings = referential_findings(&ir);
+    assert_eq!(findings.len(), 1, "{findings:?}");
+    assert_eq!(findings[0].rule.as_str(), "physics.references-missing");
+}

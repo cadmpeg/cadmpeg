@@ -1,5 +1,6 @@
 // SPDX-License-Identifier: Apache-2.0
 //! Component membership stored at the end of a Design Body container.
+#![cfg_attr(not(test), deny(clippy::arithmetic_side_effects))]
 
 use std::collections::{BTreeMap, BTreeSet};
 
@@ -95,24 +96,24 @@ impl Form {
         }
     }
     fn entry_stride(self) -> usize {
-        self.reference_bytes()
-            + match self {
-                Self::InlineTyped | Self::LocalSingle | Self::LocalSingleZero => 0,
-                Self::Local => COUNT_BYTES,
-            }
+        match self {
+            Self::InlineTyped => TYPED_REFERENCE_BYTES,
+            Self::LocalSingle | Self::LocalSingleZero => LOCAL_REFERENCE_BYTES,
+            Self::Local => LOCAL_REFERENCE_BYTES + COUNT_BYTES,
+        }
     }
     fn overhead(self) -> usize {
-        self.reference_bytes()
-            + COUNT_BYTES
-                * match self {
-                    Self::InlineTyped | Self::LocalSingle => 1,
-                    Self::Local | Self::LocalSingleZero => 2,
-                }
+        match self {
+            Self::InlineTyped => TYPED_REFERENCE_BYTES + COUNT_BYTES,
+            Self::LocalSingle => LOCAL_REFERENCE_BYTES + COUNT_BYTES,
+            Self::Local | Self::LocalSingleZero => LOCAL_REFERENCE_BYTES + COUNT_BYTES * 2,
+        }
     }
     fn body_stride(self) -> usize {
         match self {
-            Self::InlineTyped | Self::LocalSingle | Self::LocalSingleZero => self.reference_bytes(),
-            Self::Local => LOCAL_REFERENCE_BYTES + self.entry_stride(),
+            Self::InlineTyped => TYPED_REFERENCE_BYTES,
+            Self::LocalSingle | Self::LocalSingleZero => LOCAL_REFERENCE_BYTES,
+            Self::Local => LOCAL_REFERENCE_BYTES + LOCAL_REFERENCE_BYTES + COUNT_BYTES,
         }
     }
 }
@@ -285,7 +286,8 @@ fn local_reference(bytes: &[u8], at: &mut usize, guid: &str, form: Form) -> Opti
         (Form::Local | Form::LocalSingle | Form::LocalSingleZero, None) => true,
         _ => false,
     };
-    (target != 0 && correct_type && *at - before == form.reference_bytes()).then_some(target)
+    (target != 0 && correct_type && at.checked_sub(before) == Some(form.reference_bytes()))
+        .then_some(target)
 }
 
 pub struct Membership<'a> {
@@ -308,13 +310,13 @@ impl Membership<'_> {
             Form::InlineTyped => BodyOwnershipReferences::InlineTyped {
                 body: NativeBytes::new(
                     self.bytes
-                        .get(start..start + TYPED_REFERENCE_BYTES)?
+                        .get(start..start.checked_add(TYPED_REFERENCE_BYTES)?)?
                         .try_into()
                         .ok()?,
                 ),
                 owner: NativeBytes::new(
                     self.bytes
-                        .get(first_end..first_end + TYPED_REFERENCE_BYTES)?
+                        .get(first_end..first_end.checked_add(TYPED_REFERENCE_BYTES)?)?
                         .try_into()
                         .ok()?,
                 ),
@@ -322,34 +324,34 @@ impl Membership<'_> {
             Form::LocalSingle => BodyOwnershipReferences::LocalSingle {
                 body: NativeBytes::new(
                     self.bytes
-                        .get(start..start + LOCAL_REFERENCE_BYTES)?
+                        .get(start..start.checked_add(LOCAL_REFERENCE_BYTES)?)?
                         .try_into()
                         .ok()?,
                 ),
                 owner: NativeBytes::new(
                     self.bytes
-                        .get(first_end..first_end + LOCAL_REFERENCE_BYTES)?
+                        .get(first_end..first_end.checked_add(LOCAL_REFERENCE_BYTES)?)?
                         .try_into()
                         .ok()?,
                 ),
             },
-            Form::LocalSingleZero => BodyOwnershipReferences::LocalSingleZero {
-                body: NativeBytes::new(
-                    self.bytes
-                        .get(start..start + LOCAL_REFERENCE_BYTES)?
-                        .try_into()
-                        .ok()?,
-                ),
-                owner: NativeBytes::new(
-                    self.bytes
-                        .get(
-                            first_end + COUNT_BYTES
-                                ..first_end + COUNT_BYTES + LOCAL_REFERENCE_BYTES,
-                        )?
-                        .try_into()
-                        .ok()?,
-                ),
-            },
+            Form::LocalSingleZero => {
+                let owner_start = first_end.checked_add(COUNT_BYTES)?;
+                BodyOwnershipReferences::LocalSingleZero {
+                    body: NativeBytes::new(
+                        self.bytes
+                            .get(start..start.checked_add(LOCAL_REFERENCE_BYTES)?)?
+                            .try_into()
+                            .ok()?,
+                    ),
+                    owner: NativeBytes::new(
+                        self.bytes
+                            .get(owner_start..owner_start.checked_add(LOCAL_REFERENCE_BYTES)?)?
+                            .try_into()
+                            .ok()?,
+                    ),
+                }
+            }
             Form::Local => {
                 let mut body_at = start;
                 let body = local_reference(
@@ -365,21 +367,24 @@ impl Membership<'_> {
                 BodyOwnershipReferences::Local {
                     body: NativeBytes::new(
                         self.bytes
-                            .get(start..start + LOCAL_REFERENCE_BYTES)?
+                            .get(start..start.checked_add(LOCAL_REFERENCE_BYTES)?)?
                             .try_into()
                             .ok()?,
                     ),
                     repeated_count: View::u32_le_at(self.bytes, first_end)?,
                     repeated_body: NativeBytes::new(
                         self.bytes
-                            .get(repeated..repeated + LOCAL_REFERENCE_BYTES)?
+                            .get(repeated..repeated.checked_add(LOCAL_REFERENCE_BYTES)?)?
                             .try_into()
                             .ok()?,
                     ),
-                    body_word: View::u32_le_at(self.bytes, repeated + LOCAL_REFERENCE_BYTES)?,
+                    body_word: View::u32_le_at(
+                        self.bytes,
+                        repeated.checked_add(LOCAL_REFERENCE_BYTES)?,
+                    )?,
                     owner: NativeBytes::new(
                         self.bytes
-                            .get(owner..owner + LOCAL_REFERENCE_BYTES)?
+                            .get(owner..owner.checked_add(LOCAL_REFERENCE_BYTES)?)?
                             .try_into()
                             .ok()?,
                     ),
@@ -431,7 +436,7 @@ fn membership_form(bytes: &[u8], form: Form) -> Option<Membership<'_>> {
         if View::u32_le_at(bytes, at)? != raw_count {
             return None;
         }
-        at += COUNT_BYTES;
+        at = at.checked_add(COUNT_BYTES)?;
         for _ in 0..count {
             let reference_at = at;
             let body = local_reference(bytes, &mut at, BODY_PRESENTATION_TYPE_GUID, form)?;
@@ -441,14 +446,14 @@ fn membership_form(bytes: &[u8], form: Form) -> Option<Membership<'_>> {
             {
                 return None;
             }
-            at += COUNT_BYTES;
+            at = at.checked_add(COUNT_BYTES)?;
         }
     }
     if matches!(form, Form::LocalSingleZero) {
         if View::u32_le_at(bytes, at)? != 0 {
             return None;
         }
-        at += COUNT_BYTES;
+        at = at.checked_add(COUNT_BYTES)?;
     }
     let component = local_reference(bytes, &mut at, COMPONENT_GUID, form)?;
     (at == bytes.len()).then_some(Membership {

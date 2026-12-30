@@ -116,3 +116,19 @@ Each stream that is not empty and not read is reported as `ironcad/scene.decode-
 **Known.** `ironcad.md` §8 "An IronCAD `.icd` 2D drawing uses Microsoft Compound File Binary" documents the container-level `.icd` classification (`ironcad:icd`), OLE2 summary/document property extraction, preview bitmap and presentation-layer reuse, sheet/view/referenced-scene metadata inspection, and explicit typed losses (`ironcad/drawing.sheets-not-transferred`, `ironcad/drawing.views-not-transferred`, `ironcad/drawing.dimensions-not-transferred`, `ironcad/drawing.annotations-not-transferred`, `ironcad/drawing.referenced-scenes-external`, `ironcad/drawing.decode-pending`). No committed real `.icd` corpus fixtures exist yet, so `ironcad:icd` remains at `detected` and 2D drawing geometry, view projections, dimensions, and annotations are not decoded.
 
 **Need.** Save minimal clean-room `.icd` drawings referencing a simple `.ics` block across IronCAD releases: one single-sheet drawing with a single front view, one multi-sheet drawing with orthographic and isometric views, and one drawing with linear/radial dimensions, text notes, and a title block. Inspect the root CLSID, directory tree, framed stream payloads, and view/dimension records against exported DXF/PDF twins.
+
+### DR-5920. Semantics of `View` stream header words, display-flag bits, and parameters
+
+**Question.** What do `header_word_0`, `header_word_1`, the individual bits of `display_flags`, the five `f64` view parameters, and the `trailer` word in `View` (`ironcad.md` §1.10) encode?
+
+**Known.** The decoder validates the 82-byte legacy (`0x0501`, `0x0601`) and 98-byte modern (`0x0b01`) layouts and states `view_version`, `view_header_words`, `view_display_flags`, `view_parameters`, and `view_trailer` as source attributes without interpreting individual bits or camera parameters.
+
+**Need.** Save one scene with default view settings, then toggle one display option at a time (grid, wireframe/shading, shadows, perspective, field of view, clip planes) and compare the `View` stream bytes after each save.
+
+### DR-5921. Semantics of `MetaInfo` header words
+
+**Question.** What do `word_1`, `flag`, and `word_4` in the 20-byte `MetaInfo` stream `(46, word_1, 2, flag, word_4)` (`ironcad.md` §1.11) represent?
+
+**Known.** The decoder validates the 20-byte length, version `46`, format `2`, and `flag` in `0..=1`, and states all five words as source attributes (`metainfo_version`, `metainfo_word_1`, `metainfo_format`, `metainfo_flag`, `metainfo_word_4`).
+
+**Need.** Save a minimal scene, add one feature or part at a time, and rotate/translate one part, comparing `MetaInfo` after each save to determine whether these words count scene objects, edits, revisions, or flags.

@@ -1,5 +1,6 @@
 // SPDX-License-Identifier: Apache-2.0
 //! STEP boundary-representation ownership and orientation decoding.
+#![cfg_attr(not(test), deny(clippy::arithmetic_side_effects))]
 
 use crate::ids::{key_word, kind};
 use cadmpeg_core::text::write_separated;
@@ -274,11 +275,6 @@ fn shape_representation_relationships(exchange: &Exchange) -> BTreeMap<u64, BTre
     })
 }
 
-pub(super) fn representation_item_values(record: &RawRecord) -> Option<&[Value]> {
-    super::representation::item_values(record)
-        .filter(|items| items.iter().all(|item| item.reference().is_some()))
-}
-
 fn named_attribute<'a, T>(
     record: &'a RawRecord,
     name: &str,
@@ -404,10 +400,11 @@ pub(super) fn decode(
     let mut unresolved = Vec::new();
     let mut built_wire_sets = BTreeSet::new();
     for (&representation, record) in exchange.records() {
-        let Some(items) = representation_item_values(record) else {
+        let Some(items) = super::representation::items(record) else {
             continue;
         };
-        for model in items.iter().filter_map(Value::reference) {
+        super::representation::report_non_reference_items(representation, record, &mut losses);
+        for model in items {
             if exchange
                 .records()
                 .get(model)
@@ -436,13 +433,15 @@ pub(super) fn decode(
             )?;
             let (built, failures) = outcome.into_parts();
             let label = format!("EDGE_BASED_WIREFRAME_MODEL #{model}");
-            let mut committed = 0;
+            let mut committed: usize = 0;
             let mut rejected = Rejected::default();
             for mut built in built {
                 if let Err(error) = commit_session.commit_model(built.draft)? {
                     rejected.push(built.shell_sources, topology_commit_error(&label, &error)?);
                 } else {
-                    committed += 1;
+                    committed = committed.checked_add(1).ok_or_else(|| {
+                        CodecError::malformed("committed wireframe count overflow")
+                    })?;
                     built_wire_models.insert(model);
                     built_wire_sets.extend(built.shell_sources.iter().copied());
                     built.typed.insert(representation);
@@ -492,13 +491,15 @@ pub(super) fn decode(
         )?;
         let (built, failures) = outcome.into_parts();
         let label = format!("SHELL_BASED_WIREFRAME_MODEL #{model}");
-        let mut committed = 0;
+        let mut committed: usize = 0;
         let mut rejected = Rejected::default();
         for mut built in built {
             if let Err(error) = commit_session.commit_model(built.draft)? {
                 rejected.push(built.shell_sources, topology_commit_error(&label, &error)?);
             } else {
-                committed += 1;
+                committed = committed
+                    .checked_add(1)
+                    .ok_or_else(|| CodecError::malformed("committed wireframe count overflow"))?;
                 for shell in &built.shell_sources {
                     result
                         .body_by_shell
@@ -896,17 +897,12 @@ fn geometric_sets<'a>(
     representation: &'a RawRecord,
     exchange: &'a Exchange,
 ) -> Option<impl Iterator<Item = (u64, &'a [Value])>> {
-    let set_ids = representation_item_values(representation)?;
-    Some(
-        set_ids
-            .iter()
-            .filter_map(Value::reference)
-            .filter_map(|set_id| {
-                let set = exchange.records().get(set_id)?;
-                let set_type = entity_type(set, &["GEOMETRIC_SET", "GEOMETRIC_CURVE_SET"])?;
-                Some((set_id, named_reference_values(set, set_type, 1)?))
-            }),
-    )
+    let set_ids = super::representation::items(representation)?;
+    Some(set_ids.filter_map(|set_id| {
+        let set = exchange.records().get(set_id)?;
+        let set_type = entity_type(set, &["GEOMETRIC_SET", "GEOMETRIC_CURVE_SET"])?;
+        Some((set_id, named_reference_values(set, set_type, 1)?))
+    }))
 }
 
 fn has_carrier(carrier_index: &CarrierIndex, id: u64) -> bool {
@@ -1537,7 +1533,7 @@ fn build_geometric_set(
         tolerance,
         ctx,
     } = sources;
-    let Some(set_ids) = representation_item_values(representation) else {
+    let Some(set_ids) = super::representation::items(representation) else {
         losses.push(StepLossCode::DecodeWarning.note(format!(
             "GEOMETRICALLY_BOUNDED_SURFACE_SHAPE_REPRESENTATION #{id} has no item list"
         )));
@@ -1553,7 +1549,7 @@ fn build_geometric_set(
     ));
     let mut faces = Vec::new();
     let mut bounded = BoundedFaceParts::default();
-    for set_id in set_ids.iter().filter_map(ValueExt::reference) {
+    for set_id in set_ids {
         let Some(set) = exchange.records().get(set_id) else {
             losses.push(StepLossCode::DecodeWarning.note(format!(
                 "GEOMETRICALLY_BOUNDED_SURFACE_SHAPE_REPRESENTATION #{id} skipped missing set #{set_id}"
@@ -1879,7 +1875,7 @@ fn outer_boundary_by_containment(
         .iter()
         .map(|(_, _, _, _, uvs)| uvs.clone().filter(|uvs| uvs.len() >= 3))
         .collect::<Option<Vec<_>>>()?;
-    cadmpeg_ir::numeric::planar::align_polygons_periodic(&mut polygons, outer, periods);
+    cadmpeg_ir::numeric::planar::align_polygons_periodic(&mut polygons, outer, periods).ok()?;
     let scale = polygons
         .iter()
         .flat_map(|polygon| polygon.iter())
@@ -2129,7 +2125,11 @@ fn stage_boundary_loop(
     };
     let mut vertex_ids = Vec::new();
     for (index, segment) in segments.iter().enumerate() {
-        let previous = &segments[(index + segments.len() - 1) % segments.len()];
+        let previous_index = match index.checked_sub(1) {
+            Some(prev) => prev,
+            None => segments.len().checked_sub(1)?,
+        };
+        let previous = segments.get(previous_index)?;
         let start = traversal(segment)[0];
         if start.distance(traversal(previous)[1]) > tolerance {
             return None;
@@ -2154,7 +2154,8 @@ fn stage_boundary_loop(
         let edge_id = EdgeId::from(ids::data(kind!("edge"), segment_key.clone()));
         let coedge_id = CoedgeId::from(ids::data(kind!("coedge"), segment_key));
         let first = vertex_ids[index].clone();
-        let second = vertex_ids[(index + 1) % vertex_ids.len()].clone();
+        let second_index = index.checked_add(1)?.checked_rem(vertex_ids.len())?;
+        let second = vertex_ids.get(second_index)?.clone();
         let (start, end) = if segment.same_sense {
             (first, second)
         } else {
@@ -2482,12 +2483,10 @@ fn edge_curve_id_reported(
     let carrier = curve_carrier_record(curve_step, exchange);
     if carrier.is_none()
         && curve.is_some_and(|record| {
-            record.partials.iter().any(|partial| {
-                matches!(
-                    partial.name.as_str(),
-                    "SURFACE_CURVE" | "SEAM_CURVE" | "INTERSECTION_CURVE"
-                )
-            })
+            record
+                .partials
+                .iter()
+                .any(|partial| super::SURFACE_CURVE_NAMES.contains(&partial.name.as_str()))
         })
     {
         losses.push(StepLossCode::DecodeWarning.note(format!(
@@ -2560,13 +2559,7 @@ fn named_logical(record: &RawRecord, name: &str, simple_index: usize) -> Option<
 }
 
 fn surface_curve_pcurves(record: &RawRecord) -> impl Iterator<Item = u64> + '_ {
-    listed_pcurves(record, |partial| {
-        partial.parameters.iter().find(|value| {
-            value
-                .list()
-                .is_some_and(|values| values.iter().all(|item| item.reference().is_some()))
-        })
-    })
+    listed_pcurves(record)
 }
 
 fn edge_vertices(record: &RawRecord) -> Option<(u64, u64)> {
@@ -2816,7 +2809,7 @@ fn root_key(
         ],
     )?;
     let mut shell_keys = Vec::new();
-    let mut resolved = 0;
+    let mut resolved: usize = 0;
     let shell_steps = root_shell_steps(root, exchange, shell_definitions)?;
     for shell in shell_steps {
         let key = if root.partial("FACE_BASED_SURFACE_MODEL").is_some() {
@@ -2829,7 +2822,7 @@ fn root_key(
                 })
         };
         if key.1.is_some() {
-            resolved += 1;
+            resolved = resolved.checked_add(1)?;
         }
         shell_keys.push(key);
     }
@@ -3393,7 +3386,11 @@ fn build_one(
                         let mut pending_points = Vec::new();
                         let mut pending_coedges = Vec::new();
                         for (index, &start_point) in points.iter().enumerate() {
-                            let end_point = points[(index + 1) % points.len()];
+                            let end_point =
+                                match index.checked_add(1).and_then(|next| points.get(next)) {
+                                    Some(&next) => next,
+                                    None => *points.first().ok_or(BuildError::Absent)?,
+                                };
                             let (canonical_start, canonical_end) =
                                 (start_point.min(end_point), start_point.max(end_point));
                             let scope = IdScope {
@@ -3907,7 +3904,11 @@ fn build_one(
                 ))
             };
             for face_index in component {
-                faces[first_face + face_index].shell = component_shell.clone();
+                let face = first_face
+                    .checked_add(face_index)
+                    .and_then(|index| faces.get_mut(index))
+                    .ok_or(BuildError::Absent)?;
+                face.shell = component_shell.clone();
             }
             let mut shell = Shell::new(component_shell.clone(), rid.clone());
             if shell_unstated {
@@ -4046,7 +4047,13 @@ fn build_one(
         }
         let loop_source = source_numeric_id(loop_.id.as_str(), "loop").unwrap_or(0);
         for (index, current_id) in loop_.coedges().iter().enumerate() {
-            let next_id = &loop_.coedges()[(index + 1) % loop_.coedges().len()];
+            let next_id = match index
+                .checked_add(1)
+                .and_then(|next| loop_.coedges().get(next))
+            {
+                Some(next) => next,
+                None => loop_.coedges().first().ok_or(BuildError::Absent)?,
+            };
             let current = require_carrier(
                 coedge_by_id.get(current_id),
                 failure,
@@ -4339,10 +4346,14 @@ fn implicit_face_plane(
             .zip(loop_points.iter().cycle().skip(1))
             .take(loop_points.len())
         {
-            area_normal = area_normal
-                + current
-                    .vector_from(loop_origin)
-                    .cross(next.vector_from(loop_origin));
+            let cross = current
+                .vector_from(loop_origin)
+                .cross(next.vector_from(loop_origin));
+            area_normal = Vector3::new(
+                area_normal.x + cross.x,
+                area_normal.y + cross.y,
+                area_normal.z + cross.z,
+            );
         }
         let area = area_normal.norm();
         if !area.is_finite() || area <= IMPLICIT_FACE_AREA_RELATIVE_TOLERANCE * scale * scale {
@@ -4396,12 +4407,11 @@ fn associated_pcurves(
     let Some(curve) = exchange.records().get(curve_step) else {
         return Vec::new();
     };
-    if !curve.partials.iter().any(|partial| {
-        matches!(
-            partial.name.as_str(),
-            "SURFACE_CURVE" | "SEAM_CURVE" | "INTERSECTION_CURVE"
-        )
-    }) {
+    if !curve
+        .partials
+        .iter()
+        .any(|partial| super::SURFACE_CURVE_NAMES.contains(&partial.name.as_str()))
+    {
         return Vec::new();
     }
     let mut associated = Vec::new();
@@ -5725,23 +5735,16 @@ fn face_attributes_inner<'a>(
     Ok(result)
 }
 
-fn item_name_value<'a>(record: &'a RawRecord, types: &[&str]) -> Option<&'a Value> {
-    if record.partials.len() == 1 {
-        return record.parameter(0);
-    }
-    std::iter::once("REPRESENTATION_ITEM")
-        .chain(types.iter().copied())
-        .find_map(|name| record.partial(name)?.parameters.first())
-}
-
 fn root_name(
     exchange: &Exchange,
     root: &RawRecord,
     id: u64,
     losses: &mut Vec<LossNote>,
 ) -> Option<String> {
-    let value = item_name_value(
+    super::decode_metadata_name(
+        exchange,
         root,
+        id,
         &[
             "BREP_WITH_VOIDS",
             "FACETED_BREP",
@@ -5749,20 +5752,13 @@ fn root_name(
             "FACE_BASED_SURFACE_MODEL",
             "SHELL_BASED_SURFACE_MODEL",
         ],
-    )?;
-    super::decode_text(
-        exchange,
-        value,
-        losses,
-        id,
         "body name",
-        StepLossCode::MetadataStringInvalid,
+        losses,
     )
-    .filter(|name| !name.is_empty())
 }
 
 fn face_name_value(record: &RawRecord) -> Option<&Value> {
-    item_name_value(
+    super::item_name_value(
         record,
         &[
             "ORIENTED_FACE",

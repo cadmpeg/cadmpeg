@@ -27,8 +27,8 @@ use cadmpeg_core::decode::DecodeContext;
 use cadmpeg_core::CodecError;
 use cadmpeg_ir::brep::Topology;
 use cadmpeg_ir::codec::write::{
-    leave_out, output_empty, partial_topology_omitted, record_invalid, MissingStateForm,
-    NativeDisposition, NativeDispositions,
+    leave_out, output_empty, partial_topology_omitted, record_invalid, sorted_unique_ids,
+    MissingStateForm, NativeDisposition, NativeDispositions,
 };
 use cadmpeg_ir::design::container::{Container, Rollback};
 use cadmpeg_ir::design::ids::{FeatureId, ParameterId};
@@ -503,7 +503,7 @@ impl<'a> Reduction<'a> {
         self.drop_past_tags();
         self.drop_rolled_back_native_design();
         self.write_sketches_beside_empty_native();
-        self.drop_native_design_beside_neutral_timeline();
+        self.drop_native_design_beside_neutral_timeline()?;
         self.drop_unwritable_asm_histories();
         if !self.writes_design() && !self.writes_neutral_design() {
             let dropped = self.remove_native_arenas(|arena| arena == "design_configurations");
@@ -560,7 +560,7 @@ impl<'a> Reduction<'a> {
                     Some(culprit) => self.drop_records(&reason, &culprit)?,
                     None => false,
                 };
-                named || self.drop_design_part(&reason) || self.drop_neutral_design(&reason)
+                named || self.drop_design_part(&reason)? || self.drop_neutral_design(&reason)
             }
             Stage::Brep => {
                 self.drop_unwritable_bodies(&reason, Stage::Brep, &writes_alone)?
@@ -1848,32 +1848,42 @@ impl<'a> Reduction<'a> {
 
     /// Write a timeline from the neutral records (W2). A scope that states
     /// no timeline keeps its native Design records.
-    fn drop_native_design_beside_neutral_timeline(&mut self) {
+    fn drop_native_design_beside_neutral_timeline(&mut self) -> Result<(), CodecError> {
         if !self.writes_design() || !super::design::states_timeline(&self.ir) {
-            return;
+            return Ok(());
         }
         let rebased = rebased_features(&self.ir);
         let ir = rebased.as_ref().unwrap_or(&self.ir);
-        let timeline = super::design::plan(ir, self.missing_states, &self.fallback)
-            .ok()
-            .flatten()
-            .is_some_and(|plan| plan.writes_timeline() || plan.writes_features());
+        let timeline = match super::design::plan(
+            ir,
+            self.missing_states,
+            &self.ctx.policy().limits,
+            &self.fallback,
+        ) {
+            Ok(plan) => plan.is_some_and(|plan| plan.writes_timeline() || plan.writes_features()),
+            Err(error @ CodecError::ResourceLimit(_)) => return Err(error),
+            Err(_) => false,
+        };
         if timeline {
             self.drop_design_stream(
                 "of the Design stream, which the generator writes from the design's neutral records because it writes the design's timeline only from them",
             );
         }
+        Ok(())
     }
 
-    fn drop_design_part(&mut self, reason: &str) -> bool {
+    fn drop_design_part(&mut self, reason: &str) -> Result<bool, CodecError> {
         let dropped = self.writes_neutral_design()
-            && self
-                .fallback
-                .drop_next(&self.ir, self.missing_states, reason);
+            && self.fallback.drop_next(
+                &self.ir,
+                self.missing_states,
+                &self.ctx.policy().limits,
+                reason,
+            )?;
         if dropped && self.fallback.drops_items() {
             self.unhold();
         }
-        dropped
+        Ok(dropped)
     }
 
     fn drop_records(&mut self, reason: &str, culprit: &Culprit) -> Result<bool, CodecError> {
@@ -1881,10 +1891,13 @@ impl<'a> Reduction<'a> {
             return Ok(false);
         }
         let earlier = self.fallback.clone();
-        if !self
-            .fallback
-            .drop_records(&self.ir, self.missing_states, culprit, reason)
-        {
+        if !self.fallback.drop_records(
+            &self.ir,
+            self.missing_states,
+            &self.ctx.policy().limits,
+            culprit,
+            reason,
+        )? {
             return Ok(false);
         }
         if self.fallback.drops_items() {
@@ -1904,9 +1917,11 @@ impl<'a> Reduction<'a> {
             &self.ir,
             scope,
             self.missing_states,
+            &self.ctx.policy().limits,
             earlier,
             &self.fallback,
-        ) else {
+        )?
+        else {
             return Ok(());
         };
         if self.unheld.is_none() {
@@ -2480,11 +2495,7 @@ pub(super) fn named_loss<I: IntoIterator<Item = String>>(
     reason: &str,
     ids: I,
 ) -> Option<LossNote> {
-    let mut ids = ids.into_iter().collect::<Vec<_>>();
-    if ids.is_empty() {
-        return None;
-    }
-    ids.sort_unstable();
+    let ids = sorted_unique_ids(ids)?;
     Some(code.note(format!(
         "{} {family} record(s) were not written, because {reason}: {}",
         ids.len(),
@@ -2994,5 +3005,20 @@ mod tests {
                 "unwritten sketch wire should be restored: {remaining:?}"
             );
         });
+    }
+
+    #[test]
+    fn named_loss_deduplicates_repeated_ids() {
+        let note = super::named_loss(
+            crate::loss::F3dLossCode::WriterDesignRecordOmitted,
+            "test",
+            "repeated",
+            ["b".to_owned(), "a".to_owned(), "b".to_owned()],
+        )
+        .expect("nonempty loss");
+        assert_eq!(
+            note.message,
+            "2 test record(s) were not written, because repeated: a, b"
+        );
     }
 }

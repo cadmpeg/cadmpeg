@@ -1,5 +1,6 @@
 // SPDX-License-Identifier: Apache-2.0
 //! Rhino `ON_SubD` control-cage decoding.
+#![cfg_attr(not(test), deny(clippy::arithmetic_side_effects))]
 
 use crate::loss::Diagnostics;
 use std::collections::{BTreeSet, HashMap, HashSet};
@@ -17,7 +18,7 @@ use cadmpeg_ir::subd::{
 use cadmpeg_ir::transform::Transform;
 
 use crate::chunks::{
-    chunk_at, finish_anonymous_chunk, warn_checksum, warn_direct_checksum, warn_unread_bytes,
+    finish_anonymous_direct_chunk, open_long_chunk, warn_checksum, warn_unread_bytes,
     ArchiveVersion, BoundedReader, FramingError,
 };
 use crate::class_wrapper::ClassUserdata;
@@ -366,7 +367,9 @@ fn drop_corner_coefficients(level: &mut RawLevel, warnings: &mut Diagnostics) {
             });
         if wrong {
             edge.sector_coefficients = None;
-            dropped += 1;
+            if let Some(next) = dropped.checked_add(1) {
+                dropped = next;
+            }
         }
     }
     if dropped > 0 {
@@ -439,8 +442,14 @@ pub(crate) fn decode(
                 drop_corner_coefficients(&mut level, &mut warnings);
             }
             let surface = materialize(level, mirror, scale, id)?;
-            let direct = crate::chunks::direct_checksum_ranges(&chunk.body(), &children)?;
-            finish_anonymous_chunk(&mut reader, &chunk, &child, &direct, "SubD", &mut warnings)?;
+            finish_anonymous_direct_chunk(
+                &mut reader,
+                &chunk,
+                &child,
+                &children,
+                "SubD",
+                &mut warnings,
+            )?;
             finish_payload(&mut reader)?;
             Ok(Some(DecodedSubd {
                 surface,
@@ -464,20 +473,15 @@ pub(crate) fn decode_mesh_proxy(
     fingerprint: MeshProxyFingerprint,
     warnings: &mut Diagnostics,
 ) -> Result<Option<DecodedSubd>, SubdError> {
-    let outer = chunk_at(
+    let (outer, mut reader) = open_long_chunk(
         data,
         extra.payload_range.start,
         extra.payload_range.end,
         archive,
-        false,
-    )?;
-    if outer.typecode != ANONYMOUS || outer.short() {
-        return Err(malformed(
-            outer.header_start,
-            "SubD mesh proxy payload is not anonymous",
-        ));
-    }
-    let mut reader = BoundedReader::new(data, outer.body().start, outer.body().end)?;
+        ANONYMOUS,
+        "SubD mesh proxy payload is not anonymous",
+    )
+    .map_err(framing_as_subd)?;
     let major = reader.i32()?;
     let version = reader.i32()?;
     if major != 1 || version <= 0 {
@@ -494,19 +498,28 @@ pub(crate) fn decode_mesh_proxy(
     let embedded_start = reader.position();
     let embedded_end = embedded_subd_end(&reader, archive)?;
     let decoded = decode(data, embedded_start..embedded_end, archive, options)?;
-    reader.skip(embedded_end - reader.position())?;
+    let consumed = embedded_end
+        .checked_sub(reader.position())
+        .ok_or_else(|| malformed(reader.position(), "embedded SubD overran proxy reader"))?;
+    reader.skip(consumed)?;
     let face_count = reader.i32()?;
     let vertex_count = reader.i32()?;
     let (face_sha1, face_sha1_range) = read_proxy_sha1(&mut reader, archive, warnings)?;
     let (vertex_sha1, vertex_sha1_range) = read_proxy_sha1(&mut reader, archive, warnings)?;
     reader.skip_remaining()?;
     let mut excluded = Vec::with_capacity(3);
-    if embedded_end - embedded_start > 1 {
-        excluded.push((embedded_start + 1)..embedded_end);
+    if embedded_end
+        .checked_sub(embedded_start)
+        .is_some_and(|len| len > 1)
+    {
+        let start = embedded_start
+            .checked_add(1)
+            .ok_or_else(|| malformed(embedded_start, "embedded SubD range overflow"))?;
+        excluded.push(start..embedded_end);
     }
     excluded.push(face_sha1_range);
     excluded.push(vertex_sha1_range);
-    warn_direct_checksum(data, &outer, &excluded, "SubD mesh proxy", warnings)?;
+    warn_checksum(data, &outer, &excluded, "SubD mesh proxy", warnings)?;
 
     let transform_is_identity = identity_userdata_transform(data, &extra.transform_range)?;
     let counts_match = usize::try_from(face_count).ok() == Some(fingerprint.face_count)
@@ -558,12 +571,14 @@ fn read_versioned_chunk<T>(
     let (chunk, mut reader, minor) =
         versioned_chunk(parent, archive, chunk_label, version_label, 0)?;
     if matches!(finish, ChunkFinish::ChecksumOnly) {
-        warn_checksum(parent.backing_bytes(), &chunk, chunk_label, warnings)?;
+        warn_checksum(parent.backing_bytes(), &chunk, &[], chunk_label, warnings)?;
     }
     let value = parse(&mut reader, minor)?;
     match finish {
-        ChunkFinish::Direct => finish_direct_chunk(parent, &chunk, reader, warnings)?,
-        ChunkFinish::ChecksumOnly => parent.skip(chunk.next_offset() - parent.position())?,
+        ChunkFinish::Direct => {
+            finish_anonymous_direct_chunk(parent, &chunk, &reader, &[], "SubD", warnings)?;
+        }
+        ChunkFinish::ChecksumOnly => parent.advance_past(&chunk)?,
     }
     Ok((value, chunk.range()))
 }
@@ -589,7 +604,11 @@ fn identity_userdata_transform(data: &[u8], range: &Range<usize>) -> Result<bool
     let mut identity = true;
     for index in 0..16 {
         let value = reader.f64()?;
-        let expected = if index % 5 == 0 { 1.0 } else { 0.0 };
+        let expected = if matches!(index, 0 | 5 | 10 | 15) {
+            1.0
+        } else {
+            0.0
+        };
         identity &= value == expected;
     }
     reader.skip_remaining()?;
@@ -692,24 +711,26 @@ fn read_level(
             message: format!("unsupported SubD level version {major}.{minor}"),
         });
     }
+    let level_index_offset = reader.position();
     let level_index = usize::from(reader.u16()?);
     if level_index != expected_level {
         return Err(malformed(
-            reader.position() - 2,
+            level_index_offset,
             format!("SubD level index {level_index} does not equal {expected_level}"),
         ));
     }
     for algorithm in 0..3 {
+        let algorithm_offset = reader.position();
         if reader.u8()? != 4 {
             return Err(malformed(
-                reader.position() - 1,
+                algorithm_offset,
                 format!("SubD algorithm byte {algorithm} is not Catmull-Clark"),
             ));
         }
     }
     read_finite_values(&mut reader, 6, "SubD control bounding box")?;
+    let partitions_offset = reader.position();
     let partitions = [reader.u32()?, reader.u32()?, reader.u32()?, reader.u32()?];
-    let partitions_offset = reader.position() - 16;
     validate_partitions(partitions, partitions_offset)?;
     let vertex_count = partition_count(partitions[0], partitions[1], partitions_offset)?;
     let edge_count = partition_count(partitions[1], partitions[2], partitions_offset)?;
@@ -724,7 +745,10 @@ fn read_level(
             "SubD level component count exceeds cap",
         ));
     }
-    if component_count > reader.remaining() / 10 {
+    if component_count
+        .checked_mul(10)
+        .is_none_or(|needed| needed > reader.remaining())
+    {
         return Err(malformed(
             reader.position(),
             "SubD component count exceeds bounded minimum record size",
@@ -782,23 +806,25 @@ fn read_vertex(
     unmapped: &mut BTreeSet<UnmappedSubdContent>,
 ) -> Result<RawVertex, SubdError> {
     let base = read_base(reader, archive, expected_id, level, unmapped)?;
+    let tag_offset = reader.position();
     let tag = match reader.u8()? {
         0 => None,
         1 => Some(SubdVertexTag::Smooth),
         2 => Some(SubdVertexTag::Crease),
         3 => Some(SubdVertexTag::Corner),
         4 => Some(SubdVertexTag::Dart),
-        _ => return Err(malformed(reader.position() - 1, "invalid SubD vertex tag")),
+        _ => return Err(malformed(tag_offset, "invalid SubD vertex tag")),
     };
     let point = point(reader, "SubD control point")?;
     let edge_count = usize::from(reader.u16()?);
     let face_count = usize::from(reader.u16()?);
     let saved_limit_marker = reader.u8()?;
     if saved_limit_marker != 0 {
+        let limit_offset = reader.position();
         let limit_count = capped_u32(reader, face_count, "saved SubD limit-point count")?;
         if limit_count == 0 {
             return Err(malformed(
-                reader.position() - 4,
+                limit_offset,
                 "saved SubD limit-point list is empty",
             ));
         }
@@ -807,18 +833,20 @@ fn read_vertex(
             read_pointer(reader, true)?;
         }
     }
+    let edges_count_offset = reader.position();
     let serialized_edges = usize::from(reader.u16()?);
     if serialized_edges != edge_count {
         return Err(malformed(
-            reader.position() - 2,
+            edges_count_offset,
             "SubD vertex serialized edge count disagrees",
         ));
     }
     let edges = read_pointers(reader, edge_count, false)?;
+    let faces_count_offset = reader.position();
     let serialized_faces = usize::from(reader.u16()?);
     if serialized_faces != face_count {
         return Err(malformed(
-            reader.position() - 2,
+            faces_count_offset,
             "SubD vertex serialized face count disagrees",
         ));
     }
@@ -841,35 +869,40 @@ fn read_edge(
     unmapped: &mut BTreeSet<UnmappedSubdContent>,
 ) -> Result<RawEdge, SubdError> {
     let base = read_base(reader, archive, expected_id, level, unmapped)?;
+    let tag_offset = reader.position();
     let tag = match reader.u8()? {
         0 => None,
         1 => Some(SubdEdgeTag::Smooth),
         2 => Some(SubdEdgeTag::Crease),
         4 => Some(SubdEdgeTag::SmoothX),
-        _ => return Err(malformed(reader.position() - 1, "invalid SubD edge tag")),
+        _ => return Err(malformed(tag_offset, "invalid SubD edge tag")),
     };
     let face_count = usize::from(reader.u16()?);
+    let coeff_offset = reader.position();
     let coefficients = [reader.f64()?, reader.f64()?];
     let [Some(first), Some(second)] = coefficients.map(FiniteReal::new) else {
         return Err(malformed(
-            reader.position() - 16,
+            coeff_offset,
             "SubD edge sector coefficient is not finite",
         ));
     };
     let sector_coefficients = Some([first, second]);
-    let start = validate_sharpness(reader.f64()?, reader.position() - 8)?;
+    let start_offset = reader.position();
+    let start = validate_sharpness(reader.f64()?, start_offset)?;
+    let vertex_count_offset = reader.position();
     if reader.u16()? != 2 {
         return Err(malformed(
-            reader.position() - 2,
+            vertex_count_offset,
             "SubD edge vertex count is not two",
         ));
     }
     let endpoint_list = read_pointers(reader, 2, false)?;
     let vertices = [endpoint_list[0], endpoint_list[1]];
+    let faces_count_offset = reader.position();
     let serialized_faces = usize::from(reader.u16()?);
     if serialized_faces != face_count {
         return Err(malformed(
-            reader.position() - 2,
+            faces_count_offset,
             "SubD edge serialized face count disagrees",
         ));
     }
@@ -886,9 +919,11 @@ fn read_edge(
         expect_zero(reader, "SubD edge end marker")?;
     } else {
         if archive.value() >= 80 {
+            let end_addition_offset = reader.position();
             match reader.u8()? {
                 8 => {
-                    sharpness[1] = validate_sharpness(reader.f64()?, reader.position() - 8)?;
+                    let end_offset = reader.position();
+                    sharpness[1] = validate_sharpness(reader.f64()?, end_offset)?;
                 }
                 255 => {
                     return Ok(RawEdge {
@@ -902,7 +937,7 @@ fn read_edge(
                 }
                 value => {
                     return Err(malformed(
-                        reader.position() - 1,
+                        end_addition_offset,
                         format!("invalid SubD end-sharpness addition size {value}"),
                     ));
                 }
@@ -931,10 +966,11 @@ fn read_face(
     reader.u32()?;
     reader.u32()?;
     let edge_count = usize::from(reader.u16()?);
+    let edges_count_offset = reader.position();
     let serialized_edges = usize::from(reader.u16()?);
     if serialized_edges != edge_count {
         return Err(malformed(
-            reader.position() - 2,
+            edges_count_offset,
             "SubD face serialized edge count disagrees",
         ));
     }
@@ -980,33 +1016,47 @@ fn read_face(
             Addition::Absent => {}
             Addition::Present => {
                 unmapped.insert(UnmappedSubdContent::TexturePoints);
-                let ten_count = capped_u32(reader, edge_count / 10, "SubD texture chunk count")?;
-                if ten_count != edge_count / 10 {
+                let expected_chunks = edge_count
+                    .checked_div(10)
+                    .ok_or_else(|| malformed(reader.position(), "texture chunk count overflow"))?;
+                let ten_count_offset = reader.position();
+                let ten_count = capped_u32(reader, expected_chunks, "SubD texture chunk count")?;
+                if ten_count != expected_chunks {
                     return Err(malformed(
-                        reader.position() - 4,
+                        ten_count_offset,
                         "SubD texture chunk count disagrees with edge count",
                     ));
                 }
                 for _ in 0..ten_count {
+                    let size_offset = reader.position();
                     if reader.u8()? != 240 {
                         return Err(malformed(
-                            reader.position() - 1,
+                            size_offset,
                             "SubD ten-point addition size is not 240",
                         ));
                     }
                     read_finite_values(reader, 30, "SubD texture points")?;
                 }
-                let remainder = edge_count % 10;
+                let remainder = edge_count
+                    .checked_rem(10)
+                    .ok_or_else(|| malformed(reader.position(), "texture remainder overflow"))?;
                 if remainder > 0 {
-                    let expected = u8::try_from(remainder * 24)
+                    let expected_bytes = remainder.checked_mul(24).ok_or_else(|| {
+                        malformed(reader.position(), "texture remainder overflow")
+                    })?;
+                    let expected = u8::try_from(expected_bytes)
                         .map_err(|_| malformed(reader.position(), "texture remainder overflow"))?;
+                    let size_offset = reader.position();
                     if reader.u8()? != expected {
                         return Err(malformed(
-                            reader.position() - 1,
+                            size_offset,
                             "SubD texture remainder size disagrees",
                         ));
                     }
-                    read_finite_values(reader, remainder * 3, "SubD texture points")?;
+                    let value_count = remainder.checked_mul(3).ok_or_else(|| {
+                        malformed(reader.position(), "texture remainder overflow")
+                    })?;
+                    read_finite_values(reader, value_count, "SubD texture points")?;
                 }
             }
         }
@@ -1026,33 +1076,36 @@ fn read_base(
     let archive_id = reader.u32()?;
     if archive_id != expected_id {
         return Err(malformed(
-            reader.position() - 4,
+            source_offset,
             format!("SubD component archive ID {archive_id} does not equal {expected_id}"),
         ));
     }
     reader.u32()?;
+    let level_offset = reader.position();
     let subdivision_level = reader.u16()?;
     if usize::from(subdivision_level) != expected_level {
         return Err(malformed(
-            reader.position() - 2,
+            level_offset,
             "SubD component subdivision level disagrees with its level",
         ));
     }
     if archive.value() < 70 {
+        let saved_offset = reader.position();
         let saved_size = reader.u8()?;
         if !matches!(saved_size, 0 | 4) {
             return Err(malformed(
-                reader.position() - 1,
+                saved_offset,
                 "invalid saved subdivision-point size",
             ));
         }
         if saved_size != 0 {
             read_finite_values(reader, 3, "saved subdivision point")?;
         }
+        let deprecated_offset = reader.position();
         let deprecated_size = reader.u8()?;
         if !matches!(deprecated_size, 0 | 4) {
             return Err(malformed(
-                reader.position() - 1,
+                deprecated_offset,
                 "invalid deprecated SubD vector size",
             ));
         }
@@ -1108,6 +1161,7 @@ fn consume_known_addition(
     label: &str,
 ) -> Result<Addition, SubdError> {
     loop {
+        let addition_offset = reader.position();
         match reader.u8()? {
             0 => return Ok(Addition::Absent),
             value if value == expected => return Ok(Addition::Present),
@@ -1115,7 +1169,7 @@ fn consume_known_addition(
             255 => return Ok(Addition::End),
             value => {
                 return Err(malformed(
-                    reader.position() - 1,
+                    addition_offset,
                     format!("invalid {label} addition size {value}"),
                 ));
             }
@@ -1153,7 +1207,10 @@ fn read_pointers(
     count: usize,
     allow_null: bool,
 ) -> Result<Vec<ComponentPointer>, SubdError> {
-    if count > reader.remaining() / 5 {
+    if count
+        .checked_mul(5)
+        .is_none_or(|needed| needed > reader.remaining())
+    {
         return Err(malformed(
             reader.position(),
             "SubD pointer count exceeds remaining bytes",
@@ -1170,17 +1227,19 @@ fn read_pointer(
     reader: &mut BoundedReader<'_>,
     allow_null: bool,
 ) -> Result<ComponentPointer, SubdError> {
+    let pointer_offset = reader.position();
     let archive_id = reader.u32()?;
+    let flags_offset = reader.position();
     let flags = reader.u8()?;
     if flags & !0x1 != 0 {
         return Err(malformed(
-            reader.position() - 1,
+            flags_offset,
             "SubD component pointer has unknown flag bits",
         ));
     }
     if archive_id == 0 && (!allow_null || flags != 0) {
         return Err(malformed(
-            reader.position() - 5,
+            pointer_offset,
             "invalid null SubD component pointer",
         ));
     }
@@ -1191,6 +1250,7 @@ fn read_pointer(
 }
 
 fn read_untyped_pointer(reader: &mut BoundedReader<'_>) -> Result<(), SubdError> {
+    let pointer_offset = reader.position();
     let archive_id = reader.u32()?;
     let flags = reader.u8()?;
     if flags & !0x7 != 0
@@ -1198,7 +1258,7 @@ fn read_untyped_pointer(reader: &mut BoundedReader<'_>) -> Result<(), SubdError>
         || (archive_id != 0 && !matches!(flags & 0x6, 0x2 | 0x4 | 0x6))
     {
         return Err(malformed(
-            reader.position() - 5,
+            pointer_offset,
             "invalid SubD symmetry-next pointer",
         ));
     }
@@ -1527,7 +1587,10 @@ fn validate_partitions(partitions: [u32; 4], offset: usize) -> Result<(), SubdEr
             "SubD archive-ID partitions are not contiguous and one-based",
         ));
     }
-    let total = usize::try_from(partitions[3] - 1)
+    let total_raw = partitions[3]
+        .checked_sub(1)
+        .ok_or_else(|| malformed(offset, "SubD partition size underflow"))?;
+    let total = usize::try_from(total_raw)
         .map_err(|_| malformed(offset, "SubD partition size overflow"))?;
     if total > MAX_COMPONENTS_PER_LEVEL {
         return Err(malformed(offset, "SubD partition exceeds component cap"));
@@ -1554,9 +1617,10 @@ fn capped_u32(reader: &mut BoundedReader<'_>, cap: usize, label: &str) -> Result
 }
 
 fn point(reader: &mut BoundedReader<'_>, label: &str) -> Result<FinitePoint3, SubdError> {
+    let point_offset = reader.position();
     let values = [reader.f64()?, reader.f64()?, reader.f64()?];
     FinitePoint3::new(Point3::new(values[0], values[1], values[2]))
-        .ok_or_else(|| malformed(reader.position() - 24, format!("{label} is not finite")))
+        .ok_or_else(|| malformed(point_offset, format!("{label} is not finite")))
 }
 
 fn read_finite_values(
@@ -1565,11 +1629,9 @@ fn read_finite_values(
     label: &str,
 ) -> Result<(), SubdError> {
     for _ in 0..count {
+        let value_offset = reader.position();
         if !reader.f64()?.is_finite() {
-            return Err(malformed(
-                reader.position() - 8,
-                format!("{label} is not finite"),
-            ));
+            return Err(malformed(value_offset, format!("{label} is not finite")));
         }
     }
     Ok(())
@@ -1656,12 +1718,12 @@ fn read_symmetry(
         versioned_chunk(parent, archive, "SubD symmetry", "SubD symmetry", 1)?;
     let symmetry_type = match SymmetryCode::parse(reader.u8()?) {
         SymmetryCode::Absent => {
-            finish_direct_chunk(parent, &chunk, reader, warnings)?;
+            finish_anonymous_direct_chunk(parent, &chunk, &reader, &[], "SubD", warnings)?;
             return Ok(StoredSymmetry::Absent);
         }
         SymmetryCode::Invalid(raw) => {
             enum_diagnostics.push(SubdEnumDiagnostic::SymmetryType(raw));
-            finish_direct_chunk(parent, &chunk, reader, warnings)?;
+            finish_anonymous_direct_chunk(parent, &chunk, &reader, &[], "SubD", warnings)?;
             return Ok(StoredSymmetry::Absent);
         }
         SymmetryCode::Known(symmetry_type) => symmetry_type,
@@ -1679,6 +1741,7 @@ fn read_symmetry(
     let mut stored = StoredSymmetry::Other;
     match symmetry_type {
         SubdSymmetryType::Reflect => {
+            let plane_offset = transform.position();
             let equation = [
                 transform.f64()?,
                 transform.f64()?,
@@ -1687,7 +1750,7 @@ fn read_symmetry(
             ];
             if !equation.iter().all(|value| value.is_finite()) {
                 return Err(malformed(
-                    transform.position() - 32,
+                    plane_offset,
                     "SubD reflection plane is not finite",
                 ));
             }
@@ -1696,7 +1759,13 @@ fn read_symmetry(
         SubdSymmetryType::Rotate { new_prototype } => {
             read_finite_values(&mut transform, 6, "SubD rotation axis")?;
             if inner_version >= 2 && !new_prototype {
-                transform.skip(4 * std::mem::size_of::<f64>())?;
+                let skip_bytes =
+                    4_usize
+                        .checked_mul(std::mem::size_of::<f64>())
+                        .ok_or_else(|| {
+                            malformed(transform.position(), "SubD rotation skip overflow")
+                        })?;
+                transform.skip(skip_bytes)?;
             }
         }
         SubdSymmetryType::ReflectAndRotate => {
@@ -1710,7 +1779,7 @@ fn read_symmetry(
             }
         }
     }
-    finish_direct_chunk(&mut reader, &inner, transform, warnings)?;
+    finish_anonymous_direct_chunk(&mut reader, &inner, &transform, &[], "SubD", warnings)?;
     if version >= 2 {
         let coordinate_system = reader.u8()?;
         if coordinate_system > 2 {
@@ -1761,17 +1830,16 @@ fn read_sha1(
 ) -> Result<(), SubdError> {
     let (chunk, mut reader, _) = versioned_chunk(parent, archive, "SHA-1 hash", "SHA-1 record", 0)?;
     reader.take(20)?;
-    finish_direct_chunk(parent, &chunk, reader, warnings)
+    finish_anonymous_direct_chunk(parent, &chunk, &reader, &[], "SubD", warnings)?;
+    Ok(())
 }
 
 fn expect_zero(reader: &mut BoundedReader<'_>, label: &str) -> Result<(), SubdError> {
+    let offset = reader.position();
     if reader.u8()? == 0 {
         Ok(())
     } else {
-        Err(malformed(
-            reader.position() - 1,
-            format!("{label} is not zero"),
-        ))
+        Err(malformed(offset, format!("{label} is not zero")))
     }
 }
 
@@ -1780,20 +1848,12 @@ fn anonymous_chunk(
     archive: ArchiveVersion,
     label: &str,
 ) -> Result<crate::chunks::Chunk, SubdError> {
-    let chunk = chunk_at(
-        reader.backing_bytes(),
-        reader.position(),
-        reader.end(),
+    crate::chunks::anonymous_chunk(
+        reader,
         archive,
-        false,
-    )?;
-    if chunk.typecode != ANONYMOUS || chunk.short() {
-        return Err(malformed(
-            chunk.header_start,
-            format!("expected bounded anonymous {label} chunk"),
-        ));
-    }
-    Ok(chunk)
+        format!("expected bounded anonymous {label} chunk"),
+    )
+    .map_err(framing_as_subd)
 }
 
 fn versioned_chunk<'a>(
@@ -1803,11 +1863,14 @@ fn versioned_chunk<'a>(
     version_label: &str,
     minimum: i32,
 ) -> Result<(crate::chunks::Chunk, BoundedReader<'a>, i32), SubdError> {
-    let chunk = anonymous_chunk(parent, archive, chunk_label)?;
-    let mut reader =
-        BoundedReader::new(parent.backing_bytes(), chunk.body().start, chunk.body().end)?;
-    let major = reader.i32()?;
-    let minor = reader.i32()?;
+    let (chunk, reader, (major, minor)) = crate::chunks::open_versioned_anonymous(
+        parent.backing_bytes(),
+        parent.position(),
+        parent.end(),
+        archive,
+        format!("expected bounded anonymous {chunk_label} chunk"),
+    )
+    .map_err(framing_as_subd)?;
     if major != 1 || minor < minimum {
         return Err(SubdError::UnsupportedVersion {
             offset: chunk.body().start,
@@ -1822,8 +1885,13 @@ fn consume_anonymous(
     archive: ArchiveVersion,
     label: &str,
 ) -> Result<(), SubdError> {
-    let chunk = anonymous_chunk(reader, archive, label)?;
-    reader.skip(chunk.next_offset() - reader.position())?;
+    let _range = crate::chunks::skip_next_chunk(
+        reader,
+        archive,
+        Some(ANONYMOUS),
+        format!("expected bounded anonymous {label} chunk"),
+    )
+    .map_err(framing_as_subd)?;
     Ok(())
 }
 
@@ -1834,23 +1902,19 @@ fn finish_chunk(
     warnings: &mut Diagnostics,
 ) -> Result<(), SubdError> {
     warn_unread_bytes(&child, "SubD", warnings);
-    parent.skip(chunk.next_offset() - parent.position())?;
-    Ok(())
-}
-
-fn finish_direct_chunk(
-    parent: &mut BoundedReader<'_>,
-    chunk: &crate::chunks::Chunk,
-    child: BoundedReader<'_>,
-    warnings: &mut Diagnostics,
-) -> Result<(), SubdError> {
-    let body = std::iter::once(chunk.body());
-    finish_anonymous_chunk(parent, chunk, &child, body, "SubD", warnings)?;
+    parent.advance_past(chunk)?;
     Ok(())
 }
 
 fn finish_payload(reader: &mut BoundedReader<'_>) -> Result<(), SubdError> {
     reader.skip_remaining().map(|_| ()).map_err(SubdError::from)
+}
+
+fn framing_as_subd(error: FramingError) -> SubdError {
+    match error {
+        FramingError::Structural { offset, message } => malformed(offset, message),
+        other => other.into(),
+    }
 }
 
 fn malformed(offset: usize, message: impl Into<String>) -> SubdError {

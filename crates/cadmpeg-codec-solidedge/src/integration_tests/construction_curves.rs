@@ -11,12 +11,13 @@ use cadmpeg_ir::design::feature::{Feature, FeatureOperation};
 use cadmpeg_ir::design::ops::shared::{Limit, Span};
 use cadmpeg_ir::design::ops::surface::CurveDefinition;
 use cadmpeg_ir::design::ops::swept::ExtrudeDirection;
-use cadmpeg_ir::design::options::{BodyForm, Boolean, SymmetricMeasure};
+use cadmpeg_ir::design::options::{BodyForm, Boolean, NativeOption, SymmetricMeasure};
 use cadmpeg_ir::design::selection::{NativeOwner, PickTarget, Picked, Picks};
 use cadmpeg_ir::scalar::Length;
 use cadmpeg_ir::topology::Unstated;
 
 use crate::feature_list::feature_id;
+use crate::test_support::missing_readings::{external_record, text_entries, TEXTS};
 use crate::test_support::{
     cluster_and_map, document, navigator_body, part_body, profile_group, type_table, Member2d,
     Object, ProfileFrame, SKETCH_CLASSES,
@@ -33,20 +34,22 @@ const DIMENSION_FORM: u16 = 16;
 const CONSTRUCTION_FORM: u16 = 17;
 const PROXY_FORM: u16 = 18;
 const KEY_POINT_FORM: u16 = 19;
+const EXTERNAL_FORM: u16 = 20;
 
-struct Parts {
+struct Parts<'a> {
     surface_slots: usize,
     depth: bool,
-    slots: &'static [(usize, u32)],
+    slots: &'a [(usize, u32)],
     /// The words in front of the slots of the second direction.
     second_header: [u32; 2],
     curve_slots: usize,
     face_set_name: &'static str,
     second_faces_of: u32,
     path_of: u32,
+    extent_class: &'static str,
 }
 
-impl Default for Parts {
+impl Default for Parts<'_> {
     fn default() -> Self {
         Self {
             surface_slots: 160,
@@ -57,6 +60,7 @@ impl Default for Parts {
             face_set_name: "JMGetAllFacesOfFeature",
             second_faces_of: SECOND_SURFACE,
             path_of: CURVE,
+            extent_class: "CLSID_JMKeyPointExtent",
         }
     }
 }
@@ -130,6 +134,13 @@ fn vertex_proxy(point: [f64; 3]) -> Vec<u8> {
     proxy
 }
 
+/// An external link to a vertex at `point` in metres, with its texts (§6.2).
+fn external_vertex(point: [f64; 3]) -> Vec<u8> {
+    let mut link = external_record(point, false);
+    link.extend(text_entries(&TEXTS));
+    link
+}
+
 fn object(id: u32, form: u16, body: Vec<u8>) -> Object {
     Object {
         id,
@@ -139,7 +150,7 @@ fn object(id: u32, form: u16, body: Vec<u8>) -> Object {
     }
 }
 
-fn decoded(parts: &Parts) -> DecodeResult {
+fn decoded(parts: &Parts<'_>) -> DecodeResult {
     let surface_words = |profile, side| {
         [
             (72_usize, profile),
@@ -241,6 +252,8 @@ fn decoded(parts: &Parts) -> DecodeResult {
         object(502, PROXY_FORM, vertex_proxy([-0.050, -0.030, 0.0])),
         object(503, KEY_POINT_FORM, key_point_extent(504)),
         object(504, PROXY_FORM, vertex_proxy([0.050, 0.030, 0.040])),
+        object(505, KEY_POINT_FORM, key_point_extent(506)),
+        object(506, EXTERNAL_FORM, external_vertex([0.020, 0.010, 0.060])),
         object(
             500,
             PROXY_FORM,
@@ -260,7 +273,8 @@ fn decoded(parts: &Parts) -> DecodeResult {
         "CLSID_JDim",
         "CLSID_JMConstruction",
         "CLSID_JMTopologyProxy",
-        "CLSID_JMKeyPointExtent",
+        parts.extent_class,
+        "CLSID_JExtRefObject",
     ]);
     let bytes = document(&[
         ("PSMcluster0", cluster),
@@ -480,7 +494,7 @@ fn two_directions_of_a_surface_state_both_depths() {
         .design
         .sketch_entities
         .iter()
-        .filter(|entity| entity.sketch == crate::sketches::sketch_id(101))
+        .filter(|entity| entity.sketch == crate::feature_list::sketch_id(101))
         .filter_map(|entity| {
             entity
                 .definition
@@ -547,6 +561,29 @@ fn a_surface_ends_at_the_key_point_of_each_direction() {
 }
 
 #[test]
+fn an_extent_of_the_older_class_name_ends_at_its_key_point() {
+    let slots: &'static [(usize, u32)] = &[(100, 407), (128, 403), (156, 501)];
+    let current = decoded(&Parts {
+        slots,
+        surface_slots: 412,
+        ..Parts::default()
+    });
+    let older = decoded(&Parts {
+        slots,
+        surface_slots: 412,
+        extent_class: "linear key-point extent Object",
+        ..Parts::default()
+    });
+    assert_eq!(surface_extrusion(&older), surface_extrusion(&current));
+    let Span::Between { end, .. } = surface_extrusion(&older).1 else {
+        panic!("expected one limit");
+    };
+    assert_eq!(point_of(end), [-50.0, -30.0, 0.0]);
+    assert!(charges(&older, "feature.legacy-operands-assumed"));
+    assert!(!charges(&current, "feature.legacy-operands-assumed"));
+}
+
+#[test]
 fn a_symmetric_surface_to_a_key_point_charges_the_sides() {
     let result = decoded(&Parts {
         slots: &[(100, 407), (128, 404), (156, 501)],
@@ -562,6 +599,55 @@ fn a_symmetric_surface_to_a_key_point_charges_the_sides() {
     assert_eq!(point_of(limit), [-50.0, -30.0, 0.0]);
     assert!(charges(&result, "feature.key-point-pick-assumed"));
     assert!(charges(&result, "feature.key-point-sides-assumed"));
+}
+
+#[test]
+fn an_external_key_point_of_a_surface_direction_keeps_its_link_texts() {
+    for (extents, prefix, point) in [
+        ([(156, 505), (408, 503)], "", [50.0, 30.0, 40.0]),
+        ([(156, 501), (408, 505)], "second-", [20.0, 10.0, 60.0]),
+    ] {
+        let mut slots = vec![(100, 407), (128, 403), (352, 407), (380, 401)];
+        slots.extend(extents);
+        let result = decoded(&Parts {
+            slots: &slots,
+            surface_slots: 412,
+            ..Parts::default()
+        });
+        let Span::Between { start, .. } = surface_extrusion(&result).1 else {
+            panic!("expected two limits");
+        };
+        assert_eq!(point_of(start), point);
+        assert!(charges(&result, "feature.external-vertex-assumed"));
+        let FeatureOperation::Extrude(extrude) =
+            &feature(&result, FIRST_SURFACE).definition.operation
+        else {
+            panic!("expected an extrusion");
+        };
+        let found: Vec<_> = extrude
+            .native_options
+            .iter()
+            .filter(|(name, _)| name.as_str().contains("key-point-"))
+            .map(|(name, value)| {
+                let NativeOption::Text(Dimension::Literal(text)) = value else {
+                    panic!("expected a text");
+                };
+                (name.as_str(), text.as_str())
+            })
+            .collect();
+        let expected = [
+            ("own-occurrence", TEXTS[2]),
+            ("source-document", TEXTS[0]),
+            ("source-occurrence", TEXTS[1]),
+        ]
+        .map(|(name, text)| (format!("solidedge:{prefix}key-point-{name}"), text));
+        assert_eq!(
+            found,
+            expected
+                .each_ref()
+                .map(|(name, text)| (name.as_str(), *text))
+        );
+    }
 }
 
 #[test]

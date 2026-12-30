@@ -16,6 +16,7 @@
 //! and no configuration has a stated state.
 
 mod base_flange;
+mod body_targets;
 mod break_corner;
 mod configurations;
 mod convert;
@@ -79,6 +80,7 @@ use crate::records::{FeatureHistory, FeatureInputLane};
 use crate::resolved_features::assembly::configuration_lane_assignments;
 use crate::resolved_features::assembly::ConfigurationMaps;
 use crate::resolved_features::datums::Datums;
+use crate::resolved_features::profiles::ExactProfiles;
 use crate::resolved_features::stream_votes::StreamVotes;
 use crate::resolved_features::walked_patterns::WalkedPatterns;
 use crate::rollback::{Reading, StoredMarks, Unread};
@@ -89,7 +91,7 @@ pub(crate) use configurations::values::state_samples;
 pub(crate) use equations::{managers as equation_managers, Managers as EquationManagers};
 pub(crate) use names::{faces_of, Persistent};
 pub(crate) use parameters::{displayed_length, DisplayedLength};
-pub(crate) use units::{length_places, length_unit};
+pub(crate) use units::{length_places, length_settings, length_unit};
 
 #[derive(Clone, Copy)]
 pub(crate) struct Witnessed<'a> {
@@ -110,8 +112,14 @@ pub(crate) struct Part<'a> {
     pub(crate) configuration_maps: &'a ConfigurationMaps,
     pub(crate) sheet_allowances: &'a [(String, [u8; 5])],
     pub(crate) bodies: Vec<BodyId>,
+    /// The number of solids among `bodies`, where the decode read each body
+    /// that the file saves for the active configuration.
+    pub(crate) saved_solids: Option<usize>,
     pub(crate) persistent: Persistent<'a>,
     pub(crate) body_modifiers: &'a [(String, u32)],
+    /// The Imported feature that owns the bodies of each imported-body site, by
+    /// site key (spec §3.3).
+    pub(crate) local_body_owners: &'a [(String, String)],
     pub(crate) length: Option<UnitSymbol>,
     pub(crate) equations: EquationManagers,
     pub(crate) length_places: Option<u32>,
@@ -135,7 +143,7 @@ pub(crate) struct Projection {
     /// geometry (§5.5).
     pub(crate) retired: BTreeMap<String, ConfigurationId>,
     pub(crate) annotations: Annotations,
-    pub(crate) left_out_relations: Vec<cadmpeg_ir::design::ids::SketchConstraintId>,
+    pub(crate) left_out_relations: Vec<String>,
 }
 
 fn sketch_helper_left_out_note(left: &sketch::LeftOut) -> Option<LossNote> {
@@ -301,8 +309,10 @@ pub(crate) fn project(
         configuration_maps,
         sheet_allowances,
         mut bodies,
+        saved_solids,
         persistent,
         body_modifiers,
+        local_body_owners,
         length,
         equations: managers,
         length_places,
@@ -437,7 +447,7 @@ pub(crate) fn project(
             entries.owned(feature, name).cloned()
         }),
     );
-    let votes = StreamVotes::new(active);
+    let mut votes = StreamVotes::new(active);
     let templates = crate::resolved_features::template_dimensions::read(histories, lanes, &votes);
     readings.exact = sheet_metal::exact_lengths(histories, &templates, &timeline, &entries);
     readings
@@ -521,7 +531,7 @@ pub(crate) fn project(
                     lane,
                     (form_padding, part_version),
                     witnessed,
-                    &votes,
+                    &mut votes,
                 )?,
                 ir.tolerances,
             ),
@@ -534,8 +544,9 @@ pub(crate) fn project(
         lanes,
         (form_padding, part_version),
         witnessed,
-        &votes,
+        &mut votes,
     )?;
+    losses.extend(votes.loss());
     let current = configurations.active.as_ref();
     if let Some((_, read)) = configured.iter_mut().find(|(id, _)| current == Some(id)) {
         read.objects.inherit(&objects);
@@ -663,7 +674,7 @@ pub(crate) fn project(
     let names = typed.names;
     let fixed = |feature: &Feature| {
         let record = operands.record(feature)?;
-        operands.flat_face(record).cloned()
+        operands.named(record, ExactProfiles::flat_face).cloned()
     };
     losses.extend(sheet_metal::fix_faces(&mut timeline, fixed, &names));
     let mut inferred = typed.inferred;
@@ -730,7 +741,11 @@ pub(crate) fn project(
             stated: read,
         },
     );
-    losses.extend(edge_flange::note(&flanges.unprojected));
+    losses.extend(sheet_metal::note(
+        SldprtLossCode::DesignSheetFlangeUnread,
+        "edge flanges stay native",
+        &flanges.unprojected,
+    ));
     losses.extend(edge_flange::child_list_note(
         &edge_flanges,
         &timeline.features,
@@ -787,6 +802,30 @@ pub(crate) fn project(
         suppression.project(&mut configurations, members);
     }
     losses.extend(suppression.notes());
+    let stale = configurations
+        .records
+        .iter()
+        .find(|configuration| Some(&configuration.id) == configurations.active.as_ref())
+        .and_then(|configuration| configuration.native_ref.as_ref())
+        .and_then(|id| of_record(&read.configurations, id.as_str()))
+        .is_some_and(|native| native.needs_update(ir.source.as_ref()));
+    let built = match stated(&timeline.features, rollback.clone()) {
+        Ok((built, None)) => Some(built),
+        Ok((_, Some(_))) | Err(_) => None,
+    };
+    // An unread rollback position, a stale state, or a last state that is
+    // earlier than the last built feature fixes no end of the program.
+    let ends_at = built.filter(|built| {
+        !stale
+            && !timeline.features[..*built]
+                .iter()
+                .rfind(|feature| !sheet_metal::is_flat(feature))
+                .is_some_and(|last| {
+                    joins
+                        .as_ref()
+                        .is_some_and(|joined| joined.earlier(&last.id))
+                })
+    });
     let mut modifiers_noted = None;
     let (mut containers, current, unproduced, table, states, between) = if listed {
         let id = container_id(cadmpeg_ir::identity_key!("timeline"));
@@ -807,13 +846,6 @@ pub(crate) fn project(
                 (rollback, at) = Rollback::built_through(&id, &members, None);
             }
         }
-        let stale = configurations
-            .records
-            .iter()
-            .find(|configuration| Some(&configuration.id) == configurations.active.as_ref())
-            .and_then(|configuration| configuration.native_ref.as_ref())
-            .and_then(|id| of_record(&read.configurations, id.as_str()))
-            .is_some_and(|native| native.needs_update(ir.source.as_ref()));
         let current = (!bodies.is_empty())
             .then(|| current_state(at.clone(), bodies.clone(), stale))
             .into_iter()
@@ -1055,6 +1087,16 @@ pub(crate) fn project(
             states::between::Between::default(),
         )
     };
+    // The stored states settle some Boolean operations, which count here.
+    let steps = built.unwrap_or(timeline.features.len());
+    losses.extend(body_targets::project(
+        &mut timeline.features[..steps],
+        ends_at.and(saved_solids),
+        &sketches.records,
+        &sketches.entities,
+        &mut inferred,
+    ));
+    losses.extend(typed::unmatched_contours(&typed.unmatched_contours));
     losses.extend(typed::extrude_profiles_differ(
         &typed.extrude_profiles_differ,
         &timeline.features,
@@ -1105,7 +1147,7 @@ pub(crate) fn project(
             && matches!(&entity.definition, cadmpeg_ir::design::ops::sketch::EntityDefinition::Defined { form, .. }
                 if matches!(form.as_ref(), cadmpeg_ir::design::ops::sketch::EntityForm::BlockInstance(block) if block.placement.is_some()))
     }).filter_map(|entity| entity.native_ref.as_ref().map(cadmpeg_ir::ids::Identity::as_str)).collect();
-    imported::project(&mut features, histories, losses);
+    imported::project(&mut features, histories, local_body_owners, &bodies, losses);
     mirrored::project(&mut features, histories, losses);
     let mut corners_unproven = typed.corner_breaks.missing;
     for feature in typed.corner_breaks.operations.into_keys() {
@@ -1130,6 +1172,7 @@ pub(crate) fn project(
         },
         losses,
     );
+    imported::unbind_inactive(&features, &mut configurations);
     let roots = containers
         .iter()
         .map(|container| container.id().clone())
@@ -1189,7 +1232,7 @@ pub(crate) fn project(
         .filter(|entity| sketches.helpers.selector_zero.contains(&entity.id))
         .map(|entity| (entity.id.clone(), entity.sketch.clone()))
         .collect::<HashMap<SketchEntityId, SketchId>>();
-    let left_out = sketch::leave_out(&mut design, &sketches.helpers);
+    let left_out = sketch::leave_out(ctx, &mut design, &sketches.helpers);
     let lost_sketches = left_out
         .records
         .iter()
@@ -1283,6 +1326,7 @@ pub(crate) fn project(
     for (feature, path) in &inferred {
         annotations.field_exactness(feature, *path, Exactness::Inferred)?;
     }
+    let spatial_not_applied = sketches.spatial_not_applied.into_iter();
     Ok(Projection {
         added,
         design,
@@ -1293,7 +1337,9 @@ pub(crate) fn project(
             .single_point
             .into_iter()
             .chain(sketches.not_applied)
-            .chain(sketches.projection_rows)
+            .chain(sketches.stated_rows)
+            .map(|relation| relation.to_string())
+            .chain(spatial_not_applied.map(|relation| relation.to_string()))
             .collect(),
         annotations: annotations.build(),
     })
@@ -1346,7 +1392,7 @@ pub(crate) fn state_current_model(
     has_sketch: bool,
     mut bodies: Vec<BodyId>,
 ) -> Result<CurrentModel, CodecError> {
-    let length = length_unit(scan);
+    let (length, places) = length_settings(scan);
     let histories = &native.feature_histories;
     let listed = tree::has_members(histories);
     let mut timeline = tree::Timeline::default();
@@ -1402,7 +1448,7 @@ pub(crate) fn state_current_model(
                     &ConfigurationMaps::new(),
                 ),
                 length,
-                length_places(scan),
+                places,
                 std::collections::HashMap::new(),
             );
             let (globals, notes, bare) = entries.parameters(&definition, &readings);

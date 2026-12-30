@@ -66,7 +66,10 @@ pub(super) fn revolve(
             }
             if let Some(sense) = sense {
                 assume_sense(sense, stored, source);
-                if let Some(against) = stored.starts_against() {
+                let against = stored
+                    .starts_against()
+                    .filter(|_| sense != DesignAxisSense::NewBody);
+                if let Some(against) = against {
                     native_options.insert(
                         cadmpeg_ir::codec_name!("f3d:turns_against_normal"),
                         NativeOption::Bool(Dimension::Literal(against)),
@@ -152,6 +155,14 @@ fn assume_sense(
             "the side of the axis with most of the curves of the profile sketch"
         }
         DesignAxisSense::SelectedLine => "the direction of the selected line",
+        DesignAxisSense::NewBody => {
+            source.mark("value.axis.resolved", Exactness::Inferred);
+            source.assume(
+                F3dLossCode::FeatureRevolveAxisTransitionAssumed,
+                "the axis selection resolves to no line, so the axis is the one about which each face of the new body turns (DR-4294)",
+            );
+            return;
+        }
     };
     let start = stored.starts_against().map(|against| {
         let toward = if against { "against" } else { "toward" };

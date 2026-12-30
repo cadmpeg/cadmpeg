@@ -1,5 +1,6 @@
 // SPDX-License-Identifier: Apache-2.0
 //! Source metadata and structural decode-coverage census.
+#![cfg_attr(not(test), deny(clippy::arithmetic_side_effects))]
 
 use std::collections::BTreeMap;
 
@@ -39,12 +40,18 @@ fn insert_source_text(
     }
 }
 
+type SourceMetaOutput = (
+    SourceMeta,
+    cadmpeg_ir::report::decode::Coverage,
+    super::super::source_carriers::ResolvedSectionMap,
+);
+
 pub(super) fn source_meta(
     ctx: &cadmpeg_core::decode::DecodeContext<'_>,
     scan: &ContainerScan,
     classification: &crate::dialect::DialectClassification,
     losses: &mut Vec<cadmpeg_ir::report::loss::LossNote>,
-) -> Result<(SourceMeta, cadmpeg_ir::report::decode::Coverage), cadmpeg_core::CodecError> {
+) -> Result<SourceMetaOutput, cadmpeg_core::CodecError> {
     losses.extend(super::super::feature_history::dimensions::diameter_projection_losses(scan));
     let mut attributes = BTreeMap::new();
     let mut coverage = cadmpeg_ir::report::decode::Coverage::default();
@@ -95,16 +102,32 @@ pub(super) fn source_meta(
             crate::coverage::DECODED_LEGACY_PRINCIPAL_UNIT_COUNT,
             usize::from(scan.framing.principal_unit.is_some()),
         );
-        let mut object_arrows = 0usize;
-        let mut object_inlines = 0usize;
-        let mut object_nulls = 0usize;
-        let mut object_arrays = 0usize;
+        let mut object_arrows = 0_usize;
+        let mut object_inlines = 0_usize;
+        let mut object_nulls = 0_usize;
+        let mut object_arrays = 0_usize;
         for record in &legacy.persistence.objects {
             match record.payload {
-                crate::legacy::ObjectPayload::Arrow => object_arrows += 1,
-                crate::legacy::ObjectPayload::Inline => object_inlines += 1,
-                crate::legacy::ObjectPayload::Null => object_nulls += 1,
-                crate::legacy::ObjectPayload::Array { .. } => object_arrays += 1,
+                crate::legacy::ObjectPayload::Arrow => {
+                    object_arrows = object_arrows.checked_add(1_usize).ok_or_else(|| {
+                        CodecError::malformed("Creo legacy object arrow count overflows")
+                    })?;
+                }
+                crate::legacy::ObjectPayload::Inline => {
+                    object_inlines = object_inlines.checked_add(1_usize).ok_or_else(|| {
+                        CodecError::malformed("Creo legacy object inline count overflows")
+                    })?;
+                }
+                crate::legacy::ObjectPayload::Null => {
+                    object_nulls = object_nulls.checked_add(1_usize).ok_or_else(|| {
+                        CodecError::malformed("Creo legacy object null count overflows")
+                    })?;
+                }
+                crate::legacy::ObjectPayload::Array { .. } => {
+                    object_arrays = object_arrays.checked_add(1_usize).ok_or_else(|| {
+                        CodecError::malformed("Creo legacy object array count overflows")
+                    })?;
+                }
                 crate::legacy::ObjectPayload::Opaque { .. } => {}
             }
         }
@@ -168,21 +191,27 @@ pub(super) fn source_meta(
         );
         let (string_scalars, string_arrays, string_elements, undecoded_encodings) =
             legacy.persistence.string_values.iter().try_fold(
-                (0usize, 0usize, 0usize, 0usize),
+                (0_usize, 0_usize, 0_usize, 0_usize),
                 |(scalars, arrays, elements, undecoded_encodings),
                  record|
                  -> Result<_, CodecError> {
                     Ok((
                         scalars
-                            + usize::from(matches!(
+                            .checked_add(usize::from(matches!(
                                 record.payload,
                                 crate::legacy::StringPayload::Scalar { .. }
-                            )),
+                            )))
+                            .ok_or_else(|| {
+                                CodecError::malformed("Creo legacy string scalar count overflows")
+                            })?,
                         arrays
-                            + usize::from(matches!(
+                            .checked_add(usize::from(matches!(
                                 record.payload,
                                 crate::legacy::StringPayload::Array { .. }
-                            )),
+                            )))
+                            .ok_or_else(|| {
+                                CodecError::malformed("Creo legacy string array count overflows")
+                            })?,
                         elements
                             .checked_add(record.payload.element_count())
                             .ok_or_else(|| {
@@ -633,7 +662,7 @@ pub(super) fn source_meta(
             .map(|definition| definition.outlines.len())
             .sum::<usize>(),
     );
-    let mut section_point_count = 0;
+    let mut section_point_count = 0_usize;
     for variables in scan
         .features
         .definitions
@@ -642,7 +671,13 @@ pub(super) fn source_meta(
     {
         let crate::feature::definitions::ReconciledPoints { points, ambiguous } =
             variables.reconciled_points();
-        section_point_count += points.len() + ambiguous.len();
+        let variable_points = points
+            .len()
+            .checked_add(ambiguous.len())
+            .ok_or_else(|| CodecError::malformed("Creo section point count overflows"))?;
+        section_point_count = section_point_count
+            .checked_add(variable_points)
+            .ok_or_else(|| CodecError::malformed("Creo section point count overflows"))?;
     }
     coverage.record(
         crate::coverage::DECODED_FEATURE_SECTION_POINT_COUNT,
@@ -657,7 +692,7 @@ pub(super) fn source_meta(
             .map(|variables| variables.rows.len())
             .sum::<usize>(),
     );
-    let mut missing_feature_solver_variable_count = 0usize;
+    let mut missing_feature_solver_variable_count = 0_usize;
     for definition in &scan.features.definitions {
         let Some(variables) = definition.variables.as_ref() else {
             continue;
@@ -674,7 +709,16 @@ pub(super) fn source_meta(
                 variables.rows.len()
             )));
         } else {
-            missing_feature_solver_variable_count += declared_count - variables.rows.len();
+            let missing_rows = declared_count
+                .checked_sub(variables.rows.len())
+                .ok_or_else(|| {
+                    CodecError::malformed("Creo feature solver variable count underflows")
+                })?;
+            missing_feature_solver_variable_count = missing_feature_solver_variable_count
+                .checked_add(missing_rows)
+                .ok_or_else(|| {
+                    CodecError::malformed("Creo missing feature solver variable count overflows")
+                })?;
         }
     }
     coverage.record(
@@ -687,17 +731,33 @@ pub(super) fn source_meta(
         .iter()
         .filter_map(|definition| definition.variables.as_ref())
         .flat_map(|table| &table.rows)
-        .map(|row| {
-            usize::from(row.value == ScalarLane::OpaqueFullWidth)
-                + usize::from(row.guess == ScalarLane::OpaqueFullWidth)
-        })
-        .sum();
+        .try_fold(0_usize, |count, row| -> Result<usize, CodecError> {
+            let row_opaque = usize::from(row.value == ScalarLane::OpaqueFullWidth)
+                .checked_add(usize::from(row.guess == ScalarLane::OpaqueFullWidth))
+                .ok_or_else(|| {
+                    CodecError::malformed("Creo opaque section variable lane count overflows")
+                })?;
+            count.checked_add(row_opaque).ok_or_else(|| {
+                CodecError::malformed("Creo opaque section variable lane count overflows")
+            })
+        })?;
     coverage.record(
         crate::coverage::OPAQUE_SECTION_VARIABLE_LANE_COUNT,
         opaque_lanes,
     );
+    let mut resolved_sections = BTreeMap::new();
     for definition in &scan.features.definitions {
-        resolved_section_coordinates_with_losses(ctx, definition, losses)?;
+        let coordinates = resolved_section_coordinates_with_losses(ctx, definition, losses)?;
+        let points = super::super::sketch::coordinates::resolved_section_points_from_coordinates(
+            &coordinates,
+        );
+        resolved_sections.insert(
+            (definition.offset, definition.identity.id()),
+            super::super::source_carriers::ResolvedSection {
+                coordinates,
+                points,
+            },
+        );
     }
     coverage.record(
         crate::coverage::DECODED_FEATURE_CIRCLE_SEGMENT_COUNT,
@@ -807,14 +867,18 @@ pub(super) fn source_meta(
             .map(|relations| relations.rows.len())
             .sum::<usize>(),
     );
-    let mut equation_table_count = 0;
-    let mut equation_count = 0;
+    let mut equation_table_count = 0_usize;
+    let mut equation_count = 0_usize;
     for definition in &scan.features.definitions {
         if let Some(equations) =
             crate::feature::definitions::equation_table(&definition.body, 0, definition.body.len())
         {
-            equation_table_count += 1;
-            equation_count += equations.rows.len();
+            equation_table_count = equation_table_count.checked_add(1_usize).ok_or_else(|| {
+                CodecError::malformed("Creo feature equation table count overflows")
+            })?;
+            equation_count = equation_count
+                .checked_add(equations.rows.len())
+                .ok_or_else(|| CodecError::malformed("Creo feature equation count overflows"))?;
         }
     }
     coverage.record(
@@ -880,6 +944,7 @@ pub(super) fn source_meta(
             cadmpeg_core::text::named_entries("the creo container", attributes)?,
         ),
         coverage,
+        resolved_sections,
     ))
 }
 

@@ -120,9 +120,11 @@ pub(super) fn read(
     let transition_default = u64::from(kind == "Part::Sweep");
     let transition = if crate::native::property(properties, "Transition").is_some() {
         Some(
-            match super::integer_property(ctx, properties, "Transition")?
-                .unwrap_or(transition_default)
-            {
+            match required!(super::enumeration_selector(
+                properties,
+                "Transition",
+                transition_default
+            )) {
                 0 => ReadTransition::Transformed,
                 1 => ReadTransition::RightCorner,
                 2 => ReadTransition::RoundCorner,
@@ -146,7 +148,7 @@ pub(super) fn read(
         }
     } else if crate::native::property(properties, "Mode").is_some() {
         Some(
-            match super::integer_property(ctx, properties, "Mode")?.unwrap_or(0) {
+            match required!(super::enumeration_selector(properties, "Mode", 0)) {
                 0 => ReadOrientation::CorrectedFrenet,
                 1 => ReadOrientation::Fixed,
                 2 => ReadOrientation::Frenet,
@@ -174,7 +176,7 @@ pub(super) fn read(
     let transformation = if kind == "Part::Sweep" {
         ReadTransformation::Constant
     } else {
-        match super::integer_property(ctx, properties, "Transformation")?.unwrap_or(0) {
+        match required!(super::enumeration_selector(properties, "Transformation", 0)) {
             0 => ReadTransformation::Constant,
             1 => ReadTransformation::MultiSection,
             2 => ReadTransformation::Linear,

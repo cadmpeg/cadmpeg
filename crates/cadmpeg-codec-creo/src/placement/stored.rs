@@ -2,7 +2,8 @@
 //! Reconcile section-location records with stored plane frames.
 
 use super::{
-    complete_section_frame, FeatureSectionTransform, PlacementSources, EPS_PLACEMENT_GEOMETRY,
+    complete_section_frame, vectors_close_placement, FeatureSectionTransform, PlacementSources,
+    EPS_PLACEMENT_GEOMETRY,
 };
 use crate::feature::definitions::{
     FeatureDefinition, FeatureParameterFrameKind, FeatureParameterFrameOwner,
@@ -13,17 +14,11 @@ use crate::uniqueness::exactly_one;
 use crate::vecmath::{cross, dot, local_system_lanes};
 use cadmpeg_ir::report::loss::LossNote;
 
-fn close(left: [f64; 3], right: [f64; 3]) -> bool {
-    left.into_iter().zip(right).all(|(left, right)| {
-        (left - right).abs() <= EPS_PLACEMENT_GEOMETRY * left.abs().max(right.abs()).max(1.0)
-    })
-}
-
 fn agrees(left: &FeatureSectionTransform, right: &FeatureSectionTransform) -> bool {
-    close(left.origin(), right.origin())
-        && close(left.u_axis(), right.u_axis())
-        && close(left.v_axis(), right.v_axis())
-        && close(left.normal(), right.normal())
+    vectors_close_placement(left.origin(), right.origin())
+        && vectors_close_placement(left.u_axis(), right.u_axis())
+        && vectors_close_placement(left.v_axis(), right.v_axis())
+        && vectors_close_placement(left.normal(), right.normal())
 }
 
 fn datum_frame(
@@ -97,7 +92,7 @@ fn datum_frame(
         section.offset,
     )
     .ok_or("datum frame is not orthonormal")?;
-    if !close(transform.normal(), normal) {
+    if !vectors_close_placement(transform.normal(), normal) {
         return Err("datum normal contradicts its axes");
     }
     Ok(Some(transform))
@@ -176,9 +171,9 @@ fn candidate(
                 if let Some(((normal, u), origin)) =
                     plane.normal().zip(plane.u_axis()).zip(plane.origin)
                 {
-                    if !close(frame.origin(), origin)
-                        || !close(frame.u_axis(), u)
-                        || !close(frame.normal(), normal)
+                    if !vectors_close_placement(frame.origin(), origin)
+                        || !vectors_close_placement(frame.u_axis(), u)
+                        || !vectors_close_placement(frame.normal(), normal)
                     {
                         return Err("section location and hidden plane frame disagree");
                     }

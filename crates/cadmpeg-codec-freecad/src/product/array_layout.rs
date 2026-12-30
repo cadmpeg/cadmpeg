@@ -7,10 +7,10 @@ use cadmpeg_ir::scalar::{FiniteVector3, UnitVector3};
 use cadmpeg_ir::transform::{Transform, Turn};
 
 use super::copies::{vector, Refusal};
-use super::{bool_value, single_link, single_value};
+use super::{bool_value, single_link, single_parsed_value};
 use crate::enumeration::Enumeration;
 use crate::native::frame::FiniteFrame;
-use crate::native::{parse_finite, ObjectRecord, ProductNodeRecord, PropertyRecord};
+use crate::native::{parse_finite, property, ObjectRecord, ProductNodeRecord, PropertyRecord};
 
 pub(crate) const EPS_FULL_TURN_DEGREES: f64 = 1.0e-9;
 
@@ -71,7 +71,7 @@ where
             _ => return Err("its ArrayType is neither ortho nor polar".into()),
         }
     } else if path_array && property(owned, "PathObject").is_some() {
-        path(ctx, owned, lookup)?
+        read_path(ctx, owned, 2, lookup)?
     } else {
         return Err("it stores no ArrayType".into());
     };
@@ -88,10 +88,6 @@ where
 fn is_bound(owned: &[&PropertyRecord], path: &str) -> bool {
     property(owned, "ExpressionEngine")
         .is_some_and(|engine| engine.bindings().any(|binding| binding.path == path))
-}
-
-fn property<'a>(owned: &[&'a PropertyRecord], name: &str) -> Option<&'a PropertyRecord> {
-    owned.iter().copied().find(|property| property.name == name)
 }
 
 pub(crate) fn is_full_turn(degrees: f64) -> bool {
@@ -168,12 +164,13 @@ fn polar(owned: &[&PropertyRecord]) -> Result<CopyLayout, Refusal> {
         return Err("Axis has no direction".into());
     }
     let angle = property(owned, "Angle").ok_or("it stores no Angle")?;
-    let degrees = single_value(angle, "App::PropertyAngle", "Angle", "Float")?
-        .attributes
-        .get("value")
-        .and_then(|value| value.parse::<f64>().ok())
-        .filter(|degrees| degrees.is_finite() && *degrees != 0.0)
-        .ok_or("Angle turns no copy")?;
+    let degrees = single_parsed_value(angle, "App::PropertyAngle", "Angle", "Float", |value| {
+        value
+            .parse::<f64>()
+            .ok()
+            .filter(|degrees| degrees.is_finite() && *degrees != 0.0)
+    })
+    .map_err(|_| Refusal::from("Angle turns no copy"))?;
     Ok(CopyLayout::Polar {
         count: count(owned, "NumberPolar")?,
         degrees,
@@ -185,12 +182,10 @@ fn polar(owned: &[&PropertyRecord]) -> Result<CopyLayout, Refusal> {
 fn count(owned: &[&PropertyRecord], name: &str) -> Result<u32, Refusal> {
     let missing = || Refusal::Reason(format!("{name} is no number of copies"));
     let property = property(owned, name).ok_or_else(missing)?;
-    single_value(property, "App::PropertyInteger", name, "Integer")?
-        .attributes
-        .get("value")
-        .and_then(|value| value.parse::<u32>().ok())
-        .filter(|count| *count > 0)
-        .ok_or_else(missing)
+    single_parsed_value(property, "App::PropertyInteger", name, "Integer", |value| {
+        value.parse::<u32>().ok().filter(|count| *count > 0)
+    })
+    .map_err(|_| missing())
 }
 
 fn stored_vector(owned: &[&PropertyRecord], name: &str) -> Result<Vector3, Refusal> {
@@ -199,9 +194,10 @@ fn stored_vector(owned: &[&PropertyRecord], name: &str) -> Result<Vector3, Refus
         .ok_or_else(|| Refusal::Reason(format!("{name} does not read")))
 }
 
-fn path<'a, 'b>(
+pub(crate) fn read_path<'a, 'b>(
     ctx: &DecodeContext<'_>,
     owned: &[&PropertyRecord],
+    min_count: u32,
     lookup: impl Fn(&str) -> Option<(&'a ObjectRecord, &'b [&'a PropertyRecord])>,
 ) -> Result<CopyLayout, Refusal>
 where
@@ -239,8 +235,8 @@ where
         }
     }
     let count = count(owned, "Count")?;
-    if count < 2 {
-        return Err("Count is below 2".into());
+    if count < min_count {
+        return Err(Refusal::Reason(format!("Count is below {min_count}")));
     }
     let start_offset = length_or_zero(owned, "StartOffset")?;
     let end_offset = length_or_zero(owned, "EndOffset")?;
@@ -266,12 +262,19 @@ where
         rows[2][0] * segment.x + rows[2][1] * segment.y + rows[2][2] * segment.z,
     );
     let length = world.norm();
-    let span = length - start_offset - end_offset;
-    if !length.is_finite() || length <= 0.0 || !span.is_finite() || span <= 0.0 {
+    if !length.is_finite() || length <= 0.0 {
         return Err("PathObject offsets leave no positive span".into());
     }
-    let gaps = f64::from(count.checked_sub(1).ok_or("Count is below 2")?);
-    let step = world.scale((span / gaps) / length);
+    let (span, step) = if count == 1 {
+        (0.0, Vector3::new(0.0, 0.0, 0.0))
+    } else {
+        let span = length - start_offset - end_offset;
+        if !span.is_finite() || span <= 0.0 {
+            return Err("PathObject offsets leave no positive span".into());
+        }
+        let gaps = f64::from(count.checked_sub(1).ok_or("Count is below 2")?);
+        (span, world.scale((span / gaps) / length))
+    };
     Ok(CopyLayout::Path {
         path_object: target.id().to_owned(),
         count,
@@ -284,13 +287,10 @@ fn length_or_zero(owned: &[&PropertyRecord], name: &str) -> Result<f64, Refusal>
     let Some(prop) = property(owned, name) else {
         return Ok(0.0);
     };
-    let value = single_value(prop, "App::PropertyLength", name, "Float")?
-        .attributes
-        .get("value")
-        .and_then(|value| parse_finite(value))
-        .filter(|value| *value >= 0.0)
-        .ok_or_else(|| Refusal::Reason(format!("{name} is not a nonnegative length")))?;
-    Ok(value)
+    single_parsed_value(prop, "App::PropertyLength", name, "Float", |value| {
+        parse_finite(value).filter(|value| *value >= 0.0)
+    })
+    .map_err(|_| Refusal::Reason(format!("{name} is not a nonnegative length")))
 }
 
 fn single_sketch_line(
@@ -392,7 +392,7 @@ fn is_construction_geometry(node: roxmltree::Node<'_, '_>) -> bool {
     })
 }
 
-fn agree(layout: &CopyLayout, copies: &[FiniteFrame]) -> Result<(), Refusal> {
+pub(crate) fn agree(layout: &CopyLayout, copies: &[FiniteFrame]) -> Result<(), Refusal> {
     let numbers = match layout {
         CopyLayout::Ortho(runs) => runs.iter().try_fold(1_usize, |total, run| {
             total.checked_mul(usize::try_from(run.count).ok()?)

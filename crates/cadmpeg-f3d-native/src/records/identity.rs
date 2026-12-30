@@ -1,5 +1,6 @@
 // SPDX-License-Identifier: Apache-2.0
 //! Record primitives every design-record family states: entity identity, located values, counted runs and the shared affine transform.
+#![cfg_attr(not(test), deny(clippy::arithmetic_side_effects))]
 
 use crate::bytes::{local_reference_len, local_reference_target, reference_run, take_reference};
 use cadmpeg_core::decode::{u64_from_index, View};
@@ -122,7 +123,11 @@ pub fn located_references(view: &mut View<'_>, typed: bool) -> Option<Vec<Locate
         .map(|(ordinal, entry)| {
             Some(Located {
                 value: local_reference_target(entry, 0, typed)?,
-                offset: u64_from_index(first + ordinal * width + 1),
+                offset: u64_from_index(
+                    first
+                        .checked_add(ordinal.checked_mul(width)?)?
+                        .checked_add(1)?,
+                ),
             })
         })
         .collect()
@@ -214,7 +219,7 @@ impl<T, O> ReferenceRun<T, O> {
         Some(
             self.values()
                 .skip(range.start)
-                .take(range.end - range.start),
+                .take(range.end.abs_diff(range.start)),
         )
     }
 
@@ -318,7 +323,7 @@ impl NonEmptyByteSpan {
     }
 
     pub(super) fn byte_len(&self) -> u64 {
-        self.end - self.start
+        self.end.abs_diff(self.start)
     }
 }
 

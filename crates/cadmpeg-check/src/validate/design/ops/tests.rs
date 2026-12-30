@@ -45,8 +45,9 @@ use cadmpeg_ir::design::ops::sheet_metal::{
     SheetMetalKind, SheetMetalRule,
 };
 use cadmpeg_ir::design::ops::sketch::{
-    DefiningRole, EntityDefinition, EntityRole, Operand, Planar, PlanarCurve, Sketch,
-    SketchConstraint, SketchEntity, SketchPlane, SketchRelation, SketchSolve,
+    BlockInstance, DefiningRole, EntityDefinition, EntityForm, EntityRole, Operand, Planar,
+    PlanarCurve, Sketch, SketchConstraint, SketchEntity, SketchPlane, SketchRelation, SketchSolve,
+    SketchText, TextContent,
 };
 use cadmpeg_ir::design::ops::surface::{Knit, MeshFeature, MeshKind};
 use cadmpeg_ir::design::ops::swept::{
@@ -1328,6 +1329,87 @@ fn hole_points_pick_points_or_sketches() {
     assert_finding(&ir, "design.holepositions-points-picks-sketch-entity-datum");
 }
 
+#[test]
+fn a_hole_centre_refuses_a_conic_a_text_and_a_block() {
+    let rule = "design.holepositions-points-picks-sketch-entity-datum";
+    let at = |key: &str| {
+        let mut operation = hole(None, false);
+        if let FeatureOperation::Hole(hole) = &mut operation {
+            hole.thread = None;
+            hole.positions = HolePositions::Points {
+                points: named(vec![sketch_entity_pick(key)]),
+                centers: None,
+            };
+        }
+        operation
+    };
+    let defined = |key: &str, form: EntityForm<Planar>| SketchEntity {
+        roles: Vec::new(),
+        ..SketchEntity::new(
+            id::<SketchEntityId>("sketch-entity", key),
+            sketch_id("profile"),
+            EntityDefinition::Defined {
+                form: Box::new(form),
+                solved: None,
+            },
+        )
+    };
+    let mut label = sketched_with_circle();
+    label.design.sketch_entities.push(defined(
+        "label",
+        EntityForm::Text(Box::new(SketchText::new(TextContent::new(
+            NonBlankString::new("A").unwrap(),
+        )))),
+    ));
+    label.design.features[1].definition.operation = at("label");
+    let mut conic = sketched_with_circle();
+    conic.design.sketch_entities.push(defined(
+        "conic",
+        EntityForm::Conic {
+            rho: Dimension::Literal(cadmpeg_ir::scalar::FiniteReal::new(0.5).unwrap()),
+        },
+    ));
+    conic.design.features[1].definition.operation = at("conic");
+    let mut placed = sketched_with_circle();
+    let mut block =
+        cadmpeg_ir::test_support::design::unresolved("block-sketch", OperationFamily::Sketch);
+    block.definition.operation = FeatureOperation::Sketch(sketch_id("block"));
+    placed.design.features.push(block);
+    if let Container::Ordered { members, .. } = &mut placed.design.containers[0] {
+        members.insert(0, Member::Feature(feature("block-sketch")));
+    }
+    placed.design.sketches.push(Sketch::new(
+        sketch_id("block"),
+        feature("block-sketch"),
+        SketchPlane::Block,
+        SketchSolve::new(EvaluationStatus::Current),
+    ));
+    placed.design.sketch_entities.push(defined(
+        "placed",
+        EntityForm::BlockInstance(BlockInstance::new(sketch_id("block"))),
+    ));
+    placed.design.features[1].definition.operation = at("placed");
+    let mut missed = Vec::new();
+    for (name, ir) in [("label", &label), ("conic", &conic), ("placed", &placed)] {
+        let findings = design_findings(ir);
+        if findings.iter().any(|finding| finding.rule.as_str() == rule) {
+            continue;
+        }
+        missed.push((
+            name,
+            findings
+                .iter()
+                .map(|finding| finding.rule.as_str().to_owned())
+                .collect::<Vec<_>>(),
+        ));
+    }
+    assert!(
+        missed.is_empty(),
+        "no design error with rule {rule:?} for {missed:#?}"
+    );
+    assert_finding(&conic, "design.entity-solved-curve-none-only-derived");
+}
+
 mod assembly_rules;
 mod bounds;
 mod chain_links;
@@ -1342,6 +1424,7 @@ mod options;
 mod own_sketches;
 mod partly_read;
 mod pattern_coordinates;
+mod plate_joints;
 mod reverse_bodies;
 mod run_ranges;
 mod sketch_blocks;

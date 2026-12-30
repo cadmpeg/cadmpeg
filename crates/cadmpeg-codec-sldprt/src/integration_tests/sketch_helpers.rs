@@ -4,7 +4,9 @@
 //! name it.
 
 use super::decode;
-use cadmpeg_ir::design::ops::sketch::{EntityDefinition, PlanarCurve};
+use cadmpeg_ir::design::dimension::Dimension;
+use cadmpeg_ir::design::ops::sketch::{EntityDefinition, PlanarCurve, SketchRelation};
+use std::collections::HashSet;
 
 #[test]
 fn two_concentric_circles_keep_their_centre_and_drop_the_points_they_run_through() {
@@ -65,4 +67,24 @@ fn a_sketch_point_stands_at_the_middle_of_a_model_edge() {
     let relation = outside("extrude_up_to_vertex_high.SLDPRT", "midpoint");
     let picks = &relation["value"]["of"]["value"]["picks"]["value"];
     assert_eq!(picks[0]["target"]["value"]["kind"], "bounded");
+}
+
+/// The diameters of two concentric circles are bound to the dimensions of the sketch.
+#[test]
+fn each_dimension_of_a_sketch_states_its_measure() {
+    let corpus = concat!(env!("CARGO_MANIFEST_DIR"), "/../../corpus/sldprt/");
+    let path = format!("{corpus}Pair3/sketch_concentric_ring.SLDPRT");
+    let result = decode(std::fs::read(path).expect("read the corpus file"));
+    let design = &result.ir().design;
+    let relations = design.sketch_constraints.iter();
+    let bound = relations.filter_map(|constraint| match &constraint.relation {
+        SketchRelation::Radial {
+            of,
+            value: Dimension::Parameter(parameter),
+            ..
+        } => Some((of, parameter)),
+        _ => None,
+    });
+    let (circles, parameters): (HashSet<_>, HashSet<_>) = bound.unzip();
+    assert_eq!((circles.len(), parameters.len()), (2, 2));
 }

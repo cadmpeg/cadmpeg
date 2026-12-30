@@ -115,6 +115,7 @@ macro_rules! draft_core_rules {
             cadmpeg_ir::rule_name!("identity_order.entity-id-not-globally-unique"),
             cadmpeg_ir::rule_name!("physics.collider-primitive-invalid"),
             cadmpeg_ir::rule_name!("physics.references-missing"),
+            cadmpeg_ir::rule_name!("physics.material-data-invalid"),
             cadmpeg_ir::rule_name!("point_clouds.held-external-product-definition"),
             cadmpeg_ir::rule_name!("point_clouds.references-missing-product-definition"),
             cadmpeg_ir::rule_name!("presentation.unresolved-presentation-layer-parent"),
@@ -139,6 +140,9 @@ macro_rules! draft_core_rules {
             cadmpeg_ir::rule_name!("products.representations-definition-name"),
             cadmpeg_ir::rule_name!("referential_integrity.entity-schema-cannot-state-typed-references"),
             cadmpeg_ir::rule_name!("referential_integrity.unresolved-typed-reference"),
+            cadmpeg_ir::rule_name!("saved_views.camera-invalid"),
+            cadmpeg_ir::rule_name!("saved_views.home-view-repeats"),
+            cadmpeg_ir::rule_name!("saved_views.references-missing-product-definition"),
             cadmpeg_ir::rule_name!("topology.cage-must-belong-exactly-one"),
             cadmpeg_ir::rule_name!("topology.catmull-clark-cage-edges-state-different"),
             cadmpeg_ir::rule_name!("topology.catmull-clark-face-side-holds-more"),
@@ -251,36 +255,54 @@ pub fn admits_with_additional_native_identities<'a>(
 pub fn admit_with_native_unknowns(
     ctx: &DecodeContext<'_>,
     ir: &CadIr,
-    (format, records): (&str, &[cadmpeg_ir::native::unknown::UnknownRecord]),
+    unknowns: (&str, &[cadmpeg_ir::native::unknown::UnknownRecord]),
     annotations: Option<&Annotations>,
     allowed: &Admission,
 ) -> Result<Result<ValidationReport, cadmpeg_ir::native::NativeConvertError>, CodecError> {
-    let positions = match native_unknown_order(records) {
-        Ok(positions) => positions,
-        Err(error) => return Ok(Err(error)),
-    };
-    let index =
-        cadmpeg_ir::index::ModelIndex::with_native_unknowns(ir, format, records, &positions);
-    let mut report =
-        super::validate_model_with_index(ctx, ir, &index, super::Scope::Route(allowed))?;
-    if let Some(annotations) = annotations {
-        super::validate_annotations(
-            ctx,
-            &index,
-            annotations,
-            std::iter::empty(),
-            &mut report.findings,
-        )?;
-    }
-    Ok(Ok(filter_rules(report, allowed)))
+    admit_with_native_unknowns_and(ctx, ir, unknowns, allowed, |ctx, index, findings| {
+        if let Some(annotations) = annotations {
+            super::validate_annotations(ctx, index, annotations, std::iter::empty(), findings)?;
+        }
+        Ok(())
+    })
 }
 
 pub(crate) fn admit_annotation_delta(
     ctx: &DecodeContext<'_>,
     ir: &CadIr,
-    (format, records): (&str, &[cadmpeg_ir::native::unknown::UnknownRecord]),
+    unknowns: (&str, &[cadmpeg_ir::native::unknown::UnknownRecord]),
     annotations: &cadmpeg_ir::annotations::SparseAnnotationTransaction<'_>,
     allowed: &Admission,
+) -> Result<Result<ValidationReport, cadmpeg_ir::native::NativeConvertError>, CodecError> {
+    admit_with_native_unknowns_and(ctx, ir, unknowns, allowed, |ctx, index, findings| {
+        let mut old = Vec::new();
+        super::validate_annotations(ctx, index, annotations.base(), std::iter::empty(), &mut old)?;
+        findings.extend(old.into_iter().filter(|finding| {
+            finding
+                .entity
+                .as_ref()
+                .is_none_or(|id| !annotations.selected(id))
+        }));
+        super::validate_annotations(
+            ctx,
+            index,
+            annotations.annotations(),
+            std::iter::empty(),
+            findings,
+        )
+    })
+}
+
+fn admit_with_native_unknowns_and(
+    ctx: &DecodeContext<'_>,
+    ir: &CadIr,
+    (format, records): (&str, &[cadmpeg_ir::native::unknown::UnknownRecord]),
+    allowed: &Admission,
+    extra_annotations: impl FnOnce(
+        &DecodeContext<'_>,
+        &cadmpeg_ir::index::ModelIndex<'_>,
+        &mut Vec<Finding>,
+    ) -> Result<(), CodecError>,
 ) -> Result<Result<ValidationReport, cadmpeg_ir::native::NativeConvertError>, CodecError> {
     let positions = match native_unknown_order(records) {
         Ok(positions) => positions,
@@ -290,29 +312,7 @@ pub(crate) fn admit_annotation_delta(
         cadmpeg_ir::index::ModelIndex::with_native_unknowns(ir, format, records, &positions);
     let mut report =
         super::validate_model_with_index(ctx, ir, &index, super::Scope::Route(allowed))?;
-    let mut old = Vec::new();
-    super::validate_annotations(
-        ctx,
-        &index,
-        annotations.base(),
-        std::iter::empty(),
-        &mut old,
-    )?;
-    for finding in old {
-        if let Some(id) = &finding.entity {
-            if annotations.selected(id) {
-                continue;
-            }
-        }
-        report.findings.push(finding);
-    }
-    super::validate_annotations(
-        ctx,
-        &index,
-        annotations.annotations(),
-        std::iter::empty(),
-        &mut report.findings,
-    )?;
+    extra_annotations(ctx, &index, &mut report.findings)?;
     Ok(Ok(filter_rules(report, allowed)))
 }
 

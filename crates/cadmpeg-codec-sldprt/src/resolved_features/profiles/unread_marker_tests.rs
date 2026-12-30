@@ -494,6 +494,29 @@ fn a_u_axis_that_leans_out_of_the_plane_is_levelled() {
     assert!((level.get().dot(u_axis) - 1.0).abs() < 1.0e-11);
 }
 
+#[test]
+fn an_empty_sketch_resolves_for_the_near_parallel_pair() {
+    use cadmpeg_ir::math::{Point3, Vector3};
+    let s = 1.0 / 3.0_f64.sqrt();
+    let origin = Point3::new(0.0, 0.0, 0.0);
+    let normal = Vector3::new(s, s, s);
+    let u_axis = Vector3::new(s + 1.0e-12, s, s);
+    let level = u_axis - normal.scale(normal.dot(u_axis));
+    let one_pass = level.unit().map(|level| level.dot(normal).abs());
+    let sketch = super::empty_sketch(
+        mint::<SketchId>("synthetic:test:id#sketch"),
+        &crate::test_support::history::bare_feature("feature"),
+        &bare_lane("lane"),
+        Some((origin, normal, u_axis)),
+        false,
+    );
+    let Some((_, _, stored)) = sketch.resolved_placement() else {
+        panic!("unresolved, one-pass |dot| = {one_pass:?}");
+    };
+    let dot = stored.get().dot(normal).abs();
+    assert!(dot <= 1.0e-15, "|dot| = {dot}");
+}
+
 /// The full circle of a compact indexed record of `prefix` through point `rim` about point `center`.
 fn drawn_circle(
     prefix: &[u8],

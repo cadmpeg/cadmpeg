@@ -27,6 +27,7 @@ use super::ops::dressup::{
     Chamfer, Decal, Dome, Draft, Emboss, EmbossEffect, Fillet, Hole, Offset, OffsetResult,
     ShellFeature, Thicken, Thread,
 };
+use super::ops::fabrication::{CellField, LivingHinge, PlateJoint};
 use super::ops::shared::Joint;
 use super::ops::sheet_metal::SheetMetal;
 use super::ops::surface::{
@@ -342,6 +343,12 @@ pub enum FeatureOperation {
     TransformBodies(Box<TransformBodies>),
     /// A flex (§6.5).
     Flex(Box<Flex>),
+    /// A field of repeated cells (§6.4).
+    CellField(Box<CellField>),
+    /// A living hinge (§6.4).
+    LivingHinge(Box<LivingHinge>),
+    /// A joint of plates (§6.4).
+    PlateJoint(Box<PlateJoint>),
     /// A move of faces (§6.5).
     MoveFaces(Box<MoveFaces>),
     /// A deletion of faces (§6.5).
@@ -435,6 +442,14 @@ pub enum FeatureOperation {
             deserialize_with = "deserialize_marker"
         )]
         marker: Option<TimelineMarker>,
+        /// What the source states about the feature's geometry, including
+        /// bodies, faces, edges, and sketches. An absent field means unknown.
+        #[serde(
+            default,
+            skip_serializing_if = "Option::is_none",
+            deserialize_with = "deserialize_geometry"
+        )]
+        geometry: Option<NativeGeometry>,
         /// Options whose meaning is not established.
         #[serde(deserialize_with = "cadmpeg_core::distinct_keys::btree_map")]
         native_options: NativeOptions,
@@ -442,6 +457,18 @@ pub enum FeatureOperation {
         #[serde(deserialize_with = "cadmpeg_core::distinct_keys::btree_map")]
         source_settings: NativeOptions,
     },
+}
+
+/// What the source states about a native feature's geometric result.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, DeserializeName)]
+#[cfg_attr(feature = "schema", derive(JsonSchema))]
+#[serde(rename_all = "snake_case", deny_unknown_fields)]
+#[derive(cadmpeg_derive::OneZero)]
+pub enum NativeGeometry {
+    /// The source states no geometry for the feature.
+    None,
+    /// The source states geometry for the feature that the decoder did not read.
+    Unread,
 }
 
 /// The effect of a timeline item that does not construct or change bodies.
@@ -467,13 +494,14 @@ pub enum TimelineMarker {
 }
 
 impl FeatureOperation {
-    /// An operation kept as its source names it, with no marker and no
-    /// retained option or setting.
+    /// An operation kept as its source names it, with no marker, geometry
+    /// statement, retained option, or setting.
     #[must_use]
     pub const fn native(kind: CodecName) -> Self {
         Self::Native {
             kind,
             marker: None,
+            geometry: None,
             native_options: NativeOptions::new(),
             source_settings: NativeOptions::new(),
         }
@@ -550,7 +578,10 @@ impl FeatureOperation {
         )
     }
 
-    pub(crate) fn family(&self) -> Option<OperationFamily> {
+    /// The operation's family discriminant, or `None` for `Stored` and
+    /// `Native`.
+    #[must_use]
+    pub fn family(&self) -> Option<OperationFamily> {
         Some(match self {
             Self::Sketch(_) => OperationFamily::Sketch,
             Self::SpatialSketch(_) => OperationFamily::SpatialSketch,
@@ -604,10 +635,27 @@ impl FeatureOperation {
             Self::RigidGroup(_) => OperationFamily::RigidGroup,
             Self::ComponentPattern(_) => OperationFamily::ComponentPattern,
             Self::MirrorComponents(_) => OperationFamily::MirrorComponents,
+            Self::CellField(_) => OperationFamily::CellField,
+            Self::LivingHinge(_) => OperationFamily::LivingHinge,
+            Self::PlateJoint(_) => OperationFamily::PlateJoint,
             Self::MaterialRemoval => OperationFamily::MaterialRemoval,
             Self::Unresolved { family, .. } => *family,
             Self::Stored { .. } | Self::Native { .. } => return None,
         })
+    }
+
+    /// The operation's variant name, derived from [`Self::family`] plus the
+    /// variants without a single family.
+    #[must_use]
+    pub fn variant_name(&self) -> String {
+        match self {
+            Self::Stored { .. } => "Stored".to_owned(),
+            Self::Unresolved { .. } => "Unresolved".to_owned(),
+            Self::Native { .. } => "Native".to_owned(),
+            other => other
+                .family()
+                .map_or_else(|| "Feature".to_owned(), |family| format!("{family:?}")),
+        }
     }
 }
 
@@ -775,6 +823,12 @@ pub enum OperationFamily {
     TransformBodies,
     /// A flex.
     Flex,
+    /// A field of repeated cells.
+    CellField,
+    /// A living hinge.
+    LivingHinge,
+    /// A joint of plates.
+    PlateJoint,
     /// A move of faces.
     MoveFaces,
     /// A deletion of faces.
@@ -829,6 +883,7 @@ cadmpeg_core::named_optional_field!(deserialize_document<T>, T, "document");
 cadmpeg_core::named_optional_field!(deserialize_driven_by<T>, T, "driven_by");
 cadmpeg_core::named_optional_field!(deserialize_fuzzy_tolerance<T>, T, "fuzzy_tolerance");
 cadmpeg_core::named_optional_field!(deserialize_marker<T>, T, "marker");
+cadmpeg_core::named_optional_field!(deserialize_geometry<T>, T, "geometry");
 cadmpeg_core::named_optional_field!(deserialize_name<T>, T, "name");
 cadmpeg_core::named_optional_field!(deserialize_native_ref<T>, T, "native_ref");
 cadmpeg_core::named_optional_field!(deserialize_placement<T>, T, "placement");
@@ -903,6 +958,9 @@ macro_rules! built {
             | FeatureOperation::Extract(_)
             | FeatureOperation::TransformBodies(_)
             | FeatureOperation::Flex(_)
+            | FeatureOperation::CellField(_)
+            | FeatureOperation::LivingHinge(_)
+            | FeatureOperation::PlateJoint(_)
             | FeatureOperation::MoveFaces(_)
             | FeatureOperation::DeleteFaces(_)
             | FeatureOperation::ReplaceFaces(_)
@@ -947,6 +1005,7 @@ macro_rules! option_field {
             Datum, Extrude, Revolve, Sweep, HelicalSweep, Rib, Primitive, Loft, Fillet, Chamfer,
             Shell, Draft, Thicken, Offset, Hole, Thread, Emboss, Dome, Decal, Pattern,
             TemplateInstance, Combine, Split, DeleteBodies, ReverseBodies, Extract, TransformBodies, Flex,
+            CellField, LivingHinge, PlateJoint,
             MoveFaces, DeleteFaces, ReplaceFaces, Graft, Patch, Knit, Unsew, UnsewFaces, Extend,
             ImplicitSweep, BoundaryFill, Curve, Form, SheetMetal, Mesh, Place, PlaceSet, Joint,
             RigidGroup, ComponentPattern, MirrorComponents,
@@ -1030,3 +1089,6 @@ pub fn builds_tool_body(operation: &FeatureOperation) -> Option<bool> {
         },
     }
 }
+
+#[cfg(test)]
+mod tests;

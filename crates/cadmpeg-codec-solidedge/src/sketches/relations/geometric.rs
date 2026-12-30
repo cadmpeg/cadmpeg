@@ -1,6 +1,8 @@
 // SPDX-License-Identifier: Apache-2.0
 //! Geometric sketch relation constraints (`docs/formats/solidedge.md` §5.5).
 
+#![cfg_attr(not(test), deny(clippy::arithmetic_side_effects))]
+
 use std::collections::BTreeSet;
 
 use cadmpeg_core::decode::View;
@@ -324,8 +326,40 @@ fn project_fix(
     let Some(entity) = View::u32_le_at(b, fix_2d::ENTITY) else {
         return Ok(MemberOutcome::Unread("unexpected record length"));
     };
-    if b.get(fix_2d::TAIL..fix_2d::LEN) != Some(&FIX_WHOLE_ENTITY[..]) {
-        return Ok(MemberOutcome::Unread("unsupported fix selector"));
+    let whole = b.get(fix_2d::TAIL..fix_2d::LEN) == Some(&FIX_WHOLE_ENTITY[..]);
+    if !whole {
+        if fix_2d::TAIL
+            .checked_add(4)
+            .and_then(|start| b.get(start..fix_2d::LEN))
+            != Some(&FIX_WHOLE_ENTITY[4..])
+        {
+            return Ok(MemberOutcome::Unread("unsupported fix selector"));
+        }
+        let kind = match View::u32_le_at(b, fix_2d::TAIL) {
+            Some(0) => PointKind::Start,
+            Some(1) => PointKind::End,
+            _ => return Ok(MemberOutcome::Unread("unsupported fix selector")),
+        };
+        if !rctx
+            .sketch
+            .curves
+            .get(&entity)
+            .is_some_and(|(_, curve)| is_line(curve))
+        {
+            return Ok(MemberOutcome::Unread("unsupported fix operand"));
+        }
+        let Some(plan) = rctx.keypoints.plan_canonical(rctx.sketch, entity, kind) else {
+            return Ok(MemberOutcome::Unread("unsupported fix selector"));
+        };
+        let point = rctx.keypoints.realize(rctx.ctx, plan, rctx.out)?;
+        rctx.emit(
+            constraint_id(rctx.source_profile, object.id),
+            "project Solid Edge sketch point fix",
+            SketchRelation::Fixed {
+                of: Operand::Entity(point),
+            },
+        )?;
+        return Ok(MemberOutcome::Emitted);
     }
     let Some((id, _)) = rctx.sketch.curves.get(&entity) else {
         return Ok(MemberOutcome::Unread(
@@ -487,7 +521,11 @@ fn project_symmetric(
     ) else {
         return Ok(MemberOutcome::Unread("unexpected record length"));
     };
-    if b.get(symmetric_2d::SECOND + 4..symmetric_2d::SELECTOR) != Some(&[0, 0]) {
+    if symmetric_2d::SECOND
+        .checked_add(4)
+        .and_then(|start| b.get(start..symmetric_2d::SELECTOR))
+        != Some(&[0, 0])
+    {
         return Ok(MemberOutcome::Unread("unexpected record layout"));
     }
     if first == second || axis == first || axis == second {
@@ -920,22 +958,25 @@ fn project_offset(
         OFFSET_FIRST_ENTRY,
         OFFSET_ENTRY_LEN,
     )
-    .filter(|(rows, _)| !rows.is_empty() && rows.len() + OFFSET_MIN_LEN == b.len()) else {
+    .filter(|(rows, _)| {
+        !rows.is_empty() && rows.len().checked_add(OFFSET_MIN_LEN) == Some(b.len())
+    }) else {
         return Ok(MemberOutcome::Unread("unexpected record length"));
     };
-    let count = rows.len() / OFFSET_ENTRY_LEN;
+    let Some(count) = rows.len().checked_div(OFFSET_ENTRY_LEN) else {
+        return Ok(MemberOutcome::Unread("unexpected record length"));
+    };
     let mut raw_pairs = Vec::with_capacity(count);
     let mut all_sources = Vec::with_capacity(count);
     let mut sources = BTreeSet::new();
     let mut results = BTreeSet::new();
     let mut sketch_sources = 0usize;
     let mut proxy_sources = 0usize;
-    for index in 0..count {
-        let base = OFFSET_FIRST_ENTRY + index * OFFSET_ENTRY_LEN;
+    for row in rows.chunks_exact(OFFSET_ENTRY_LEN) {
         let (Some(src), Some(dst), Some(zero)) = (
-            View::u32_le_at(b, base),
-            View::u32_le_at(b, base + 4),
-            View::u32_le_at(b, base + 8),
+            View::u32_le_at(row, 0),
+            View::u32_le_at(row, 4),
+            View::u32_le_at(row, 8),
         ) else {
             return Ok(MemberOutcome::Unread("unexpected record length"));
         };
@@ -943,13 +984,17 @@ fn project_offset(
             return Ok(MemberOutcome::Unread("unsupported offset pair layout"));
         }
         if rctx.sketch.curves.contains_key(&src) {
-            sketch_sources += 1;
+            sketch_sources = sketch_sources
+                .checked_add(1)
+                .ok_or_else(|| CodecError::malformed("offset source count overflows"))?;
         } else if rctx
             .cluster
             .object_of_class(rctx.types, src, PROXY_CLASS)
             .is_some()
         {
-            proxy_sources += 1;
+            proxy_sources = proxy_sources
+                .checked_add(1)
+                .ok_or_else(|| CodecError::malformed("offset proxy source count overflows"))?;
         }
         all_sources.push(src);
         sources.insert(src);

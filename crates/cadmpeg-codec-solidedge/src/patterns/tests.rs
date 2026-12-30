@@ -7,12 +7,16 @@ use cadmpeg_ir::codec::DecodeResult;
 use cadmpeg_ir::design::construction::ConstructionInput;
 use cadmpeg_ir::design::dimension::Dimension;
 use cadmpeg_ir::design::feature::{FeatureOperation, OperationFamily};
-use cadmpeg_ir::design::ops::body::{Pattern, PatternInstances, PatternSeeds};
+use cadmpeg_ir::design::names::InstanceIndex;
+use cadmpeg_ir::design::ops::body::{
+    InstanceChange, InstanceOverride, Pattern, PatternInstances, PatternSeeds,
+};
 use cadmpeg_ir::design::ops::shared::{
-    CircularLayout, LinearLayout, MirrorLayout, PatternLayout, PatternRun, Spacing,
+    CircularLayout, LinearLayout, MirrorLayout, PatternLayout, PatternRun, RunSides, Spacing,
 };
 use cadmpeg_ir::design::selection::{PickTarget, Picks};
 
+use super::smart_pattern_instance_index;
 use crate::feature_list::feature_id;
 use crate::test_support::decode;
 use crate::test_support::{
@@ -745,6 +749,65 @@ fn dummy_fast_pattern_and_body_pattern_read_name_relative_slots() {
 }
 
 #[test]
+fn a_wrapper_group_takes_the_place_of_its_carrier_in_the_predecessor_chain() {
+    use crate::layout::{feature_predecessor, pattern_group};
+    use crate::test_support::{
+        cluster_and_map, document, part_body_with_profile, type_table, Object,
+    };
+    let object = |id, form, body| Object {
+        id,
+        form,
+        flags: 0,
+        body,
+    };
+    for carrier_fn in ["JMFastPatternFunction", "JMBodyPatternFunction"] {
+        let mut wrapper = dummy_wrapper_body("Occ12", 12, 10);
+        let slot = pattern_group::FAST_PATTERN_PART - 8;
+        wrapper[slot..slot + 4].copy_from_slice(&12_u32.to_le_bytes());
+        let mut carrier = part_body_with_profile(carrier_fn, 68, 101);
+        let previous = carrier.len() - 72 + feature_predecessor::PREVIOUS;
+        carrier[previous..previous + 4].copy_from_slice(&10_u32.to_le_bytes());
+        let mut objects = vec![
+            object(1, 0, vec![0; 8]),
+            object(2, 0, vec![0; 8]),
+            object(3, 0, vec![0; 8]),
+            object(
+                10,
+                1,
+                part_body_with_profile("JMProtrusionFunction", feature_predecessor::PREVIOUS, 0),
+            ),
+            object(11, 2, wrapper),
+            object(12, 1, carrier),
+        ];
+        objects.extend(pattern_profile_for_doc(4, PI / 2.0));
+        objects.sort_by_key(|object| object.id);
+        let (cluster, map) = cluster_and_map(&objects);
+        let result = decode(document(&[
+            ("PSMcluster0", cluster),
+            ("PSMspacemap/0x00000000", map),
+            ("PSMclustertable", crate::test_support::cluster_table(&[0])),
+            (
+                "PSMtypetable",
+                type_table(&dressup_pattern_classes(""), &[]),
+            ),
+        ]));
+        assert_seed(pattern(&result));
+        let ids: Vec<_> = result
+            .ir()
+            .design
+            .features
+            .iter()
+            .map(|feature| feature.id.clone())
+            .collect();
+        assert!(ids.contains(&feature_id(11)), "{carrier_fn}: {ids:?}");
+        assert!(!ids.contains(&feature_id(12)), "{carrier_fn}: {ids:?}");
+        let all_codes = codes(&result);
+        assert!(all_codes.contains(&"feature.chain-assumed".to_owned()));
+        assert!(!all_codes.contains(&"feature.pattern-unread".to_owned()));
+    }
+}
+
+#[test]
 fn smart_pattern_reads_profile_driver_and_rejects_mismatch_or_curve_driver() {
     use crate::test_support::{
         cluster_and_map, document, navigator_body, part_body, type_table, Object,
@@ -1027,6 +1090,352 @@ fn malformed_pattern_feature_marks_unstated_members() {
         })
         .expect("unresolved pattern feature");
     assert_eq!(pat.unstated, Some(cadmpeg_ir::topology::Unstated::Members));
+}
+
+fn curve_double_body(value: f64) -> Vec<u8> {
+    let mut body = [0_u8; 20];
+    body[8..16].copy_from_slice(&value.to_le_bytes());
+    body[8..].to_vec()
+}
+
+fn curve_circle_proxy_body(radius_m: f64) -> Vec<u8> {
+    // Minimal CLSID_JMTopologyProxy carrying a single full-circle edge (§7.6).
+    let mut body = vec![0_u8; 32];
+    body[16..20].copy_from_slice(&1_u32.to_le_bytes()); // record count at geometry_at - 25
+    let class_at = body.len();
+    body.extend_from_slice(&[
+        0x92, 0xda, 0x66, 0x66, 0x16, 0x3a, 0xce, 0x11, 0x9a, 0x5e, 0x08, 0x00, 0x36, 0x9b, 0x41,
+        0x02,
+    ]);
+    assert_eq!(class_at + 16 - 25, 23);
+    // Align record_count offset so record_count == at - 25 (at = class_at + 16 = 48 => 23).
+    body[16..20].copy_from_slice(&0_u32.to_le_bytes());
+    body[23..27].copy_from_slice(&1_u32.to_le_bytes());
+    body.push(15); // GEOMETRY_CIRCLE
+    let at = body.len() - 1;
+    body.resize(at + 85, 0);
+    // bend_arc offsets relative to kind byte: center=1, normal=25, radius_vector=49, one=73, trailer=81
+    body[at + 25 + 16..at + 25 + 24].copy_from_slice(&(-1.0_f64).to_le_bytes()); // normal = (0, 0, -1)
+    body[at + 49..at + 57].copy_from_slice(&radius_m.to_le_bytes()); // radial = (r, 0, 0)
+    body[at + 73..at + 81].copy_from_slice(&1.0_f64.to_le_bytes()); // one = 1.0
+    body[at + 81..at + 85].copy_from_slice(&0_u32.to_le_bytes()); // CIRCLE_TRAILER = 0
+    body[8..].to_vec()
+}
+
+fn curve_driver_body(
+    count: u32,
+    pitch_m: f64,
+    radius_m: f64,
+    station_tag: u16,
+    tangent_scale: f64,
+    refs: [u32; 3],
+) -> Vec<u8> {
+    let [drive_id, count_id, pitch_id] = refs;
+    let mut body = vec![0_u8; 98];
+    body[36..40].copy_from_slice(&count.to_le_bytes());
+    // Station 0: pt = (r, 0, 0), tan = (0, 1, 0) * tangent_scale
+    body[50..58].copy_from_slice(&radius_m.to_le_bytes());
+    body[50 + 32..50 + 40].copy_from_slice(&tangent_scale.to_le_bytes());
+    for k in 1..count {
+        let angle = f64::from(k) * pitch_m / radius_m;
+        let mut row = [0_u8; 58];
+        row[0..2].copy_from_slice(&station_tag.to_le_bytes());
+        row[2..10].copy_from_slice(&(f64::from(k) * pitch_m).to_le_bytes());
+        row[10..18].copy_from_slice(&(radius_m * angle.cos()).to_le_bytes());
+        row[18..26].copy_from_slice(&(radius_m * angle.sin()).to_le_bytes());
+        row[34..42].copy_from_slice(&(-angle.sin() * tangent_scale).to_le_bytes());
+        row[42..50].copy_from_slice(&(angle.cos() * tangent_scale).to_le_bytes());
+        body.extend_from_slice(&row);
+    }
+    let fn_name = b"JMPattern3dCurveAssocFunc\0";
+    body.extend_from_slice(&u32::try_from(fn_name.len()).unwrap().to_le_bytes());
+    body.extend_from_slice(fn_name);
+    let name_end = body.len();
+    body.resize(name_end + 268, 0);
+    for (rel, id) in [(116, drive_id), (228, count_id), (256, pitch_id)] {
+        body[name_end + rel..name_end + rel + 4].copy_from_slice(&0x10_u32.to_le_bytes());
+        body[name_end + rel + 4..name_end + rel + 8]
+            .copy_from_slice(&0x8000_0000_u32.to_le_bytes());
+        body[name_end + rel + 8..name_end + rel + 12].copy_from_slice(&id.to_le_bytes());
+    }
+    body[8..].to_vec()
+}
+
+#[test]
+fn smart_pattern_curve_driver_reads_path_layout_and_links_copies() {
+    use crate::test_support::{
+        cluster_and_map, document, navigator_body, part_body, type_table, Object,
+    };
+    let mut classes = dressup_pattern_classes("CLSID_JMPattern3dCurve");
+    classes.push("CLSID_JMTopologyProxy");
+    let proxy_form = u16::try_from(
+        classes
+            .iter()
+            .position(|&name| name == "CLSID_JMTopologyProxy")
+            .unwrap(),
+    )
+    .unwrap();
+    let double_form = u16::try_from(
+        classes
+            .iter()
+            .position(|&name| name == "Double Value Object")
+            .unwrap(),
+    )
+    .unwrap();
+    let curve_form = u16::try_from(
+        classes
+            .iter()
+            .position(|&name| name == "CLSID_JMPattern3dCurve")
+            .unwrap(),
+    )
+    .unwrap();
+    let radius_m = 0.0115;
+    let pitch_m = TAU * radius_m / 4.0;
+    let build = |occs: &[&str],
+                 results: &[(u32, &str)],
+                 driver_body: Vec<u8>,
+                 count_val: f64,
+                 pitch_val: f64,
+                 proxy_body: Vec<u8>| {
+        let mut objects = vec![
+            Object {
+                id: 1,
+                form: 0,
+                flags: 0,
+                body: vec![0; 8],
+            },
+            Object {
+                id: 2,
+                form: 0,
+                flags: 0,
+                body: vec![0; 8],
+            },
+            Object {
+                id: 3,
+                form: 0,
+                flags: 0,
+                body: vec![0; 8],
+            },
+            Object {
+                id: 10,
+                form: 1,
+                flags: 0,
+                body: part_body("JMProtrusionFunction"),
+            },
+            Object {
+                id: 11,
+                form: 2,
+                flags: 0,
+                body: smart_group_body(occs, &[10], results, 300),
+            },
+            Object {
+                id: 30,
+                form: 2,
+                flags: 0,
+                body: mirror_copy_list_body(&[(0, 40)]),
+            },
+            Object {
+                id: 31,
+                form: 2,
+                flags: 0,
+                body: mirror_copy_list_body(&[(0, 41)]),
+            },
+            Object {
+                id: 32,
+                form: 2,
+                flags: 0,
+                body: mirror_copy_list_body(&[(0, 42)]),
+            },
+            Object {
+                id: 40,
+                form: 1,
+                flags: 0,
+                body: part_body("JMProtrusionFunction"),
+            },
+            Object {
+                id: 41,
+                form: 1,
+                flags: 0,
+                body: part_body("JMProtrusionFunction"),
+            },
+            Object {
+                id: 42,
+                form: 1,
+                flags: 0,
+                body: part_body("JMProtrusionFunction"),
+            },
+            Object {
+                id: 290,
+                form: proxy_form,
+                flags: 0,
+                body: proxy_body,
+            },
+            Object {
+                id: 291,
+                form: double_form,
+                flags: 0,
+                body: curve_double_body(count_val),
+            },
+            Object {
+                id: 292,
+                form: double_form,
+                flags: 0,
+                body: curve_double_body(pitch_val),
+            },
+            Object {
+                id: 300,
+                form: curve_form,
+                flags: 0,
+                body: driver_body,
+            },
+            Object {
+                id: 5000,
+                form: 4,
+                flags: 0,
+                body: navigator_body([1, 2, 3], &[10, 11]),
+            },
+        ];
+        objects.sort_by_key(|object| object.id);
+        let (cluster, map) = cluster_and_map(&objects);
+        decode(document(&[
+            ("PSMcluster0", cluster),
+            ("PSMspacemap/0x00000000", map),
+            ("PSMclustertable", crate::test_support::cluster_table(&[0])),
+            ("PSMtypetable", type_table(&classes, &[])),
+        ]))
+    };
+
+    let ok = build(
+        &["R0", "R1", "R2", "R3"],
+        &[(30, "R1"), (31, "R2"), (32, "R3")],
+        curve_driver_body(4, pitch_m, radius_m, 0x0022, 1.0, [290, 291, 292]),
+        4.0,
+        pitch_m,
+        curve_circle_proxy_body(radius_m),
+    );
+    let ok_codes = codes(&ok);
+    assert!(!ok_codes.contains(&"feature.pattern-unread".to_owned()));
+    assert!(ok_codes.contains(&"feature.pattern-curve-assumed".to_owned()));
+    let pat = ok
+        .ir()
+        .design
+        .features
+        .iter()
+        .find_map(|f| match &f.definition.operation {
+            FeatureOperation::Pattern(pat) => Some(pat.as_ref()),
+            _ => None,
+        })
+        .expect("curve smart pattern");
+    let PatternLayout::Path {
+        path,
+        run,
+        orientation,
+    } = &pat.layout
+    else {
+        panic!("expected PatternLayout::Path, got {:?}", pat.layout);
+    };
+    assert!(matches!(path.picks, Picks::Named(_)));
+    assert_eq!(*orientation, None);
+    assert_eq!(run.sides, Some(RunSides::One));
+    let Spacing::Pitch {
+        count: Some(Dimension::Literal(4)),
+        pitch: Some(Dimension::Literal(pitch_mm)),
+    } = run.spacing
+    else {
+        panic!("expected pitch spacing of 4, got {:?}", run.spacing);
+    };
+    assert!(near(pitch_mm.get(), pitch_m * 1000.0));
+
+    // Negative controls: each must fail closed with feature.pattern-unread.
+    let cases = [
+        (
+            "scalar count mismatch",
+            curve_driver_body(4, pitch_m, radius_m, 0x0022, 1.0, [290, 291, 292]),
+            5.0,
+            pitch_m,
+            curve_circle_proxy_body(radius_m),
+        ),
+        (
+            "group count mismatch",
+            curve_driver_body(3, pitch_m, radius_m, 0x0022, 1.0, [290, 291, 292]),
+            3.0,
+            pitch_m,
+            curve_circle_proxy_body(radius_m),
+        ),
+        (
+            "non-uniform pitch",
+            curve_driver_body(4, pitch_m, radius_m, 0x0022, 1.0, [290, 291, 292]),
+            4.0,
+            pitch_m * 1.1,
+            curve_circle_proxy_body(radius_m),
+        ),
+        (
+            "bad station tag",
+            curve_driver_body(4, pitch_m, radius_m, 0x0023, 1.0, [290, 291, 292]),
+            4.0,
+            pitch_m,
+            curve_circle_proxy_body(radius_m),
+        ),
+        (
+            "non-unit tangent",
+            curve_driver_body(4, pitch_m, radius_m, 0x0022, 2.0, [290, 291, 292]),
+            4.0,
+            pitch_m,
+            curve_circle_proxy_body(radius_m),
+        ),
+        (
+            "unreadable drive proxy",
+            curve_driver_body(4, pitch_m, radius_m, 0x0022, 1.0, [290, 291, 292]),
+            4.0,
+            pitch_m,
+            vec![0; 16],
+        ),
+    ];
+    for (label, drv, cnt_v, pit_v, prx) in cases {
+        let res = build(
+            &["R0", "R1", "R2", "R3"],
+            &[(30, "R1"), (31, "R2"), (32, "R3")],
+            drv,
+            cnt_v,
+            pit_v,
+            prx,
+        );
+        let found = codes(&res);
+        assert!(
+            found.contains(&"feature.pattern-unread".to_owned()),
+            "expected feature.pattern-unread for {label}, got {found:?}"
+        );
+    }
+
+    // Verify smart_pattern_instance_index assigns copy indices [1..=3] for Path layout.
+    let op = FeatureOperation::Pattern(Box::new(pat.clone()));
+    for idx in 0..3 {
+        assert_eq!(
+            smart_pattern_instance_index(Some(&op), idx, None),
+            Some(InstanceIndex(vec![i32::try_from(idx + 1).unwrap()]))
+        );
+    }
+    assert_eq!(smart_pattern_instance_index(Some(&op), 3, None), None);
+
+    // Skipped occurrence stays overridden and omitted from instance-index assignment.
+    let mut skipped_pat = pat.clone();
+    skipped_pat.instances = PatternInstances::Implicit(vec![InstanceOverride {
+        index: InstanceIndex(vec![2]),
+        change: InstanceChange::Skipped,
+    }]);
+    let skipped_op = FeatureOperation::Pattern(Box::new(skipped_pat));
+    assert_eq!(
+        smart_pattern_instance_index(Some(&skipped_op), 0, None),
+        Some(InstanceIndex(vec![1]))
+    );
+    assert_eq!(
+        smart_pattern_instance_index(Some(&skipped_op), 1, None),
+        None
+    );
+    assert_eq!(
+        smart_pattern_instance_index(Some(&skipped_op), 2, None),
+        Some(InstanceIndex(vec![3]))
+    );
 }
 
 mod links;

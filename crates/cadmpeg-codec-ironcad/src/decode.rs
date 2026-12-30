@@ -41,9 +41,11 @@ use crate::container::{
 use crate::document_properties::{DOCUMENT_SUMMARY_INFORMATION, SUMMARY_INFORMATION};
 use crate::feature_objects::{FeatureObject, ObjectItems, RecordKey};
 use crate::history::{FeatureKernel, FeatureRecord, Held, PartShapes};
+use crate::hsf::HSF;
 use crate::image_data::IMAGE_DATA;
 use crate::legacy::{AccessNode, LegacyAccessTree, LegacyShapeContents, LegacyVersion};
 use crate::loss::IronCadLossCode;
+use crate::meta_info::META_INFO;
 use crate::parasolid::TransmitGeometry;
 use crate::placement::{PropertyValue, SceneRecord};
 use crate::pmi_draft::PMI_DRAFT_DB;
@@ -51,10 +53,11 @@ use crate::preview::PREVIEW;
 use crate::shape_contents::{self, SceneObject};
 use crate::shared_objects::SHARED_OBJECTS;
 use crate::tree::{Kernel, KernelRecord};
+use crate::view::VIEW;
 use crate::{
     acis, animation, appearance, container, dialect, document_properties, feature_objects, frame,
-    history, image_data, kernel, legacy, parasolid, placement, pmi_draft, preview, shared_objects,
-    tree, units, vba,
+    history, hsf, image_data, kernel, legacy, meta_info, parasolid, placement, pmi_draft, preview,
+    shared_objects, tree, units, vba, view,
 };
 use cadmpeg_ir::design::units::UnitSystem;
 use cadmpeg_ir::ids::MassPropertiesId;
@@ -317,6 +320,9 @@ fn optional_last(
     pmi_draft::project(ctx, snapshot, &mut spare)?;
     preview::project(ctx, snapshot, ir, &mut spare)?;
     image_data::project(ctx, snapshot, ir, &mut spare)?;
+    view::project(ctx, snapshot, ir, &mut spare)?;
+    meta_info::project(ctx, snapshot, ir, &mut spare)?;
+    hsf::project(ctx, snapshot, ir, &mut spare)?;
     document_properties::project(ctx, snapshot, ir, &mut spare)?;
     vba::project(ctx, snapshot, ir, &mut spare)?;
     let losses = &mut decoded.body.losses;
@@ -446,6 +452,8 @@ fn transfer(
     if let Some(largest) = stated.reduce(Tolerances::larger) {
         ir.tolerances = largest;
     }
+    let had_kernel_body =
+        brep.is_some() || parasolid.iter().any(|decoded| decoded.framed_with_nodes);
     let mut annotations = AnnotationBuilder::new();
     let mut unknowns = Vec::new();
     let mut retained_kinds = std::collections::BTreeMap::new();
@@ -473,33 +481,18 @@ fn transfer(
         retained_kinds = remainder.retained_kinds;
     }
     for decoded in parasolid {
-        let geometry = decoded.geometry;
-        ir.geometry.bodies.extend(geometry.bodies);
-        ir.geometry.regions.extend(geometry.regions);
-        ir.geometry.shells.extend(geometry.shells);
-        ir.geometry.faces.extend(geometry.faces);
-        ir.geometry.loops.extend(geometry.loops);
-        ir.geometry.coedges.extend(geometry.coedges);
-        ir.geometry.edges.extend(geometry.edges);
-        ir.geometry.vertices.extend(geometry.vertices);
-        ir.geometry.points.extend(geometry.points);
-        ir.geometry.surfaces.extend(geometry.surfaces);
-        ir.geometry
-            .procedural_surfaces
-            .extend(geometry.procedural_surfaces);
-        ir.geometry.curves.extend(geometry.curves);
-        ir.geometry
-            .procedural_curves
-            .extend(geometry.procedural_curves);
-        ir.geometry.pcurves.extend(geometry.pcurves);
-        ir.geometry.subds.extend(geometry.subds);
+        ir.geometry.append(decoded.geometry);
         ir.model.attributes.extend(decoded.attributes);
         unknowns.extend(decoded.unknowns);
     }
     unknowns.extend(retained);
-    let geometry_transferred = !(ir.geometry.surfaces.is_empty()
-        && ir.geometry.points.is_empty()
-        && ir.geometry.faces.is_empty());
+    let geometry_transferred = ir.has_transferred_geometry();
+    if !geometry_transferred && had_kernel_body {
+        losses.push(
+            IronCadLossCode::GeometryFramedWithoutCarriers
+                .note("the kernel body framed but its records decoded no geometry carriers"),
+        );
+    }
     let mut source_fidelity = SourceFidelity::with_annotations(annotations.build(), digest);
     GivenUpPart::commit_all(given_up, ctx, &mut ir, &mut source_fidelity, &mut losses)?;
     let spans: Option<Vec<ResultSpan>> = results
@@ -1688,6 +1681,9 @@ fn scene_streams(snapshot: &CompoundSnapshot<'_>, losses: &mut Vec<LossNote>) {
             PREVIEW,
             IMAGE_DATA,
             PMI_DRAFT_DB,
+            VIEW,
+            META_INFO,
+            HSF,
             SUMMARY_INFORMATION,
             DOCUMENT_SUMMARY_INFORMATION,
         ]

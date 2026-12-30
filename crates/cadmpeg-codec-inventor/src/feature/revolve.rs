@@ -274,8 +274,7 @@ pub(crate) fn operands<'a>(
         Some(enumeration(5, PmDcFeatureEnumFamily::Auxiliary, 3).ok_or(NativeReason::Slot(5))?)
     };
     for (slot, expected) in [(10, true), (12, false)] {
-        if !matches!(&property(slot).ok_or(NativeReason::Slot(slot))?.kind, PmDcFeaturePropertyKind::Boolean { value, .. } if *value == expected)
-        {
+        if property(slot).and_then(super::boolean_value) != Some(expected) {
             return Err(NativeReason::Slot(slot));
         }
     }
@@ -396,7 +395,8 @@ const EPS_AXIS_PLANE_OFFSET: f64 = 1.0e-6;
 
 fn distance_from_axis(sketch: &ReadSketch, axis: &Axis) -> Option<LinearForm> {
     let axes = &sketch.axes;
-    let frame = FrameValue::from_normal_and_u_axis(axes.origin, axes.normal, axes.u_axis)?;
+    let frame =
+        FrameValue::from_normal_and_u_axis(axes.origin, axes.normal.into(), axes.u_axis.into())?;
     LinearForm::toward_normal_in_plane(
         &frame,
         axis.origin.get(),

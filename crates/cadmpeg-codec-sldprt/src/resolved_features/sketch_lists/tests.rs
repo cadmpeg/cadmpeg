@@ -2,6 +2,7 @@ use super::*;
 use crate::test_support::records::feature_lane;
 use crate::test_support::sketch_records::coded_point_record;
 use crate::test_support::sketch_records::{sketch_record_head, spline_record};
+use cadmpeg_test_support::bytes::push_fields;
 
 const EPS_ELLIPSE_TEST: f64 = 1.0e-9;
 
@@ -341,7 +342,7 @@ fn a_helper_line_of_value_zero_joins_points_where_curves_end() {
 }
 
 #[test]
-fn a_curve_record_of_a_deleted_entity_is_a_helper() {
+fn a_curve_record_of_a_deleted_entity_or_an_absent_copy_is_a_helper() {
     let Sample {
         mut payload, line, ..
     } = sample();
@@ -349,8 +350,11 @@ fn a_curve_record_of_a_deleted_entity_is_a_helper() {
         payload[line + SELECTOR..line + SELECTOR + 2].copy_from_slice(&selector.to_le_bytes());
         helper_record(&payload, &SketchRecordLists::new(&payload), line, None)
     };
-    for selector in [1, 5, 9, 13, 69, 133, 261, 325] {
+    for selector in [1, 9] {
         assert_eq!(helper(selector), Some(Helper::Stated), "{selector}");
+    }
+    for selector in [0, 5, 13, 69, 133, 261, 325] {
+        assert_eq!(helper(selector), Some(Helper::Deleted), "{selector}");
     }
     for selector in [4, 12, 65, 68, 132, 260] {
         assert_eq!(helper(selector), None, "{selector}");
@@ -472,6 +476,84 @@ fn a_closed_spline_with_one_endpoint_is_whole() {
         panic!("a spline");
     };
     assert_eq!(curve.knots().to_vec(), knots);
+}
+
+/// `docs/formats/sldprt.md` §2.3: a spline can hold another value in place of the f64 `-1`, and a
+/// line cannot.
+#[test]
+fn a_spline_with_a_value_in_place_of_minus_one_reads() {
+    let (mut payload, _, record) = spline_sample(&[0.0, 0.0, 0.0, 1.0, 1.0, 1.0], 0);
+    let value = record + CURRENT_FIELDS + MINUS_ONE;
+    payload[value..value + 8].copy_from_slice(&0.0094_f64.to_le_bytes());
+    let spline = read(&payload, record, &millimetres);
+    assert!(matches!(spline, Some(Ok(_))), "{spline:?}");
+    let lane = feature_lane("sldprt:feature-input:synthetic#1", payload.clone());
+    let lanes = std::slice::from_ref(&lane);
+    let cache = LaneScanCache::new(&[], lanes);
+    let mut losses = Vec::new();
+    report_unread_records(lanes, &cache, &|_| None, &mut losses);
+    let codes = losses.iter().map(|loss| loss.code.clone());
+    let assumed = SldprtLossCode::SketchSplineValueAssumed.kind();
+    assert_eq!(codes.collect::<Vec<_>>(), [assumed]);
+    let sense = record + CURRENT_FIELDS + SENSE;
+    payload[sense..sense + 4].copy_from_slice(&[0; 4]);
+    assert!(read(&payload, record, &millimetres).is_none());
+}
+
+/// The list and the handles of a spline can have class tags of the long form.
+#[test]
+fn a_spline_whose_list_has_a_long_class_tag_reads() {
+    let (payload, _, record) = spline_sample(&[0.0, 0.0, 0.0, 1.0, 1.0, 1.0], 0);
+    let list = record + CURRENT_FIELDS + SPLINE_POINT_LIST;
+    let after = memchr::memmem::find(&payload, &(-1000.0_f64).to_le_bytes()).unwrap();
+    let mut long = payload[..list].to_vec();
+    push_fields(&mut long, "ff 7f 3f c2 00 80 u16:3");
+    for slot in 0..3 {
+        push_fields(
+            &mut long,
+            &format!("ff 7f 85 08 01 80 u16:{slot} i32:-1 u32:0"),
+        );
+    }
+    push_fields(&mut long, "00*8");
+    long.extend_from_slice(&payload[after..]);
+    let spline = read(&long, record, &millimetres);
+    assert!(matches!(spline, Some(Ok(_))), "{spline:?}");
+}
+
+/// `docs/formats/sldprt.md` §2.3: a style spline without knots is the Bézier curve of the point
+/// records that its list names.
+#[test]
+fn a_style_spline_is_the_bezier_curve_of_its_control_points() {
+    let places = [[0.0, 0.0], [0.03, 0.02], [0.01, 0.02], [0.04, 0.0]];
+    let mut payload = vec![0; 7];
+    header(&mut payload, 4);
+    for [u, v] in places {
+        point(&mut payload, u, v);
+    }
+    payload.extend_from_slice(&0u32.to_le_bytes());
+    let record = spline_record(&mut payload, &[0, 2, 1, 3], &[], &[], 0);
+    let sense = record + CURRENT_FIELDS + SENSE;
+    payload[sense..sense + 4].copy_from_slice(&STYLE_SPLINE_SENSE.to_le_bytes());
+    let ends = [(-1000.0_f64).to_le_bytes(); 2].concat();
+    let after = memchr::memmem::find(&payload, &ends).unwrap() + 16;
+    assert!(spline_conflict(&payload, record).contains("style spline"));
+    payload.resize(after, 0);
+    push_fields(&mut payload, "00*60 u16:1 00*40");
+    let Some(Ok(entity)) = read(&payload, record, &millimetres) else {
+        panic!("a style spline");
+    };
+    let SketchGeometryDefinition::Nurbs { curve } = entity.geometry.definition() else {
+        panic!("a spline");
+    };
+    let PcurveNurbsPoles::Polynomial { points } = curve.pole_rows() else {
+        panic!("no weights");
+    };
+    let points = points.iter().map(|point| [point.get().u, point.get().v]);
+    let expected = [[0.0, 0.0], [10.0, 20.0], [30.0, 20.0], [40.0, 0.0]];
+    for ([u, v], [x, y]) in points.zip(expected) {
+        assert!((u - x).hypot(v - y) < 1e-9);
+    }
+    assert_eq!((curve.degree(), curve.knots().len()), (3, 8));
 }
 
 #[test]

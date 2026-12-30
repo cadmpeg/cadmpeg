@@ -420,8 +420,7 @@ fn relation_targets(
     let nonzero =
         |(target, _): StepReference<'_>| u32::try_from(target).ok().filter(|target| *target != 0);
     let relation = sole(relations(bytes, records, index, scope_at, |step| {
-        step.is_settled()
-            && nonzero(step.carrier).is_some()
+        nonzero(step.carrier).is_some()
             && nonzero(step.middle).is_some()
             && nonzero(step.scope)
                 .is_some_and(|scope| expected_scope.is_none_or(|expected| expected == scope))
@@ -653,3 +652,6 @@ fn cut_source_world_placement(
     }
     found
 }
+
+#[cfg(test)]
+mod tests;

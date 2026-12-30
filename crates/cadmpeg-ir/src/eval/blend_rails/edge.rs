@@ -173,7 +173,9 @@ impl Section {
 
     pub(super) fn turned(circle: Circle, start: Point3, sweep: f64) -> Option<Self> {
         let arm = start.vector_from(circle.center);
-        let first = (arm - circle.axis.scale(arm.dot(circle.axis))).unit()?;
+        let first = *crate::scalar::UnitVector3::new(circle.axis)?
+            .perpendicular_direction(arm)?
+            .as_raw();
         Some(Self {
             origin: circle.center,
             along: circle.axis,
@@ -211,7 +213,7 @@ impl Section {
         let passed = |at: f64| {
             let off = |point: Point3| {
                 let angle = self.angle(point) - at;
-                angle - TAU * (angle / TAU).round()
+                angle - crate::math::period::whole_periods(angle, TAU)
             };
             rails.iter().flat_map(|rail| rail.windows(2)).any(|pair| {
                 let (one, other) = (off(pair[0]), off(pair[1]));
@@ -339,7 +341,7 @@ impl Section {
         let height = |point: Point3| point.vector_from(self.origin).dot(self.along);
         let on_axis = |point: Point3| {
             let arm = point.vector_from(self.origin);
-            (arm - self.along.scale(arm.dot(self.along))).norm() <= resolution
+            arm.cross(self.along).norm() <= resolution
         };
         let along_axis = |axis: Vector3| axis.cross(self.along).norm() * reach <= resolution;
         let level = |origin: Point3, axis: Vector3| {

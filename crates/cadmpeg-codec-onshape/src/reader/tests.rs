@@ -106,6 +106,7 @@ fn part_studio_flattening_keeps_occurrences_referenced_in_design() {
                 let op = FeatureOperation::Native {
                     kind: CodecName::new(&codec, "native").unwrap(),
                     marker: None,
+                    geometry: None,
                     native_options: opts,
                     source_settings: NativeOptions::new(),
                 };

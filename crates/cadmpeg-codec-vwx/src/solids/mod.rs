@@ -13,6 +13,8 @@
 //! structure decoding can attach names, colors, classes, layers, and symbol
 //! instances without re-parsing geometry.
 
+#![cfg_attr(not(test), deny(clippy::arithmetic_side_effects))]
+
 pub(crate) mod parasolid;
 pub(crate) mod primitives;
 pub(crate) mod profile_brep;
@@ -243,10 +245,8 @@ pub(crate) fn decode_solids(
 
     walker.push_summary_losses();
 
-    let has_geometry = !walker.ir.geometry.bodies.is_empty()
-        || !walker.ir.model.tessellations.is_empty()
-        || !walker.ir.geometry.surfaces.is_empty()
-        || !walker.ir.geometry.points.is_empty();
+    let has_geometry =
+        walker.ir.has_transferred_geometry() || !walker.ir.geometry.bodies.is_empty();
 
     Ok(SolidsOutcome {
         emitted: walker.emitted,
@@ -255,6 +255,13 @@ pub(crate) fn decode_solids(
         undecoded_parasolid_streams: walker.undecoded_parasolid_streams,
         has_geometry,
     })
+}
+
+fn inc_u64(counter: &mut u64, label: &'static str) -> Result<(), CodecError> {
+    *counter = counter
+        .checked_add(1)
+        .ok_or_else(|| CodecError::Malformed(format!("{label} counter overflow")))?;
+    Ok(())
 }
 
 impl SolidsWalker<'_, '_> {
@@ -320,8 +327,7 @@ impl SolidsWalker<'_, '_> {
             kind::CSG_SOLID => {
                 let bodies = self.collect_direct_114_sec19(idx);
                 if bodies.is_empty() {
-                    self.missing.csg_84 += 1;
-                    return Ok(());
+                    return inc_u64(&mut self.missing.csg_84, "csg_84");
                 }
                 // CSG cached bodies are already in parent coordinates; skip operand children.
                 self.emit_114_list(rec, &bodies, parent_transform, owner_layer, owner_symdef)
@@ -329,11 +335,11 @@ impl SolidsWalker<'_, '_> {
 
             kind::EXTRUDE => {
                 let bodies = self.collect_direct_114_sec19(idx);
-                let local = self.read_object_matrix_or_warn(rec);
+                let local = self.read_object_matrix_or_warn(rec)?;
                 let placed = self.compose_or_warn(rec, parent_transform, local);
                 if bodies.is_empty() {
                     if !self.try_build_extrude(rec, placed, owner_layer, owner_symdef)? {
-                        self.missing.extrude_24 += 1;
+                        inc_u64(&mut self.missing.extrude_24, "extrude_24")?;
                     }
                     return Ok(());
                 }
@@ -342,32 +348,35 @@ impl SolidsWalker<'_, '_> {
 
             kind::SWEEP => {
                 let bodies = self.collect_direct_114_sec19(idx);
-                let local = self.read_object_matrix_or_warn(rec);
+                let local = self.read_object_matrix_or_warn(rec)?;
                 let placed = self.compose_or_warn(rec, parent_transform, local);
                 if bodies.is_empty() {
                     if !self.try_build_sweep(rec, placed, owner_layer, owner_symdef)? {
-                        self.missing.sweep_34 += 1;
+                        inc_u64(&mut self.missing.sweep_34, "sweep_34")?;
                     }
                     return Ok(());
                 }
                 if bodies.len() > 1 {
-                    self.missing.sweep_multi_114 += 1;
+                    inc_u64(&mut self.missing.sweep_multi_114, "sweep_multi_114")?;
                 }
                 self.emit_114_list(rec, &bodies, placed, owner_layer, owner_symdef)
             }
 
             kind::MULTIPLE_EXTRUDE => {
                 let bodies = self.collect_direct_114_sec19(idx);
-                let local = self.read_object_matrix_or_warn(rec);
+                let local = self.read_object_matrix_or_warn(rec)?;
                 let placed = self.compose_or_warn(rec, parent_transform, local);
                 if bodies.is_empty() {
                     if !self.try_build_multiple_extrude(rec, placed, owner_layer, owner_symdef)? {
-                        self.missing.multiple_extrude_38 += 1;
+                        inc_u64(&mut self.missing.multiple_extrude_38, "multiple_extrude_38")?;
                     }
                     return Ok(());
                 }
                 if local.is_some_and(|m| m != Transform::identity()) {
-                    self.missing.multi_extrude_local_38 += 1;
+                    inc_u64(
+                        &mut self.missing.multi_extrude_local_38,
+                        "multi_extrude_local_38",
+                    )?;
                 }
                 self.emit_114_list(rec, &bodies, placed, owner_layer, owner_symdef)
             }
@@ -379,7 +388,10 @@ impl SolidsWalker<'_, '_> {
                 if !bodies.is_empty() {
                     let local = primitives::read_matrix_12(rec.raw_bytes(), self.layout.pio86_mat);
                     if local.is_some_and(|m| m != Transform::identity()) {
-                        self.missing.pio_nonid_direct_114 += 1;
+                        inc_u64(
+                            &mut self.missing.pio_nonid_direct_114,
+                            "pio_nonid_direct_114",
+                        )?;
                     }
                     // Direct section-19 caches under a PIO are in PIO-local coordinates;
                     // sibling NURBS faces and profile groups duplicate this solid.
@@ -399,9 +411,9 @@ impl SolidsWalker<'_, '_> {
                 let bodies = self.collect_direct_114_sec19(idx);
                 if !bodies.is_empty() {
                     if rec.rec_type() == kind::WALL {
-                        self.missing.wall_direct_114 += 1;
+                        inc_u64(&mut self.missing.wall_direct_114, "wall_direct_114")?;
                     } else {
-                        self.missing.slab_direct_114 += 1;
+                        inc_u64(&mut self.missing.slab_direct_114, "slab_direct_114")?;
                     }
                     self.emit_114_list(rec, &bodies, parent_transform, owner_layer, owner_symdef)?;
                 }
@@ -428,13 +440,11 @@ impl SolidsWalker<'_, '_> {
                         owner_symdef,
                     );
                 }
-                self.handle_nurbs_113(rec, parent_transform, owner_layer, owner_symdef);
-                Ok(())
+                self.handle_nurbs_113(rec, parent_transform, owner_layer, owner_symdef)
             }
 
             kind::NURBS_CURVE => {
-                self.handle_standalone_nurbs_111(rec, parent_transform, owner_layer, owner_symdef);
-                Ok(())
+                self.handle_standalone_nurbs_111(rec, parent_transform, owner_layer, owner_symdef)
             }
 
             kind::MESH => {
@@ -443,21 +453,20 @@ impl SolidsWalker<'_, '_> {
             }
 
             kind::POLYGON_3D => {
-                self.handle_poly3d_25(rec, parent_transform, owner_layer, owner_symdef);
-                Ok(())
+                self.handle_poly3d_25(rec, parent_transform, owner_layer, owner_symdef)
             }
 
-            kind::LOCUS_3D => {
-                self.handle_locus_9(rec, parent_transform, owner_layer, owner_symdef);
-                Ok(())
-            }
+            kind::LOCUS_3D => self.handle_locus_9(rec, parent_transform, owner_layer, owner_symdef),
 
             // Unexpected standalone type-114 records with Parasolid payloads remain undecoded.
             kind::BODY => {
                 if parasolid::has_section_19(rec.raw_bytes(), self.layout.tbl_114)
                     || has_raw_parasolid_transmit(rec.payload())
                 {
-                    self.undecoded_parasolid_streams += 1;
+                    inc_u64(
+                        &mut self.undecoded_parasolid_streams,
+                        "undecoded_parasolid_streams",
+                    )?;
                 }
                 Ok(())
             }
@@ -559,7 +568,7 @@ impl SolidsWalker<'_, '_> {
                 self.ctx, &scope, &label, ps_bytes, placement, &mut sink,
             )?;
             for body_id in decoded.body_ids {
-                self.emitted_body_count += 1;
+                inc_u64(&mut self.emitted_body_count, "emitted_body_count")?;
                 self.emitted.push(EmittedSolid {
                     record_index: owner.index(),
                     owner_layer_record: owner_layer,
@@ -581,7 +590,13 @@ impl SolidsWalker<'_, '_> {
         let raw = rec.raw_bytes();
         let bodies = self.collect_direct_114_sec19(rec.index());
         if !bodies.is_empty() {
-            let local = self.read_matrix_or_warn(raw, self.layout.ab + 8);
+            let local = match self.layout.ab.checked_add(8) {
+                Some(mat_off) => self.read_matrix_or_warn(raw, mat_off)?,
+                None => {
+                    inc_u64(&mut self.missing.matrix_unreadable, "matrix_unreadable")?;
+                    None
+                }
+            };
             let placed = self.compose_or_warn(rec, parent_transform, local);
             return self.emit_114_list(rec, &bodies, placed, owner_layer, owner_symdef);
         }
@@ -595,7 +610,7 @@ impl SolidsWalker<'_, '_> {
                 &mut self.ir.geometry,
             ) {
                 Ok(Some(body_id)) => {
-                    self.record_body(rec, owner_layer, owner_symdef, body_id);
+                    self.record_body(rec, owner_layer, owner_symdef, body_id)?;
                     return Ok(());
                 }
                 Ok(None) => {}
@@ -627,8 +642,11 @@ impl SolidsWalker<'_, '_> {
                 &mut self.ir.model.tessellations,
             ) {
                 Ok(tess_id) => {
-                    self.missing.prim_95_mesh_fallback += 1;
-                    self.record_tess(rec, owner_layer, owner_symdef, tess_id);
+                    inc_u64(
+                        &mut self.missing.prim_95_mesh_fallback,
+                        "prim_95_mesh_fallback",
+                    )?;
+                    self.record_tess(rec, owner_layer, owner_symdef, tess_id)?;
                     return Ok(());
                 }
                 Err(primitives::MeshError::BudgetExceeded) => {
@@ -658,7 +676,7 @@ impl SolidsWalker<'_, '_> {
         parent_transform: Option<Transform>,
         owner_layer: Option<u32>,
         owner_symdef: Option<u32>,
-    ) {
+    ) -> Result<(), CodecError> {
         let mut trims: Vec<&[u8]> = Vec::new();
         for child in self.tree.children(rec.index()) {
             if let Some(child_rec) = self.tree.get(child) {
@@ -683,13 +701,14 @@ impl SolidsWalker<'_, '_> {
                         rec.index()
                     )));
                 }
-                self.record_body(rec, owner_layer, owner_symdef, body_id);
+                self.record_body(rec, owner_layer, owner_symdef, body_id)?;
             }
             Err(msg) => self.losses.push(
                 VwxLossCode::SolidBodyUnreadable
                     .note(format!("record {} (type 113): {msg}", rec.index())),
             ),
         }
+        Ok(())
     }
 
     fn handle_standalone_nurbs_111(
@@ -698,7 +717,7 @@ impl SolidsWalker<'_, '_> {
         parent_transform: Option<Transform>,
         owner_layer: Option<u32>,
         owner_symdef: Option<u32>,
-    ) {
+    ) -> Result<(), CodecError> {
         let scope = object_scope(rec);
         match primitives::emit_nurbs_wire_111(
             &scope,
@@ -707,12 +726,13 @@ impl SolidsWalker<'_, '_> {
             parent_transform,
             &mut self.ir.geometry,
         ) {
-            Ok(body_id) => self.record_body(rec, owner_layer, owner_symdef, body_id),
+            Ok(body_id) => self.record_body(rec, owner_layer, owner_symdef, body_id)?,
             Err(msg) => self.losses.push(
                 VwxLossCode::SolidBodyUnreadable
                     .note(format!("record {} (type 111): {msg}", rec.index())),
             ),
         }
+        Ok(())
     }
 
     fn handle_mesh_40(
@@ -744,7 +764,7 @@ impl SolidsWalker<'_, '_> {
             parent_transform,
             &mut self.ir.model.tessellations,
         ) {
-            Ok(tess_id) => self.record_tess(rec, owner_layer, owner_symdef, tess_id),
+            Ok(tess_id) => self.record_tess(rec, owner_layer, owner_symdef, tess_id)?,
             Err(primitives::MeshError::BudgetExceeded) => self.missing.scan_capped = true,
             Err(primitives::MeshError::Policy(err)) => return Err(err),
             Err(primitives::MeshError::Malformed(msg)) => self.losses.push(
@@ -761,7 +781,7 @@ impl SolidsWalker<'_, '_> {
         parent_transform: Option<Transform>,
         owner_layer: Option<u32>,
         owner_symdef: Option<u32>,
-    ) {
+    ) -> Result<(), CodecError> {
         let scope = object_scope(rec);
         match primitives::emit_poly3d_25(
             &scope,
@@ -771,12 +791,13 @@ impl SolidsWalker<'_, '_> {
             parent_transform,
             &mut self.ir.geometry,
         ) {
-            Ok(body_id) => self.record_body(rec, owner_layer, owner_symdef, body_id),
+            Ok(body_id) => self.record_body(rec, owner_layer, owner_symdef, body_id)?,
             Err(msg) => self.losses.push(
                 VwxLossCode::SolidBodyUnreadable
                     .note(format!("record {} (type 25): {msg}", rec.index())),
             ),
         }
+        Ok(())
     }
 
     fn handle_locus_9(
@@ -785,7 +806,7 @@ impl SolidsWalker<'_, '_> {
         parent_transform: Option<Transform>,
         owner_layer: Option<u32>,
         owner_symdef: Option<u32>,
-    ) {
+    ) -> Result<(), CodecError> {
         let scope = object_scope(rec);
         match primitives::emit_locus_9(
             &scope,
@@ -794,29 +815,37 @@ impl SolidsWalker<'_, '_> {
             parent_transform,
             &mut self.ir.geometry,
         ) {
-            Ok(body_id) => self.record_body(rec, owner_layer, owner_symdef, body_id),
+            Ok(body_id) => self.record_body(rec, owner_layer, owner_symdef, body_id)?,
             Err(msg) => self.losses.push(
                 VwxLossCode::SolidBodyUnreadable
                     .note(format!("record {} (type 9): {msg}", rec.index())),
             ),
         }
+        Ok(())
     }
 
-    fn read_object_matrix_or_warn(&mut self, rec: Record<'_>) -> Option<Transform> {
+    fn read_object_matrix_or_warn(
+        &mut self,
+        rec: Record<'_>,
+    ) -> Result<Option<Transform>, CodecError> {
         let raw = rec.raw_bytes();
         let Some(mat_off) = self.layout.ab.checked_add(0x40) else {
-            self.missing.matrix_unreadable += 1;
-            return None;
+            inc_u64(&mut self.missing.matrix_unreadable, "matrix_unreadable")?;
+            return Ok(None);
         };
         self.read_matrix_or_warn(raw, mat_off)
     }
 
-    fn read_matrix_or_warn(&mut self, raw: &[u8], off: usize) -> Option<Transform> {
+    fn read_matrix_or_warn(
+        &mut self,
+        raw: &[u8],
+        off: usize,
+    ) -> Result<Option<Transform>, CodecError> {
         let result = primitives::read_matrix_12(raw, off);
         if result.is_none() {
-            self.missing.matrix_unreadable += 1;
+            inc_u64(&mut self.missing.matrix_unreadable, "matrix_unreadable")?;
         }
-        result
+        Ok(result)
     }
 
     fn collect_profile_shapes(&mut self, owner: Record<'_>) -> (Vec<Shape2d>, Option<f64>, bool) {
@@ -909,12 +938,14 @@ impl SolidsWalker<'_, '_> {
                 &mut self.ir.geometry,
             ) {
                 Ok(body_id) => {
-                    self.record_body(rec, owner_layer, owner_symdef, body_id);
+                    self.record_body(rec, owner_layer, owner_symdef, body_id)?;
                     emitted_any = true;
                 }
                 Err(profile_brep::BrepError::Policy(err)) => return Err(err),
                 Err(profile_brep::BrepError::Malformed(msg)) => {
-                    failed += 1;
+                    failed = failed.checked_add(1).ok_or_else(|| {
+                        CodecError::Malformed("failed profile counter overflow".into())
+                    })?;
                     self.losses
                         .push(VwxLossCode::SolidCacheMissing.note(format!(
                             "record {} (type 24) profile {pos}: cannot reconstruct extruded body: {msg}",
@@ -985,12 +1016,14 @@ impl SolidsWalker<'_, '_> {
                 &mut self.ir.geometry,
             ) {
                 Ok(body_id) => {
-                    self.record_body(rec, owner_layer, owner_symdef, body_id);
+                    self.record_body(rec, owner_layer, owner_symdef, body_id)?;
                     emitted_any = true;
                 }
                 Err(profile_brep::BrepError::Policy(err)) => return Err(err),
                 Err(profile_brep::BrepError::Malformed(msg)) => {
-                    failed += 1;
+                    failed = failed.checked_add(1).ok_or_else(|| {
+                        CodecError::Malformed("failed profile counter overflow".into())
+                    })?;
                     self.losses
                         .push(VwxLossCode::SolidCacheMissing.note(format!(
                             "record {} (type 34) profile {pos}: cannot reconstruct revolved body: {msg}",
@@ -1052,7 +1085,7 @@ impl SolidsWalker<'_, '_> {
             &mut self.ir.geometry,
         ) {
             Ok(Some(body_id)) => {
-                self.record_body(rec, owner_layer, owner_symdef, body_id);
+                self.record_body(rec, owner_layer, owner_symdef, body_id)?;
                 Ok(true)
             }
             Ok(None) => Ok(false),
@@ -1094,14 +1127,15 @@ impl SolidsWalker<'_, '_> {
         owner_layer: Option<u32>,
         owner_symdef: Option<u32>,
         body_id: BodyId,
-    ) {
-        self.emitted_body_count += 1;
+    ) -> Result<(), CodecError> {
+        inc_u64(&mut self.emitted_body_count, "emitted_body_count")?;
         self.emitted.push(EmittedSolid {
             record_index: rec.index(),
             owner_layer_record: owner_layer,
             owner_symdef_record: owner_symdef,
             geometry: EmittedGeometry::Body(body_id),
         });
+        Ok(())
     }
 
     fn record_tess(
@@ -1110,14 +1144,15 @@ impl SolidsWalker<'_, '_> {
         owner_layer: Option<u32>,
         owner_symdef: Option<u32>,
         tess_id: TessellationId,
-    ) {
-        self.emitted_mesh_count += 1;
+    ) -> Result<(), CodecError> {
+        inc_u64(&mut self.emitted_mesh_count, "emitted_mesh_count")?;
         self.emitted.push(EmittedSolid {
             record_index: rec.index(),
             owner_layer_record: owner_layer,
             owner_symdef_record: owner_symdef,
             geometry: EmittedGeometry::Tessellation(tess_id),
         });
+        Ok(())
     }
 
     fn push_summary_losses(&mut self) {
