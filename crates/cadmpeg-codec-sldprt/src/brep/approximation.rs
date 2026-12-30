@@ -679,9 +679,23 @@ fn side_pcurve_departure(
                     .then_some(distance)
                     .ok_or(EvaluationFailure::NoValue)
             };
-            for sample in 1..SIDE_PCURVE_STEPS {
-                let parameter =
-                    low + (high - low) * f64::from(sample) / f64::from(SIDE_PCURVE_STEPS);
+            let uniform = (1..SIDE_PCURVE_STEPS).map(|sample| {
+                low + (high - low) * f64::from(sample) / f64::from(SIDE_PCURVE_STEPS)
+            });
+            // The side pcurve turns at its knots, which the map between the
+            // two parameters takes back to the chart.
+            let ends = side
+                .pcurve_parameter(solved, low)
+                .zip(side.pcurve_parameter(solved, high))
+                .map(|(a, b)| [a.get(), b.get()])
+                .filter(|[a, b]| a != b);
+            let knots = ends.into_iter().flat_map(|[a, b]| {
+                pcurve
+                    .geometry
+                    .breaks_between(a.min(b), a.max(b))
+                    .map(move |knot| low + (high - low) * (knot - a) / (b - a))
+            });
+            for parameter in uniform.chain(knots) {
                 match distance_at(parameter) {
                     Ok(distance) => measured.maximum = measured.maximum.max(distance),
                     Err(EvaluationFailure::ResourceLimit(limit)) => {

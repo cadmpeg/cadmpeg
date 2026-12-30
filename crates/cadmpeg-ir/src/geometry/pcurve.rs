@@ -1939,6 +1939,19 @@ impl PcurveGeometry {
         }
     }
 
+    /// The [`Self::breaks`] strictly between `low` and `high`, ascending,
+    /// each once.
+    pub fn breaks_between(&self, low: f64, high: f64) -> impl Iterator<Item = f64> + '_ {
+        let mut last = low;
+        self.breaks().iter().copied().filter(move |&knot| {
+            let inside = last < knot && knot < high;
+            if inside {
+                last = knot;
+            }
+            inside
+        })
+    }
+
     #[must_use]
     pub(crate) const fn nesting_depth(&self) -> usize {
         match self {

@@ -1325,13 +1325,17 @@ fn chart_departure(
     (samples, enough): (usize, f64),
 ) -> Result<f64, CodecError> {
     let mut departure: f64 = 0.0;
-    for sample in 0..=samples {
+    let uniform = (0..=samples).map(|sample| {
+        let fraction = cadmpeg_core::convert::f64_from_index(sample).unwrap_or(0.0)
+            / cadmpeg_core::convert::f64_from_index(samples).unwrap_or(1.0);
+        low + (high - low) * fraction
+    });
+    // A spline turns at its knots, so a span between two uniform samples can
+    // hold the largest departure.
+    for t in uniform.chain(pcurve.breaks_between(low.min(high), low.max(high))) {
         if departure > enough {
             break;
         }
-        let fraction = cadmpeg_core::convert::f64_from_index(sample).unwrap_or(0.0)
-            / cadmpeg_core::convert::f64_from_index(samples).unwrap_or(1.0);
-        let t = low + (high - low) * fraction;
         let Some(uv) = finite(decode::pcurve_uv(ctx, pcurve, t))? else {
             continue;
         };

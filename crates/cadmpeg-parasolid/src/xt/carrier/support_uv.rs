@@ -5707,13 +5707,9 @@ fn completed_pcurve_departure(
         }
     }
     // A spline turns at its knots, so a span between two uniform samples can hold the largest departure.
-    let mut measured = low;
-    for &knot in pcurve.breaks() {
-        if measured < knot && knot < high {
-            measured = knot;
-            if measure(knot)?.is_none() {
-                return Ok(None);
-            }
+    for knot in pcurve.breaks_between(low, high) {
+        if measure(knot)?.is_none() {
+            return Ok(None);
         }
     }
     Ok(departure.is_finite().then_some(departure))
