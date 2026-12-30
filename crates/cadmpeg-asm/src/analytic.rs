@@ -44,10 +44,9 @@ pub(crate) fn ellipse(
             major_radius,
         )));
     }
-    let minor_radius = PositiveLength::new(radius * ratio.abs())?;
-    EllipseCurve::try_from_parts(center, frame, major_radius, minor_radius)
-        .ok()
-        .map(SolvedCurveGeometry::Ellipse)
+    let second_radius = PositiveLength::new(radius * ratio.abs())?;
+    let (ellipse, _) = EllipseCurve::from_semiaxes(center, frame, [major_radius, second_radius]);
+    Some(SolvedCurveGeometry::Ellipse(ellipse))
 }
 
 pub(crate) fn plane(

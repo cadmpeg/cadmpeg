@@ -10,6 +10,8 @@ use cadmpeg_ir::scalar::FinitePoint2;
 
 use super::{is_open, wall_sides};
 
+const TOLERANCE: f64 = 1.0e-6;
+
 fn at(u: f64, v: f64) -> FinitePoint2 {
     FinitePoint2::new(Point2::new(u, v)).expect("a finite point")
 }
@@ -22,7 +24,7 @@ fn polyline(points: &[[f64; 2]]) -> Vec<PlanarCurve> {
 }
 
 fn side(curves: &[PlanarCurve]) -> Option<WallSide> {
-    let [one, two] = wall_sides(&curves.iter().collect::<Vec<_>>())?;
+    let [one, two] = wall_sides(&curves.iter().collect::<Vec<_>>(), TOLERANCE)?;
     let other = match one {
         WallSide::Left => WallSide::Right,
         _ => WallSide::Left,
@@ -159,7 +161,7 @@ fn a_chain_without_one_open_travel_has_no_side() {
 
 #[test]
 fn an_open_chain_is_open_in_any_order_and_sense_of_its_curves() {
-    let open = |curves: &[PlanarCurve]| is_open(&curves.iter().collect::<Vec<_>>());
+    let open = |curves: &[PlanarCurve]| is_open(&curves.iter().collect::<Vec<_>>(), TOLERANCE);
     let [first, second, third] = [
         line([0.0, 0.0], [20.0, 0.0]),
         line([20.0, 10.0], [20.0, 0.0]),
@@ -217,7 +219,7 @@ fn closed_loop_with_ellipse_arc_is_not_open() {
         ]),
     };
     let closing = line([-2.0, 0.0], [2.0, 0.0]);
-    assert_eq!(is_open(&[&ellipse_arc, &closing]), Some(false));
+    assert_eq!(is_open(&[&ellipse_arc, &closing], TOLERANCE), Some(false));
 }
 
 #[test]
@@ -235,16 +237,9 @@ fn ends_within_the_document_tolerance_join() {
         line([0.0, 0.0], [10.0, 0.0]),
         line([10.0 + 1.0e-8, 0.0], [10.0, 10.0]),
     ];
-    assert_eq!(is_open(&curves.iter().collect::<Vec<_>>()), Some(true));
-    assert_eq!(side(&curves), Some(WallSide::Left));
-}
-
-#[test]
-fn curves_listed_out_of_order_have_the_side_of_their_chain() {
-    let curves = [
-        line([0.0, 0.0], [20.0, 0.0]),
-        line([20.0, 10.0], [0.0, 10.0]),
-        line([20.0, 0.0], [20.0, 10.0]),
-    ];
+    assert_eq!(
+        is_open(&curves.iter().collect::<Vec<_>>(), TOLERANCE),
+        Some(true)
+    );
     assert_eq!(side(&curves), Some(WallSide::Left));
 }

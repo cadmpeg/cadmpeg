@@ -7,8 +7,8 @@ use cadmpeg_core::text::NonBlankString;
 use cadmpeg_ir::design::dimension::Dimension;
 use cadmpeg_ir::design::ids::{SketchConstraintId, SketchEntityId};
 use cadmpeg_ir::design::ops::sketch::{
-    DefiningRole, EntityDefinition, EntityForm, EntityRole, Planar, PlanarCurve, SketchEntity,
-    SketchText, TextAlign, TextContent, TextLayout,
+    EntityDefinition, EntityForm, Planar, PlanarCurve, SketchEntity, SketchText, TextAlign,
+    TextContent, TextLayout,
 };
 use cadmpeg_ir::design::options::{NativeOption, NativeOptions};
 use cadmpeg_ir::design::units::{Quantity, ValueKind};
@@ -111,18 +111,12 @@ impl<'a> Layouts<'a> {
             if points.contains(&anchor) {
                 return native("has an occupied anchor identity", losses);
             }
-            out.entities.push(SketchEntity {
-                roles: vec![EntityRole {
-                    of: id.clone(),
-                    role: DefiningRole::Anchor,
-                }],
-                construction: Some(true),
-                ..SketchEntity::new(
-                    anchor,
-                    entity.sketch.clone(),
-                    EntityDefinition::Free(PlanarCurve::Point(placement.anchor)),
-                )
-            });
+            out.entities.push(SketchEntity::text_anchor(
+                anchor,
+                id.clone(),
+                entity.sketch.clone(),
+                placement.anchor,
+            ));
         }
         if let Some(Some(constraint)) = relation {
             self.consumed.insert(&constraint.id);

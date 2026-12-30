@@ -20,6 +20,7 @@ use cadmpeg_ir::design::ops::sketch::{
 };
 use cadmpeg_ir::design::regions::EPS_CUT_MM;
 use cadmpeg_ir::design::selection::{PickTarget, Picks, PrincipalEntity};
+use cadmpeg_ir::disjoint_set::{root, union_to_least};
 use cadmpeg_ir::document::CadIr;
 use cadmpeg_ir::math::{point_grid::PointGrid, Point2, Vector3};
 use cadmpeg_ir::numeric::planar::same_circle;
@@ -55,15 +56,11 @@ impl Points {
             .is_some_and(|stored| (stored[0] - u).hypot(stored[1] - v) <= POINT_ROLE_AGREEMENT_MM)
     }
 
-    fn weld(
-        &mut self,
-        welds: &BTreeMap<usize, usize>,
-        entities: &mut SketchEntityMap,
-        curves: &mut [Value],
-    ) {
-        if !welds.is_empty() {
+    fn weld(&mut self, welds: &[usize], entities: &mut SketchEntityMap, curves: &mut [Value]) {
+        if welds.iter().enumerate().any(|(index, &to)| index != to) {
             self.reindex(entities, curves, |index, indices| {
-                welds.get(&index).map(|&earlier| indices[earlier])
+                let earlier = welds[index];
+                (earlier != index).then(|| indices[earlier])
             });
         }
     }
@@ -147,19 +144,12 @@ impl Points {
     }
 }
 
-fn welded(welds: &BTreeMap<usize, usize>, mut point: usize) -> usize {
-    while let Some(&earlier) = welds.get(&point) {
-        point = earlier;
-    }
-    point
-}
-
-fn weld(welds: &mut BTreeMap<usize, usize>, a: usize, b: usize) -> bool {
-    let (a, b) = (welded(welds, a), welded(welds, b));
-    if a != b {
-        welds.insert(a.max(b), a.min(b));
-    }
-    a != b
+/// Welds point `a` to point `b` in the forest of the welded points, under the
+/// earlier one, and reports whether they were apart.
+fn weld(welds: &mut [usize], a: usize, b: usize) -> bool {
+    let apart = root(welds, a) != root(welds, b);
+    union_to_least(welds, a, b);
+    apart
 }
 
 /// The bits of `point`, equal for equal points.
@@ -202,9 +192,10 @@ fn free_ends(
 fn assume_joints(
     ends: &[CurveEnd],
     entities: &SketchEntityMap,
+    point_count: usize,
     constraints: &mut Vec<Value>,
 ) -> usize {
-    let mut joined = BTreeMap::new();
+    let mut joined: Vec<usize> = (0..point_count).collect();
     for constraint in constraints.iter().filter(|c| c["type"] == "coincident") {
         if let (Some(p), Some(q)) = (
             indexed_point(&constraint["p"]),
@@ -2180,7 +2171,7 @@ pub(super) fn record(
     let ends = free_ends(&entities, &outputs, &curves, &points.0);
     snap_line_ends_onto_rounds(&mut points.0, &curves, &fixed_points);
     let mut constraints = Vec::new();
-    let mut welds = BTreeMap::new();
+    let mut welds: Vec<usize> = (0..points.0.len()).collect();
     let offsets = offset::lower_all(
         &Construct {
             source,
@@ -2238,7 +2229,7 @@ pub(super) fn record(
             done => done?,
         }
     }
-    let assumed = assume_joints(&ends, &entities, &mut constraints);
+    let assumed = assume_joints(&ends, &entities, points.0.len(), &mut constraints);
     if assumed > 0 {
         lineage.losses.borrow_mut().push(
             crate::loss::SolidcraftLossCode::WriterSketchJointAssumed.note(format!(

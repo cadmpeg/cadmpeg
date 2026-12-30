@@ -61,8 +61,7 @@ pub(super) fn restate(stored: &Stored, out: &mut Sketches) {
             (font, height)
         }
     };
-    let entity = |id: SketchEntityId, definition, roles, native_options| SketchEntity {
-        roles,
+    let entity = |id: SketchEntityId, definition, native_options| SketchEntity {
         native_options,
         ..SketchEntity::new(id, stored.sketch.clone(), definition)
     };
@@ -96,7 +95,6 @@ pub(super) fn restate(stored: &Stored, out: &mut Sketches) {
                 form: Box::new(EntityForm::Native(native_name("text"))),
                 solved: None,
             },
-            Vec::new(),
             native_options,
         ));
         return;
@@ -112,21 +110,14 @@ pub(super) fn restate(stored: &Stored, out: &mut Sketches) {
             form: Box::new(EntityForm::Text(Box::new(text))),
             solved: None,
         },
-        Vec::new(),
         native_options,
     ));
-    out.entities.push(SketchEntity {
-        construction: Some(true),
-        ..entity(
-            anchor_id,
-            EntityDefinition::Free(PlanarCurve::Point(anchor)),
-            vec![EntityRole {
-                of: id.clone(),
-                role: DefiningRole::Anchor,
-            }],
-            NativeOptions::new(),
-        )
-    });
+    out.entities.push(SketchEntity::text_anchor(
+        anchor_id,
+        id.clone(),
+        stored.sketch.clone(),
+        anchor,
+    ));
 }
 
 fn outline(stored: &Stored, out: &mut Sketches) {

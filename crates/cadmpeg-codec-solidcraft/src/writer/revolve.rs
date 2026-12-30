@@ -14,6 +14,7 @@ use cadmpeg_ir::design::regions::Arrangement;
 use cadmpeg_ir::design::selection::{PickTarget, Picks, PrincipalEntity};
 use cadmpeg_ir::document::CadIr;
 use cadmpeg_ir::math::{Point3, Vector3};
+use cadmpeg_ir::scalar::Angle;
 use serde_json::Value;
 
 fn refuse(message: &str) -> CodecError {
@@ -216,14 +217,16 @@ pub(super) fn record(
         axis_origin,
         axis_dir.scale(if reversed { -1.0 } else { 1.0 }),
     )?;
+    let negative_sense = |value| {
+        let turn = ir.dimension_value(value).ok().flatten().map(Angle::get);
+        if turn.is_some_and(|turn| turn < 0.0) {
+            -1.0
+        } else {
+            1.0
+        }
+    };
     let angle = |value| {
-        super::expr::dimension(
-            Some(value),
-            &lineage.parameters,
-            cadmpeg_ir::scalar::Angle::get,
-            " rad",
-        )
-        .map(|text| {
+        super::expr::dimension(Some(value), &lineage.parameters, Angle::get, " rad").map(|text| {
             if sign_reversed {
                 format!("-({text})")
             } else {
@@ -232,30 +235,38 @@ pub(super) fn record(
         })
     };
     let mut result = json!({"id":id,"name":name,"suppressed":suppressed,"type":"revolve","sketch":sketch_id,"profiles":profiles,"axis":axis,"operation":super::extrude::operation(revolve.output.boolean.as_ref())?});
+    let check_turn = |value, sides: f64| {
+        let turn = ir.dimension_value(value).ok().flatten().map(Angle::get);
+        if turn.is_some_and(|turn| history::stated_turn(sides * turn).is_none()) {
+            return Err(refuse("has an angle outside one turn"));
+        }
+        Ok(())
+    };
     match &revolve.span {
         Some(Span::Between { start, end }) if matches!(start.as_ref(), Limit::AtOrigin) => {
             match end.as_ref() {
                 Limit::ThroughAll => {
                     result["angle"] = json!(if sign_reversed { "-360 deg" } else { "360 deg" });
                 }
-                Limit::Amount(value) => result["angle"] = json!(angle(value)?),
+                Limit::Amount(value) => {
+                    // The reader takes a negative one-sided angle as the other sense.
+                    check_turn(value, negative_sense(value))?;
+                    result["angle"] = json!(angle(value)?);
+                }
                 _ => return Err(refuse("has unsupported span")),
             }
         }
         Some(Span::Between { start, end }) => match (start.as_ref(), end.as_ref()) {
             (Limit::Amount(second), Limit::Amount(first)) => {
+                check_turn(second, 1.0)?;
+                check_turn(first, 1.0)?;
                 let (first, second) = if sign_reversed {
                     (second, first)
                 } else {
                     (first, second)
                 };
                 let dimension = |value| {
-                    super::expr::dimension(
-                        Some(value),
-                        &lineage.parameters,
-                        cadmpeg_ir::scalar::Angle::get,
-                        " rad",
-                    )
+                    super::expr::dimension(Some(value), &lineage.parameters, Angle::get, " rad")
                 };
                 result["angle"] = json!(dimension(first)?);
                 result["angle2"] = json!(dimension(second)?);
@@ -267,6 +278,12 @@ pub(super) fn record(
             measure: Some(measure),
             limit: None,
         }) => {
+            let sides = if *measure == SymmetricMeasure::PerSide {
+                2.0
+            } else {
+                1.0
+            };
+            check_turn(value, sides * negative_sense(value))?;
             let text = angle(value)?;
             result["angle"] = json!(if *measure == SymmetricMeasure::PerSide {
                 format!("2 * ({text})")

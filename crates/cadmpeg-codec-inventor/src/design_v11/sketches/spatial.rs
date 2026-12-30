@@ -14,7 +14,7 @@ use cadmpeg_ir::design::ops::sketch::{
     BoundedCurve, DefiningRole, EntityDefinition, EntityRole, Operand, SketchConstraint,
     SketchEntity, SketchRelation, SketchSolve, Spatial, SpatialCurve, SpatialSketch,
 };
-use cadmpeg_ir::geometry::analytic::{CircleCurve, EllipseCurve, LineCurve};
+use cadmpeg_ir::geometry::analytic::{CircleCurve, EllipseCurve};
 use cadmpeg_ir::geometry::nurbs::{NurbsCurve, NurbsPoles3};
 use cadmpeg_ir::geometry::InlineCurve;
 use cadmpeg_ir::ids::Identity;
@@ -23,8 +23,8 @@ use cadmpeg_ir::native::native_record_id;
 use cadmpeg_ir::numeric::planar::ellipse;
 use cadmpeg_ir::numeric::planar::segment::angle_in_sweep;
 use cadmpeg_ir::report::loss::LossNote;
+use cadmpeg_ir::scalar::FinitePoint3;
 use cadmpeg_ir::scalar::IncreasingParameterInterval;
-use cadmpeg_ir::scalar::{FinitePoint3, FiniteVector3, UnitVector3};
 use cadmpeg_ir::CadIr;
 
 use crate::feature::node::Nodes;
@@ -576,13 +576,8 @@ fn emit_bounded_line(
 ) -> Result<(), CodecError> {
     let (origin, span_mm) = segment;
     let length = span_mm.norm();
-    let direction = FiniteVector3::new(span_mm).and_then(UnitVector3::normalized_nonzero);
-    let (Some(origin), Some(direction), Some(range), Some(entity_id)) = (
-        FinitePoint3::new(origin),
-        direction,
-        IncreasingParameterInterval::new([0.0, length]),
-        mint_entity_id(transferred.token, key.1),
-    ) else {
+    let line = FinitePoint3::new(origin).and_then(|origin| BoundedCurve::along(origin, span_mm));
+    let (Some(line), Some(entity_id)) = (line, mint_entity_id(transferred.token, key.1)) else {
         counts.add_unemitted()?;
         return Ok(());
     };
@@ -592,14 +587,11 @@ fn emit_bounded_line(
         key,
         entity_id,
         CurveShape::Line {
-            origin: origin.get(),
-            direction: Vector3::from(direction),
+            origin,
+            direction: span_mm.scale(length.recip()),
             length,
         },
-        SpatialCurve::Bounded(BoundedCurve {
-            range: Some(range),
-            ..BoundedCurve::new(InlineCurve::Line(LineCurve::new(origin, direction)))
-        }),
+        SpatialCurve::Bounded(line),
         native_record_id(record_id),
     );
     Ok(())

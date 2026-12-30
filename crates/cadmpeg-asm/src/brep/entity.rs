@@ -135,7 +135,9 @@ pub(super) fn edge_chart_range(
 ) -> Option<[f64; 2]> {
     let range = [double_at(edge, 4)?, double_at(edge, 6)?];
     Some(match curve {
-        Some((RecordKind::Ellipse, _)) => {
+        Some((RecordKind::Ellipse, curve)) => {
+            let shift = super::geometry::stored_ellipse_shift(curve, sense_at(edge, 9));
+            let range = range.map(|parameter| parameter + shift);
             let seam = seam_allowance(IncreasingParameterInterval::TURN);
             canonical_conic_range(range, seam).unwrap_or(range)
         }

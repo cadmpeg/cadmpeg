@@ -281,7 +281,18 @@ pub(super) fn pattern(
                         output[fields.count] = json!(count(c.as_ref())?);
                         output[fields.spacing] = json!("0 mm");
                         output[fields.distance] = json!(COUNT_EXTENT);
-                        output[fields.extent] = json!(step(copies(c.as_ref()), span.as_ref())?);
+                        let text = step(copies(c.as_ref()), span.as_ref())?;
+                        let value = span
+                            .as_ref()
+                            .and_then(|span| ir.dimension_value(span).ok().flatten());
+                        output[fields.extent] = json!(match value.map(Length::get) {
+                            Some(value) if value < 0.0 => {
+                                output[fields.direction] = json!([-dir.x, -dir.y, -dir.z]);
+                                let parameter = span.as_ref().filter(|span| bound(span));
+                                super::expr::positive_extent(value, parameter.map(|_| text))
+                            }
+                            _ => text,
+                        });
                     }
                     _ => {
                         return Err(refuse(
@@ -478,7 +489,7 @@ pub(super) fn combine(
     };
     if !suppressed {
         if !keep_tools {
-            lineage.active_bodies.retain(|body| !tools.contains(body));
+            lineage.drop_bodies(&tools);
         }
         lineage
             .feature_bodies
@@ -571,15 +582,7 @@ pub(super) fn remove(
     }
     let bodies = bodies(lineage, &delete.bodies)?;
     if !suppressed {
-        for body in &bodies {
-            lineage.seal_body(body);
-            lineage.unavailable_bodies.remove(body);
-        }
-        lineage.active_bodies.retain(|body| !bodies.contains(body));
-        lineage
-            .feature_bodies
-            .retain(|_, body| !bodies.contains(body));
-        lineage.body_ids.retain(|_, body| !bodies.contains(body));
+        lineage.drop_bodies(&bodies);
     }
     Ok(
         json!({"id": id, "name": name, "suppressed": suppressed, "type": "remove", "bodies": bodies}),

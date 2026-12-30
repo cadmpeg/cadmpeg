@@ -503,6 +503,12 @@ impl Curve {
     }
 }
 
+/// Whether two headings, in radians, cannot be told apart.
+fn same_heading(one: f64, other: f64) -> bool {
+    let turn = (one - other).rem_euclid(TAU);
+    turn.min(TAU - turn) <= 64.0 * f64::EPSILON
+}
+
 impl<'a> Graph<'a> {
     fn new(arrangement: &'a Arrangement) -> Projected<(Self, Pieces)> {
         let mut found = Vec::new();
@@ -568,7 +574,7 @@ impl<'a> Graph<'a> {
             edges,
             leaving: Vec::new(),
         };
-        graph.leaving = graph.order();
+        graph.leaving = graph.order()?;
         Ok((graph, pieces))
     }
 
@@ -597,7 +603,7 @@ impl<'a> Graph<'a> {
 
     /// The halves that leave each joint, counterclockwise by where they leave
     /// a circle about the joint that each of them crosses once.
-    fn order(&self) -> Vec<Vec<usize>> {
+    fn order(&self) -> Projected<Vec<Vec<usize>>> {
         let mut leaving = BTreeMap::<usize, Vec<usize>>::new();
         for half in 0..2 * self.edges.len() {
             leaving.entry(self.start(half)).or_default().push(half);
@@ -612,7 +618,13 @@ impl<'a> Graph<'a> {
                     .map(|half| (self.curve(half).heading(self.range(half), away), half))
                     .collect::<Vec<_>>();
                 halves.sort_by(|left, right| left.0.total_cmp(&right.0).then(left.1.cmp(&right.1)));
-                halves.into_iter().map(|(_, half)| half).collect()
+                // Two halves have one order about a joint; more do not where
+                // two of them cannot be told apart.
+                let mut beside = halves.iter().zip(halves.iter().cycle().skip(1));
+                if halves.len() > 2 && beside.any(|(one, next)| same_heading(one.0, next.0)) {
+                    return Err("two pieces of curves leave a joint in an order that is not told");
+                }
+                Ok(halves.into_iter().map(|(_, half)| half).collect())
             })
             .collect()
     }
@@ -904,10 +916,8 @@ impl Arrangement {
                     if other == half || other == back {
                         return false;
                     }
-                    let diff = (graph.curve(other).heading(graph.range(other), away) - heading)
-                        .rem_euclid(TAU);
-                    distance(graph.ends(other).1, hb) > gap
-                        && diff.min(TAU - diff) <= 64.0 * f64::EPSILON
+                    let other_heading = graph.curve(other).heading(graph.range(other), away);
+                    distance(graph.ends(other).1, hb) > gap && same_heading(other_heading, heading)
                 });
                 if tied {
                     return Ok(None);

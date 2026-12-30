@@ -8,11 +8,11 @@ use std::f64::consts::TAU;
 
 use cadmpeg_ir::design::ops::sketch::PlanarCurve;
 use cadmpeg_ir::design::options::WallSide;
+use cadmpeg_ir::design::regions::chains::{chains, Chain};
+use cadmpeg_ir::math::point_grid::PointGrid;
 use cadmpeg_ir::math::Point2;
 use cadmpeg_ir::numeric::planar::segment::{counterclockwise_sweep, PlanarSegment};
 use cadmpeg_ir::scalar::FinitePoint2;
-
-const JOIN_TOLERANCE: f64 = 1e-9;
 
 const ZERO_AREA_TOLERANCE: f64 = 1e-12;
 
@@ -60,11 +60,13 @@ fn piece(curve: &PlanarCurve, about: Point2) -> Option<Piece> {
     })
 }
 
-fn joins(a: Point2, b: Point2) -> bool {
-    (a.u - b.u).hypot(a.v - b.v) <= JOIN_TOLERANCE
-}
-
-pub(in crate::design_v11) fn wall_sides(curves: &[&PlanarCurve]) -> Option<[WallSide; 2]> {
+/// The side that Side1 and Side2 take on `curves`, listed in pick order and
+/// joined where their ends lie within `tolerance` millimetres.
+pub(in crate::design_v11) fn wall_sides(
+    curves: &[&PlanarCurve],
+    tolerance: f64,
+) -> Option<[WallSide; 2]> {
+    let joins = |a: Point2, b: Point2| (a.u - b.u).hypot(a.v - b.v) <= tolerance;
     let first_curve = curves.first()?;
     let about = first_curve.ends()?[0].get();
     let mut pieces = curves.iter().map(|curve| piece(curve, about));
@@ -96,45 +98,15 @@ pub(in crate::design_v11) fn wall_sides(curves: &[&PlanarCurve]) -> Option<[Wall
     })
 }
 
-pub(in crate::design_v11) fn is_open(curves: &[&PlanarCurve]) -> Option<bool> {
-    let mut rest = curves
+/// Whether `curves` are one chain with two free ends, in any order and sense.
+pub(in crate::design_v11) fn is_open(curves: &[&PlanarCurve], tolerance: f64) -> Option<bool> {
+    let ends = curves
         .iter()
         .map(|curve| Some(curve.ends()?.map(FinitePoint2::get)))
         .collect::<Option<Vec<_>>>()?;
-    if rest.iter().any(|[start, end]| joins(*start, *end)) {
-        return Some(false);
-    }
-    let ends = rest.concat();
-    let mut alone = 0_usize;
-    for end in &ends {
-        match ends.iter().filter(|other| joins(**other, *end)).count() {
-            1 => alone = alone.checked_add(1)?,
-            2 => {}
-            _ => return Some(false),
-        }
-    }
-    if alone != 2 {
-        return Some(false);
-    }
-    let Some([mut low, mut high]) = rest.pop() else {
-        return Some(false);
-    };
-    while let Some(at) = rest
-        .iter()
-        .position(|ends| ends.iter().any(|end| joins(*end, low) || joins(*end, high)))
-    {
-        let [start, end] = rest.swap_remove(at);
-        if joins(start, high) {
-            high = end;
-        } else if joins(end, high) {
-            high = start;
-        } else if joins(start, low) {
-            low = end;
-        } else {
-            low = start;
-        }
-    }
-    Some(rest.is_empty())
+    let joints = PointGrid::<_, 2>::of(tolerance, ends.into_iter().flatten()).joints();
+    let ends = joints.as_chunks::<2>().0;
+    Some(matches!(chains(ends)[..], [Chain::Open(_)]))
 }
 
 #[cfg(test)]

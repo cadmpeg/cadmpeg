@@ -2,20 +2,20 @@
 //! The one chain that the curves of a sketch make.
 
 use crate::resolved_features::sweeps::paths;
-use cadmpeg_ir::design::ops::sketch::{EntityDefinition, Planar, PlanarCurve};
+use cadmpeg_ir::design::ops::sketch::PlanarCurve;
 use cadmpeg_ir::scalar::FinitePoint2;
 
-pub(super) fn order(curves: &[&PlanarCurve]) -> Option<(Vec<usize>, bool)> {
+/// The order of the chain of `curves`, each with its evaluated ends where it
+/// states none, as a spline without end knots.
+pub(super) fn order(
+    curves: &[(&PlanarCurve, Option<[FinitePoint2; 2]>)],
+) -> Option<(Vec<usize>, bool)> {
     let ends = curves
         .iter()
-        .map(|curve| Some(curve.ends()?.map(FinitePoint2::get)))
+        .map(|(curve, evaluated)| Some(curve.ends().or(*evaluated)?.map(FinitePoint2::get)))
         .collect::<Vec<_>>();
-    let is_line = |curve: usize| matches!(curves[curve], PlanarCurve::Line { .. });
+    let is_line = |curve: usize| matches!(curves[curve].0, PlanarCurve::Line { .. });
     paths::order(&ends, is_line, |curve| curve)
-}
-
-pub(super) fn curve(definition: &EntityDefinition<Planar>) -> Option<&PlanarCurve> {
-    definition.solved_curve()
 }
 
 #[cfg(test)]
@@ -38,8 +38,19 @@ mod tests {
         }
     }
 
+    fn ordered(curves: &[&PlanarCurve]) -> Option<(Vec<usize>, bool)> {
+        let ctx = cadmpeg_core::decode::test_support::service_decode_context();
+        let ends = |curve: &&PlanarCurve| curve.evaluated_ends(&ctx).unwrap();
+        order(
+            &curves
+                .iter()
+                .map(|curve| (*curve, ends(curve)))
+                .collect::<Vec<_>>(),
+        )
+    }
+
     fn chain(curves: &[PlanarCurve]) -> Option<Vec<usize>> {
-        order(&curves.iter().collect::<Vec<_>>()).map(|(order, _)| order)
+        ordered(&curves.iter().collect::<Vec<_>>()).map(|(order, _)| order)
     }
 
     #[test]
@@ -71,9 +82,9 @@ mod tests {
         let late = line([10.0, 0.0], [20.0, 0.0]);
         let early = line([0.0, 0.0], [10.0, 0.0]);
         assert_eq!(chain(&[late.clone(), early.clone()]), Some(vec![1, 0]));
-        assert_eq!(order(&[&late, &early]), Some((vec![1, 0], true)));
+        assert_eq!(ordered(&[&late, &early]), Some((vec![1, 0], true)));
         let against = line([30.0, 0.0], [20.0, 0.0]);
-        let mixed = order(&[&late, &against, &early]);
+        let mixed = ordered(&[&late, &against, &early]);
         assert_eq!(mixed, Some((vec![2, 0, 1], false)));
     }
 
@@ -104,7 +115,7 @@ mod tests {
             center: point(0.0, 0.0),
             radius: PositiveLength::new(1.0).unwrap(),
         };
-        assert_eq!(order(&[&circle]), Some((vec![0], false)));
+        assert_eq!(ordered(&[&circle]), Some((vec![0], false)));
         assert_eq!(chain(&[one, circle]), None);
         assert_eq!(chain(&[]), None);
     }

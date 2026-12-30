@@ -429,6 +429,20 @@ pub(super) fn tolerant_coedge_interval(record: &Record) -> Option<[f64; 2]> {
     }
 }
 
+/// What moves a parameter of an edge with `sense` from the stored chart of an
+/// ellipse record to the chart of its curve. A record whose second semiaxis is
+/// the larger one states its parameters from the other axis than the curve.
+pub(super) fn stored_ellipse_shift(record: &Record, sense: Sense) -> f64 {
+    let ratio = collect_carrier(record).doubles().first().copied();
+    if !ratio.is_some_and(|ratio| ratio.abs() - 1.0 > f64::EPSILON) {
+        return 0.0;
+    }
+    match sense {
+        Sense::Forward => -std::f64::consts::FRAC_PI_2,
+        Sense::Reversed => std::f64::consts::FRAC_PI_2,
+    }
+}
+
 /// Decode an analytic curve carrier.
 pub fn decode_curve(rec: &Record) -> Option<CurveGeometry> {
     decode_curve_carrier(rec, &collect_carrier(rec))
