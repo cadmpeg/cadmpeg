@@ -1253,6 +1253,10 @@ pub enum JointKind {
     },
     /// A source joint kind whose meaning is not established.
     Native(NonBlankString),
+    /// Two axes coincide, and neither component turns about them against the
+    /// other.
+    #[serde(deserialize_with = "cadmpeg_core::tag_only::refuse_value")]
+    ConcentricLocked,
 }
 
 /// The degrees of freedom a motion joint leaves. An axis is an axis of the

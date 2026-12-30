@@ -2793,6 +2793,13 @@ fn bind_blend_spines(state: &mut DecodeState, carriers: &mut StreamCarriers) {
     }
 }
 
+/// Whether a `SWEPT_SURF` `scale` field carries a nonzero stated radius.
+/// Writers may store `0.0` (in addition to `NULL_REAL`) when leaving the
+/// field unset.
+fn swept_scale_is_stated(scale: Option<f64>) -> bool {
+    scale.is_some_and(|value| value != 0.0)
+}
+
 /// The swept surfaces whose stated scale is the least curvature radius of their
 /// section.
 fn section_radius_scales(
@@ -2803,7 +2810,11 @@ fn section_radius_scales(
 ) -> Result<BTreeSet<u32>, CodecError> {
     let mut scales = BTreeMap::<&CurveId, Vec<(u32, f64)>>::new();
     for swept in swept_surfaces {
-        if let Some((section, scale)) = curves_by_xmt.get(&swept.section).zip(swept.scale) {
+        if let Some((section, scale)) = curves_by_xmt
+            .get(&swept.section)
+            .zip(swept.scale)
+            .filter(|&(_, scale)| scale != 0.0)
+        {
             scales.entry(section).or_default().push((swept.xmt, scale));
         }
     }
@@ -2932,7 +2943,7 @@ impl StreamEmitter<'_, '_, '_> {
                     None,
                 ),
             )?;
-            if swept.scale.is_some() && !section_radius_scales.contains(&swept.xmt) {
+            if swept_scale_is_stated(swept.scale) && !section_radius_scales.contains(&swept.xmt) {
                 native_facts.push(XtLoss::CarrierSweptScaleAssumed {
                     stream: si,
                     offset: swept.pos,

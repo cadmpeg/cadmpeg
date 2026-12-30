@@ -3,6 +3,8 @@
 //! a face, each span mapped onto the surface within a stated distance of the
 //! edge curve.
 
+#![cfg_attr(not(test), deny(clippy::arithmetic_side_effects))]
+
 use cadmpeg_ir::eval::curve_derivative;
 use cadmpeg_ir::geometry::pcurve::trace::{
     parameter_rate, spline, trace, TraceLimits, TraceNode, TraceSpan,

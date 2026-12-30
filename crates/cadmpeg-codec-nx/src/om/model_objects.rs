@@ -7,7 +7,7 @@
 //! `DatumAxis`/`DatumPlane` records).
 #![cfg_attr(not(test), deny(clippy::arithmetic_side_effects))]
 
-use std::collections::BTreeSet;
+use std::collections::{BTreeMap, BTreeSet};
 
 use cadmpeg_core::bytes::find;
 use cadmpeg_ir::design::construction::{AxisValue, FrameValue, PlaneValue};
@@ -20,6 +20,9 @@ use cadmpeg_ir::scalar::{FinitePoint2, FinitePoint3, UnitVector2, UnitVector3};
 use cadmpeg_ir::units::Tolerances;
 
 use super::pattern::PatternAtom;
+use super::sketch_constraints::{
+    parse_sketch_constraints, GeomEntityKind, ResolvedSketchConstraint,
+};
 
 const OM_SECTION_TAIL_MAGIC: [u8; 4] = [0xc0, 0xd1, 0xf1, 0xed];
 const OM_OBJECT_BASE_OFFSET: usize = 15;
@@ -151,7 +154,7 @@ pub(super) fn read_list_len(bytes: &[u8], at: &mut usize) -> Option<usize> {
         .filter(|len| *len != 0)
 }
 
-fn read_compact_u15(bytes: &[u8], at: &mut usize) -> Option<u16> {
+pub(super) fn read_compact_u15(bytes: &[u8], at: &mut usize) -> Option<u16> {
     let atom = super::compact::CompactIndexAtom::read(bytes.get(*at..)?)?;
     *at = at.checked_add(usize::from(atom.byte_len()))?;
     u16::try_from(atom.value()).ok()
@@ -396,7 +399,7 @@ impl<'a> ExpressionObjectTable<'a> {
 /// - 1-byte exact constants: `0x00`/`0x80` (`±0.0`), `0x01`/`0x81` (`±1.0`),
 ///   `0x02`/`0x82` (`±2.0`), `0x03`/`0x83` (`±0.5`), `0x04`/`0x84` (`±0.25`).
 /// - The eight-byte and the four-byte form of [`PatternAtom`].
-pub(crate) fn read_om_scalar(bytes: &[u8], at: &mut usize) -> Option<f64> {
+pub(super) fn read_om_scalar(bytes: &[u8], at: &mut usize) -> Option<f64> {
     let b0 = *bytes.get(*at)?;
     let value = match b0 {
         0x00 => {
@@ -474,7 +477,7 @@ impl ModelRef {
 }
 
 /// Decodes one intra-section model object reference relative to `self_idx`.
-pub(crate) fn read_model_ref(bytes: &[u8], at: &mut usize, self_idx: usize) -> Option<ModelRef> {
+pub(super) fn read_model_ref(bytes: &[u8], at: &mut usize, self_idx: usize) -> Option<ModelRef> {
     let b0 = *bytes.get(*at)?;
     match b0 {
         0xff => {
@@ -682,7 +685,7 @@ fn parse_model_point_with_ref(bytes: &[u8], length_scale: f64) -> Option<(Finite
     ))
 }
 
-fn parse_model_line(bytes: &[u8], length_scale: f64) -> Option<([Point3; 2], bool)> {
+pub(super) fn parse_model_line(bytes: &[u8], length_scale: f64) -> Option<([Point3; 2], bool)> {
     let body = find_entity_body(bytes, 0x04)?;
     let mut at = body.offset;
     if bytes.get(at) != Some(&0x00)
@@ -989,6 +992,9 @@ pub(crate) struct ResolvedSketch {
     pub(crate) entities: Vec<ResolvedSketchEntity>,
     pub(crate) geom_list_decoded: bool,
     pub(crate) unprojected_entity_count: usize,
+    pub(crate) constraints: Vec<ResolvedSketchConstraint>,
+    pub(crate) constraint_list_decoded: bool,
+    pub(crate) unread_constraint_count: usize,
 }
 
 /// Resolves a `SKETCH` feature's `UGS::SKETCH_tol_csys` object into its sketch
@@ -1090,6 +1096,7 @@ fn parse_sketch_new_sketch(
     let linear_tol = tolerances.linear.get();
     let plane_tol = linear_tol.max(PLANARITY_FLOOR);
     let mut entities = Vec::new();
+    let mut geom_entities = BTreeMap::new();
     let mut seen = BTreeSet::new();
     let mut geom_list_decoded = false;
     let mut unprojected_entity_count = 0_usize;
@@ -1133,6 +1140,15 @@ fn parse_sketch_new_sketch(
                     },
                 ) {
                     SketchProjection::Projected(curve) => {
+                        let kind = match &curve {
+                            PlanarCurve::Point(_) => GeomEntityKind::Point,
+                            PlanarCurve::Line { .. } => GeomEntityKind::Line,
+                            PlanarCurve::Circle { .. } | PlanarCurve::Arc { .. } => {
+                                GeomEntityKind::Circular
+                            }
+                            _ => GeomEntityKind::OtherCurve,
+                        };
+                        geom_entities.insert(target, (object_id, kind));
                         entities.push(ResolvedSketchEntity {
                             object_id,
                             source_offset,
@@ -1149,12 +1165,25 @@ fn parse_sketch_new_sketch(
         }
     }
 
+    let parsed_constraints = parse_sketch_constraints(
+        table,
+        index,
+        bytes,
+        [u, v, w],
+        &reference_entities,
+        &geom_entities,
+        length_scale,
+    );
+
     Some(ResolvedSketch {
         name,
         plane,
         entities,
         geom_list_decoded,
         unprojected_entity_count,
+        constraints: parsed_constraints.constraints,
+        constraint_list_decoded: parsed_constraints.list_decoded,
+        unread_constraint_count: parsed_constraints.unread_count,
     })
 }
 

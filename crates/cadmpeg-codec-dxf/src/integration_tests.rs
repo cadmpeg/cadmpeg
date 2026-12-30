@@ -106,11 +106,18 @@ fn decodes_ascii_metadata_units_and_inline_acis_sat() {
         .losses
         .iter()
         .any(|l| DxfLossCode::AcisPending.matches(l)));
-    assert!(decoded
+    assert!(!decoded
         .report()
         .losses
         .iter()
         .any(|l| DxfLossCode::EntitiesPending.matches(l)));
+    let report = cadmpeg_check::validate::validate_neutral(decoded.ir()).unwrap();
+    let errors: Vec<_> = report
+        .findings
+        .iter()
+        .filter(|f| matches!(f.severity, cadmpeg_ir::report::Severity::Error))
+        .collect();
+    assert!(errors.is_empty(), "errors: {errors:#?}");
 }
 
 #[test]

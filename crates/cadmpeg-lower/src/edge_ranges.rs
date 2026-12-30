@@ -8,6 +8,8 @@
 //! entries in its own loss vocabulary. [`state_edge_ranges`] does all of it for
 //! a writer that changes nothing else in the plan.
 
+#![cfg_attr(not(test), deny(clippy::arithmetic_side_effects))]
+
 use std::borrow::Cow;
 use std::collections::{BTreeMap, HashMap, HashSet};
 
