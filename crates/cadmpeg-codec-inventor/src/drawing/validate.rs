@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: Apache-2.0
 //! Drawing native identity, payload, and metadata-reference checks.
 
+use crate::native::arena;
 use std::collections::{BTreeMap, HashSet};
 
 use cadmpeg_core::decode::DecodeContext;
@@ -58,29 +59,27 @@ pub(crate) fn validate_native(
         }
         return Ok(findings);
     }
-    let records: Vec<Record> =
-        match namespace.arena_as_for_decode(ctx, crate::validate::arena::DRAWING_RECORDS) {
-            Ok(records) => records,
-            Err(error) => {
-                findings.push(error.into_finding(
-                    DRAWING_RECORDS,
-                    "Inventor drawing native records are invalid",
-                )?);
-                return Ok(findings);
-            }
-        };
-    let tables: Vec<Tables> = match namespace
-        .arena_as_for_decode(ctx, crate::validate::arena::DRAWING_REFERENCE_TABLES)
-    {
-        Ok(tables) => tables,
+    let records: Vec<Record> = match namespace.arena_as_for_decode(ctx, arena::DRAWING_RECORDS) {
+        Ok(records) => records,
         Err(error) => {
             findings.push(error.into_finding(
                 DRAWING_RECORDS,
-                "Inventor drawing reference tables are invalid",
+                "Inventor drawing native records are invalid",
             )?);
             return Ok(findings);
         }
     };
+    let tables: Vec<Tables> =
+        match namespace.arena_as_for_decode(ctx, arena::DRAWING_REFERENCE_TABLES) {
+            Ok(tables) => tables,
+            Err(error) => {
+                findings.push(error.into_finding(
+                    DRAWING_RECORDS,
+                    "Inventor drawing reference tables are invalid",
+                )?);
+                return Ok(findings);
+            }
+        };
     let table_meta =
         cadmpeg_core::decode::unique_keys(valid_meta.clone().map(|(token, id, _)| (token, id)));
     let record_meta = cadmpeg_core::decode::unique_keys(
@@ -170,18 +169,17 @@ pub(crate) fn validate_native(
             ));
         }
     }
-    let references: Vec<MetadataReference> = match namespace
-        .arena_as_for_decode(ctx, crate::validate::arena::DRAWING_METADATA_REFERENCES)
-    {
-        Ok(records) => records,
-        Err(error) => {
-            findings.push(error.into_finding(
-                DRAWING_RECORDS,
-                "Inventor drawing metadata references are invalid",
-            )?);
-            return Ok(findings);
-        }
-    };
+    let references: Vec<MetadataReference> =
+        match namespace.arena_as_for_decode(ctx, arena::DRAWING_METADATA_REFERENCES) {
+            Ok(records) => records,
+            Err(error) => {
+                findings.push(error.into_finding(
+                    DRAWING_RECORDS,
+                    "Inventor drawing metadata references are invalid",
+                )?);
+                return Ok(findings);
+            }
+        };
     let mut by_token = BTreeMap::<&str, Vec<&MetadataReference>>::new();
     for record in &references {
         let valid = record.valid()?
@@ -248,7 +246,7 @@ pub(crate) fn validate_native(
         }
     }
     let issues: Vec<StructuralIssueRecord> =
-        match namespace.arena_as_for_decode(ctx, crate::validate::arena::DRAWING_RECORD_ISSUES) {
+        match namespace.arena_as_for_decode(ctx, arena::DRAWING_RECORD_ISSUES) {
             Ok(records) => records,
             Err(error) => {
                 findings.push(error.into_finding(

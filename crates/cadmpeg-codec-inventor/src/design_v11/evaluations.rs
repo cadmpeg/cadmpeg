@@ -10,6 +10,7 @@
 //! The state at the current position is the current state, which names the
 //! history state as its native record (§5.5).
 
+use crate::native::arena;
 use std::borrow::Cow;
 use std::collections::{BTreeMap, BTreeSet};
 
@@ -293,7 +294,7 @@ pub(crate) fn project(
         let native = native.into_values().collect::<Vec<_>>();
         ir.native
             .own_mut(token)
-            .set_arena(ctx, crate::validate::arena::HISTORY_STATES, &native)?;
+            .set_arena(ctx, arena::HISTORY_STATES, &native)?;
     }
     ir.design.evaluations.extend(evaluations);
     ir.design.evaluations.sort_by(|a, b| a.id.cmp(&b.id));

@@ -2,6 +2,7 @@
 //! `UFRx` document states and their owned child records.
 #![cfg_attr(not(test), deny(clippy::arithmetic_side_effects))]
 
+use super::arena;
 use crate::layout::{
     ufrx_model_state_suffix_head as suffix_head, ufrx_model_state_suffix_tail as suffix_tail,
     ufrx_occurrence_pattern as pattern, ufrx_occurrence_pattern_copy as pattern_copy,
@@ -1276,31 +1277,11 @@ impl UfrxRecord {
         ctx: &cadmpeg_core::decode::DecodeContext<'_>,
         namespace: &mut NativeNamespace,
     ) -> Result<(), NativeConvertError> {
-        namespace.set_arena(
-            ctx,
-            crate::validate::arena::UFRX,
-            std::slice::from_ref(self),
-        )?;
-        namespace.set_arena(
-            ctx,
-            crate::validate::arena::UFRX_MODEL_STATES,
-            self.model_states(),
-        )?;
-        namespace.set_arena(
-            ctx,
-            crate::validate::arena::EXTERNAL_REFERENCES,
-            self.external_references(),
-        )?;
-        namespace.set_arena(
-            ctx,
-            crate::validate::arena::EMBEDDED_REFERENCES,
-            self.embedded_references(),
-        )?;
-        namespace.set_arena(
-            ctx,
-            crate::validate::arena::UFRX_OCCURRENCES,
-            self.occurrences(),
-        )?;
+        namespace.set_arena(ctx, arena::UFRX, std::slice::from_ref(self))?;
+        namespace.set_arena(ctx, arena::UFRX_MODEL_STATES, self.model_states())?;
+        namespace.set_arena(ctx, arena::EXTERNAL_REFERENCES, self.external_references())?;
+        namespace.set_arena(ctx, arena::EMBEDDED_REFERENCES, self.embedded_references())?;
+        namespace.set_arena(ctx, arena::UFRX_OCCURRENCES, self.occurrences())?;
         Ok(())
     }
     pub(crate) fn read(
@@ -1310,17 +1291,14 @@ impl UfrxRecord {
         super::read_state_record(
             ctx,
             namespace,
-            crate::validate::arena::UFRX,
+            arena::UFRX,
             "UFRxDoc",
             |wire: UfrxRecordWire| {
                 Ok(wire.into_record(
-                    namespace
-                        .arena_as_for_decode(ctx, crate::validate::arena::UFRX_MODEL_STATES)?,
-                    namespace
-                        .arena_as_for_decode(ctx, crate::validate::arena::EXTERNAL_REFERENCES)?,
-                    namespace
-                        .arena_as_for_decode(ctx, crate::validate::arena::EMBEDDED_REFERENCES)?,
-                    namespace.arena_as_for_decode(ctx, crate::validate::arena::UFRX_OCCURRENCES)?,
+                    namespace.arena_as_for_decode(ctx, arena::UFRX_MODEL_STATES)?,
+                    namespace.arena_as_for_decode(ctx, arena::EXTERNAL_REFERENCES)?,
+                    namespace.arena_as_for_decode(ctx, arena::EMBEDDED_REFERENCES)?,
+                    namespace.arena_as_for_decode(ctx, arena::UFRX_OCCURRENCES)?,
                 ))
             },
         )

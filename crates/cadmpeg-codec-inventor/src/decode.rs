@@ -7,6 +7,7 @@ pub(crate) mod design_records;
 mod presentation_native_projection;
 mod rse_native_projection;
 
+use crate::native::arena;
 use cadmpeg_ir::eval::torus_sheet::state_spindle_sheets;
 use cadmpeg_ir::ids::ProceduralSurfaceId;
 use cadmpeg_ir::native::{native_record_id, NativeToken};
@@ -618,393 +619,261 @@ fn decode_container<'a>(
         .extend(assembly_projection.definitions);
     ir.model.occurrences = assembly_projection.occurrences;
     let namespace = ir.native.own_mut(token);
-    namespace.set_arena(ctx, crate::validate::arena::STORAGE_BANDS, &storage_bands)?;
-    namespace.set_arena(ctx, crate::validate::arena::DATABASES, &databases)?;
-    namespace.set_arena(
-        ctx,
-        crate::validate::arena::DATABASE_ISSUES,
-        &database_issues,
-    )?;
-    namespace.set_arena(
-        ctx,
-        crate::validate::arena::SEGMENT_REGISTRY,
-        &segment_registry,
-    )?;
-    namespace.set_arena(ctx, crate::validate::arena::REVISIONS, &revisions)?;
-    namespace.set_arena(
-        ctx,
-        crate::validate::arena::STRUCTURAL_ISSUES,
-        &structural_issues,
-    )?;
-    namespace.set_arena(ctx, crate::validate::arena::PROPERTY_SETS, &property_sets)?;
-    namespace.set_arena(
-        ctx,
-        crate::validate::arena::PROPERTY_SECTIONS,
-        &property_sections,
-    )?;
-    namespace.set_arena(ctx, crate::validate::arena::PROPERTIES, &properties)?;
-    namespace.set_arena(
-        ctx,
-        crate::validate::arena::PROPERTY_SET_ISSUES,
-        &property_set_issues,
-    )?;
+    namespace.set_arena(ctx, arena::STORAGE_BANDS, &storage_bands)?;
+    namespace.set_arena(ctx, arena::DATABASES, &databases)?;
+    namespace.set_arena(ctx, arena::DATABASE_ISSUES, &database_issues)?;
+    namespace.set_arena(ctx, arena::SEGMENT_REGISTRY, &segment_registry)?;
+    namespace.set_arena(ctx, arena::REVISIONS, &revisions)?;
+    namespace.set_arena(ctx, arena::STRUCTURAL_ISSUES, &structural_issues)?;
+    namespace.set_arena(ctx, arena::PROPERTY_SETS, &property_sets)?;
+    namespace.set_arena(ctx, arena::PROPERTY_SECTIONS, &property_sections)?;
+    namespace.set_arena(ctx, arena::PROPERTIES, &properties)?;
+    namespace.set_arena(ctx, arena::PROPERTY_SET_ISSUES, &property_set_issues)?;
     protein_state.install(ctx, namespace)?;
-    namespace.set_arena(ctx, crate::validate::arena::PROTEIN_ASSETS, &protein_assets)?;
-    namespace.set_arena(
-        ctx,
-        crate::validate::arena::PROTEIN_REJECTIONS,
-        &protein_rejections,
-    )?;
+    namespace.set_arena(ctx, arena::PROTEIN_ASSETS, &protein_assets)?;
+    namespace.set_arena(ctx, arena::PROTEIN_REJECTIONS, &protein_rejections)?;
     ufrx.install(ctx, namespace)?;
+    namespace.set_arena(ctx, arena::ASSEMBLY_OCCURRENCES, &assembly_occurrences)?;
+    namespace.set_arena(ctx, arena::ASSEMBLY_PLACEMENTS, &assembly_placements)?;
     namespace.set_arena(
         ctx,
-        crate::validate::arena::ASSEMBLY_OCCURRENCES,
-        &assembly_occurrences,
-    )?;
-    namespace.set_arena(
-        ctx,
-        crate::validate::arena::ASSEMBLY_PLACEMENTS,
-        &assembly_placements,
-    )?;
-    namespace.set_arena(
-        ctx,
-        crate::validate::arena::DESIGN_VIEW_REPRESENTATIONS,
+        arena::DESIGN_VIEW_REPRESENTATIONS,
         &design_view_representations,
     )?;
-    namespace.set_arena(
-        ctx,
-        crate::validate::arena::DESIGN_VIEW_VISIBILITY,
-        &design_view_visibility,
-    )?;
-    namespace.set_arena(
-        ctx,
-        crate::validate::arena::ASSEMBLY_GROUNDINGS,
-        &assembly_groundings,
-    )?;
+    namespace.set_arena(ctx, arena::DESIGN_VIEW_VISIBILITY, &design_view_visibility)?;
+    namespace.set_arena(ctx, arena::ASSEMBLY_GROUNDINGS, &assembly_groundings)?;
     if !database_references.is_empty() {
-        namespace.set_arena(
-            ctx,
-            crate::validate::arena::DATABASE_REFERENCES,
-            &database_references,
-        )?;
+        namespace.set_arena(ctx, arena::DATABASE_REFERENCES, &database_references)?;
     }
     if !component_instances.is_empty() {
-        namespace.set_arena(
-            ctx,
-            crate::validate::arena::COMPONENT_INSTANCES,
-            &component_instances,
-        )?;
+        namespace.set_arena(ctx, arena::COMPONENT_INSTANCES, &component_instances)?;
     }
     if !constraint_nodes.is_empty() {
         let records = constraint_nodes
             .iter()
             .map(|node| AssemblyConstraintRecord::from_node(ctx, node))
             .collect::<Result<Vec<_>, CodecError>>()?;
-        namespace.set_arena(ctx, crate::validate::arena::AM_DC_CONSTRAINTS, &records)?;
+        namespace.set_arena(ctx, arena::AM_DC_CONSTRAINTS, &records)?;
     }
     if !assembly_design.feature_items.is_empty() {
         namespace.set_arena(
             ctx,
-            crate::validate::arena::AM_DC_FEATURE_ITEMS,
+            arena::AM_DC_FEATURE_ITEMS,
             &assembly_design.feature_items,
         )?;
     }
     if !assembly_design.work_planes.is_empty() {
-        namespace.set_arena(
-            ctx,
-            crate::validate::arena::AM_DC_WORK_PLANES,
-            &assembly_design.work_planes,
-        )?;
+        namespace.set_arena(ctx, arena::AM_DC_WORK_PLANES, &assembly_design.work_planes)?;
     }
     if !assembly_design.work_axes.is_empty() {
-        namespace.set_arena(
-            ctx,
-            crate::validate::arena::AM_DC_WORK_AXES,
-            &assembly_design.work_axes,
-        )?;
+        namespace.set_arena(ctx, arena::AM_DC_WORK_AXES, &assembly_design.work_axes)?;
     }
     if !assembly_design.work_points.is_empty() {
-        namespace.set_arena(
-            ctx,
-            crate::validate::arena::AM_DC_WORK_POINTS,
-            &assembly_design.work_points,
-        )?;
+        namespace.set_arena(ctx, arena::AM_DC_WORK_POINTS, &assembly_design.work_points)?;
     }
     namespace.set_arena(
         ctx,
-        crate::validate::arena::ASSEMBLY_RECORD_ISSUES,
+        arena::ASSEMBLY_RECORD_ISSUES,
         &assembly_inventory.issues,
     )?;
+    namespace.set_arena(ctx, arena::PM_APP_DEFAULT_STYLES, &pm_app_default_styles)?;
     namespace.set_arena(
         ctx,
-        crate::validate::arena::PM_APP_DEFAULT_STYLES,
-        &pm_app_default_styles,
-    )?;
-    namespace.set_arena(
-        ctx,
-        crate::validate::arena::PM_APP_RENDERING_STYLES,
+        arena::PM_APP_RENDERING_STYLES,
         &pm_app_rendering_styles,
     )?;
+    namespace.set_arena(ctx, arena::PM_GRAPHICS_FACES, &pm_graphics_faces)?;
     namespace.set_arena(
         ctx,
-        crate::validate::arena::PM_GRAPHICS_FACES,
-        &pm_graphics_faces,
-    )?;
-    namespace.set_arena(
-        ctx,
-        crate::validate::arena::PM_GRAPHICS_STYLE_COLLECTIONS,
+        arena::PM_GRAPHICS_STYLE_COLLECTIONS,
         &pm_graphics_style_collections,
     )?;
     namespace.set_arena(
         ctx,
-        crate::validate::arena::PM_GRAPHICS_PRIMARY_COLOR_STYLES,
+        arena::PM_GRAPHICS_PRIMARY_COLOR_STYLES,
         &pm_graphics_primary_color_styles,
     )?;
     namespace.set_arena(
         ctx,
-        crate::validate::arena::PRESENTATION_RECORD_ISSUES,
+        arena::PRESENTATION_RECORD_ISSUES,
         &presentation_inventory.issues,
     )?;
+    namespace.set_arena(ctx, arena::PM_DC_PARAMETERS, &design_inventory.parameters)?;
+    namespace.set_arena(ctx, arena::PM_DC_EXPRESSIONS, &design_inventory.expressions)?;
+    namespace.set_arena(ctx, arena::PM_DC_UNITS, &design_inventory.units)?;
     namespace.set_arena(
         ctx,
-        crate::validate::arena::PM_DC_PARAMETERS,
-        &design_inventory.parameters,
-    )?;
-    namespace.set_arena(
-        ctx,
-        crate::validate::arena::PM_DC_EXPRESSIONS,
-        &design_inventory.expressions,
-    )?;
-    namespace.set_arena(
-        ctx,
-        crate::validate::arena::PM_DC_UNITS,
-        &design_inventory.units,
-    )?;
-    namespace.set_arena(
-        ctx,
-        crate::validate::arena::PM_DC_PARAMETER_TABLES,
+        arena::PM_DC_PARAMETER_TABLES,
         &design_inventory.parameter_tables,
     )?;
-    namespace.set_arena(
-        ctx,
-        crate::validate::arena::PM_DC_MODEL_ROOTS,
-        &design_inventory.model_roots,
-    )?;
-    namespace.set_arena(
-        ctx,
-        crate::validate::arena::DESIGN_RECORD_ISSUES,
-        &design_inventory.issues,
-    )?;
-    namespace.set_arena(
-        ctx,
-        crate::validate::arena::PM_DC_SKETCHES,
-        &sketch_inventory.sketches,
-    )?;
+    namespace.set_arena(ctx, arena::PM_DC_MODEL_ROOTS, &design_inventory.model_roots)?;
+    namespace.set_arena(ctx, arena::DESIGN_RECORD_ISSUES, &design_inventory.issues)?;
+    namespace.set_arena(ctx, arena::PM_DC_SKETCHES, &sketch_inventory.sketches)?;
     if !sketch_inventory.block_definitions.is_empty() {
         namespace.set_arena(
             ctx,
-            crate::validate::arena::PM_DC_SKETCH_BLOCK_DEFINITIONS,
+            arena::PM_DC_SKETCH_BLOCK_DEFINITIONS,
             &sketch_inventory.block_definitions,
         )?;
     }
     if !spatial_inventory.records.is_empty() {
         namespace.set_arena(
             ctx,
-            crate::validate::arena::PM_DC_SPATIAL_SKETCHES,
+            arena::PM_DC_SPATIAL_SKETCHES,
             &spatial_inventory.records,
         )?;
     }
     if !spatial_inventory.arcs.is_empty() {
         namespace.set_arena(
             ctx,
-            crate::validate::arena::PM_DC_SPATIAL_SKETCH_ARCS,
+            arena::PM_DC_SPATIAL_SKETCH_ARCS,
             &spatial_inventory.arcs,
         )?;
     }
     if !spatial_inventory.constraints.is_empty() {
         namespace.set_arena(
             ctx,
-            crate::validate::arena::PM_DC_SPATIAL_SKETCH_CONSTRAINTS,
+            arena::PM_DC_SPATIAL_SKETCH_CONSTRAINTS,
             &spatial_inventory.constraints,
         )?;
     }
     if !spatial_inventory.splines.is_empty() {
         namespace.set_arena(
             ctx,
-            crate::validate::arena::PM_DC_SPATIAL_SKETCH_SPLINES,
+            arena::PM_DC_SPATIAL_SKETCH_SPLINES,
             &spatial_inventory.splines,
         )?;
     }
     if !spatial_inventory.routes.is_empty() {
         namespace.set_arena(
             ctx,
-            crate::validate::arena::PM_DC_SPATIAL_SKETCH_ROUTES,
+            arena::PM_DC_SPATIAL_SKETCH_ROUTES,
             &spatial_inventory.routes,
         )?;
     }
     if !spatial_inventory.ellipse_arcs.is_empty() {
         namespace.set_arena(
             ctx,
-            crate::validate::arena::PM_DC_SPATIAL_SKETCH_ELLIPSE_ARCS,
+            arena::PM_DC_SPATIAL_SKETCH_ELLIPSE_ARCS,
             &spatial_inventory.ellipse_arcs,
         )?;
     }
     if !spatial_inventory.copied_curves.is_empty() {
         namespace.set_arena(
             ctx,
-            crate::validate::arena::PM_DC_SPATIAL_SKETCH_COPIED_CURVES,
+            arena::PM_DC_SPATIAL_SKETCH_COPIED_CURVES,
             &spatial_inventory.copied_curves,
         )?;
     }
     namespace.set_arena(
         ctx,
-        crate::validate::arena::PM_DC_SKETCH_ENTITIES,
+        arena::PM_DC_SKETCH_ENTITIES,
         &sketch_inventory.entities,
     )?;
+    namespace.set_arena(ctx, arena::PM_DC_TRANSFORMS, &sketch_inventory.transforms)?;
+    namespace.set_arena(ctx, arena::PM_DC_DIRECTIONS, &sketch_inventory.directions)?;
     namespace.set_arena(
         ctx,
-        crate::validate::arena::PM_DC_TRANSFORMS,
-        &sketch_inventory.transforms,
-    )?;
-    namespace.set_arena(
-        ctx,
-        crate::validate::arena::PM_DC_DIRECTIONS,
-        &sketch_inventory.directions,
-    )?;
-    namespace.set_arena(
-        ctx,
-        crate::validate::arena::PM_DC_SKETCH_CONSTRAINTS,
+        arena::PM_DC_SKETCH_CONSTRAINTS,
         &sketch_inventory.constraints,
     )?;
-    namespace.set_arena(
-        ctx,
-        crate::validate::arena::SKETCH_RECORD_ISSUES,
-        &sketch_inventory.issues,
-    )?;
+    namespace.set_arena(ctx, arena::SKETCH_RECORD_ISSUES, &sketch_inventory.issues)?;
     let pattern_operands = feature_inventory.pattern_operands.native_records()?;
     if !pattern_operands.is_empty() {
-        namespace.set_arena(
-            ctx,
-            crate::validate::arena::PM_DC_PATTERN_OPERANDS,
-            &pattern_operands,
-        )?;
+        namespace.set_arena(ctx, arena::PM_DC_PATTERN_OPERANDS, &pattern_operands)?;
     }
+    namespace.set_arena(ctx, arena::PM_DC_FEATURES, &feature_inventory.features)?;
     namespace.set_arena(
         ctx,
-        crate::validate::arena::PM_DC_FEATURES,
-        &feature_inventory.features,
-    )?;
-    namespace.set_arena(
-        ctx,
-        crate::validate::arena::PM_DC_PATTERN_FEATURES,
+        arena::PM_DC_PATTERN_FEATURES,
         &feature_inventory.pattern_features,
     )?;
     namespace.set_arena(
         ctx,
-        crate::validate::arena::PM_DC_FEATURE_TERMINATORS,
+        arena::PM_DC_FEATURE_TERMINATORS,
         &feature_inventory.terminators,
     )?;
     namespace.set_arena(
         ctx,
-        crate::validate::arena::PM_DC_FEATURE_PROPERTIES,
+        arena::PM_DC_FEATURE_PROPERTIES,
         &feature_inventory.properties,
     )?;
     namespace.set_arena(
         ctx,
-        crate::validate::arena::PM_DC_FEATURE_DIMENSIONS,
+        arena::PM_DC_FEATURE_DIMENSIONS,
         &feature_inventory.dimensions,
     )?;
-    namespace.set_arena(
-        ctx,
-        crate::validate::arena::PM_DC_FEATURE_LABELS,
-        &feature_inventory.labels,
-    )?;
+    namespace.set_arena(ctx, arena::PM_DC_FEATURE_LABELS, &feature_inventory.labels)?;
     if !feature_inventory.thread_definitions.is_empty() {
         namespace.set_arena(
             ctx,
-            crate::validate::arena::PM_DC_THREAD_DEFINITIONS,
+            arena::PM_DC_THREAD_DEFINITIONS,
             &feature_inventory.thread_definitions,
         )?;
     }
     if !feature_inventory.sheet_metal_unfold_rules.is_empty() {
         namespace.set_arena(
             ctx,
-            crate::validate::arena::PM_APP_SHEET_METAL_UNFOLD_RULES,
+            arena::PM_APP_SHEET_METAL_UNFOLD_RULES,
             &feature_inventory.sheet_metal_unfold_rules,
         )?;
     }
     if !feature_inventory.sheet_metal_unfold_selections.is_empty() {
         namespace.set_arena(
             ctx,
-            crate::validate::arena::PM_APP_SHEET_METAL_UNFOLD_SELECTIONS,
+            arena::PM_APP_SHEET_METAL_UNFOLD_SELECTIONS,
             &feature_inventory.sheet_metal_unfold_selections,
         )?;
     }
     if !feature_inventory.sheet_metal_styles.is_empty() {
         namespace.set_arena(
             ctx,
-            crate::validate::arena::PM_DC_SHEET_METAL_STYLES,
+            arena::PM_DC_SHEET_METAL_STYLES,
             &feature_inventory.sheet_metal_styles,
         )?;
     }
     if !feature_inventory.sheet_metal_flanges.is_empty() {
         namespace.set_arena(
             ctx,
-            crate::validate::arena::PM_DC_SHEET_METAL_FLANGES,
+            arena::PM_DC_SHEET_METAL_FLANGES,
             &feature_inventory.sheet_metal_flanges,
         )?;
     }
     if !feature_inventory.sheet_metal_faces.is_empty() {
         namespace.set_arena(
             ctx,
-            crate::validate::arena::PM_DC_SHEET_METAL_FACES,
+            arena::PM_DC_SHEET_METAL_FACES,
             &feature_inventory.sheet_metal_faces,
         )?;
     }
     namespace.set_arena(
         ctx,
-        crate::validate::arena::PM_DC_ENTITY_STYLE_LINKS,
+        arena::PM_DC_ENTITY_STYLE_LINKS,
         &feature_inventory.entity_style_links,
     )?;
     namespace.set_arena(
         ctx,
-        crate::validate::arena::PM_DC_KERNEL_ENTITY_LINKS,
+        arena::PM_DC_KERNEL_ENTITY_LINKS,
         &feature_inventory.kernel_entity_links,
     )?;
     namespace.set_arena(
         ctx,
-        crate::validate::arena::PM_DC_WORK_PLANES,
+        arena::PM_DC_WORK_PLANES,
         &feature_inventory.work_planes,
     )?;
+    namespace.set_arena(ctx, arena::FEATURE_RECORD_ISSUES, &feature_inventory.issues)?;
+    namespace.set_arena(ctx, arena::SEGMENT_PAIRS, &segment_pairs)?;
+    namespace.set_arena(ctx, arena::SEGMENT_META, &segment_meta)?;
+    namespace.set_arena(ctx, arena::META_SECTIONS, &meta_sections)?;
+    namespace.set_arena(ctx, arena::META_TYPES, &meta_types)?;
+    namespace.set_arena(ctx, arena::SEGMENT_META_ISSUES, &segment_meta_issues)?;
+    namespace.set_arena(ctx, arena::SEGMENT_BULK, &segment_bulk)?;
+    namespace.set_arena(ctx, arena::RSE_RECORDS, &rse_records)?;
+    namespace.set_arena(ctx, arena::SEGMENT_BULK_ISSUES, &segment_bulk_issues)?;
+    namespace.set_arena(ctx, arena::UNPAIRED_SEGMENTS, &unpaired_segments)?;
     namespace.set_arena(
         ctx,
-        crate::validate::arena::FEATURE_RECORD_ISSUES,
-        &feature_inventory.issues,
-    )?;
-    namespace.set_arena(ctx, crate::validate::arena::SEGMENT_PAIRS, &segment_pairs)?;
-    namespace.set_arena(ctx, crate::validate::arena::SEGMENT_META, &segment_meta)?;
-    namespace.set_arena(ctx, crate::validate::arena::META_SECTIONS, &meta_sections)?;
-    namespace.set_arena(ctx, crate::validate::arena::META_TYPES, &meta_types)?;
-    namespace.set_arena(
-        ctx,
-        crate::validate::arena::SEGMENT_META_ISSUES,
-        &segment_meta_issues,
-    )?;
-    namespace.set_arena(ctx, crate::validate::arena::SEGMENT_BULK, &segment_bulk)?;
-    namespace.set_arena(ctx, crate::validate::arena::RSE_RECORDS, &rse_records)?;
-    namespace.set_arena(
-        ctx,
-        crate::validate::arena::SEGMENT_BULK_ISSUES,
-        &segment_bulk_issues,
-    )?;
-    namespace.set_arena(
-        ctx,
-        crate::validate::arena::UNPAIRED_SEGMENTS,
-        &unpaired_segments,
-    )?;
-    namespace.set_arena(
-        ctx,
-        crate::validate::arena::ACTIVE_CARRIER,
+        arena::ACTIVE_CARRIER,
         std::slice::from_ref(&active_carrier),
     )?;
 
@@ -1267,11 +1136,9 @@ fn decode_container<'a>(
     results.extend(composite.results);
     let composite_losses = composite.losses;
     if !composite_links.is_empty() {
-        ir.native.own_mut(token).set_arena(
-            ctx,
-            crate::validate::arena::COMPOSITE_MEMBER_LINKS,
-            &composite_links,
-        )?;
+        ir.native
+            .own_mut(token)
+            .set_arena(ctx, arena::COMPOSITE_MEMBER_LINKS, &composite_links)?;
     }
     let mut joined = HashMap::new();
     if delivered >= DecodeDepth::Geometry {
@@ -1303,11 +1170,9 @@ fn decode_container<'a>(
             &mut projected_operations,
         );
         if !links.is_empty() {
-            ir.native.own_mut(token).set_arena(
-                ctx,
-                crate::validate::arena::BODY_WRAPPER_LINKS,
-                &links,
-            )?;
+            ir.native
+                .own_mut(token)
+                .set_arena(ctx, arena::BODY_WRAPPER_LINKS, &links)?;
         }
         if let Some(outside) = crate::feature::body_selection::bodies_outside_final_solid(
             &ir.geometry,
@@ -1338,7 +1203,7 @@ fn decode_container<'a>(
                 if !history.records.is_empty() {
                     ir.native.own_mut(token).set_arena(
                         ctx,
-                        crate::validate::arena::FEATURE_HISTORY_STATES,
+                        arena::FEATURE_HISTORY_STATES,
                         &history.records,
                     )?;
                 }

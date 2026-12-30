@@ -48,19 +48,15 @@ use crate::pmdc::PmDcReference;
 use crate::record_identity::RecordIdentity;
 use crate::record_issue::RecordIssue;
 
+use crate::native::arena;
+
 macro_rules! native_arenas {
     (
-        required: [$( $rc:ident : $rf:ident : $rn:literal => $rt:ty ),* $(,)?],
-        required_ext: [$( $rec:ident : $ren:literal ),* $(,)?],
-        optional: [$( $oc:ident : $of:ident : $on:literal => $ot:ty ),* $(,)?],
-        optional_ext: [$( $oec:ident : $oen:literal ),* $(,)?],
+        required: [$( $rc:ident : $rf:ident => $rt:ty ),* $(,)?],
+        required_ext: [$( $rec:ident ),* $(,)?],
+        optional: [$( $oc:ident : $of:ident => $ot:ty ),* $(,)?],
+        optional_ext: [$( $oec:ident ),* $(,)?],
     ) => {
-        pub(crate) mod arena {
-            $( pub(crate) const $rc: &str = $rn; )*
-            $( pub(crate) const $rec: &str = $ren; )*
-            $( pub(crate) const $oc: &str = $on; )*
-            $( pub(crate) const $oec: &str = $oen; )*
-        }
 
         const ARENAS: &[&str] = &[
             $( arena::$rc, )*
@@ -110,149 +106,149 @@ macro_rules! native_arenas {
 
 native_arenas! {
     required: [
-        BODY_NATIVE_KEYS: body_native_keys: "body_native_keys" => BodyNativeKey,
-        STORAGE_BANDS: storage_bands: "storage_bands" => StorageBandRecord,
-        DATABASES: databases: "databases" => DatabaseRecord,
-        DATABASE_ISSUES: database_issues: "database_issues" => DatabaseIssueRecord,
-        SEGMENT_REGISTRY: registry: "segment_registry" => SegmentRegistryRecord,
-        REVISIONS: revisions: "revisions" => RevisionRecord,
-        SEGMENT_PAIRS: pairs: "segment_pairs" => SegmentPairRecord,
-        SEGMENT_META: metadata: "segment_meta" => SegmentMetaRecord,
-        META_SECTIONS: meta_sections: "meta_sections" => MetaSectionRecord,
-        META_TYPES: meta_types: "meta_types" => MetaTypeRecord,
-        SEGMENT_META_ISSUES: metadata_issues: "segment_meta_issues" => SegmentMetaIssueRecord,
-        SEGMENT_BULK: bulk: "segment_bulk" => SegmentBulkRecord,
-        RSE_RECORDS: records: "rse_records" => RseRecordRecord,
-        SEGMENT_BULK_ISSUES: bulk_issues: "segment_bulk_issues" => SegmentBulkIssueRecord,
-        UNPAIRED_SEGMENTS: unpaired: "unpaired_segments" => UnpairedSegmentRecord,
-        STRUCTURAL_ISSUES: structural_issues: "structural_issues" => StructuralIssueRecord,
-        PROPERTY_SETS: property_sets: "property_sets" => PropertySetRecord,
-        PROPERTY_SECTIONS: property_sections: "property_sections" => PropertySectionRecord,
-        PROPERTIES: properties: "properties" => PropertyRecord,
-        PROPERTY_SET_ISSUES: property_issues: "property_set_issues" => PropertySetIssueRecord,
-        PROTEIN_ASSETS: protein_assets: "protein_assets" => ProteinAssetRecord,
-        PROTEIN_REJECTIONS: protein_rejections: "protein_rejections" => ProteinRejectionRecord,
-        ASSEMBLY_OCCURRENCES: assembly_occurrences: "assembly_occurrences" => AssemblyOccurrenceRecord,
-        ASSEMBLY_PLACEMENTS: assembly_placements: "assembly_placements" => AssemblyPlacementRecord,
-        DESIGN_VIEW_REPRESENTATIONS: design_view_representations: "design_view_representations" => crate::native::DesignViewRepresentationRecord,
-        DESIGN_VIEW_VISIBILITY: design_view_visibility: "design_view_visibility" => crate::native::DesignViewVisibilityOffRecord,
-        ASSEMBLY_GROUNDINGS: assembly_groundings: "assembly_groundings" => crate::native::AssemblyGroundingRecord,
-        ASSEMBLY_RECORD_ISSUES: assembly_record_issues: "assembly_record_issues" => RecordIssue,
-        PM_APP_DEFAULT_STYLES: pm_app_default_styles: "pm_app_default_styles" => PmAppDefaultStyleRecord,
-        PM_APP_RENDERING_STYLES: pm_app_rendering_styles: "pm_app_rendering_styles" => PmAppRenderingStyleRecord,
-        PM_GRAPHICS_FACES: pm_graphics_faces: "pm_graphics_faces" => PmGraphicsFaceRecord,
-        PM_GRAPHICS_STYLE_COLLECTIONS: pm_graphics_style_collections: "pm_graphics_style_collections" => PmGraphicsStyleCollectionRecord,
-        PM_GRAPHICS_PRIMARY_COLOR_STYLES: pm_graphics_primary_color_styles: "pm_graphics_primary_color_styles" => PmGraphicsPrimaryColorStyleRecord,
-        FACE_NATIVE_KEYS: face_native_keys: "face_native_keys" => FaceNativeKey,
-        PRESENTATION_RECORD_ISSUES: presentation_record_issues: "presentation_record_issues" => RecordIssue,
-        PM_DC_PARAMETERS: pm_dc_parameters: "pm_dc_parameters" => PmDcParameter,
-        PM_DC_EXPRESSIONS: pm_dc_expressions: "pm_dc_expressions" => PmDcExpression,
-        PM_DC_UNITS: pm_dc_units: "pm_dc_units" => PmDcUnit,
-        PM_DC_PARAMETER_TABLES: pm_dc_parameter_tables: "pm_dc_parameter_tables" => crate::design::scope::PmDcParameterTable,
-        PM_DC_MODEL_ROOTS: pm_dc_model_roots: "pm_dc_model_roots" => crate::design::scope::PmDcModelRoot,
-        DESIGN_RECORD_ISSUES: design_record_issues: "design_record_issues" => RecordIssue,
-        PM_DC_SKETCHES: pm_dc_sketches: "pm_dc_sketches" => PmDcSketch,
-        PM_DC_SKETCH_ENTITIES: pm_dc_sketch_entities: "pm_dc_sketch_entities" => PmDcSketchEntity,
-        PM_DC_SKETCH_CONSTRAINTS: pm_dc_sketch_constraints: "pm_dc_sketch_constraints" => PmDcSketchConstraint,
-        PM_DC_TRANSFORMS: pm_dc_transforms: "pm_dc_transforms" => PmDcTransform,
-        PM_DC_DIRECTIONS: pm_dc_directions: "pm_dc_directions" => PmDcDirection,
-        SKETCH_RECORD_ISSUES: sketch_record_issues: "sketch_record_issues" => RecordIssue,
-        PM_DC_FEATURES: pm_dc_features: "pm_dc_features" => PmDcFeature,
-        PM_DC_PATTERN_FEATURES: pm_dc_pattern_features: "pm_dc_pattern_features" => PmDcPatternFeature,
-        PM_DC_FEATURE_TERMINATORS: pm_dc_feature_terminators: "pm_dc_feature_terminators" => PmDcFeatureTerminator,
-        PM_DC_FEATURE_PROPERTIES: pm_dc_feature_properties: "pm_dc_feature_properties" => PmDcFeatureProperty,
-        PM_DC_FEATURE_DIMENSIONS: pm_dc_feature_dimensions: "pm_dc_feature_dimensions" => crate::feature::revolve::Dimension,
-        PM_DC_FEATURE_LABELS: pm_dc_feature_labels: "pm_dc_feature_labels" => PmDcFeatureLabel,
-        PM_DC_ENTITY_STYLE_LINKS: pm_dc_entity_style_links: "pm_dc_entity_style_links" => PmDcEntityStyleLink,
-        PM_DC_KERNEL_ENTITY_LINKS: pm_dc_kernel_entity_links: "pm_dc_kernel_entity_links" => PmDcKernelEntityLink,
-        PM_DC_WORK_PLANES: pm_dc_work_planes: "pm_dc_work_planes" => PmDcWorkPlane,
-        FEATURE_RECORD_ISSUES: feature_record_issues: "feature_record_issues" => RecordIssue,
-        UNKNOWNS: unknowns: "unknowns" => NativeUnknownRecord,
+        BODY_NATIVE_KEYS: body_native_keys => BodyNativeKey,
+        STORAGE_BANDS: storage_bands => StorageBandRecord,
+        DATABASES: databases => DatabaseRecord,
+        DATABASE_ISSUES: database_issues => DatabaseIssueRecord,
+        SEGMENT_REGISTRY: registry => SegmentRegistryRecord,
+        REVISIONS: revisions => RevisionRecord,
+        SEGMENT_PAIRS: pairs => SegmentPairRecord,
+        SEGMENT_META: metadata => SegmentMetaRecord,
+        META_SECTIONS: meta_sections => MetaSectionRecord,
+        META_TYPES: meta_types => MetaTypeRecord,
+        SEGMENT_META_ISSUES: metadata_issues => SegmentMetaIssueRecord,
+        SEGMENT_BULK: bulk => SegmentBulkRecord,
+        RSE_RECORDS: records => RseRecordRecord,
+        SEGMENT_BULK_ISSUES: bulk_issues => SegmentBulkIssueRecord,
+        UNPAIRED_SEGMENTS: unpaired => UnpairedSegmentRecord,
+        STRUCTURAL_ISSUES: structural_issues => StructuralIssueRecord,
+        PROPERTY_SETS: property_sets => PropertySetRecord,
+        PROPERTY_SECTIONS: property_sections => PropertySectionRecord,
+        PROPERTIES: properties => PropertyRecord,
+        PROPERTY_SET_ISSUES: property_issues => PropertySetIssueRecord,
+        PROTEIN_ASSETS: protein_assets => ProteinAssetRecord,
+        PROTEIN_REJECTIONS: protein_rejections => ProteinRejectionRecord,
+        ASSEMBLY_OCCURRENCES: assembly_occurrences => AssemblyOccurrenceRecord,
+        ASSEMBLY_PLACEMENTS: assembly_placements => AssemblyPlacementRecord,
+        DESIGN_VIEW_REPRESENTATIONS: design_view_representations => crate::native::DesignViewRepresentationRecord,
+        DESIGN_VIEW_VISIBILITY: design_view_visibility => crate::native::DesignViewVisibilityOffRecord,
+        ASSEMBLY_GROUNDINGS: assembly_groundings => crate::native::AssemblyGroundingRecord,
+        ASSEMBLY_RECORD_ISSUES: assembly_record_issues => RecordIssue,
+        PM_APP_DEFAULT_STYLES: pm_app_default_styles => PmAppDefaultStyleRecord,
+        PM_APP_RENDERING_STYLES: pm_app_rendering_styles => PmAppRenderingStyleRecord,
+        PM_GRAPHICS_FACES: pm_graphics_faces => PmGraphicsFaceRecord,
+        PM_GRAPHICS_STYLE_COLLECTIONS: pm_graphics_style_collections => PmGraphicsStyleCollectionRecord,
+        PM_GRAPHICS_PRIMARY_COLOR_STYLES: pm_graphics_primary_color_styles => PmGraphicsPrimaryColorStyleRecord,
+        FACE_NATIVE_KEYS: face_native_keys => FaceNativeKey,
+        PRESENTATION_RECORD_ISSUES: presentation_record_issues => RecordIssue,
+        PM_DC_PARAMETERS: pm_dc_parameters => PmDcParameter,
+        PM_DC_EXPRESSIONS: pm_dc_expressions => PmDcExpression,
+        PM_DC_UNITS: pm_dc_units => PmDcUnit,
+        PM_DC_PARAMETER_TABLES: pm_dc_parameter_tables => crate::design::scope::PmDcParameterTable,
+        PM_DC_MODEL_ROOTS: pm_dc_model_roots => crate::design::scope::PmDcModelRoot,
+        DESIGN_RECORD_ISSUES: design_record_issues => RecordIssue,
+        PM_DC_SKETCHES: pm_dc_sketches => PmDcSketch,
+        PM_DC_SKETCH_ENTITIES: pm_dc_sketch_entities => PmDcSketchEntity,
+        PM_DC_SKETCH_CONSTRAINTS: pm_dc_sketch_constraints => PmDcSketchConstraint,
+        PM_DC_TRANSFORMS: pm_dc_transforms => PmDcTransform,
+        PM_DC_DIRECTIONS: pm_dc_directions => PmDcDirection,
+        SKETCH_RECORD_ISSUES: sketch_record_issues => RecordIssue,
+        PM_DC_FEATURES: pm_dc_features => PmDcFeature,
+        PM_DC_PATTERN_FEATURES: pm_dc_pattern_features => PmDcPatternFeature,
+        PM_DC_FEATURE_TERMINATORS: pm_dc_feature_terminators => PmDcFeatureTerminator,
+        PM_DC_FEATURE_PROPERTIES: pm_dc_feature_properties => PmDcFeatureProperty,
+        PM_DC_FEATURE_DIMENSIONS: pm_dc_feature_dimensions => crate::feature::revolve::Dimension,
+        PM_DC_FEATURE_LABELS: pm_dc_feature_labels => PmDcFeatureLabel,
+        PM_DC_ENTITY_STYLE_LINKS: pm_dc_entity_style_links => PmDcEntityStyleLink,
+        PM_DC_KERNEL_ENTITY_LINKS: pm_dc_kernel_entity_links => PmDcKernelEntityLink,
+        PM_DC_WORK_PLANES: pm_dc_work_planes => PmDcWorkPlane,
+        FEATURE_RECORD_ISSUES: feature_record_issues => RecordIssue,
+        UNKNOWNS: unknowns => NativeUnknownRecord,
     ],
     required_ext: [
-        ACTIVE_CARRIER: "active_carrier",
-        EDGE_CONTINUITIES: "edge_continuities",
-        EDGE_OWNERSHIPS: "edge_ownerships",
-        EMBEDDED_REFERENCES: "embedded_references",
-        EXTERNAL_REFERENCES: "external_references",
-        FACE_SIDEDNESS: "face_sidedness",
-        MESH_SURFACE_SENTINELS: "mesh_surface_sentinels",
-        PROTEIN: "protein",
-        PROTEIN_ENTRIES: "protein_entries",
-        TOLERANT_COEDGE_PARAMETERS: "tolerant_coedge_parameters",
-        TOLERANT_EDGE_TAILS: "tolerant_edge_tails",
-        TOLERANT_VERTEX_TAILS: "tolerant_vertex_tails",
-        TRANSFORM_HINTS: "transform_hints",
-        UFRX: "ufrx",
-        UFRX_MODEL_STATES: "ufrx_model_states",
-        UFRX_OCCURRENCES: "ufrx_occurrences",
-        VERTEX_OWNERSHIPS: "vertex_ownerships",
-        WIRE_TOPOLOGIES: "wire_topologies",
+        ACTIVE_CARRIER,
+        EDGE_CONTINUITIES,
+        EDGE_OWNERSHIPS,
+        EMBEDDED_REFERENCES,
+        EXTERNAL_REFERENCES,
+        FACE_SIDEDNESS,
+        MESH_SURFACE_SENTINELS,
+        PROTEIN,
+        PROTEIN_ENTRIES,
+        TOLERANT_COEDGE_PARAMETERS,
+        TOLERANT_EDGE_TAILS,
+        TOLERANT_VERTEX_TAILS,
+        TRANSFORM_HINTS,
+        UFRX,
+        UFRX_MODEL_STATES,
+        UFRX_OCCURRENCES,
+        VERTEX_OWNERSHIPS,
+        WIRE_TOPOLOGIES,
     ],
     optional: [
         // Present when an AmRx segment carries a readable component-instance record.
-        COMPONENT_INSTANCES: component_instances: "component_instances" => crate::native::ComponentInstanceRecord,
+        COMPONENT_INSTANCES: component_instances => crate::native::ComponentInstanceRecord,
         // Optional: written when a parsed RSeDb extension holds database references;
         // databases arena does not store the extension reference count.
-        DATABASE_REFERENCES: database_references: "database_references" => crate::native::DatabaseReferenceRecord,
+        DATABASE_REFERENCES: database_references => crate::native::DatabaseReferenceRecord,
         // Present when a readable PmDc segment holds a block definition record.
-        PM_DC_SKETCH_BLOCK_DEFINITIONS: pm_dc_sketch_block_definitions: "pm_dc_sketch_block_definitions" => crate::sketch::block::PmDcBlockDefinition,
+        PM_DC_SKETCH_BLOCK_DEFINITIONS: pm_dc_sketch_block_definitions => crate::sketch::block::PmDcBlockDefinition,
         // Present when a PmDc/AmDc segment (v15..=31) holds a spatial sketch record.
-        PM_DC_SPATIAL_SKETCHES: pm_dc_spatial_sketches: "pm_dc_spatial_sketches" => crate::sketch::spatial::Record,
+        PM_DC_SPATIAL_SKETCHES: pm_dc_spatial_sketches => crate::sketch::spatial::Record,
         // Present when a spatial sketch lists a readable ARC_TYPE member in its segment.
-        PM_DC_SPATIAL_SKETCH_ARCS: pm_dc_spatial_sketch_arcs: "pm_dc_spatial_sketch_arcs" => crate::sketch::spatial::LocatedArc,
+        PM_DC_SPATIAL_SKETCH_ARCS: pm_dc_spatial_sketch_arcs => crate::sketch::spatial::LocatedArc,
         // Present when a spatial sketch lists a readable spatial constraint member in its segment.
-        PM_DC_SPATIAL_SKETCH_CONSTRAINTS: pm_dc_spatial_sketch_constraints: "pm_dc_spatial_sketch_constraints" => crate::sketch::spatial::LocatedConstraint,
+        PM_DC_SPATIAL_SKETCH_CONSTRAINTS: pm_dc_spatial_sketch_constraints => crate::sketch::spatial::LocatedConstraint,
         // Present when a spatial sketch lists a readable SPLINE_TYPE member in its segment.
-        PM_DC_SPATIAL_SKETCH_SPLINES: pm_dc_spatial_sketch_splines: "pm_dc_spatial_sketch_splines" => crate::sketch::spatial::LocatedSpline,
+        PM_DC_SPATIAL_SKETCH_SPLINES: pm_dc_spatial_sketch_splines => crate::sketch::spatial::LocatedSpline,
         // Present when a spatial sketch lists a readable ROUTE_TYPE member in its segment.
-        PM_DC_SPATIAL_SKETCH_ROUTES: pm_dc_spatial_sketch_routes: "pm_dc_spatial_sketch_routes" => crate::sketch::spatial::LocatedRoute,
+        PM_DC_SPATIAL_SKETCH_ROUTES: pm_dc_spatial_sketch_routes => crate::sketch::spatial::LocatedRoute,
         // Present when a spatial sketch lists a readable ELLIPSE_ARC_TYPE member in its segment.
-        PM_DC_SPATIAL_SKETCH_ELLIPSE_ARCS: pm_dc_spatial_sketch_ellipse_arcs: "pm_dc_spatial_sketch_ellipse_arcs" => crate::sketch::spatial::LocatedEllipseArc,
+        PM_DC_SPATIAL_SKETCH_ELLIPSE_ARCS: pm_dc_spatial_sketch_ellipse_arcs => crate::sketch::spatial::LocatedEllipseArc,
         // Present when a spatial sketch lists a readable COPIED_CURVE_TYPE member in its segment.
-        PM_DC_SPATIAL_SKETCH_COPIED_CURVES: pm_dc_spatial_sketch_copied_curves: "pm_dc_spatial_sketch_copied_curves" => crate::sketch::spatial::LocatedCopiedCurve,
+        PM_DC_SPATIAL_SKETCH_COPIED_CURVES: pm_dc_spatial_sketch_copied_curves => crate::sketch::spatial::LocatedCopiedCurve,
         // Present when a readable PmDc segment holds a thread definition record.
-        PM_DC_THREAD_DEFINITIONS: pm_dc_thread_definitions: "pm_dc_thread_definitions" => crate::feature::thread::Definition,
+        PM_DC_THREAD_DEFINITIONS: pm_dc_thread_definitions => crate::feature::thread::Definition,
         // Optional: written only at Design depth when the active carrier's history chain decodes.
-        FEATURE_HISTORY_STATES: feature_history_states: "feature_history_states" => crate::feature::history_states::FeatureHistoryState,
+        FEATURE_HISTORY_STATES: feature_history_states => crate::feature::history_states::FeatureHistoryState,
         // Present when a readable PmDc segment holds a sheet-metal style of supported prefix version.
-        PM_DC_SHEET_METAL_STYLES: pm_dc_sheet_metal_styles: "pm_dc_sheet_metal_styles" => crate::feature::sheet_metal::style::Style,
+        PM_DC_SHEET_METAL_STYLES: pm_dc_sheet_metal_styles => crate::feature::sheet_metal::style::Style,
         // Present when a readable PmDc segment holds a flange or contour-flange record.
-        PM_DC_SHEET_METAL_FLANGES: pm_dc_sheet_metal_flanges: "pm_dc_sheet_metal_flanges" => crate::feature::sheet_metal::flange::Flange,
+        PM_DC_SHEET_METAL_FLANGES: pm_dc_sheet_metal_flanges => crate::feature::sheet_metal::flange::Flange,
         // Optional: written only for FACE_TYPE records referenced as participants of a mirror feature.
-        PM_DC_SHEET_METAL_FACES: pm_dc_sheet_metal_faces: "pm_dc_sheet_metal_faces" => crate::feature::sheet_metal::flange::Flange,
+        PM_DC_SHEET_METAL_FACES: pm_dc_sheet_metal_faces => crate::feature::sheet_metal::flange::Flange,
         // Present when a PmApp segment (supported version) holds an unfold-rule record.
-        PM_APP_SHEET_METAL_UNFOLD_RULES: pm_app_sheet_metal_unfold_rules: "pm_app_sheet_metal_unfold_rules" => crate::feature::sheet_metal::unfold::Rule,
+        PM_APP_SHEET_METAL_UNFOLD_RULES: pm_app_sheet_metal_unfold_rules => crate::feature::sheet_metal::unfold::Rule,
         // Optional: unfold::parse_selection returns Ok(None) for non-matching SELECTION_TYPE records.
-        PM_APP_SHEET_METAL_UNFOLD_SELECTIONS: pm_app_sheet_metal_unfold_selections: "pm_app_sheet_metal_unfold_selections" => crate::feature::sheet_metal::unfold::Selection,
+        PM_APP_SHEET_METAL_UNFOLD_SELECTIONS: pm_app_sheet_metal_unfold_selections => crate::feature::sheet_metal::unfold::Selection,
         // Optional: written only when a rectangular pattern references operand records.
-        PM_DC_PATTERN_OPERANDS: pm_dc_pattern_operands: "pm_dc_pattern_operands" => crate::feature::pattern::NativeOperand,
+        PM_DC_PATTERN_OPERANDS: pm_dc_pattern_operands => crate::feature::pattern::NativeOperand,
         // Optional: written at Geometry depth when a wrapper property joins an external kernel link.
-        BODY_WRAPPER_LINKS: body_wrapper_links: "body_wrapper_links" => crate::feature::body_selection::WrapperLink,
+        BODY_WRAPPER_LINKS: body_wrapper_links => crate::feature::body_selection::WrapperLink,
         // Optional: written when a composite result-set member joins an external kernel link.
-        COMPOSITE_MEMBER_LINKS: composite_member_links: "composite_member_links" => crate::feature::composite::MemberLink,
+        COMPOSITE_MEMBER_LINKS: composite_member_links => crate::feature::composite::MemberLink,
         // Optional: written at Design depth when evaluations or current states name history states.
-        HISTORY_STATES: history_states: "history_states" => crate::design_v11::evaluations::HistoryState,
+        HISTORY_STATES: history_states => crate::design_v11::evaluations::HistoryState,
         // Present when an AmDc segment holds a readable constraint node record.
-        AM_DC_CONSTRAINTS: am_dc_constraints: "am_dc_constraints" => crate::native::AssemblyConstraintRecord,
+        AM_DC_CONSTRAINTS: am_dc_constraints => crate::native::AssemblyConstraintRecord,
         // Present when a readable AmDc segment holds a feature-item record.
-        AM_DC_FEATURE_ITEMS: am_dc_feature_items: "am_dc_feature_items" => crate::record_identity::Located<crate::assembly::features::FeatureItemPayload>,
+        AM_DC_FEATURE_ITEMS: am_dc_feature_items => crate::record_identity::Located<crate::assembly::features::FeatureItemPayload>,
         // Present when a readable AmDc segment holds a work-axis record.
-        AM_DC_WORK_AXES: am_dc_work_axes: "am_dc_work_axes" => PmDcFeatureProperty,
+        AM_DC_WORK_AXES: am_dc_work_axes => PmDcFeatureProperty,
         // Present when a readable AmDc segment holds a work-plane record.
-        AM_DC_WORK_PLANES: am_dc_work_planes: "am_dc_work_planes" => PmDcWorkPlane,
+        AM_DC_WORK_PLANES: am_dc_work_planes => PmDcWorkPlane,
         // Present when a readable AmDc segment holds a work-point record.
-        AM_DC_WORK_POINTS: am_dc_work_points: "am_dc_work_points" => PmDcFeatureProperty,
+        AM_DC_WORK_POINTS: am_dc_work_points => PmDcFeatureProperty,
     ],
     optional_ext: [
         // Optional: written when drawing segments contain recognized drawing records.
-        DRAWING_RECORDS: "drawing_records",
+        DRAWING_RECORDS,
         // Optional: written when drawing metadata section 9 contains references.
-        DRAWING_METADATA_REFERENCES: "drawing_metadata_references",
+        DRAWING_METADATA_REFERENCES,
         // Checked in drawing::validate_native when document_kind is drawing and segments exist.
-        DRAWING_REFERENCE_TABLES: "drawing_reference_tables",
+        DRAWING_REFERENCE_TABLES,
         // Optional: written only when a drawing record or metadata table is refused.
-        DRAWING_RECORD_ISSUES: "drawing_record_issues",
+        DRAWING_RECORD_ISSUES,
     ],
 }
 

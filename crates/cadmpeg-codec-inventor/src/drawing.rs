@@ -8,6 +8,7 @@ pub(crate) mod references;
 mod token_wire;
 mod validate;
 
+use crate::native::arena;
 use std::collections::BTreeMap;
 
 use cadmpeg_core::decode::{ArenaClass, DecodeContext};
@@ -81,28 +82,16 @@ impl Inventory<'_> {
         namespace: &mut NativeNamespace,
     ) -> Result<(), CodecError> {
         if !self.records.is_empty() {
-            namespace.set_arena(ctx, crate::validate::arena::DRAWING_RECORDS, &self.records)?;
+            namespace.set_arena(ctx, arena::DRAWING_RECORDS, &self.records)?;
         }
         if !self.references.is_empty() {
-            namespace.set_arena(
-                ctx,
-                crate::validate::arena::DRAWING_METADATA_REFERENCES,
-                &self.references,
-            )?;
+            namespace.set_arena(ctx, arena::DRAWING_METADATA_REFERENCES, &self.references)?;
         }
         if !self.reference_tables.is_empty() {
-            namespace.set_arena(
-                ctx,
-                crate::validate::arena::DRAWING_REFERENCE_TABLES,
-                &self.reference_tables,
-            )?;
+            namespace.set_arena(ctx, arena::DRAWING_REFERENCE_TABLES, &self.reference_tables)?;
         }
         if !self.issues.is_empty() {
-            namespace.set_arena(
-                ctx,
-                crate::validate::arena::DRAWING_RECORD_ISSUES,
-                &self.issues,
-            )?;
+            namespace.set_arena(ctx, arena::DRAWING_RECORD_ISSUES, &self.issues)?;
         }
         Ok(())
     }
