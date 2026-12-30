@@ -617,7 +617,7 @@ pub(crate) enum SweepTwist {
     Unstated,
     /// The whole turn, right-handed about the direction of the path.
     Angle(Angle),
-    /// The options have the form that holds a twist, and their values differ.
+    /// The options have the form that holds a twist, and their values differ or are negative.
     Conflicting,
 }
 

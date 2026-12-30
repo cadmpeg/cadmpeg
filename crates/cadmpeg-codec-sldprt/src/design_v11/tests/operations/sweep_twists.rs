@@ -67,7 +67,8 @@ fn the_twist_of_a_sweep_is_its_dimension_where_that_holds_the_angle() {
     for radius in [None, Some(4.0)] {
         for (twist, bound) in [
             (FRAC_PI_2, true),
-            (-FRAC_PI_2, false),
+            (FRAC_PI_2 + 5.0e-4, true),
+            (FRAC_PI_2 + 2.0e-3, false),
             (5.0 * PI, false),
             (0.0, false),
         ] {

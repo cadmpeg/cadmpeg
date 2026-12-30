@@ -63,7 +63,8 @@ fn twist(frame: &[u8]) -> Option<SweepTwist> {
     }
     let twist = View::f64_le_at(frame, options::TWIST)?;
     let turns = View::f64_le_at(frame, options::TURNS)?;
-    let angle = same_twist(twist, turns * std::f64::consts::TAU)
+    // Which way a negative value turns is not established.
+    let angle = (twist >= 0.0 && same_twist(twist, turns * std::f64::consts::TAU))
         .then_some(twist)
         .and_then(Angle::new);
     Some(angle.map_or(SweepTwist::Conflicting, SweepTwist::Angle))
@@ -265,16 +266,12 @@ mod tests {
     #[test]
     fn the_options_state_a_twist_that_agrees_with_its_turns() {
         use std::f64::consts::{FRAC_PI_2, PI};
-        for (twist, turns) in [
-            (FRAC_PI_2, 0.25),
-            (5.0 * PI, 2.5),
-            (-3.0 * PI, -1.5),
-            (0.0, 0.0),
-        ] {
+        for (twist, turns) in [(FRAC_PI_2, 0.25), (5.0 * PI, 2.5), (0.0, 0.0)] {
             let stated = SweepTwist::Angle(Angle::new(twist).unwrap());
             assert_eq!(twist_of(twist, turns, |_| {}), stated);
         }
         for (twist, turns) in [
+            (-3.0 * PI, -1.5),
             (FRAC_PI_2, 0.5),
             (FRAC_PI_2, -0.25),
             (FRAC_PI_2, 0.0),

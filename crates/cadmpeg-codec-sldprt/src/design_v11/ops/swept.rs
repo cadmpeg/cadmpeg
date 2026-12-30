@@ -385,7 +385,8 @@ impl Reader<'_> {
 }
 
 const EPS_SECTION_DIAMETER_MM: f64 = 1.0e-6;
-const EPS_TWIST_DIMENSION_RAD: f64 = 1.0e-6;
+/// The dimension of a twist can be rounded as it is shown.
+const EPS_TWIST_DIMENSION_RAD: f64 = 1.0e-3;
 
 /// The path of a sweep along edges of the model: the second of the two groups of its object. The
 /// first one is the section.

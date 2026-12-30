@@ -69,13 +69,14 @@ fn twist_of(turns: &[f64]) -> (Option<Twist>, bool) {
 #[test]
 fn the_options_of_a_sweep_state_its_twist() {
     use cadmpeg_ir::scalar::Angle;
-    for turns in [0.25, 2.5, -1.5] {
+    for turns in [0.25, 2.5] {
         let angle = Angle::new(turns * std::f64::consts::TAU).unwrap();
         let twist = Some(Twist::Angle(Dimension::Literal(angle)));
         assert_eq!(twist_of(&[turns]), (twist.clone(), true));
         assert_eq!(twist_of(&[turns, turns]), (twist, true));
     }
     assert_eq!(twist_of(&[0.25, 2.5]), (None, true));
+    assert_eq!(twist_of(&[-1.5]), (None, true));
 }
 
 fn check_circular_section(sweep_class: &str) {
