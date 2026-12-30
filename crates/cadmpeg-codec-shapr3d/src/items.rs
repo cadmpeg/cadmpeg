@@ -933,7 +933,7 @@ mod tests {
 
     fn read_items(db: &SqliteDb<'_>, settings: &BTreeMap<String, String>) -> WorkspaceItems {
         let names = HistoryNameTable::load(db).unwrap();
-        let calls = names::read_calls(db).unwrap();
+        let calls = crate::history::read_calls(db).unwrap();
         let replay = names::replay_instances(&calls, &names).unwrap();
         read_workspace_items_with_history(db, settings, &names, &calls, &replay).unwrap()
     }
@@ -1357,7 +1357,7 @@ mod tests {
                 without_rowid: false,
                 rows: vec![
                     (1, vec![Field::Int(1), Field::Int(0), Field::Text(r#"{"children":[10]}"#)]),
-                    (10, vec![Field::Int(10), Field::Int(2), Field::Text(r#"{"functionName":"MaterializeImportedBodies","stepName":"Import"}"#)]),
+                    (10, vec![Field::Int(10), Field::Int(2), Field::Text(r#"{"functionName":"MaterializeImportedBodies","stepName":"Import","parameters":[]}"#)]),
                 ],
             },
             TableData {
@@ -1450,7 +1450,7 @@ mod tests {
                 without_rowid: false,
                 rows: vec![
                     (1, vec![Field::Int(1), Field::Int(0), Field::Text(r#"{"children":[10]}"#)]),
-                    (10, vec![Field::Int(10), Field::Int(2), Field::Text(r#"{"functionName":"MaterializeImportedBodies","stepName":"Import"}"#)]),
+                    (10, vec![Field::Int(10), Field::Int(2), Field::Text(r#"{"functionName":"MaterializeImportedBodies","stepName":"Import","parameters":[]}"#)]),
                 ],
             },
             TableData {

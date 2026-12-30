@@ -32,7 +32,7 @@ use cadmpeg_ir::CadIr;
 use cadmpeg_ir::ExternalDocument;
 
 use crate::loss::Shapr3dLossCode;
-use crate::names::{CallTable, HistoryNameTable, ReplayResult};
+use crate::names::{self, CallTable, HistoryNameTable, ReplayResult, StepOrder};
 use crate::sqlite::SqliteDb;
 
 use self::dispatch::{decode_step, HistoryContext, OutputCtx};
@@ -52,6 +52,23 @@ pub(crate) struct HistoryInputs<'a> {
     pub(crate) bodies_by_instance: &'a BTreeMap<(i64, i64), BodyId>,
     pub(crate) partition_topologies: &'a BTreeMap<i64, PartitionTopology>,
     pub(crate) imported_topologies: &'a BTreeMap<i64, (BodyId, PartitionTopology)>,
+}
+
+/// The call table of the workspace, ranked by the steps of its history tree.
+pub(crate) fn read_calls(db: &SqliteDb<'_>) -> Result<CallTable, cadmpeg_core::CodecError> {
+    let mut steps = StepOrder {
+        order: Vec::new(),
+        ops: BTreeMap::new(),
+        scan_capped: false,
+    };
+    if let Some(tree) = HistoryTree::load(db, &BTreeMap::new())? {
+        steps.scan_capped = tree.scan_capped;
+        for step in tree.steps {
+            steps.order.push(step.id);
+            steps.ops.insert(step.id, step.op_name);
+        }
+    }
+    names::read_calls(db, steps)
 }
 
 /// Decode `HistoryTreeNodes` into CADIR design containers, parameters, and

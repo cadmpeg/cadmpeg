@@ -593,8 +593,8 @@ fn read_construction_row(
     if let Some(elements) = value.get("elements").and_then(Value::as_array) {
         for element in elements {
             let id = element
-                .get("id")
-                .and_then(ids::json_id_key)
+                .as_object()
+                .and_then(|object| ids::field_id_key(object, "id"))
                 .or_else(|| ids::json_id_key(element));
             if let Some(id) = id {
                 acc.construction_ids.insert(id);

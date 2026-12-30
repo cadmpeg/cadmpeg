@@ -278,7 +278,7 @@ struct SharedHistory {
 impl SharedHistory {
     fn load(db: &SqliteDb<'_>, losses: &mut Vec<LossNote>) -> Result<Self, CodecError> {
         let names = workspace_part("HistoryNames table", HistoryNameTable::load(db), losses)?;
-        let calls = workspace_part("call records", names::read_calls(db), losses)?;
+        let calls = workspace_part("call records", history::read_calls(db), losses)?;
         let scan_capped = names
             .as_ref()
             .is_some_and(|table| table.scan_capped() || table.dedup_capped())

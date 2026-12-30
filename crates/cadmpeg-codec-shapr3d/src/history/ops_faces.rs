@@ -597,21 +597,24 @@ fn negate_to_positive(dim: Dimension<Length>) -> Option<Dimension<PositiveLength
     }
 }
 
-/// Keeps a parameter whose value differs from `default` as a native option.
-fn retain_unless(
+/// Keeps a parameter whose value differs from `default` as a native option,
+/// and says whether it did.
+pub(super) fn retain_unless(
     ctx: &HistoryContext<'_>,
     step: &StepNode,
     index: usize,
     default: &TypedValue,
     key: &str,
     options: &mut NativeOptions,
-) {
+) -> bool {
     let value = ctx
         .param_literal(step, index)
         .filter(|value| *value != default);
-    if let Some(option) = value.and_then(TypedValue::to_native_option) {
-        insert_native_option(options, key, option);
-    }
+    let Some(option) = value.and_then(TypedValue::to_native_option) else {
+        return false;
+    };
+    insert_native_option(options, key, option);
+    true
 }
 
 pub(super) fn retain_non_unset(
@@ -620,6 +623,6 @@ pub(super) fn retain_non_unset(
     index: usize,
     key: &str,
     options: &mut NativeOptions,
-) {
-    retain_unless(ctx, step, index, &TypedValue::Unset, key, options);
+) -> bool {
+    retain_unless(ctx, step, index, &TypedValue::Unset, key, options)
 }
