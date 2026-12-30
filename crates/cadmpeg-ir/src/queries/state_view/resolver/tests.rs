@@ -936,6 +936,16 @@ fn composing_from_the_parent_alone_keeps_equal_records_and_duplicates_alike() {
     assert_eq!(text(&state), text(&shared));
     assert_eq!(state.records().points.len(), 1);
 
+    // Into an empty arena the last of two records goes, also where they compare equal.
+    let signed = [point(1, 0.0), point(1, -0.0)];
+    let mut hashed = 0;
+    let composed = composed_arena(&[], &HashSet::default(), &signed, &mut hashed);
+    let mut arena = SharedArena::from_slice(&[]);
+    upsert_arena(&mut arena, &mut None, &signed, &mut hashed);
+    let text = |points: &[crate::topology::Point]| serde_json::to_string(points).unwrap();
+    assert_eq!(text(&composed), text(&arena.to_vec()));
+    assert_eq!(text(&composed), text(&signed[1..]));
+
     // A composed state holds each identity once, so two of one are given to both ways directly.
     let twice = [
         body(1, Some("first")),

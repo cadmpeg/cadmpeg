@@ -287,14 +287,16 @@ fn composed_arena<T: ArenaRecord + PartialEq + Clone>(
         }
         out.push(record.clone());
     }
+    let nothing_held = out.is_empty();
     for record in incoming {
         let Some(slot) = slots.get_mut(record.record_identity()) else {
             continue;
         };
         if let Some(held) = slot.and_then(|slot| out.get_mut(slot)) {
-            // As in `upsert_arena`, a record that compares equal stays: equal is not identical
-            // where a zero has a sign.
-            if *held != *record {
+            // As in `upsert_arena`, a held record that compares equal stays, and of several
+            // records for an empty arena the last one holds: equal is not identical where a zero
+            // has a sign.
+            if nothing_held || *held != *record {
                 *held = record.clone();
             }
         } else {
@@ -334,7 +336,7 @@ macro_rules! shared_topology_impl {
         /// The records of `base` with `delta` applied, without sharing any of them.
         fn composed_topology(base: &Topology, delta: &StateDelta, hashed: &mut usize) -> Topology {
             let removed: HashSet<&str, FastBuildHasher> =
-                delta.removed.iter().map(record_ref_id).collect();
+                delta.removed.iter().map(RecordRef::id).collect();
             *hashed += delta.removed.len();
             Topology {
                 $($field: composed_arena(
