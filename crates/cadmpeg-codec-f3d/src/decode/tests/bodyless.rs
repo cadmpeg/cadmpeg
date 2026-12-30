@@ -511,6 +511,7 @@ fn bodyless_material_losses_survive_appearance_reconciliation() {
     ));
     let note = F3dLossCode::MaterialNotTransferred.note("bodyless material loss");
     let mut inputs = super::super::DeferredBodylessInputs {
+        untransferred_brep: Vec::new(),
         model_body_maps_empty: false,
         model_body_maps_explicitly_empty: false,
         has_appearance: false,
