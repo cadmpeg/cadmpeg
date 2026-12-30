@@ -2,7 +2,7 @@
 //! Strict sequential parser for `Display/Styles/Library<n>` and
 //! `Display/Styles/DefaultStyles` (`docs/formats/solidedge.md` §16.2).
 
-use cadmpeg_core::decode::{utf16le_lossy, View};
+use cadmpeg_core::decode::{utf16le_checked, View};
 use cadmpeg_ir::topology::Color;
 
 use super::{read_f32, read_u32};
@@ -71,24 +71,30 @@ pub(crate) fn parse_default_styles(bytes: &[u8]) -> Option<DefaultStyles> {
     })
 }
 
-/// The style records of a library, up to the first one that does not read, and
-/// the reason why the reading stops there.
-pub(crate) fn parse_library(bytes: &[u8]) -> (Vec<StyleRecord>, Option<String>) {
+/// The style records of a library, up to the first one that does not read,
+/// the reason why the reading stops there, and how many UTF-16LE strings
+/// contained malformed code units replaced with U+FFFD.
+pub(crate) fn parse_library(bytes: &[u8]) -> (Vec<StyleRecord>, Option<String>, usize) {
     let mut pos = 0usize;
     let mut records = Vec::new();
+    let mut bad_utf16 = 0usize;
     while pos < bytes.len() {
-        match parse_record(bytes, pos) {
+        match parse_record(bytes, pos, &mut bad_utf16) {
             Ok((record, next)) => {
                 records.push(record);
                 pos = next;
             }
-            Err(error) => return (records, Some(error)),
+            Err(error) => return (records, Some(error), bad_utf16),
         }
     }
-    (records, None)
+    (records, None, bad_utf16)
 }
 
-fn parse_record(bytes: &[u8], start: usize) -> Result<(StyleRecord, usize), String> {
+fn parse_record(
+    bytes: &[u8],
+    start: usize,
+    bad_utf16: &mut usize,
+) -> Result<(StyleRecord, usize), String> {
     let end = start
         .checked_add(hdr::LEN)
         .ok_or_else(|| format!("style header overflow at {start}"))?;
@@ -108,7 +114,7 @@ fn parse_record(bytes: &[u8], start: usize) -> Result<(StyleRecord, usize), Stri
     let key = read_u32(bytes, start + hdr::KEY)?;
     let (name, mut p) = crate::counted_span(bytes, start + hdr::NAME_UNITS, 2)
         .ok_or_else(|| format!("truncated style name at {end}"))?;
-    let name = decode_utf16le_trimmed(name);
+    let name = decode_utf16le_trimmed(name, bad_utf16);
 
     // 16 opaque bytes, five RGBA colour vectors (80 bytes), four scalars (16 bytes), one u32.
     let fixed_end = p
@@ -138,7 +144,7 @@ fn parse_record(bytes: &[u8], start: usize) -> Result<(StyleRecord, usize), Stri
             if version == 0 && slot == 3 && matches!(read_u32(bytes, p), Ok(16 | 20)) {
                 break;
             }
-            p = texture_slot(bytes, p, version, false, &mut images)?;
+            p = texture_slot(bytes, p, version, false, &mut images, bad_utf16)?;
         }
         while !has_common_sig(bytes, p, COMMON_OFFSET)
             && !has_common_sig(bytes, p, COMMON_SHORT_OFFSET)
@@ -151,7 +157,7 @@ fn parse_record(bytes: &[u8], start: usize) -> Result<(StyleRecord, usize), Stri
     } else if !has_common_sig(bytes, p, COMMON_OFFSET)
         && !has_common_sig(bytes, p, COMMON_SHORT_OFFSET)
     {
-        p = texture_slot(bytes, p, version, true, &mut images)?;
+        p = texture_slot(bytes, p, version, true, &mut images, bad_utf16)?;
     }
 
     if !has_common_sig(bytes, p, COMMON_OFFSET) && has_common_sig(bytes, p, COMMON_SHORT_OFFSET) {
@@ -183,7 +189,7 @@ fn parse_record(bytes: &[u8], start: usize) -> Result<(StyleRecord, usize), Stri
                     .filter(|&limit| limit <= bytes.len())
                     .ok_or_else(|| format!("truncated view style colour block at {p}"))?;
             } else {
-                p = texture_slot(bytes, p, version, true, &mut images)?;
+                p = texture_slot(bytes, p, version, true, &mut images, bad_utf16)?;
                 if View::u32_le_at(bytes, p) == Some(0) {
                     p = p
                         .checked_add(4)
@@ -200,7 +206,7 @@ fn parse_record(bytes: &[u8], start: usize) -> Result<(StyleRecord, usize), Stri
                                 .ok_or_else(|| {
                                     format!("truncated view environment header at {p}")
                                 })?;
-                            p = image_path(bytes, p, 56, &mut images)?;
+                            p = image_path(bytes, p, 56, &mut images, bad_utf16)?;
                         }
                         0 => {
                             p = p
@@ -253,6 +259,7 @@ fn texture_slot(
     version: u8,
     allow_zero: bool,
     images: &mut Vec<String>,
+    bad_utf16: &mut usize,
 ) -> Result<usize, String> {
     let tag = read_u32(bytes, at)?;
     let p = at + 4;
@@ -262,7 +269,7 @@ fn texture_slot(
             .filter(|&limit| limit <= bytes.len())
             .ok_or_else(|| format!("truncated empty texture slot at {at}")),
         0 if version == 0 || allow_zero => Ok(p),
-        1 | 2 => image_path(bytes, p, 4, images),
+        1 | 2 => image_path(bytes, p, 4, images, bad_utf16),
         other => Err(format!("unknown texture slot tag {other} at {at}")),
     }
 }
@@ -274,6 +281,7 @@ fn image_path(
     at: usize,
     tail: usize,
     images: &mut Vec<String>,
+    bad_utf16: &mut usize,
 ) -> Result<usize, String> {
     let (path, end) = at
         .checked_add(72)
@@ -281,7 +289,7 @@ fn image_path(
         .and_then(|(path, end)| Some((path, end.checked_add(tail)?)))
         .filter(|&(_, end)| end <= bytes.len())
         .ok_or_else(|| format!("truncated image slot at {at}"))?;
-    images.push(decode_utf16le_trimmed(path));
+    images.push(decode_utf16le_trimmed(path, bad_utf16));
     Ok(end)
 }
 
@@ -291,11 +299,12 @@ fn skip_counted_block(bytes: &[u8], at: usize) -> Result<usize, String> {
         .ok_or_else(|| format!("truncated counted block at {at}"))
 }
 
-fn decode_utf16le_trimmed(bytes: &[u8]) -> String {
-    utf16le_lossy(bytes)
-        .trim_end_matches('\0')
-        .trim()
-        .to_owned()
+fn decode_utf16le_trimmed(bytes: &[u8], bad_utf16: &mut usize) -> String {
+    let (text, replaced) = utf16le_checked(bytes);
+    if replaced {
+        *bad_utf16 += 1;
+    }
+    text.trim_end_matches('\0').trim().to_owned()
 }
 
 #[cfg(test)]
@@ -345,4 +354,20 @@ pub(crate) fn synthetic_face_style(
     out.extend_from_slice(&[1, 2, 3, 4]);
     out.push(RECORD_END);
     out
+}
+
+#[cfg(test)]
+mod tests {
+    use super::{parse_library, synthetic_face_style};
+
+    #[test]
+    fn malformed_utf16_style_name_counts_bad_utf16() {
+        let mut bytes = synthetic_face_style(7, "A", [1.0, 0.0, 0.0, 1.0], 0.0);
+        // Overwrite the first UTF-16LE code unit of the style name (after 16-byte header + 4-byte count) with 0xD800.
+        bytes[20..22].copy_from_slice(&0xD800_u16.to_le_bytes());
+        let (records, error, bad_utf16) = parse_library(&bytes);
+        assert!(error.is_none(), "unexpected parse error: {error:?}");
+        assert_eq!(records.len(), 1);
+        assert_eq!(bad_utf16, 1);
+    }
 }

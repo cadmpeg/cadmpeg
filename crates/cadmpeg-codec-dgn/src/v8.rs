@@ -13,7 +13,7 @@ use cadmpeg_container::property_set::{
     DOCUMENT_SUMMARY_INFORMATION, PID_CODE_PAGE, SUMMARY_INFORMATION,
 };
 use cadmpeg_core::container::ContainerRole;
-use cadmpeg_core::decode::{u64_from_index, utf16le_lossy, DecodeContext, ExpandSpec, View};
+use cadmpeg_core::decode::{u64_from_index, utf16le_checked, DecodeContext, ExpandSpec, View};
 use cadmpeg_core::text::NonBlankString;
 use cadmpeg_core::CodecError;
 use cadmpeg_ir::assets::{Asset, AssetContent, AssetData, AssetId};
@@ -301,6 +301,7 @@ struct ModelTextFields {
     description: Option<String>,
     master_unit: Option<String>,
     sub_unit: Option<String>,
+    bad_utf16: usize,
 }
 
 fn parse_model_text_fields(buf: &[u8]) -> ModelTextFields {
@@ -343,23 +344,30 @@ fn parse_model_text_fields(buf: &[u8]) -> ModelTextFields {
             offset += 4;
             continue;
         }
-        let text = utf16le_lossy(utf16_bytes)
-            .trim_end_matches('\0')
-            .trim()
-            .to_owned();
+        let (decoded, replaced) = utf16le_checked(utf16_bytes);
+        let text = decoded.trim_end_matches('\0').trim().to_owned();
         if !text.is_empty() {
-            match field_id {
-                MODEL_FIELD_NAME if fields.name.is_none() => fields.name = Some(text),
+            let stored = match field_id {
+                MODEL_FIELD_NAME if fields.name.is_none() => {
+                    fields.name = Some(text);
+                    true
+                }
                 MODEL_FIELD_DESCRIPTION if fields.description.is_none() => {
                     fields.description = Some(text);
+                    true
                 }
                 MODEL_FIELD_MASTER_UNIT if fields.master_unit.is_none() => {
                     fields.master_unit = Some(text);
+                    true
                 }
                 MODEL_FIELD_SUB_UNIT if fields.sub_unit.is_none() => {
                     fields.sub_unit = Some(text);
+                    true
                 }
-                _ => {}
+                _ => false,
+            };
+            if stored && replaced {
+                fields.bad_utf16 += 1;
             }
         }
         offset = val_end;
@@ -398,6 +406,12 @@ pub(crate) fn read_models(
             Ok(view) => match inflate_dgn_stream(ctx, view, 0)? {
                 Ok(buf) => {
                     let fields = parse_model_text_fields(&buf);
+                    if fields.bad_utf16 > 0 {
+                        losses.push(DgnLossCode::MetadataUnreadable.note(format!(
+                            "`{path}` contains {} model header field(s) with malformed UTF-16LE text",
+                            fields.bad_utf16
+                        )));
+                    }
                     if let Some(name) = fields.name {
                         names.push(name);
                     }
@@ -809,5 +823,28 @@ pub(crate) fn record_pending_streams(
         losses.push(DgnLossCode::ModelMetadataPending.note(format!(
             "{table_streams} V8 non-model/session stream(s) ({table_bytes} bytes) are not decoded"
         )));
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::{parse_model_text_fields, MODEL_FIELD_NAME, MODEL_TEXT_MARKER, MODEL_TEXT_PREFIX};
+
+    #[test]
+    fn malformed_utf16_model_text_field_counts_bad_utf16() {
+        let mut units: Vec<u16> = "Mod".encode_utf16().collect();
+        units.push(0xD800);
+        let mut payload = MODEL_TEXT_PREFIX.to_vec();
+        for unit in units {
+            payload.extend_from_slice(&unit.to_le_bytes());
+        }
+        let mut buf = vec![0u8, 0];
+        buf.extend_from_slice(&MODEL_TEXT_MARKER.to_le_bytes());
+        buf.extend_from_slice(&MODEL_FIELD_NAME.to_le_bytes());
+        buf.extend_from_slice(&u32::try_from(payload.len()).unwrap().to_le_bytes());
+        buf.extend_from_slice(&payload);
+        let fields = parse_model_text_fields(&buf);
+        assert_eq!(fields.name.as_deref(), Some("Mod\u{fffd}"));
+        assert_eq!(fields.bad_utf16, 1);
     }
 }

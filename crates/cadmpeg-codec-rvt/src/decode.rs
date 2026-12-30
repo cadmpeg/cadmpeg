@@ -304,6 +304,11 @@ fn read_transmission_data(
                 cadmpeg_core::nonblank_const!("rvt.external_reference_count"),
                 ref_count.to_string(),
             );
+            if meta.encoding_replaced {
+                losses.push(RvtLossCode::TransmissionDataUnreadable.note(
+                    "`TransmissionData` contains malformed UTF-16LE text replaced with U+FFFD",
+                ));
+            }
             if ref_count > 0 {
                 losses.push(RvtLossCode::ExternalReferencesPending.note(format!(
                     "`TransmissionData` lists {ref_count} external file reference(s); external links are not decoded"
