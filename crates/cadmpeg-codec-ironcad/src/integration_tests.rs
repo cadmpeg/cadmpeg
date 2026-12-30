@@ -464,21 +464,7 @@ fn a_brep_data_frame_that_does_not_read_is_one_unreadable_give_up() {
 
 fn box_with_broken_chain(stream: &str) -> Vec<u8> {
     let mut bytes = corpus(BOX);
-    let name = stream
-        .encode_utf16()
-        .chain([0])
-        .flat_map(u16::to_le_bytes)
-        .collect::<Vec<_>>();
-    let name_length = u16::try_from(name.len()).unwrap().to_le_bytes();
-    let entries = (0..bytes.len().saturating_sub(128))
-        .filter(|&at| {
-            bytes[at..at + name.len()] == name[..] && bytes[at + 64..at + 66] == name_length
-        })
-        .collect::<Vec<_>>();
-    let [entry] = entries.as_slice() else {
-        panic!("one `{stream}` directory entry: {entries:?}");
-    };
-    bytes[entry + 116..entry + 120].copy_from_slice(&0x00ff_fff0_u32.to_le_bytes());
+    cadmpeg_test_support::compound::break_stream_chain(&mut bytes, stream);
     bytes
 }
 

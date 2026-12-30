@@ -833,3 +833,26 @@ mod release_e2e_tests {
         );
     }
 }
+
+#[test]
+fn a_stream_with_a_broken_chain_is_given_up_and_reported_once() {
+    let preview = build_revit_preview_stream(&minimal_png(16, 16));
+    let mut bytes = build_cfb(&[
+        CfbNode::stream("BasicFileInfo", b"abc"),
+        CfbNode::stream("RevitPreview4.0", &preview),
+        CfbNode::storage("Partitions", vec![CfbNode::stream("0", b"abc")]),
+    ]);
+    cadmpeg_test_support::compound::break_stream_chain(&mut bytes, "BasicFileInfo");
+    let decoded = decode_bytes(&bytes, DecodeDepth::Design);
+    let losses = &decoded.report().losses;
+    assert!(!losses
+        .iter()
+        .any(|note| RvtLossCode::ContainerNoncanonical.matches(note)));
+    assert_eq!(
+        losses
+            .iter()
+            .filter(|note| note.code.local_code() == "record.unreadable")
+            .count(),
+        1
+    );
+}

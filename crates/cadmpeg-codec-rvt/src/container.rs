@@ -6,14 +6,15 @@
 use std::collections::BTreeMap;
 
 use cadmpeg_container::compound::{
-    CompoundEntry, CompoundPrefixProbe, CompoundSnapshot, CompoundStreamEntry,
+    CompoundEntry, CompoundPrefixProbe, CompoundSnapshot, CompoundStreamEntry, CompoundStreamId,
 };
 use cadmpeg_core::container::ContainerRole;
-use cadmpeg_core::decode::{DecodeContext, View};
+use cadmpeg_core::decode::{ArenaClass, DecodeContext, View};
 use cadmpeg_core::text::NonBlankString;
 use cadmpeg_core::CodecError;
 use cadmpeg_ir::codec::Confidence;
 use cadmpeg_ir::report::loss::LossNote;
+use cadmpeg_ir::unknown::part::Part;
 use cadmpeg_ir::{ContainerKind, ContainerSummary};
 
 use crate::basic_file_info::{self, BasicFileInfo, MAX_BASIC_FILE_INFO_BYTES};
@@ -155,12 +156,23 @@ pub(crate) fn read_basic_file_info(
     }
 }
 
+/// The container deviations, less the broken chains of the streams that
+/// `given_up` reports.
 pub(crate) fn deviation_losses<'s>(
     snapshot: &'s CompoundSnapshot<'_>,
+    given_up: impl Fn(CompoundStreamId) -> bool + 's,
 ) -> impl Iterator<Item = LossNote> + 's {
     snapshot
-        .deviation_notes(|_| false)
+        .deviation_notes(given_up)
         .map(|note| RvtLossCode::ContainerNoncanonical.note(note))
+}
+
+/// The part that a stream is when its bytes cannot be taken.
+pub(crate) fn stream_part<'a>(entry: &CompoundStreamEntry, bytes: &'a [u8]) -> Part<'a> {
+    Part::at("rvt", "stream", 0, bytes, [ArenaClass::Model])
+        .named(entry.path())
+        .in_stream(cadmpeg_ir::stream_name!("rvt:").with_suffix(entry.path()))
+        .digest_only()
 }
 
 pub(crate) fn summary(
@@ -168,7 +180,7 @@ pub(crate) fn summary(
     root: View<'_>,
 ) -> Result<ContainerSummary, CodecError> {
     let snapshot = open(ctx, root)?;
-    let mut losses: Vec<LossNote> = deviation_losses(&snapshot).collect();
+    let mut losses: Vec<LossNote> = deviation_losses(&snapshot, |_| false).collect();
     let basic_info = read_basic_file_info(ctx, &snapshot, &mut losses)?;
     let kind = classify_kind(&snapshot, basic_info.as_ref());
     let mut declared = Vec::new();

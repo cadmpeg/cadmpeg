@@ -3,6 +3,7 @@
 
 use std::collections::BTreeMap;
 
+use cadmpeg_container::compound::ledger::StreamLedger;
 use cadmpeg_core::decode::{ArenaClass, DecodeContext, View};
 use cadmpeg_core::text::NonBlankString;
 use cadmpeg_core::CodecError;
@@ -10,6 +11,7 @@ use cadmpeg_ir::codec::{Confidence, DecodeBody, Decoded};
 use cadmpeg_ir::ids::ProductDefinitionId;
 use cadmpeg_ir::report::decode::DecodeTransfer;
 use cadmpeg_ir::report::loss::LossNote;
+use cadmpeg_ir::unknown::part::GivenUpPart;
 use cadmpeg_ir::ExternalDocument;
 use cadmpeg_ir::SourceMeta;
 use cadmpeg_ir::{CadIr, ContainerKind, ContainerSummary, SourceFidelity};
@@ -213,7 +215,10 @@ fn decode_v7(ctx: &DecodeContext<'_>, root: View<'_>, tcb: &v7::V7Tcb) -> Decode
 
 fn decode_v8(ctx: &DecodeContext<'_>, root: View<'_>) -> Result<Decoded, CodecError> {
     let snapshot = v8::open(ctx, root)?;
-    let mut losses: Vec<LossNote> = v8::deviation_losses(&snapshot).collect();
+    let mut ledger = StreamLedger::default();
+    ledger.inventory_damaged(&snapshot, v8::stream_part)?;
+    let mut losses: Vec<LossNote> =
+        v8::deviation_losses(&snapshot, |id| ledger.failure(id).is_some()).collect();
     let mut attributes: BTreeMap<NonBlankString, String> = BTreeMap::new();
     let mut declared: Vec<(NonBlankString, String)> = Vec::new();
     let mut ir = CadIr::empty();
@@ -244,9 +249,16 @@ fn decode_v8(ctx: &DecodeContext<'_>, root: View<'_>) -> Result<Decoded, CodecEr
         dialect::layers(DgnVersion::V8, declared),
         attributes,
     ));
-    let source_fidelity = SourceFidelity::for_root(root);
+    let mut source_fidelity = SourceFidelity::for_root(root);
     let mut body = DecodeBody::new(DecodeTransfer::at(ctx.depth(), false));
     body.losses = losses;
+    GivenUpPart::commit_all(
+        ledger.give_ups(ctx, false)?,
+        ctx,
+        &mut ir,
+        &mut source_fidelity,
+        &mut body.losses,
+    )?;
     Ok(Decoded {
         ir,
         body,

@@ -93,3 +93,23 @@ fn sector_mut(file: &mut [u8], sector: usize) -> &mut [u8] {
     let start = (sector + 1) * CFB_SECTOR;
     &mut file[start..start + CFB_SECTOR]
 }
+
+/// Points the sector chain of the one stream named `name` outside the file.
+pub fn break_stream_chain(bytes: &mut [u8], name: &str) {
+    let encoded = name
+        .encode_utf16()
+        .chain([0])
+        .flat_map(u16::to_le_bytes)
+        .collect::<Vec<_>>();
+    let encoded_length = u16::try_from(encoded.len()).expect("a directory name is short");
+    let entries = (0..bytes.len().saturating_sub(128))
+        .filter(|&at| {
+            bytes[at..at + encoded.len()] == encoded[..]
+                && bytes[at + 64..at + 66] == encoded_length.to_le_bytes()
+        })
+        .collect::<Vec<_>>();
+    let [entry] = entries.as_slice() else {
+        panic!("one `{name}` directory entry: {entries:?}");
+    };
+    put_u32(bytes, entry + 116, 0x00ff_fff0);
+}

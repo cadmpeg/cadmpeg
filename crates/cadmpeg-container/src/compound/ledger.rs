@@ -108,6 +108,26 @@ impl<'a> StreamLedger<'a> {
         Ok(())
     }
 
+    /// Lists every stream of `snapshot` whose sector chain does not read.
+    ///
+    /// # Errors
+    ///
+    /// See [`StreamLedger::inventory`].
+    pub fn inventory_damaged(
+        &mut self,
+        snapshot: &CompoundSnapshot<'a>,
+        part: impl Fn(&CompoundStreamEntry, &'a [u8]) -> Part<'a>,
+    ) -> Result<(), CodecError> {
+        for entry in snapshot.entries() {
+            if let CompoundEntry::Stream(entry) = entry {
+                if entry.chain_error().is_some() {
+                    self.inventory(snapshot, entry, |bytes| part(entry, bytes), None)?;
+                }
+            }
+        }
+        Ok(())
+    }
+
     /// Adds the outcomes of parts that a stream frames.
     pub fn add(&mut self, outcomes: impl IntoIterator<Item = PartOutcome<'a>>) {
         self.framed.extend(outcomes);
