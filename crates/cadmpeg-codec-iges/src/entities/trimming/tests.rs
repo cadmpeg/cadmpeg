@@ -1317,6 +1317,7 @@ fn boundary_clustering_chain_uses_no_call_stack_depth() {
 mod parameter_preference;
 
 mod pcurve_admission;
+mod pcurve_probe;
 
 #[test]
 fn source_control_interval_fallback_projects_the_trimmed_face() {

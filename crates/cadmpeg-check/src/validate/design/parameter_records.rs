@@ -168,18 +168,20 @@ fn check_owner(
         Some(ParameterOwner::Feature(feature)) => {
             let feature = feature.as_str();
             if !index.features.contains_key(feature) {
-                super::error(
+                super::missing_record(
                     findings,
                     id,
+                    feature,
                     cadmpeg_ir::rule!(
                         "design.parameter-owner-no-feature-design",
                         "parameter's owner {feature} is no feature of the design"
                     ),
                 );
             } else if !may_be_in(index, MemberKey::Feature(feature), scope) {
-                super::error(
+                super::missing_record(
                     findings,
                     id,
+                    feature,
                     cadmpeg_ir::rule!(
                         "design.parameter-owner-no-feature-scope",
                         "parameter's owner {feature} is no feature of its scope {scope}"
@@ -190,9 +192,10 @@ fn check_owner(
         Some(ParameterOwner::Container(container)) => {
             let container = container.as_str();
             match index.containers.get(container) {
-                None => super::error(
+                None => super::missing_record(
                     findings,
                     id,
+                    container,
                     cadmpeg_ir::rule!(
                         "design.parameter-owner-no-container-design",
                         "parameter's owner {container} is no container of the design"
@@ -209,9 +212,10 @@ fn check_owner(
                 Some(Container::Ordered { .. } | Container::Unstated { .. })
                     if !may_be_in(index, MemberKey::Container(container), scope) =>
                 {
-                    super::error(
+                    super::missing_record(
                         findings,
                         id,
+                        container,
                         cadmpeg_ir::rule!(
                             "design.parameter-owner-no-container-scope",
                             "parameter's owner {container} is no container of its scope {scope}"
@@ -329,9 +333,10 @@ fn check_spreadsheets(index: &DesignRecords<'_>, findings: &mut Vec<Finding>) {
     for (sheet, features) in &naming {
         if !sheets.contains(sheet) {
             for feature in features {
-                super::error(
+                super::missing_record(
                     findings,
                     feature,
+                    sheet,
                     cadmpeg_ir::rule!(
                         "design.feature-spreadsheet-no-spreadsheet-design",
                         "feature's spreadsheet {sheet} is no spreadsheet of the design"
@@ -374,10 +379,10 @@ fn check_spreadsheets(index: &DesignRecords<'_>, findings: &mut Vec<Finding>) {
                 matches!(&record.owner, Some(ParameterOwner::Feature(feature)) if feature.as_str() == owner)
             });
             if !owned {
-                super::error(
+                super::missing_record(
                     findings,
                     id,
-                    cadmpeg_ir::rule!("design.spreadsheet-cell-parameter-no-parameter-owned", 
+                    parameter, cadmpeg_ir::rule!("design.spreadsheet-cell-parameter-no-parameter-owned", 
                         "spreadsheet cell's parameter {parameter} is no parameter owned by the sheet's feature {owner}"
                     ),
                 );

@@ -1232,9 +1232,7 @@ modules = [
 ]
 
 [cadmpeg-codec-mjcf]
-modules = [
-    "src/decode.rs",
-]
+exempt = "writer; `cadmpeg_mechanism::model_file` reads the identity of a model"
 
 [cadmpeg-codec-nwd]
 modules = [
@@ -1990,6 +1988,9 @@ modules = [
     "src/u3d.rs",
 ]
 
+[cadmpeg-codec-urdf]
+exempt = "writer; `cadmpeg_mechanism::model_file` reads the identity of a model"
+
 [cadmpeg-codec-usd]
 modules = [
     "src/brep.rs",
@@ -2292,6 +2293,7 @@ modules = [
 [cadmpeg-mechanism]
 modules = [
     "src/mass.rs",
+    "src/model_file.rs",
     "src/parts.rs",
 ]
 

@@ -22,7 +22,7 @@ use cadmpeg_ir::design::expr::{
     Expression, ExpressionToken, Measure, MeasureKind, MeasureTarget, Node,
 };
 use cadmpeg_ir::design::expr_eval::{check_types, kind_type, ExpressionSite, Type};
-use cadmpeg_ir::design::feature::Feature;
+use cadmpeg_ir::design::feature::{Feature, FeatureDefinition};
 use cadmpeg_ir::design::ids::ParameterId;
 use cadmpeg_ir::design::parameter::{ParameterDefinition, ParameterOwner};
 use cadmpeg_ir::design::program::{ProgramBody, Statement};
@@ -174,7 +174,12 @@ pub(super) fn check_expressions(
         }
     }
     for feature in &design.features {
-        check_feature_expressions(ctx, index, feature, findings)?;
+        check_feature_expressions(ctx, index, feature, &feature.definition, findings)?;
+    }
+    for (_, feature_id, definition) in design.overridden_feature_definitions() {
+        if let Some(feature) = index.features.get(feature_id.as_str()) {
+            check_feature_expressions(ctx, index, feature, definition, findings)?;
+        }
     }
     check_process_parameters(index, findings);
     check_external_kinds(index, findings);
@@ -557,9 +562,10 @@ pub(super) fn check_reference(
         RefTarget::Parameter(target) => match index.parameters.get(target.as_str()) {
             Some(record) => Some(record.scope.as_str()),
             None => {
-                super::error(
+                super::missing_record(
                     findings,
                     entity,
+                    target.as_str(),
                     cadmpeg_ir::rule!(
                         "design.expression-references-no-parameter-design",
                         "expression references {}, which is no parameter of the design",
@@ -572,10 +578,10 @@ pub(super) fn check_reference(
         RefTarget::External { definition, .. } => {
             let definition = definition.as_str();
             match index.definitions.get(definition).map(|record| &record.storage) {
-                None => super::error(
+                None => super::missing_record(
                     findings,
                     entity,
-                    cadmpeg_ir::rule!("design.expression-references-parameter-no-product-definition", "expression references a parameter of {definition}, which is no product definition"),
+                    definition, cadmpeg_ir::rule!("design.expression-references-parameter-no-product-definition", "expression references a parameter of {definition}, which is no product definition"),
                 ),
                 Some(Storage::External(_)) => {}
                 Some(Storage::Embedded | Storage::File { .. }) => super::error(
@@ -610,10 +616,11 @@ fn check_feature_expressions(
     ctx: &DecodeContext<'_>,
     index: &DesignRecords<'_>,
     feature: &Feature,
+    definition: &FeatureDefinition,
     findings: &mut Vec<Finding>,
 ) -> Result<(), CodecError> {
     let mut walked = Expressions::default();
-    feature.definition.operation.walk(ctx, &mut walked)?;
+    definition.operation.walk(ctx, &mut walked)?;
     let entity = feature.id.as_str();
     for (place, expression) in walked.0 {
         let expected = place_kind(place);

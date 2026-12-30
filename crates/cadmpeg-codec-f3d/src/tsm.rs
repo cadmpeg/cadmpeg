@@ -27,7 +27,7 @@ use crate::loss::F3dLossCode;
 pub(crate) mod user_knots;
 
 pub(crate) const ENTRY_MARKER: &str = "/TSplines.BlobParts/";
-const CAGE_COORDINATE_SCALE: f64 = 10.0;
+use cadmpeg_f3d_native::records::DESIGN_LENGTH_TO_MILLIMETRE as CAGE_COORDINATE_SCALE;
 const SYMMETRY_FRAME_EPS: f64 = 1.0e-9;
 const UNIT_GRIP_WEIGHT_EPS: f64 = 1.0e-12;
 
@@ -237,9 +237,7 @@ fn parse_int<T: std::str::FromStr>(
 }
 
 fn parse_f64(name: &str, value: Option<&str>, field: &str) -> Result<FiniteReal, CodecError> {
-    value
-        .and_then(|value| value.parse().ok())
-        .and_then(FiniteReal::new)
+    FiniteReal::new(parse_int(name, value, field)?)
         .ok_or_else(|| malformed(name, format_args!("invalid {field}")))
 }
 

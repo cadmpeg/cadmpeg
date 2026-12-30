@@ -818,17 +818,40 @@ impl<'t> ReachGraph<'t> {
         })
     }
 
+    fn visit_children(&self, idx: usize, mut push: impl FnMut(u32)) -> Result<(), EditError> {
+        let mut edge = self.head[idx];
+        while edge != u32::MAX {
+            let e_idx = usize::try_from(edge).map_err(|_| malformed("dense index out of range"))?;
+            push(self.child_slots[e_idx]);
+            edge = self.next[e_idx];
+        }
+        Ok(())
+    }
+
+    fn visit_named(
+        &self,
+        ctx: &DecodeContext<'_>,
+        slot: u32,
+        idx: usize,
+        mut push: impl FnMut(u32),
+    ) -> Result<(), CodecError> {
+        let Indexed { record, parent } = self.indexed[idx];
+        record.names(ctx, &mut |text| {
+            if parent == Some(text) {
+                return Ok(());
+            }
+            if let Some(&named_slot) = self.slots.get(text) {
+                if self.replaced.is_empty() || !self.replaced.contains(&(slot, named_slot)) {
+                    push(named_slot);
+                }
+            }
+            Ok(())
+        })
+    }
+
     fn walk<'b>(&self, bodies: impl IntoIterator<Item = &'b BodyId>) -> Result<Walked, EditError> {
         use std::sync::atomic::{AtomicU64, Ordering};
-        let Self {
-            slots,
-            indexed,
-            replaced,
-            head,
-            next,
-            child_slots,
-            ..
-        } = self;
+        let Self { slots, indexed, .. } = self;
         let workers = cadmpeg_core::parallelism();
         if workers >= 2 && indexed.len() >= 65_536 {
             let mut hashed = 0_usize;
@@ -869,29 +892,11 @@ impl<'t> ReachGraph<'t> {
                     for slot in frontier.drain(..) {
                         let idx = usize::try_from(slot)
                             .map_err(|_| malformed("dense index out of range"))?;
-                        let mut edge = head[idx];
-                        while edge != u32::MAX {
-                            let e_idx = usize::try_from(edge)
-                                .map_err(|_| malformed("dense index out of range"))?;
-                            try_visit(child_slots[e_idx], &mut next_frontier);
-                            edge = next[e_idx];
-                        }
-                        let Indexed { record, parent } = indexed[idx];
-                        record
-                            .names(&ctx, &mut |text| {
-                                if parent == Some(text) {
-                                    return Ok(());
-                                }
-                                if let Some(&named_slot) = slots.get(text) {
-                                    if replaced.is_empty()
-                                        || !replaced.contains(&(slot, named_slot))
-                                    {
-                                        try_visit(named_slot, &mut next_frontier);
-                                    }
-                                }
-                                Ok(())
-                            })
-                            .map_err(malformed)?;
+                        self.visit_children(idx, |child| try_visit(child, &mut next_frontier))?;
+                        self.visit_named(&ctx, slot, idx, |named| {
+                            try_visit(named, &mut next_frontier);
+                        })
+                        .map_err(malformed)?;
                     }
                     reached.extend_from_slice(&next_frontier);
                     frontier = next_frontier;
@@ -924,29 +929,11 @@ impl<'t> ReachGraph<'t> {
                             for &slot in &frontier[start..end] {
                                 let idx = usize::try_from(slot)
                                     .map_err(|_| malformed("dense index out of range"))?;
-                                let mut edge = head[idx];
-                                while edge != u32::MAX {
-                                    let e_idx = usize::try_from(edge)
-                                        .map_err(|_| malformed("dense index out of range"))?;
-                                    try_visit(child_slots[e_idx], &mut local);
-                                    edge = next[e_idx];
-                                }
-                                let Indexed { record, parent } = indexed[idx];
-                                record
-                                    .names(&ctx, &mut |text| {
-                                        if parent == Some(text) {
-                                            return Ok(());
-                                        }
-                                        if let Some(&named_slot) = slots.get(text) {
-                                            if replaced.is_empty()
-                                                || !replaced.contains(&(slot, named_slot))
-                                            {
-                                                try_visit(named_slot, &mut local);
-                                            }
-                                        }
-                                        Ok(())
-                                    })
-                                    .map_err(malformed)?;
+                                self.visit_children(idx, |child| try_visit(child, &mut local))?;
+                                self.visit_named(&ctx, slot, idx, |named| {
+                                    try_visit(named, &mut local);
+                                })
+                                .map_err(malformed)?;
                             }
                             Ok(local)
                         });
@@ -990,27 +977,8 @@ impl<'t> ReachGraph<'t> {
         let (ctx, _) = DecodeContext::from_root_bytes(&[], &arena, &policy).map_err(malformed)?;
         let walked = walk_reach(indexed.len(), 0, seeds, |slot, push| {
             let idx = usize::try_from(slot).map_err(|_| malformed("dense index out of range"))?;
-            let mut edge = head[idx];
-            while edge != u32::MAX {
-                let e_idx =
-                    usize::try_from(edge).map_err(|_| malformed("dense index out of range"))?;
-                push(child_slots[e_idx]);
-                edge = next[e_idx];
-            }
-            let Indexed { record, parent } = indexed[idx];
-            record
-                .names(&ctx, &mut |text| {
-                    if parent == Some(text) {
-                        return Ok(());
-                    }
-                    if let Some(&named_slot) = slots.get(text) {
-                        if replaced.is_empty() || !replaced.contains(&(slot, named_slot)) {
-                            push(named_slot);
-                        }
-                    }
-                    Ok(())
-                })
-                .map_err(malformed)
+            self.visit_children(idx, &mut *push)?;
+            self.visit_named(&ctx, slot, idx, push).map_err(malformed)
         })?;
         Ok(Walked {
             visited: walked.visited,
@@ -1058,31 +1026,22 @@ fn reach_in_blocks<'t>(
         });
     }
 
-    let ReachGraph {
-        slots,
-        indexed,
-        ids,
-        record_slots,
-        replaced,
-        head,
-        next,
-        child_slots,
-        mut hashed,
-    } = graph;
-    let count = record_slots.len();
+    let count = graph.record_slots.len();
     let mut visited: Vec<u64> = std::iter::repeat_n(0_u64, num_slots.div_ceil(64)).collect();
     let mut stack: Vec<u32> = Vec::with_capacity(bodies.len());
+    let mut hashed = graph.hashed;
     for body in bodies {
         hashed = hashed
             .checked_add(1_usize)
             .ok_or_else(|| malformed("topology hash count overflow"))?;
-        if let Some(&slot) = slots.get(body.as_str()) {
+        if let Some(&slot) = graph.slots.get(body.as_str()) {
             stack.push(slot);
         }
     }
     let mut reached_count = 0_usize;
 
-    let blocks = indexed
+    let blocks = graph
+        .indexed
         .chunks(block)
         .enumerate()
         .map(|(chunk_idx, slice)| {
@@ -1100,23 +1059,13 @@ fn reach_in_blocks<'t>(
         let mut ends = Vec::with_capacity(slice.len());
         let mut names = Vec::new();
         let mut failed = Vec::new();
-        for (at, Indexed { record, parent }) in slice.iter().enumerate() {
-            let slot_index = block_start
+        for at in 0..slice.len() {
+            let slot_idx = block_start
                 .checked_add(at)
                 .ok_or_else(|| CodecError::malformed("dense index exceeds u32"))?;
-            let my_slot = cadmpeg_core::decode::id_from_index(slot_index)
+            let my_slot = cadmpeg_core::decode::id_from_index(slot_idx)
                 .ok_or_else(|| CodecError::malformed("dense index exceeds u32"))?;
-            let visited = record.names(&ctx, &mut |text| {
-                if *parent == Some(text) {
-                    return Ok(());
-                }
-                if let Some(&named_slot) = slots.get(text) {
-                    if replaced.is_empty() || !replaced.contains(&(my_slot, named_slot)) {
-                        names.push(named_slot);
-                    }
-                }
-                Ok(())
-            });
+            let visited = graph.visit_named(&ctx, my_slot, slot_idx, |named| names.push(named));
             if let Err(error) = visited {
                 failed.push((at, error));
                 ctx = session()?;
@@ -1163,19 +1112,14 @@ fn reach_in_blocks<'t>(
                 return Err(malformed(error));
             }
         }
-        let mut edge = head[idx];
-        while edge != u32::MAX {
-            let e_idx = usize::try_from(edge).map_err(|_| malformed("dense index out of range"))?;
-            stack.push(child_slots[e_idx]);
-            edge = next[e_idx];
-        }
+        graph.visit_children(idx, |child| stack.push(child))?;
         let start = at.checked_sub(1).map_or(0, |before| blk.ends[before]);
         stack.extend_from_slice(&blk.names[start..blk.ends[at]]);
     }
     Ok(Reach {
-        slots,
-        ids,
-        record_slots,
+        slots: graph.slots,
+        ids: graph.ids,
+        record_slots: graph.record_slots,
         visited,
         whole: reached_count == num_slots,
         hashed,

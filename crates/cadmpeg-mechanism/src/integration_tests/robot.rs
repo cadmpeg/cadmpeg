@@ -887,3 +887,102 @@ fn an_inertia_of_zero_is_that_of_a_ball() {
         .flat_map(|link| link.inertial.moments)
         .all(|moment| moment > 0.0));
 }
+
+#[test]
+fn a_part_that_a_joint_names_first_is_held_by_it() {
+    let mut ir = pair();
+    ground(&mut ir, "", "a");
+    let slot = JointMotion::PinSlot {
+        axis: FrameAxis::Z,
+        slide: FrameAxis::X,
+    };
+    let on_a = translation(5.0, 6.0, 7.0);
+    let sides = [("b", Transform::identity()), ("a", on_a)];
+    joint(&mut ir, "slot", sides, slot, Vec::new(), Vec::new());
+    let (robot, codes) = robot(&ir);
+    assert!(codes.is_empty(), "{codes:?}");
+    assert!(robot.loops.is_empty());
+    let held = hold(&robot.links[1]);
+    assert_eq!(held.parent, Some(0));
+    assert_eq!(held.joint.freedoms.len(), 2);
+    let [framed, moved] = both_ways(held, 0.2);
+    assert_same(framed, moved);
+}
+
+#[test]
+fn moments_of_inertia_are_those_that_a_body_can_have() {
+    for (stated, expected, reported) in [
+        ([1.0, 2.0, 3.0], [1.0, 2.0, 3.0], false),
+        ([1.0, 1.0, 4.0], [2.0, 2.0, 4.0], true),
+        ([5.0, 0.0, 0.0], [5.0, 2.5, 2.5], true),
+        ([4.0, 1.0, 1.0], [4.0, 2.0, 2.0], true),
+        ([4.0, 4.0, 0.0], [4.0, 4.0, 0.0], false),
+        ([4.0, 0.0, 4.0], [4.0, 0.0, 4.0], false),
+    ] {
+        let mut ir = pair();
+        state(&mut ir, on("a"), |mass| {
+            mass.mass = PositiveReal::new(2.0);
+            mass.inertia = Some(cadmpeg_ir::physics::PrincipalInertia::new(
+                stated.map(|moment| NonNegativeReal::new(moment).unwrap()),
+            ));
+        });
+        let (robot, codes) = robot(&ir);
+        let raised = codes.iter().any(|code| code == "mechanism/inertia.raised");
+        assert_eq!(raised, reported, "{stated:?}: {codes:?}");
+        let [a, b, c] = robot.links[0].inertial.moments;
+        let greatest = a.max(b).max(c);
+        assert!(a + b + c > (2.0 + 1e-10) * greatest, "{stated:?}");
+        for (found, expected) in [a, b, c].into_iter().zip(expected) {
+            assert!((found - expected * MM * MM).abs() < 1e-8 * greatest);
+        }
+    }
+}
+
+#[test]
+fn a_joint_that_is_not_read_leaves_its_part_to_another() {
+    let mut ir = pair();
+    ground(&mut ir, "", "a");
+    let on_a = translation(5.0, 6.0, 7.0);
+    // A frame that is no place: a tree would take this joint first.
+    let sheared = Transform::affine([
+        [1.0, 0.5, 0.0, 0.0],
+        [0.0, 1.0, 0.0, 0.0],
+        [0.0, 0.0, 1.0, 0.0],
+    ])
+    .unwrap();
+    for (key, frame, motion) in [
+        ("rigid", sheared, JointMotion::Rigid),
+        (
+            "turn",
+            Transform::identity(),
+            JointMotion::Revolute { axis: FrameAxis::Z },
+        ),
+    ] {
+        let sides = [("a", on_a), ("b", frame)];
+        joint(&mut ir, key, sides, motion, Vec::new(), Vec::new());
+    }
+    let (robot, codes) = robot(&ir);
+    assert_eq!(codes, ["mechanism/joint.not-in-model"]);
+    assert!(robot.loops.is_empty());
+    assert_eq!(hold(&robot.links[1]).joint.freedoms.len(), 1);
+}
+
+#[test]
+fn a_distance_between_two_frames_is_reported() {
+    let mut ir = pair();
+    let side = |key| {
+        let path = [occurrence(key)].into_iter().collect();
+        JointConnector::on_component(Some(path), Anchor::Current, Transform::identity())
+    };
+    let kind = JointKind::Distance {
+        distance: None,
+        limits: None,
+    };
+    let rope = Joint::new([side("a"), side("b")], kind);
+    let rope = FeatureOperation::Joint(Box::new(rope));
+    relate(&mut ir, "", "rope", rope);
+    // USD states such a joint; a link model does not.
+    assert!(codes(&complete(&mut ir.clone(), Some(1000.0))).is_empty());
+    let (_, codes) = robot(&ir);
+    assert_eq!(codes, ["mechanism/joint.not-in-model"]);
+}

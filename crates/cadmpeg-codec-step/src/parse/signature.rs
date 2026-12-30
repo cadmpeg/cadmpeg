@@ -37,37 +37,15 @@ pub(super) fn decode_payload(
 
     let mut at: usize = payload.start;
     while at < payload.end {
-        if input[at].is_ascii_control() || input[at] == b' ' {
-            at = at.checked_add(1).ok_or_else(|| ParseError::Syntax {
-                offset: payload.start,
-                message: "SIGNATURE cursor overflow".into(),
+        let (next, _) = cadmpeg_ir::part21::lex::skip_signature_trivia(input, at, payload.end)
+            .map_err(|(offset, message)| ParseError::Syntax {
+                offset,
+                message: message.into(),
             })?;
-            continue;
+        at = next;
+        if at >= payload.end {
+            break;
         }
-        if let Some(end) = cadmpeg_ir::part21::lex::print_control_end(input, at) {
-            if end <= payload.end {
-                at = end;
-                continue;
-            }
-        }
-        if let Some(body) = at.checked_add(2) {
-            if input.get(at..body) == Some(b"/*") {
-                if let Some(end) = input[body..payload.end]
-                    .windows(2)
-                    .position(|window| window == b"*/")
-                {
-                    at = body
-                        .checked_add(end)
-                        .and_then(|pos| pos.checked_add(2))
-                        .ok_or_else(|| ParseError::Syntax {
-                            offset: payload.start,
-                            message: "SIGNATURE cursor overflow".into(),
-                        })?;
-                    continue;
-                }
-            }
-        }
-
         compact.push(input[at]);
         at = at.checked_add(1).ok_or_else(|| ParseError::Syntax {
             offset: payload.start,
