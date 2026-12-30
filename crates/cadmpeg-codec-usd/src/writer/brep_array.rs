@@ -369,7 +369,7 @@ impl<'ir> BodyJobPrep<'_, 'ir> {
             .mesh_options
             .get(&body.id)
             .copied()
-            .unwrap_or_else(|| super::brep::mesh_options(self.index, body));
+            .unwrap_or_else(|| cadmpeg_tessellate::display_options(self.index, &body.id));
         Job {
             body,
             display,
