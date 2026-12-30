@@ -898,11 +898,10 @@ fn decode_one_body(
         return Ok(());
     };
     if !records.is_terminated() {
-        losses.push(Shapr3dLossCode::BodyPartial.note(format!(
-            "{label}: Parasolid transmit stopped at byte {:?} before its terminator; keeping {} complete node(s)",
-            records.stop_offset(),
-            records.records().len()
-        )));
+        losses.push(
+            Shapr3dLossCode::BodyPartial
+                .note(format!("{label}: {}", records.partial_stop_clause())),
+        );
     }
     if holds_no_node(payload) || has_only_metadata_nodes(&records) {
         return Ok(());

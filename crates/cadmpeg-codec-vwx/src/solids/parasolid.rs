@@ -302,11 +302,10 @@ pub(crate) fn decode_xt_stream(
     match PrimaryRecords::read(neutral)? {
         Some(records) if records.is_terminated() => {}
         Some(records) if !records.records().is_empty() => {
-            losses.push(VwxLossCode::SolidBodyPartial.note(format!(
-                "{label}: Parasolid transmit stopped at byte {:?} before its terminator; keeping {} complete node(s)",
-                records.stop_offset(),
-                records.records().len()
-            )));
+            losses.push(
+                VwxLossCode::SolidBodyPartial
+                    .note(format!("{label}: {}", records.partial_stop_clause())),
+            );
         }
         _ => {
             losses.push(VwxLossCode::SolidBodyUnreadable.note(format!(

@@ -457,6 +457,27 @@ impl<'a> PrimaryRecords<'a> {
         }
     }
 
+    /// Whether this sequence holds complete framed nodes or reached its terminator.
+    #[must_use]
+    pub fn has_records_or_terminated(&self) -> bool {
+        !self.records.is_empty() || self.is_terminated()
+    }
+
+    /// Formats a partial-stop warning clause without `Option::Debug`.
+    #[must_use]
+    pub fn partial_stop_clause(&self) -> String {
+        match self.stop_offset() {
+            Some(offset) => format!(
+                "Parasolid transmit stopped at byte {offset} before its terminator; keeping {} complete node(s)",
+                self.records.len()
+            ),
+            None => format!(
+                "Parasolid transmit stopped before its terminator; keeping {} complete node(s)",
+                self.records.len()
+            ),
+        }
+    }
+
     /// Frame the node sequence of `stream`.
     ///
     /// Returns `None` when the transmit header is absent or invalid, its

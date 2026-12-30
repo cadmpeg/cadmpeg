@@ -261,7 +261,7 @@ impl AttributeUnresolved {
 ///
 /// Returns an error when an admitted value lane cannot be materialized.
 pub fn attribute_facts(bytes: &[u8]) -> Result<AttributeFacts, CodecError> {
-    let primary = readers::terminated_nodes(bytes);
+    let primary = readers::framed_nodes(bytes);
     attribute_facts_with_primary(bytes, primary.as_ref())
 }
 
@@ -275,7 +275,7 @@ pub fn attribute_facts_with_primary(
     bytes: &[u8],
     primary: Option<&PrimaryRecords<'_>>,
 ) -> Result<AttributeFacts, CodecError> {
-    let primary = primary.filter(|primary| primary.is_terminated());
+    let primary = primary.filter(|primary| primary.has_records_or_terminated());
     let path = match primary {
         Some(_) => AttributeFactsPath::Terminated,
         None => AttributeFactsPath::Scanned,

@@ -778,3 +778,30 @@ fn valid_utf8_non_ascii_char_values_resolve_without_replacement_offset() {
     );
     assert!(facts.non_utf8_string_offsets().is_empty());
 }
+
+#[test]
+fn unterminated_transmit_keeps_complete_attribute_and_topology_nodes() {
+    let mut fixture = Fixture::new(&[
+        key(60, "CLASS"),
+        definition(50, 60, 8000, [0; 8], 1, &FLAGS_14, &[1]),
+        instance(40, 7, 50, 300, &[101]),
+        integers(101, &[5]),
+    ]);
+    // Replace the 4-byte terminator with a truncated trailing node header.
+    fixture.bytes.truncate(fixture.bytes.len() - END.len());
+    fixture.bytes.extend_from_slice(&[0, 29]);
+
+    let sequence = crate::xt::emitted::topology::nodes::sequence(&fixture.bytes)
+        .expect("complete nodes before the stop stay readable");
+    assert!(!sequence.is_terminated());
+    assert!(!sequence.records().is_empty());
+
+    let facts = attribute_facts(&fixture.bytes).unwrap();
+    assert_eq!(facts.path, AttributeFactsPath::Terminated);
+    assert_eq!(facts.classes.len(), 1);
+    assert_eq!(facts.instances.len(), 1);
+    assert_eq!(
+        facts.instances[0].fields,
+        [AttributeFieldValue::Integer(vec![5])]
+    );
+}

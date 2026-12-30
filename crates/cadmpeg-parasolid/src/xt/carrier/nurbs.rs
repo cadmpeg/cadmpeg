@@ -381,8 +381,8 @@ pub(crate) fn parse_records(
     primary: Option<&PrimaryRecords<'_>>,
 ) -> Parsed {
     let nurbs = layout.nurbs();
-    let primary =
-        primary.filter(|primary| primary.is_terminated() && nodes::has_lane_fields(primary));
+    let primary = primary
+        .filter(|primary| primary.has_records_or_terminated() && nodes::has_lane_fields(primary));
     let source = if primary.is_some() {
         LaneSource::Records
     } else {

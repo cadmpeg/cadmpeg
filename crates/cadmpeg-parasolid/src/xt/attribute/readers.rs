@@ -139,11 +139,19 @@ pub fn terminated_nodes(bytes: &[u8]) -> Option<PrimaryRecords<'_>> {
         .filter(PrimaryRecords::is_terminated)
 }
 
+/// The node sequence of a stream holding complete framed records or a terminator.
+pub(super) fn framed_nodes(bytes: &[u8]) -> Option<PrimaryRecords<'_>> {
+    PrimaryRecords::read(bytes)
+        .ok()
+        .flatten()
+        .filter(PrimaryRecords::has_records_or_terminated)
+}
+
 /// Decode unique snapshot values.
 pub fn referenced_value_records(
     bytes: &[u8],
 ) -> Result<value_records::EntityValueRecords<'_>, CodecError> {
-    referenced_value_records_in(bytes, terminated_nodes(bytes).as_ref())
+    referenced_value_records_in(bytes, framed_nodes(bytes).as_ref())
 }
 
 /// [`referenced_value_records`] over the stream's already framed node
@@ -156,7 +164,7 @@ pub fn referenced_value_records_in<'a>(
     bytes: &'a [u8],
     primary: Option<&PrimaryRecords<'_>>,
 ) -> Result<value_records::EntityValueRecords<'a>, CodecError> {
-    let primary = primary.filter(|primary| primary.is_terminated());
+    let primary = primary.filter(|primary| primary.has_records_or_terminated());
     value_records_of_references(bytes, primary, &referenced_value_xmts(bytes, primary))
 }
 
@@ -178,7 +186,7 @@ pub(super) fn value_records_of_references<'a>(
 
 /// Locate the unique value-record offsets that owner references select.
 pub fn referenced_value_record_offsets(bytes: &[u8]) -> Vec<usize> {
-    value_offsets(bytes, terminated_nodes(bytes).as_ref())
+    value_offsets(bytes, framed_nodes(bytes).as_ref())
 }
 
 fn value_offsets(bytes: &[u8], primary: Option<&PrimaryRecords<'_>>) -> Vec<usize> {
@@ -243,7 +251,7 @@ const VALUE_NODE_TYPES: [u16; 9] = [
 
 /// Collect the identities that settled owners reference.
 pub fn referenced_value_xmts(bytes: &[u8], primary: Option<&PrimaryRecords<'_>>) -> BTreeSet<u32> {
-    let referenced_lists = match primary.filter(|primary| primary.is_terminated()) {
+    let referenced_lists = match primary.filter(|primary| primary.has_records_or_terminated()) {
         Some(primary) => {
             attribute_nodes::name_lists(&attribute_nodes::declarations(bytes, primary).records)
         }
@@ -277,16 +285,16 @@ pub(super) fn referenced_xmts(
 
 /// Decode counted type-99 attribute field-name records.
 pub fn field_names_records(bytes: &[u8]) -> Vec<FieldNamesRecord> {
-    field_names_records_in(bytes, terminated_nodes(bytes).as_ref())
+    field_names_records_in(bytes, framed_nodes(bytes).as_ref())
 }
 
 /// [`field_names_records`] over the stream's already framed node sequence,
-/// when it ends at its terminator.
+/// when it frames complete records or ends at its terminator.
 pub fn field_names_records_in(
     bytes: &[u8],
     primary: Option<&PrimaryRecords<'_>>,
 ) -> Vec<FieldNamesRecord> {
-    let primary = primary.filter(|primary| primary.is_terminated());
+    let primary = primary.filter(|primary| primary.has_records_or_terminated());
     if let Some(primary) = primary {
         return attribute_nodes::field_names(primary);
     }
@@ -334,16 +342,16 @@ pub fn field_names_record_at(bytes: &[u8], offset: usize) -> Option<FieldNamesRe
 
 /// Decode framed type-81 entity/attribute-list records.
 pub fn entity_51_records(bytes: &[u8]) -> Vec<Entity51Record> {
-    entity_51_records_in(bytes, terminated_nodes(bytes).as_ref())
+    entity_51_records_in(bytes, framed_nodes(bytes).as_ref())
 }
 
 /// [`entity_51_records`] over the stream's already framed node sequence,
-/// when it ends at its terminator.
+/// when it frames complete records or ends at its terminator.
 pub fn entity_51_records_in(
     bytes: &[u8],
     primary: Option<&PrimaryRecords<'_>>,
 ) -> Vec<Entity51Record> {
-    if let Some(primary) = primary.filter(|primary| primary.is_terminated()) {
+    if let Some(primary) = primary.filter(|primary| primary.has_records_or_terminated()) {
         return attribute_nodes::attributes(primary).records;
     }
     scanned_entity_51(bytes).records

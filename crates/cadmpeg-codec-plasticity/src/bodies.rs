@@ -374,9 +374,8 @@ fn decode_one_item(
         Ok(Some(records)) if records.is_terminated() => {}
         Ok(Some(records)) if !records.records().is_empty() => {
             losses.push(PlasticityLossCode::BodyPartial.note(format!(
-                "item {item_idx}: Parasolid transmit stopped at byte {:?} before its terminator; keeping {} complete node(s)",
-                records.stop_offset(),
-                records.records().len()
+                "item {item_idx}: {}",
+                records.partial_stop_clause()
             )));
         }
         Ok(Some(_) | None) => {
