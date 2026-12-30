@@ -8,9 +8,8 @@ use crate::{
         maps::BodyOperand,
         operation::{Operation, TrimSide},
         PmDcFeature, PmDcFeatureProperty, PmDcFeatureReferenceFamily, BOOLEAN_TYPE,
-        BOUNDARY_PATCH_TYPE,
     },
-    pmdc::PmDcReference,
+    pmdc::{class_offsets::BOUNDARY_PATCH_TYPE, PmDcReference},
 };
 
 pub(super) fn definition<'a>(
@@ -42,11 +41,12 @@ pub(super) fn definition<'a>(
     }) {
         return None;
     }
-    let side = if records.unnamed_boolean(side_control, super::SPLIT_BOOLEAN_TYPE)? {
-        TrimSide::Forward
-    } else {
-        TrimSide::Reverse
-    };
+    let side =
+        if records.unnamed_boolean(side_control, crate::pmdc::class_offsets::SPLIT_BOOLEAN_TYPE)? {
+            TrimSide::Forward
+        } else {
+            TrimSide::Reverse
+        };
     let target = records.body(records.target(inputs)?)?;
     if tool == super::TOOL_SKETCH {
         let (native, curves) = super::sketch_selection(patches, &resolve, &sketch)?;

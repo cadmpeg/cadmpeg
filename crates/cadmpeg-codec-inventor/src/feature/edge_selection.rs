@@ -607,7 +607,7 @@ pub(super) fn inventory(
                         if super::face_selection::selector_links(
                             [face.body(), face.item(), face.context()],
                             face.topology(),
-                            super::FACE_ITEM_TYPE,
+                            crate::pmdc::class_offsets::FACE_ITEM_TYPE,
                             |ordinal| targets.type_at(ordinal),
                             |ordinal| targets.body_source_at(ordinal),
                         ) {
@@ -644,7 +644,7 @@ pub(super) fn inventory(
                 if super::face_selection::selector_links(
                     [stored.body, stored.item, stored.context],
                     stored.body_source,
-                    super::EDGE_ITEM_TYPE,
+                    crate::pmdc::class_offsets::EDGE_ITEM_TYPE,
                     |ordinal| targets.type_at(ordinal),
                     |ordinal| targets.body_source_at(ordinal),
                 ) {

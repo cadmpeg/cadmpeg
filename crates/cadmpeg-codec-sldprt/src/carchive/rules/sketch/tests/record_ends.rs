@@ -137,3 +137,181 @@ fn a_short_dimension_tail_ends_before_empty_relation_groups() {
     )));
     assert!(!ends(&format!("{handle} u16:1 u16:0 00*32")));
 }
+
+#[test]
+fn pntpntdist_records_a_layout_assumption_when_falling_back_to_34_bytes() {
+    let mut bytes = Vec::new();
+    push_fields(&mut bytes, "00*4 01 80 00*4 11*40");
+    let classes = HashMap::from([(1, "sgPGMLoopOffsetEdgeData_c".into())]);
+    read_with_classes(&bytes, classes, 2, Some(12_000), |reader| {
+        reader.trace.push(crate::carchive::reader::Trace {
+            class: "sgPntPntDist".into(),
+            body: 0,
+            at: 0,
+        });
+        pntpntdist(reader).expect("fallback dimension tail");
+        assert_eq!(reader.p, 44);
+        assert_eq!(reader.layout_assumptions.len(), 1);
+    });
+}
+
+#[test]
+fn pntpntdist_dimlast_does_not_skip_32_on_undeclared_high_bit_word() {
+    let mut bytes = Vec::new();
+    push_fields(&mut bytes, "00*4 01 80 00*4 11*32 u16:1 0a 80 11*4");
+    let classes = HashMap::from([(1, "sgPGMLoopOffsetEdgeData_c".into())]);
+    read_with_classes(&bytes, classes, 2, Some(12_000), |reader| {
+        reader.st.sk.set_dimlast(true);
+        reader.trace.push(crate::carchive::reader::Trace {
+            class: "sgPntPntDist".into(),
+            body: 0,
+            at: 0,
+        });
+        pntpntdist(reader).expect("fallback 34-byte tail");
+        assert_eq!(reader.p, 44);
+        assert_eq!(reader.layout_assumptions.len(), 1);
+    });
+}
+
+#[test]
+fn pntpntdist_dimlast_recognizes_empty_groups_before_inline_relation_at_34() {
+    let mut bytes = Vec::new();
+    push_fields(
+        &mut bytes,
+        "00*4 01 80 00*4 01 00 01 00 01 00 00*28 00*4 u16:4 00*8 ff*4 00*8",
+    );
+    let classes = HashMap::from([(1, "sgPGMLoopOffsetEdgeData_c".into())]);
+    read_with_classes(&bytes, classes, 2, Some(14_000), |reader| {
+        reader.st.sk.set_dimlast(true);
+        reader.trace.push(crate::carchive::reader::Trace {
+            class: "sgPntPntDist".into(),
+            body: 0,
+            at: 0,
+        });
+        pntpntdist(reader).expect("dimlast empty groups before inline relation");
+        assert_eq!(reader.p, 44);
+        assert!(reader.layout_assumptions.is_empty());
+    });
+}
+
+#[test]
+fn pntpntdist_dimlast_recognizes_empty_groups_before_class_declaration_at_34() {
+    let mut bytes = Vec::new();
+    push_fields(
+        &mut bytes,
+        "00*4 01 80 00*4 01 00 01 00 01 00 00*28 00*2 u16:2 ff ff 01 00",
+    );
+    let classes = HashMap::from([(1, "sgPGMLoopOffsetEdgeData_c".into())]);
+    read_with_classes(&bytes, classes, 2, Some(11_000), |reader| {
+        reader.st.sk.set_dimlast(true);
+        reader.trace.push(crate::carchive::reader::Trace {
+            class: "sgPntPntDist".into(),
+            body: 0,
+            at: 0,
+        });
+        pntpntdist(reader).expect("dimlast empty groups before class declaration");
+        assert_eq!(reader.p, 44);
+        assert!(reader.layout_assumptions.is_empty());
+    });
+}
+
+#[test]
+fn pntpntdist_dimlast_recognizes_empty_groups_before_suoblist_at_34() {
+    let mut bytes = Vec::new();
+    push_fields(
+        &mut bytes,
+        "00*4 01 80 00*4 01 00 01 00 01 00 00*28 00*20 08 80 00*2",
+    );
+    let classes = HashMap::from([
+        (1, "sgPGMLoopOffsetEdgeData_c".into()),
+        (8, "suObList".into()),
+    ]);
+    read_with_classes(&bytes, classes, 9, Some(9_000), |reader| {
+        reader.st.sk.set_dimlast(true);
+        reader.trace.push(crate::carchive::reader::Trace {
+            class: "sgPntPntDist".into(),
+            body: 0,
+            at: 0,
+        });
+        pntpntdist(reader).expect("dimlast empty groups before suObList");
+        assert_eq!(reader.p, 44);
+        assert!(reader.layout_assumptions.is_empty());
+    });
+}
+
+#[test]
+fn pntpntdist_recognizes_undeclared_class_tag_before_dim_zero_at_34() {
+    let mut bytes = Vec::new();
+    push_fields(
+        &mut bytes,
+        "00*4 01 80 00*4 01 00 01 00 01 00 00*28 75 84 00*4 01 80",
+    );
+    let classes = HashMap::from([(1, "sgPGMLoopOffsetEdgeData_c".into())]);
+    read_with_classes(&bytes, classes, 2, Some(13_000), |reader| {
+        reader.trace.push(crate::carchive::reader::Trace {
+            class: "sgPntPntDist".into(),
+            body: 0,
+            at: 0,
+        });
+        pntpntdist(reader).expect("undeclared dim class tag before zero u32");
+        assert_eq!(reader.p, 44);
+        assert!(reader.layout_assumptions.is_empty());
+    });
+}
+
+#[test]
+fn contourchooser_u32_count_form_skips_zero_before_second_ob_array() {
+    use super::super::contourchooser;
+
+    let mut bytes = Vec::new();
+    push_fields(
+        &mut bytes,
+        "u16:0 u32:0 u32:1 u32:42 u16:0 05 80 u16:0 u16:0 05 80 u16:0 u32:1 01 80",
+    );
+    let classes = HashMap::from([(1, "moRefPlane_c".into()), (5, "suObArray".into())]);
+    read_with_classes(&bytes, classes, 6, Some(12_000), |reader| {
+        let parsed = contourchooser(reader).expect("chooser u32-count form");
+        assert_eq!(reader.p, bytes.len() - 2);
+        assert_eq!(
+            parsed,
+            crate::carchive::reader::V::List(vec![
+                crate::carchive::reader::V::Int(0),
+                crate::carchive::reader::V::Int(1),
+                crate::carchive::reader::V::List(vec![crate::carchive::reader::V::List(vec![
+                    crate::carchive::reader::V::Int(42),
+                    crate::carchive::reader::V::Int(0),
+                    crate::carchive::reader::V::Int(0),
+                ])]),
+                crate::carchive::reader::V::Int(1),
+            ])
+        );
+    });
+}
+
+#[test]
+fn sketchextref_propagates_refused_budget_from_comp_ent_group_member() {
+    use super::super::sketchextref;
+    use crate::carchive::reader::{Reader, Stop};
+    use cadmpeg_core::decode::{DecodeArena, DecodeContext, DecodePolicy};
+
+    let mut bytes = Vec::new();
+    // Inline moCompEntGroup_c (01 80) holding inline moUnitComponent_c (03 80, u16 2, u16 0, 39 lead bytes)
+    // followed by moCompEdge_c (02 80).
+    push_fields(&mut bytes, "01 80 03 80 u16:2 u16:0 00*39 00*4 u16:0 02 80");
+    let arena = DecodeArena::new();
+    let mut policy = DecodePolicy::desktop();
+    policy.limits.max_entities = 2;
+    let (ctx, _) = DecodeContext::from_root_bytes(&bytes, &arena, &policy).unwrap();
+    let classes = HashMap::from([
+        (1, "moCompEntGroup_c".into()),
+        (2, "moCompEdge_c".into()),
+        (3, "moUnitComponent_c".into()),
+    ]);
+    let mut reader = Reader::new(&ctx, &bytes, 0, classes, 4, Some(9_000));
+    reader.trace.push(crate::carchive::reader::Trace {
+        class: "moGeneralCurveRef_w".into(),
+        body: 0,
+        at: 0,
+    });
+    assert!(matches!(sketchextref(&mut reader), Err(Stop::Refused(_))));
+}

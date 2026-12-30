@@ -378,14 +378,16 @@ fn a_body_split_names_its_tools_and_its_bodies() {
     let at = usize::try_from(name.unwrap().offset).unwrap();
     let body = || Some(WalkedEntity::Body(Some(vec![0, 7, 1, 1])));
     let plane = || Some(WalkedEntity::Datum(5));
-    for (tools, single, read) in [
-        (Some(vec![plane()]), true, true),
-        (Some(vec![plane(), body()]), false, true),
-        (Some(vec![None]), false, false),
-        (None, false, false),
+    let absent = || Some(WalkedEntity::BodyIds(Vec::new()));
+    for (tools, piece, single, read) in [
+        (Some(vec![plane()]), body(), true, true),
+        (Some(vec![plane()]), absent(), true, true),
+        (Some(vec![plane(), body()]), body(), false, true),
+        (Some(vec![None]), body(), false, false),
+        (None, body(), false, false),
     ] {
         let whole = tools.is_some();
-        let lists = [tools, Some(vec![body()]), Some(vec![body()])];
+        let lists = [tools, Some(vec![body()]), Some(vec![piece])];
         let lists = lists.into_iter().enumerate();
         let lists = lists.map(|(index, items)| ReferenceList {
             at: at + index,

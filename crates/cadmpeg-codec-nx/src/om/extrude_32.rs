@@ -149,15 +149,9 @@ fn compact_positions<B>(
     members: &BranchItems<(CompactIndexAtom, B)>,
     at: u64,
 ) -> impl Iterator<Item = (CompactIndexAtom, &B, u64)> + Clone {
-    members
-        .as_slice()
-        .iter()
-        .scan(at, |cursor, (token, binding)| {
-            let offset = *cursor;
-            *cursor =
-                cursor.checked_add(cadmpeg_core::decode::u64_from_index(token.raw().len()))?;
-            Some((*token, binding, offset))
-        })
+    super::reference_index::token_offsets(members.as_slice(), at, |(token, _)| token.raw().len())
+        .zip(members.as_slice())
+        .map(|(offset, (token, binding))| (*token, binding, offset))
 }
 
 pub(crate) fn extrude_payload_32_branch(

@@ -676,6 +676,20 @@ fn coincident_concentric_distance_and_vertex_roles_lower_cleanly() {
                 value: NonNegativeLength::new(0.0).unwrap(),
             },
         ),
+        mk_con(
+            "eq-dist",
+            SketchConstraintKind::EqualDistance {
+                first: [
+                    SketchConstraintOperand::Entity(v1s.clone()),
+                    SketchConstraintOperand::Entity(v1e.clone()),
+                ],
+                second: [
+                    SketchConstraintOperand::Entity(c1c.clone()),
+                    SketchConstraintOperand::Entity(v1e.clone()),
+                ],
+            },
+        ),
+        mk_con("fix-vtx", SketchConstraintKind::Fixed(v1s.clone())),
     ];
     let record = SketchRecord {
         id: SketchId::mint(SKETCH).unwrap(),
@@ -690,7 +704,7 @@ fn coincident_concentric_distance_and_vertex_roles_lower_cleanly() {
         frame: None,
     };
     let (ir, losses) = projected(operation("vtx", "SKETCH", Definition::Sketch(record)));
-    assert_eq!(ir.design.sketch_constraints.len(), 6);
+    assert_eq!(ir.design.sketch_constraints.len(), 8);
     assert_eq!(
         charged_kind(&losses, &NxLossCode::SketchConstraintsUnread.kind()),
         Vec::<&str>::new()
