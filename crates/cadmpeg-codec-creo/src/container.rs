@@ -2414,13 +2414,10 @@ fn feature_definitions_and_replays(
             definition
         }));
         if section.section.name() == "DEPDB_DATA" {
-            let mut recipe_operations = feature::operations::operations(payload)
+            let recipe_operations = feature::operations::operations(payload)
                 .into_iter()
                 .filter(|operation| operation.recipe.resolved().is_some());
-            if let Some(operation) = recipe_operations
-                .next()
-                .filter(|_| recipe_operations.next().is_none())
-            {
+            if let Some(operation) = cadmpeg_core::decode::exactly_one(recipe_operations) {
                 if let Some(mut definition) = feature::definitions::depdb_section_definition(
                     payload,
                     Some(operation.feature_id),
@@ -2728,15 +2725,11 @@ fn assembly_scan(
         return assembly::features::component_features(&framing.persistence)
             .map(assembly::Components::Features);
     }
-    let mut tables = sections
+    let tables = sections
         .iter()
         .filter(|section| section.section.name() == "NeuAsmSld")
         .filter_map(|section| assembly::member_table(section.region)?.at(section.section.offset()));
-    let table = tables.next()?;
-    tables
-        .next()
-        .is_none()
-        .then_some(assembly::Components::Table(table))
+    cadmpeg_core::decode::exactly_one(tables).map(assembly::Components::Table)
 }
 
 fn placement_outline_planes(

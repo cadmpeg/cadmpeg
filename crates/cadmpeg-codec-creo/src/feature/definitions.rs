@@ -256,22 +256,16 @@ impl FeatureVariableTable {
             coordinates.entry(row.key).or_insert((None, None));
         }
         for (&point_id, point) in &mut coordinates {
-            let mut u_rows = self
+            let u_rows = self
                 .rows
                 .iter()
                 .filter(|row| row.key == point_id && row.variable_type == VariableType::U);
-            let u = u_rows.next();
-            if u_rows.next().is_none() {
-                point.0 = u.and_then(|row| row.value.value());
-            }
-            let mut v_rows = self
+            point.0 = cadmpeg_core::decode::exactly_one(u_rows).and_then(|row| row.value.value());
+            let v_rows = self
                 .rows
                 .iter()
                 .filter(|row| row.key == point_id && row.variable_type == VariableType::V);
-            let v = v_rows.next();
-            if v_rows.next().is_none() {
-                point.1 = v.and_then(|row| row.value.value());
-            }
+            point.1 = cadmpeg_core::decode::exactly_one(v_rows).and_then(|row| row.value.value());
         }
         coordinates
             .into_iter()
@@ -1193,20 +1187,18 @@ fn variable_row_trailing_fields(payload: &[u8], mut cursor: usize, end: usize) -
 
 fn unresolved_variable_guess_end(payload: &[u8], offset: usize, end: usize) -> Option<usize> {
     let start = offset.checked_add(1)?;
-    let mut cursor = start;
-    while cursor < end {
-        if payload[cursor] == 0xe2 {
-            let delimiter = cursor;
-            let suffixes = (start..delimiter).filter(|&trailing_start| {
-                variable_row_trailing_fields(payload, trailing_start, delimiter).is_some()
-            });
-            return cadmpeg_core::decode::exactly_one(suffixes);
+    let bytes = payload.get(start..end)?;
+    for (relative, &byte) in bytes.iter().enumerate() {
+        if byte != 0xe2 {
+            continue;
         }
-        let (_, next) = psb::compact_int(payload, cursor)?;
-        if next <= cursor || next > end {
-            return None;
+        let delimiter = start.checked_add(relative)?;
+        let suffixes = (start..delimiter).filter(|&trailing_start| {
+            variable_row_trailing_fields(payload, trailing_start, delimiter).is_some()
+        });
+        if let Some(suffix) = cadmpeg_core::decode::exactly_one(suffixes) {
+            return Some(suffix);
         }
-        cursor = next;
     }
     None
 }
@@ -3803,7 +3795,13 @@ fn dimension_reference_table(
     let table = find_bytes(payload, b"dim_ref\0", start, end)?;
     let after_label = table.checked_add(b"dim_ref\0".len())?;
     let mut view = View::over_retained(payload).child(after_label, end)?;
-    psb::skip_wrapper(&mut view, &[0xf1, 0xf2, 0xf3], &[0x04, 0x05])?;
+    loop {
+        let before = view.read_len();
+        psb::skip_wrapper(&mut view, &[0xf1, 0xf2, 0xf3], &[])?;
+        if view.read_len() == before {
+            break;
+        }
+    }
     let cursor = after_label.checked_add(view.read_len())?;
     let (declared_count, entity_ref_info, mut cursor) =
         array_count_and_entity_ref(payload, cursor)?;
@@ -4012,7 +4010,13 @@ fn dimension_table(
     let table = find_bytes(payload, b"dimtab_ptr\0", start, end)?;
     let after_label = table.checked_add(b"dimtab_ptr\0".len())?;
     let mut view = View::over_retained(payload).child(after_label, end)?;
-    psb::skip_wrapper(&mut view, &[0xf1, 0xf2, 0xf3], &[0x04, 0x05])?;
+    loop {
+        let before = view.read_len();
+        psb::skip_wrapper(&mut view, &[0xf1, 0xf2, 0xf3], &[])?;
+        if view.read_len() == before {
+            break;
+        }
+    }
     let cursor = after_label.checked_add(view.read_len())?;
     let (declared_count, entity_ref_info, cursor) = array_count_and_entity_ref(payload, cursor)?;
     let (entity_ref, reference_bytes) = match entity_ref_info {

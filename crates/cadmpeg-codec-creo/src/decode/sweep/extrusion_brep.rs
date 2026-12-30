@@ -119,6 +119,11 @@ fn sketch_profiles_cover_generated_extrusion_sides(
     feature_id: u32,
     section: &Section,
 ) -> bool {
+    let curve_entity_set: BTreeSet<&str> = section
+        .curves
+        .iter()
+        .map(|curve| curve.stored.id.as_str())
+        .collect();
     let mut profile_entity_set = BTreeSet::<&str>::new();
     let mut profile_count = 0_usize;
     for entity_use in section.profiles.iter().flatten() {
@@ -146,16 +151,22 @@ fn sketch_profiles_cover_generated_extrusion_sides(
                 "sketch_entity",
                 external_id,
             );
-            let Some(matched) = profile_entity_set.get(entity.as_str()) else {
-                continue;
-            };
-            if !generated_profile_entry_is_admissible(
+            let admissible = generated_profile_entry_is_admissible(
                 feature_id,
                 table,
                 entry,
                 GENERATED_EXTRUSION_SIDE_KINDS,
                 &scan.surfaces.rows,
-            ) {
+            );
+            let Some(matched) = profile_entity_set.get(entity.as_str()) else {
+                // An open inner chain dropped from `section.profiles` still lives in
+                // `section.curves`; if it owns a generated side surface, refuse the body.
+                if admissible && curve_entity_set.contains(entity.as_str()) {
+                    return false;
+                }
+                continue;
+            };
+            if !admissible {
                 continue;
             }
             let Some(next_count) = expected_count.checked_add(1) else {

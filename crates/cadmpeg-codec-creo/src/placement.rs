@@ -627,15 +627,14 @@ fn sole_local_system(
     definition: &FeatureDefinition,
     accepted: impl Fn(FeatureParameterFrameOwner) -> bool,
 ) -> Option<cadmpeg_ir::scalar::FiniteVector<12>> {
-    let mut frames = definition
+    let frames = definition
         .parameter_frames
         .iter()
         .filter(|frame| {
             frame.kind == FeatureParameterFrameKind::LocalSystem && accepted(frame.owner)
         })
         .filter_map(|frame| frame.decoded_values.as_ref());
-    let values = *frames.next()?;
-    frames.next().is_none().then_some(values)
+    exactly_one(frames).copied()
 }
 
 fn reference_flip_for_reference(

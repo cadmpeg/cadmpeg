@@ -202,16 +202,13 @@ fn read_legacy_basic_text<'a>(
             "gen_mass_prop_data" | "p_leg_dens_data"
         ) {
             let flag = |name: &str| {
-                let mut rows = persistence
+                let rows = persistence
                     .type_5_values
                     .rows
                     .iter()
                     .filter(|row| row.parent == Some(child.offset) && row.name == name);
-                let row = rows.next()?;
-                rows.next()
-                    .is_none()
-                    .then(|| row.payload.scalar().copied().map(i64::from))
-                    .flatten()
+                cadmpeg_core::decode::exactly_one(rows)
+                    .and_then(|row| row.payload.scalar().copied().map(i64::from))
             };
             density = persistence.unique_real_scalar(child.offset, "density");
             relative_density = persistence.unique_real_scalar(child.offset, "rel_density");

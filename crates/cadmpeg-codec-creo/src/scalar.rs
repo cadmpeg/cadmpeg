@@ -573,6 +573,24 @@ pub(crate) fn positive_dict_head(prefix: u8) -> Option<u16> {
     }
 }
 
+pub(crate) fn decode_positive_dict_head_or_continuation(
+    body: &[u8],
+    offset: usize,
+) -> Option<(f64, usize)> {
+    let prefix = *body.get(offset)?;
+    if let Some(head) = positive_dict_head(prefix) {
+        return ieee7_dict(body, offset, head);
+    }
+    // wrapping-exception: DICT prefix remapping reconstructs the low IEEE byte modulo 256
+    let byte_1 = prefix.wrapping_sub(0x8b);
+    ieee7_with_prefix(
+        body,
+        offset,
+        if byte_1 >= 0x80 { 0x3f } else { 0x40 },
+        byte_1,
+    )
+}
+
 pub(crate) const DICT_A4_HEAD: u16 = 0xbfc0;
 
 pub(crate) fn dict_head(prefix: u8) -> Option<u16> {
@@ -3214,6 +3232,11 @@ pub(crate) fn grouped_ieee_width(head: u8) -> Option<usize> {
         3 => 4,
         _ => 7,
     })
+}
+
+/// Whether `head` is variant 3 of the `19..4a` grouped lattice, which states no value.
+pub(crate) fn grouped_ieee_is_unvalued(head: u8) -> bool {
+    matches!(grouped_ieee_variant(head), Some((_, 3)))
 }
 
 pub(crate) fn decode_grouped_ieee(head: u8, view: &mut View<'_>, raw: &mut [u8; 8]) -> Option<()> {

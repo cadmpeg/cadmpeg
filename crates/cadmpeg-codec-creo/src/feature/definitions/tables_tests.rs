@@ -517,3 +517,29 @@ fn feature_relation_triples_skips_empty_prototype_and_zero_declared_count() {
             .is_empty()
     );
 }
+
+#[test]
+fn unresolved_variable_guess_end_keeps_c5_byte_in_guess_body() {
+    // 0xee (unresolved guess), opaque 0xc5 byte in body, three compact ints 0x01 0x02 0x03, then 0xe2.
+    let payload = [0xee, 0xc5, 0x01, 0x02, 0x03, 0xe2];
+    assert_eq!(
+        super::unresolved_variable_guess_end(&payload, 0, payload.len()),
+        Some(2)
+    );
+}
+
+#[test]
+fn dimension_tables_skip_repeated_wrapper_tokens() {
+    let dim_ref = b"dim_ref\0\xf1\xf2\xf8\x00\xf7\x42\xfb\xe2";
+    let parsed_ref = super::dimension_reference_table(dim_ref, 0, dim_ref.len())
+        .expect("dim_ref skips two wrapper tokens");
+    assert_eq!(parsed_ref.declared_count, 0);
+    assert_eq!(parsed_ref.entity_ref, Some(0x42));
+
+    let dimtab = b"dimtab_ptr\0\xf1\xf2\xf8\x00\xf7\x42\xfb\xe2";
+    let cache = scalar::ScalarCache::from_section(dimtab);
+    let parsed_dim = super::dimension_table(dimtab, 0, dimtab.len(), &cache)
+        .expect("dimtab_ptr skips two wrapper tokens");
+    assert_eq!(parsed_dim.declared_count, 0);
+    assert_eq!(parsed_dim.entity_ref, Some(0x42));
+}

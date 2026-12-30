@@ -1069,15 +1069,13 @@ pub(in super::super) fn class_942_boundary_surface_entity_graph(
     tables: &[crate::feature::entity::FeatureEntityTable],
     surface_rows: &[crate::surface::SurfaceRow],
 ) -> bool {
-    let mut generated_surfaces = surface_rows
+    let generated_surfaces = surface_rows
         .iter()
         .filter(|row| row.feature_id == feature_id);
-    let Some(surface) = generated_surfaces.next() else {
+    let Some(surface) = cadmpeg_core::decode::exactly_one(generated_surfaces) else {
         return false;
     };
-    if generated_surfaces.next().is_some()
-        || !matches!(surface.kind, crate::surface::SurfaceKind::Extrusion(_))
-    {
+    if !matches!(surface.kind, crate::surface::SurfaceKind::Extrusion(_)) {
         return false;
     }
     let unique_table = |class_id| {

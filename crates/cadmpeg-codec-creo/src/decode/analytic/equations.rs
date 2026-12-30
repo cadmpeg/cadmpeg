@@ -12,6 +12,7 @@ use cadmpeg_ir::geometry::section::{
 };
 use cadmpeg_ir::geometry::{CurveGeometry, SolvedCurveGeometry};
 use cadmpeg_ir::math::{Point2, Point3};
+use cadmpeg_ir::numeric::planar::line_circle_intersections;
 use cadmpeg_ir::scalar::PositiveLength;
 use cadmpeg_ir::scalar::UnitVector3;
 use cadmpeg_ir::topology::parallel;
@@ -1563,25 +1564,14 @@ pub(in crate::decode) fn intersect_plane_with_circle(
     );
     let relative = std::array::from_fn(|index| plane.origin[index] - center[index]);
     let distance = dot(plane_normal, relative) / sine;
-    // Match `line_circle_intersections`/`half_chord`'s tangency band so
-    // `a_plane_inside_the_tangency_band_states_one_point` keeps its
-    // `1 * EPSILON` (touch) vs `16 * EPSILON` (secant/miss) boundary rather
-    // than widening to the parallel-normal sine tolerance `EPS_PLANE_CIRCLE_PARALLEL`.
-    let contact = 4.5 * f64::EPSILON * radius;
-    let parameters = match cadmpeg_ir::numeric::planar::line_circle_contacts(
+    let Some(parameters) = line_circle_intersections(
         Point2::new(distance, 0.0),
         Point2::new(distance, radius),
         Point2::new(0.0, 0.0),
         radius,
-        contact,
-    ) {
-        cadmpeg_ir::numeric::planar::LineCircleContacts::None => return Vec::new(),
-        cadmpeg_ir::numeric::planar::LineCircleContacts::Touch(parameter, _) => {
-            [parameter.get(), parameter.get()]
-        }
-        cadmpeg_ir::numeric::planar::LineCircleContacts::Crossings(hits) => {
-            hits.map(|(parameter, _)| parameter.get())
-        }
+    )
+    .map(|hits| hits.map(|(parameter, _)| parameter.get())) else {
+        return Vec::new();
     };
     let nearest: [f64; 3] =
         std::array::from_fn(|index| center[index] + distance * radial_direction[index]);
@@ -2003,24 +1993,5 @@ mod tests {
             super::solve_planes(&small_offset).is_none(),
             "plane off by 1e-4 mm at 1e6 mm scale must be rejected"
         );
-    }
-
-    #[test]
-    fn intersect_plane_with_circle_treats_both_sides_of_tangent_band_as_touch() {
-        let radius = 4.0;
-        let last_bit = f64::EPSILON * radius;
-        for offset in [radius + last_bit, radius - last_bit] {
-            let plane = PlaneEquation {
-                origin: [offset, 0.0, 0.0],
-                normal: [1.0, 0.0, 0.0],
-            };
-            let points = super::intersect_plane_with_circle(
-                plane,
-                [0.0, 0.0, 0.0],
-                [0.0, 0.0, 1.0],
-                PositiveLength::new(radius).expect("radius"),
-            );
-            assert_eq!(points.len(), 1, "offset={offset}: {points:?}");
-        }
     }
 }

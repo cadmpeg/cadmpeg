@@ -64,7 +64,7 @@ fn token_value(token: &[u8]) -> Option<f64> {
         }
         // No section states the value of these two forms.
         [0xa4, ..] => None,
-        [head, ..] if matches!(scalar::grouped_ieee_variant(*head), Some((_, 3))) => None,
+        [head, ..] if scalar::grouped_ieee_is_unvalued(*head) => None,
         _ => {
             let mut view = View::over_retained(token);
             let head = view.u8()?;
