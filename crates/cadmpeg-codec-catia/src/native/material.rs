@@ -157,7 +157,6 @@ fn rendering<'n>(named: &NamedRecords<'n>, material: &NamedRecord<'n>) -> Stored
         .into_iter()
         .filter_map(|name| Some((name, color(name)?)))
         .collect();
-    drop(color);
     for (name, Color { r, g, b, .. }) in colors {
         unread |= !cadmpeg_ir::appearance::Appearance::set_channel(
             &mut properties,
