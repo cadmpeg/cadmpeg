@@ -557,7 +557,7 @@ fn spooled_canonical_json_multi_arena_document_parity_1_vs_8_workers() {
         crate::document_digest::measured_canonical_json(&ir).expect("measured 8T")
     });
     assert_eq!(vec_8, vec_1);
-    assert_eq!(vec_8, bytes_1);
+    assert_eq!(bytes_1.strip_suffix(b"\n"), Some(vec_8.as_slice()));
     assert_eq!(vm_8.records, vm_1.records);
     assert_eq!(vm_8.outside, vm_1.outside);
 }
