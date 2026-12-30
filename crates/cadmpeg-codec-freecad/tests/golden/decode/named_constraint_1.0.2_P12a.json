@@ -1819,12 +1819,6 @@
     "geometry": {
       "bodies": [
         {
-          "color": {
-            "a": 1.0,
-            "b": 0.9019607843137255,
-            "g": 0.8,
-            "r": 0.8
-          },
           "id": "fcstd:model:body#Body:Shape:Body.Shape.brp:34%40location1",
           "kind": "solid",
           "visible": true

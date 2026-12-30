@@ -93,12 +93,6 @@
     "geometry": {
       "bodies": [
         {
-          "color": {
-            "a": 1.0,
-            "b": 0.6,
-            "g": 0.4,
-            "r": 0.2
-          },
           "id": "fcstd:model:body#Box:Shape:Box.Shape.brp:34%40location1",
           "kind": "solid",
           "visible": true

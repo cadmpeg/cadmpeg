@@ -1936,12 +1936,6 @@
     "geometry": {
       "bodies": [
         {
-          "color": {
-            "a": 1.0,
-            "b": 0.7411764705882353,
-            "g": 0.7098039215686275,
-            "r": 0.6784313725490196
-          },
           "id": "fcstd:model:body#Body:Shape:Body.Shape.brp:34%40location1",
           "kind": "solid",
           "visible": true

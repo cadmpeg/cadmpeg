@@ -1424,12 +1424,6 @@
     "geometry": {
       "bodies": [
         {
-          "color": {
-            "a": 1.0,
-            "b": 0.8,
-            "g": 0.8,
-            "r": 0.8
-          },
           "id": "fcstd:model:body#Body:Shape:PartShape.brp:34%40location1",
           "kind": "solid",
           "visible": true
