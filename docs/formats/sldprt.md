@@ -3823,7 +3823,8 @@ The records follow the order of their features. The persistent PMARK identifiers
 - The current mark is the mark of the last record: the bar stands after the feature of that record.
 - The current mark is the mark of record k and every later record's mark lies off the main line: the features of the later records are not built. The bar stands after the feature of record k and before the first of them that is not suppressed; where each of them is suppressed, the tree is built through its end.
 - The current mark is the mark of record k and every later record's mark lies on the main line: those marks precede the current mark, so the features of the later records are built, and the bar stands at the end. The records of a mesh feature and of its sub-meshes occur in this order.
-- Otherwise the marks do not fix the position: of the later records, some have a mark on the main line and some off it, the current mark follows the last record's mark on the main line (a later feature holds no tagged record), or it is the mark of no record.
+- The current mark is the mark of no record and the mark of every record lies on the main line: the current state derives from the state after each recorded feature, so each recorded feature is built, and the bar stands after the feature of the last record.
+- Otherwise the marks do not fix the position: of the later records, some have a mark on the main line and some off it, or the current mark is the mark of no record and some record has a mark off the main line.
 
 Compatible main lines from other configurations supplement the active main line when they order features that it does not. A configuration whose order conflicts with the shared CADIR timeline still supplies its own states in its stored mark order. Where the shared position cannot express the dependency of a structured name, the evaluation keeps the native name attached to its entity.
 
