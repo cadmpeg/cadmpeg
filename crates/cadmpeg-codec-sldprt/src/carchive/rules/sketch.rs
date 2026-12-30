@@ -7199,8 +7199,7 @@ pub(crate) fn line_after_handle(r: &Reader<'_>) -> Option<([f64; 3], usize)> {
             .filter(|value| value.is_finite())
     };
     let line = [value(5)?, value(6)?, value(7)?];
-    crate::axis_tail::unit_direction_values(line)
-        .and_then(|dir| at.checked_add(LINE_RANGE_AND_FRAME).map(|end| (dir, end)))
+    crate::axis_tail::unit_direction_values(line).zip(at.checked_add(LINE_RANGE_AND_FRAME))
 }
 
 /// The bytes of a line's range (two f64), point and direction.
