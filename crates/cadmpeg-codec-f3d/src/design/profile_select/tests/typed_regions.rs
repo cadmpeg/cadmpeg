@@ -2,6 +2,7 @@
 
 use super::*;
 use crate::design::scope_members::Operands;
+use crate::history::scope_histories::ScopeHistories;
 
 mod absent_curves;
 mod compact_binding;
@@ -290,7 +291,7 @@ fn compact_profile_loops_select_exact_subsets_and_the_full_profile_table() {
     let mut arrangement_resolution = path_resolution;
     arrangement_resolution.profile_curves = &arrangement_selections;
     let work = ProfileGeometryWork::new();
-    let scope_histories = HashMap::new();
+    let scope_histories = ScopeHistories::default();
     crate::test_support::with_decode_context(|ctx| {
         let scoped = ExtrudeProfileResolution {
             entities: &entities,
@@ -607,7 +608,7 @@ fn bind_changed_sketch(
                     spatial_sketches: &[],
                     spatial_entities: &[],
                     histories: &histories,
-                    scope_histories: &HashMap::new(),
+                    scope_histories: &ScopeHistories::default(),
                     linear_tolerance,
                     angular_tolerance: 1.0e-9,
                     profile_work: work,

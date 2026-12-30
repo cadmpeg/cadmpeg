@@ -6,6 +6,7 @@ use std::collections::{HashMap, HashSet};
 use cadmpeg_core::CodecError;
 
 use crate::design::decode::meta::registers_other_component;
+use crate::history::scope_histories::HistoryDraft;
 use cadmpeg_f3d_native::history_records::AsmHistory;
 use cadmpeg_f3d_native::ids::native_stream;
 use cadmpeg_f3d_native::records::bodies::DesignBodyBinding;
@@ -43,7 +44,7 @@ pub(crate) enum ScopeHistoryPredecessor<'a> {
 
 pub(crate) enum ScopeHistoryBinding {
     Absent,
-    Bound(HashMap<String, String>),
+    Bound(HistoryDraft),
 }
 
 pub(crate) struct ScopeHistoryGraph<'a> {
@@ -66,7 +67,7 @@ impl<'a> ScopeHistoryGraph<'a> {
         let binding = if histories.is_empty() {
             ScopeHistoryBinding::Absent
         } else {
-            ScopeHistoryBinding::Bound(crate::history::scope_histories::bind_scope_histories(
+            ScopeHistoryBinding::Bound(crate::history::scope_histories::read(
                 scopes,
                 body_bindings,
                 body_recipe_operands,
@@ -93,7 +94,7 @@ impl<'a> ScopeHistoryGraph<'a> {
             let history_id = match &binding {
                 ScopeHistoryBinding::Absent => String::new(),
                 ScopeHistoryBinding::Bound(bound) => {
-                    let Some(history_id) = bound.get(&scope.id) else {
+                    let Some(history_id) = bound.of(&scope.id) else {
                         continue;
                     };
                     history_id.to_owned()
@@ -146,7 +147,7 @@ impl<'a> ScopeHistoryGraph<'a> {
     pub(crate) fn history_id(&self, scope: &DesignParameterScope) -> Option<&str> {
         match &self.binding {
             ScopeHistoryBinding::Absent => Some(""),
-            ScopeHistoryBinding::Bound(bound) => bound.get(&scope.id).map(String::as_str),
+            ScopeHistoryBinding::Bound(bound) => bound.of(&scope.id),
         }
     }
 

@@ -12,6 +12,7 @@ use super::treatment_candidates::shared_support_edges;
 use crate::design::edge_resolve::group_edges::{
     GroupEdges, Treatment, TreatmentSet, TreatmentSize,
 };
+use crate::history::scope_histories::HistoryDraft;
 use crate::loss::F3dLossCode;
 use cadmpeg_f3d_native::history_records::face_points::VertexPositions;
 use cadmpeg_f3d_native::history_records::fast_map::{FastMap, FastSet};
@@ -745,7 +746,7 @@ pub(crate) struct TreatmentBlendBindings {
 pub(crate) fn bind_treatment_edges(
     treatments: &mut [Treatment<'_>],
     histories: &mut [AsmHistory],
-    scope_histories: &HashMap<String, String>,
+    scope_histories: &HistoryDraft,
 ) -> TreatmentBlendBindings {
     let partial_groups = treatments
         .iter()
@@ -763,7 +764,7 @@ pub(crate) fn bind_treatment_edges(
         .map(|treatment| {
             super::face_selections::scope_selection_state(
                 treatment.scope,
-                scope_histories,
+                scope_histories.of(&treatment.scope.id),
                 histories,
                 |_, _| false,
             )
@@ -776,7 +777,7 @@ pub(crate) fn bind_treatment_edges(
             if state.is_none() {
                 super::face_selections::unbound_selection_candidates(
                     treatment.scope,
-                    scope_histories,
+                    scope_histories.of(&treatment.scope.id),
                     histories,
                 )
             } else {

@@ -4,18 +4,19 @@
 
 use super::assembly::body_recipe_reference_table_is_admitted;
 use super::{design_stream, push_constant_finding, push_unread_operand_finding, Ctx};
+use crate::history::scope_histories::HistoryDraft;
 use crate::{design, history};
 use cadmpeg_core::decode::{id_from_index, u64_from_index, DecodeContext};
 use cadmpeg_core::CodecError;
 use cadmpeg_f3d_native::records;
 use cadmpeg_ir::report::check::{Check, Finding};
-use std::collections::{HashMap, HashSet};
+use std::collections::HashSet;
 
 pub(super) fn validate_edge_identity_operands<'a>(
     ctx: &Ctx<'a, '_>,
     findings: &mut Vec<Finding>,
     expected_face_operands: &[records::topology::face::DesignFaceOperand],
-    scope_histories: &HashMap<String, String>,
+    scope_histories: &HistoryDraft,
 ) -> Result<HashSet<(&'a str, u32)>, CodecError> {
     let native = ctx.native;
     let records_by_index = &ctx.records_by_index;

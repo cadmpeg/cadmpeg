@@ -1,5 +1,6 @@
 // SPDX-License-Identifier: Apache-2.0
 
+use crate::history::scope_histories::ScopeHistories;
 use crate::test_support::history::bodies_topology;
 use cadmpeg_ir::ids::BodyId;
 
@@ -451,7 +452,6 @@ fn is_solid_historical_body_single_face_solid_and_sheet_closure() {
 
 #[test]
 fn feature_outputs_follow_bound_history_when_numeric_states_repeat() {
-    use std::collections::HashMap;
     let mut first = active_body();
     first.id = cadmpeg_ir::ids::BodyId::mint("f3d:brep/first.smbh/brep:entity#1").unwrap();
     let mut second = active_body();
@@ -460,7 +460,8 @@ fn feature_outputs_follow_bound_history_when_numeric_states_repeat() {
         for reversed in [false, true] {
             let (mut feature, scope, _, _) = native_base_feature();
             let selected = history_in_source(source, &[1]).id;
-            let bindings = HashMap::from([(scope.id.clone(), selected)]);
+            let bindings =
+                crate::test_support::history::settled_histories([(scope.id.clone(), selected)]);
             let mut histories = vec![
                 history_in_source("first.smbh", &[1]),
                 history_in_source("second.smbh", &[1]),
@@ -542,7 +543,6 @@ fn combine_deletes_solid_rejects_duplicate_and_shared_owner_relations() {
     use cadmpeg_f3d_native::history_records::{
         AsmHistoricalCoedge, AsmHistoricalRelation, AsmHistoricalTopology,
     };
-    use std::collections::HashMap;
 
     let relation = |owner_ref, member_refs| AsmHistoricalRelation {
         owner_ref,
@@ -596,7 +596,11 @@ fn combine_deletes_solid_rejects_duplicate_and_shared_owner_relations() {
         )
     };
     let check_history = |history| {
-        super::super::feature_outputs::combine_deletes_solid(&scope, &[history], &HashMap::new())
+        super::super::feature_outputs::combine_deletes_solid(
+            &scope,
+            &[history],
+            &ScopeHistories::default(),
+        )
     };
     let valid_history = build_history(valid_before.clone());
     assert_eq!(check_history(valid_history.clone()), Some(true));
@@ -624,7 +628,6 @@ fn combine_deletes_solid_admits_loopless_closed_sphere_solid() {
         AsmHistoricalCarrierBinding, AsmHistoricalRelation, AsmHistoricalSurfaceRadius,
         AsmHistoricalTopology,
     };
-    use std::collections::HashMap;
 
     let relation = |owner_ref, member_refs| AsmHistoricalRelation {
         owner_ref,
@@ -664,7 +667,11 @@ fn combine_deletes_solid_admits_loopless_closed_sphere_solid() {
         ],
     );
     assert_eq!(
-        super::super::feature_outputs::combine_deletes_solid(&scope, &[history], &HashMap::new()),
+        super::super::feature_outputs::combine_deletes_solid(
+            &scope,
+            &[history],
+            &ScopeHistories::default()
+        ),
         Some(true)
     );
 }
@@ -674,7 +681,6 @@ fn combine_deletes_solid_rejects_three_use_edge_and_missing_coedge() {
     use cadmpeg_f3d_native::history_records::{
         AsmHistoricalCoedge, AsmHistoricalRelation, AsmHistoricalTopology,
     };
-    use std::collections::HashMap;
 
     let relation = |owner_ref, member_refs| AsmHistoricalRelation {
         owner_ref,
@@ -734,7 +740,11 @@ fn combine_deletes_solid_rejects_three_use_edge_and_missing_coedge() {
                 state(0, 0, None, before),
             ],
         );
-        super::super::feature_outputs::combine_deletes_solid(&scope, &[history], &HashMap::new())
+        super::super::feature_outputs::combine_deletes_solid(
+            &scope,
+            &[history],
+            &ScopeHistories::default(),
+        )
     };
     assert_eq!(check(three_use.clone()), Some(false));
 

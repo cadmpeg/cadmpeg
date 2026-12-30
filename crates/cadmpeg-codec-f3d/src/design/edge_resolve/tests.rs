@@ -12,6 +12,7 @@ use super::surface_patch_grouped_recipe_edges;
 use super::treatment_edges;
 use super::SurfacePatchRecipeEdges;
 use crate::design::scope_members::Operands;
+use crate::history::scope_histories::ScopeHistories;
 use cadmpeg_core::serde_erase::json;
 use cadmpeg_f3d_native::records::dimensions::DesignRecipeReference;
 use cadmpeg_f3d_native::records::feature::scope::DesignParameterScope;
@@ -19,7 +20,6 @@ use cadmpeg_f3d_native::records::topology::construction::DesignConstructionOpera
 use cadmpeg_f3d_native::records::topology::edge_identity::DesignEdgeIdentityOperand;
 use cadmpeg_f3d_native::records::topology::edge_identity::DesignEdgeOperand;
 use cadmpeg_ir::ids::EdgeId;
-use std::collections::HashMap;
 
 fn identity(record_index: u32, candidates: &[(i64, f64)]) -> DesignEdgeIdentityOperand {
     json::from_value(cadmpeg_core::json!({
@@ -137,7 +137,10 @@ fn a_group_takes_the_edges_that_its_records_show() {
             parameters: &[],
             boundaries: &[],
         },
-        (&[], &HashMap::new()),
+        (
+            &[],
+            &crate::history::scope_histories::HistoryDraft::default(),
+        ),
         &mut Vec::new(),
     )
     .into_groups();
@@ -147,7 +150,7 @@ fn a_group_takes_the_edges_that_its_records_show() {
         &super::group_edges::BindInputs {
             scopes: &scopes,
             histories: &[],
-            scope_histories: &std::collections::HashMap::default(),
+            scope_histories: &ScopeHistories::default(),
             selected: &resolved,
             operands: &[],
             identities: &identities,

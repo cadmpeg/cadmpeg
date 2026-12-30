@@ -1,7 +1,8 @@
 // SPDX-License-Identifier: Apache-2.0
 //! Whole-body operands joined by their stored Design identity.
 
-use std::collections::{BTreeMap, BTreeSet, HashMap};
+use crate::history::scope_histories::ScopeHistories;
+use std::collections::{BTreeMap, BTreeSet};
 
 use cadmpeg_ir::attributes::AttributeTarget;
 use cadmpeg_ir::design::ids::FeatureId;
@@ -138,7 +139,7 @@ pub(super) fn creators(
     records: &Records,
     tails: &[TailBodyNodes],
     bodies: &Bodies,
-    scope_histories: &HashMap<String, String>,
+    scope_histories: &ScopeHistories,
     head_consumed: &HeadConsumed,
 ) -> Creators {
     let fallback;
@@ -186,11 +187,8 @@ pub(super) fn creators(
         {
             continue;
         }
-        let held = if let Some(bound) = scope_histories.get(&creator.id) {
-            let mut histories = slots
-                .histories
-                .iter()
-                .filter(|history| &history.id == bound);
+        let held = if let Some(bound) = scope_histories.of(&creator.id) {
+            let mut histories = slots.histories.iter().filter(|history| history.id == bound);
             match (histories.next(), histories.next()) {
                 (Some(history), None) => history.links.state(state).map(|index| (history, index)),
                 _ => None,

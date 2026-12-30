@@ -1,5 +1,6 @@
 // SPDX-License-Identifier: Apache-2.0
 
+use crate::history::scope_histories::HistoryDraft;
 use crate::history::selection::{
     bind_mirror_selection_planes, historical_loop_plane, historical_mirror_plane,
 };
@@ -8,7 +9,6 @@ use cadmpeg_f3d_native::history_records::{
     AsmDeltaState, AsmHistoricalCarrierBinding, AsmHistoricalTopology, AsmHistory,
 };
 use cadmpeg_f3d_native::records::topology::body_recipe::AsmHistoricalEntityKind;
-use std::collections::HashMap;
 
 #[test]
 fn mirror_plane_binding_falls_back_when_identity_has_no_persistent_value() {
@@ -131,7 +131,7 @@ fn mirror_plane_binding_falls_back_when_identity_has_no_persistent_value() {
                 face_operands: &[],
                 identities: &[],
                 histories: std::slice::from_ref(&history),
-                scope_histories: &HashMap::new(),
+                scope_histories: &HistoryDraft::default(),
                 design_types: &types,
             },
         );
@@ -160,7 +160,7 @@ fn mirror_plane_binding_falls_back_when_identity_has_no_persistent_value() {
                 face_operands: &[],
                 identities: &[],
                 histories: std::slice::from_ref(&history),
-                scope_histories: &HashMap::new(),
+                scope_histories: &HistoryDraft::default(),
                 design_types: &types,
             },
         );
@@ -543,7 +543,7 @@ fn bound_mirror_plane_with_history_count(
             face_operands: &[],
             identities: &identities,
             histories: &histories,
-            scope_histories: &HashMap::new(),
+            scope_histories: &HistoryDraft::default(),
             design_types,
         },
     );
@@ -761,7 +761,7 @@ fn a_compact_plane_selection_without_a_usable_face_assumes_the_next_work_plane()
                 face_operands: &[],
                 identities: &[],
                 histories,
-                scope_histories: &HashMap::new(),
+                scope_histories: &HistoryDraft::default(),
                 design_types: &types,
             },
         );
@@ -977,7 +977,7 @@ fn a_construction_plane_identity_names_its_work_plane_without_an_assumption() {
                 face_operands: &[],
                 identities: &[],
                 histories,
-                scope_histories: &HashMap::new(),
+                scope_histories: &HistoryDraft::default(),
                 design_types: &types,
             },
         );
@@ -1159,7 +1159,7 @@ fn an_origin_plane_selection_outranks_a_face_reading_with_a_later_recipe() {
                 face_operands: std::slice::from_ref(&face),
                 identities: &[],
                 histories: std::slice::from_ref(&history),
-                scope_histories: &HashMap::new(),
+                scope_histories: &HistoryDraft::default(),
                 design_types: &types,
             },
         );

@@ -2,6 +2,7 @@
 //! The passes that bind a stored design to its product definitions and
 //! configurations.
 
+use crate::history::scope_histories::ScopeHistories;
 use cadmpeg_core::json;
 use cadmpeg_core::serde_erase::json as json_wire;
 use cadmpeg_ir::ids::BodyId;
@@ -88,7 +89,7 @@ fn a_feature_whose_output_the_owner_pass_drops_keeps_its_state_under_a_suppressi
             &crate::history::owners::AttachInputs {
                 sketches: &crate::design::sketches::Sketches::default(),
                 parameters: &[],
-                scope_histories: &std::collections::HashMap::new(),
+                scope_histories: &ScopeHistories::default(),
                 inactive_outputs: &std::collections::BTreeSet::new(),
                 history_owners: &std::collections::HashMap::new(),
             },

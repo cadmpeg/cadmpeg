@@ -2,7 +2,7 @@
 //! The producers of features that a test states as rows, without their
 //! timeline records.
 
-use std::collections::HashMap;
+use crate::history::scope_histories::ScopeHistories;
 
 use cadmpeg_ir::design::ids::FeatureId;
 use cadmpeg_ir::ids::BodyId;
@@ -96,7 +96,7 @@ pub(crate) fn bind_feature_outputs(
     scopes: &[DesignParameterScope],
     histories: &mut [AsmHistory],
     active_bodies: &[cadmpeg_ir::topology::Body],
-    scope_histories: &HashMap<String, String>,
+    scope_histories: &ScopeHistories,
     primary_brep: Option<&str>,
 ) -> Result<SourceOutputs, cadmpeg_core::CodecError> {
     let producers = producers(features, scopes);

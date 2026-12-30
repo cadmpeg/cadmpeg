@@ -2,6 +2,7 @@
 //! The states that a timeline item with no scope tail takes from the scopes
 //! it owns, each in the history of the component of its scope.
 
+use crate::history::scope_histories::ScopeHistories;
 use std::collections::{BTreeMap, BTreeSet, HashMap, HashSet};
 
 use cadmpeg_core::CodecError;
@@ -69,7 +70,7 @@ impl<'a> Items<'a> {
         }
     }
 
-    pub(super) fn new(records: &'a Records, histories: &'a HashMap<String, String>) -> Self {
+    pub(super) fn new(records: &'a Records, histories: &'a ScopeHistories) -> Self {
         let scopes = &records.design_parameter_scopes;
         let items = timeline_items(&records.design_feature_timelines);
         let stream_of =
@@ -304,7 +305,7 @@ fn joined(reasons: BTreeSet<String>) -> String {
 fn state<'a>(
     component: Component,
     scopes: &[&'a DesignParameterScope],
-    histories: &'a HashMap<String, String>,
+    histories: &'a ScopeHistories,
 ) -> Owned<'a> {
     let last = scopes
         .iter()
@@ -316,8 +317,7 @@ fn state<'a>(
         });
     let mut bound = scopes
         .iter()
-        .filter_map(|scope| histories.get(&scope.id))
-        .map(String::as_str)
+        .filter_map(|scope| histories.of(&scope.id))
         .collect::<BTreeSet<_>>()
         .into_iter();
     let history = bound.next().filter(|_| bound.next().is_none());

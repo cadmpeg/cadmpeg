@@ -25,6 +25,7 @@ use super::recipe_index::{RecipeTopologyCache, ReferenceJoin};
 use super::topology_cache::TopologyQueryCache;
 use crate::design::decode::own_reference::precedes_closing_table;
 use crate::design::face_resolve::effective_faces;
+use crate::history::scope_histories::HistoryDraft;
 use cadmpeg_core::parallelism::Schedule;
 use cadmpeg_f3d_native::history_records::fast_map::{FastMap, FastSet};
 use cadmpeg_f3d_native::history_records::states::StateLookup;
@@ -1060,7 +1061,7 @@ pub(super) fn prepare_face_operand_history<'s, 'o>(
     operand_groups: &'s [cadmpeg_f3d_native::records::topology::construction::DesignConstructionOperandGroup],
     recipes: &'s [cadmpeg_f3d_native::records::recipes::ConstructionRecipe],
     histories: &[AsmHistory],
-    scope_histories: &HashMap<String, String>,
+    scope_histories: &HistoryDraft,
 ) -> Option<PreparedFaceOperandHistory<'s, 'o>>
 where
     's: 'o,
@@ -1100,7 +1101,8 @@ where
         let stream = cadmpeg_f3d_native::ids::native_stream(&operand.id);
         let scope = *scope_index.get(&(stream, operand.scope_record_index))?;
         let scope = scope?;
-        let states = super::binding_histories::scope_states(scope, scope_histories, &lookup)?;
+        let states =
+            super::binding_histories::scope_states(scope, scope_histories.of(&scope.id), &lookup)?;
         Some((states.history, states.previous, scope, states.state))
     };
     let workers = cadmpeg_core::parallelism();
@@ -1232,7 +1234,7 @@ impl FaceOperandPlan<'_> {
         operands: &mut [cadmpeg_f3d_native::records::topology::face::DesignFaceOperand],
         scopes: &[cadmpeg_f3d_native::records::feature::scope::DesignParameterScope],
         histories: &[AsmHistory],
-        scope_histories: &HashMap<String, String>,
+        scope_histories: &HistoryDraft,
     ) -> Result<FaceOperandLosses, cadmpeg_core::CodecError> {
         let mut first_error = None;
         let mut withdrawals = super::fallback_face::Withdrawals::default();
@@ -1284,7 +1286,7 @@ pub(crate) fn bind_face_operand_history_candidates(
     operand_groups: &[cadmpeg_f3d_native::records::topology::construction::DesignConstructionOperandGroup],
     recipes: &[cadmpeg_f3d_native::records::recipes::ConstructionRecipe],
     histories: &[AsmHistory],
-    scope_histories: &HashMap<String, String>,
+    scope_histories: &HistoryDraft,
 ) -> Result<Vec<cadmpeg_ir::report::loss::LossNote>, cadmpeg_core::CodecError> {
     let Some((plan, jobs)) = prepare_face_operand_history(
         operands,

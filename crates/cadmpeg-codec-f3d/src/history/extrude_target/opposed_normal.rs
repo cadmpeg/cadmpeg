@@ -2,6 +2,7 @@
 //! Find the Extrudes whose stored profile normal points against their Sketch,
 //! and the side on which their caps lie.
 
+use crate::history::scope_histories::ScopeHistories;
 use std::collections::hash_map::Entry;
 use std::collections::HashMap;
 use std::sync::Arc;
@@ -38,7 +39,7 @@ pub(crate) struct Inputs<'a> {
     pub(crate) placements: &'a [DesignSketchPlacement],
     pub(crate) sketches: &'a [Sketch],
     pub(crate) histories: &'a [AsmHistory],
-    pub(crate) scope_histories: &'a HashMap<String, String>,
+    pub(crate) scope_histories: &'a ScopeHistories,
     pub(crate) linear_tolerance: f64,
     pub(crate) angular_tolerance: f64,
 }
@@ -179,7 +180,8 @@ impl<'a> Inputs<'a> {
         };
         let (sweep, start) = travel.sweep(frame)?;
         let start = start?;
-        let state = extrude_selection_state(scope, self.scope_histories, self.histories)?;
+        let state =
+            extrude_selection_state(scope, self.scope_histories.of(&scope.id), self.histories)?;
         let history = &self.histories[state.history];
         let current = &history.states()[state.state];
         let previous = &history.states()[state.previous];

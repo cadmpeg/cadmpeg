@@ -5,13 +5,13 @@ use crate::design::geometry::ProfileGeometryWork;
 use crate::design::profile_select::{ExtrudeProfileResolution, ScopedExtrudeProfileResolution};
 use crate::design::profiles::{PlanarProfileRef, SketchProfileBoundaryUse, SketchProfileRegion};
 use crate::design::sketches::{Sketch, SketchEntity, SketchEntityUse, SketchGeometry};
+use crate::history::scope_histories::ScopeHistories;
 use cadmpeg_core::CodecError;
 use cadmpeg_f3d_native::history_records::fast_map::{FastMap, FastSet};
 use cadmpeg_ir::design::ids::{SketchEntityId, SketchId};
 use cadmpeg_ir::math::Point2;
 use cadmpeg_ir::scalar::DirectedParameterRange;
 use cadmpeg_ir::scalar::Length;
-use std::collections::HashMap;
 
 const LINEAR_TOLERANCE: f64 = 1.0e-7;
 const ANGULAR_TOLERANCE: f64 = 1.0e-9;
@@ -114,7 +114,7 @@ fn with_circles<T>(
         native_ref: None,
     };
     let work = ProfileGeometryWork::new();
-    let scope_histories = HashMap::new();
+    let scope_histories = ScopeHistories::default();
     crate::test_support::with_decode_context(|ctx| {
         let resolution = ExtrudeProfileResolution {
             entities: &entities,

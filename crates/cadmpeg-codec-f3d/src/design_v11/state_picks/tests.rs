@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: Apache-2.0
 
-use std::collections::{BTreeMap, BTreeSet, HashMap};
+use crate::history::scope_histories::ScopeHistories;
+use std::collections::{BTreeMap, BTreeSet};
 
 use cadmpeg_check::validate::validate_neutral;
 use cadmpeg_core::serde_erase::json;
@@ -325,7 +326,7 @@ fn combine_resolution(
         &records,
         &scope_def,
         &Inputs {
-            scope_histories: &HashMap::new(),
+            scope_histories: &ScopeHistories::default(),
             body_tails: &[],
             bound_move_faces: &BTreeSet::new(),
         },
@@ -509,7 +510,7 @@ fn resolves_rule_picks_with_face_seeds_and_inferred_together_edges() {
         &records,
         &scope_def,
         &Inputs {
-            scope_histories: &HashMap::new(),
+            scope_histories: &ScopeHistories::default(),
             body_tails: &[],
             bound_move_faces: &BTreeSet::new(),
         },
@@ -609,7 +610,7 @@ fn resolves_move_faces_direct_slots_and_disambiguates_multi_blob_states() {
         &records,
         &scope_def,
         &Inputs {
-            scope_histories: &HashMap::new(),
+            scope_histories: &ScopeHistories::default(),
             body_tails: &[],
             bound_move_faces: &bound,
         },
@@ -626,7 +627,7 @@ fn resolves_move_faces_direct_slots_and_disambiguates_multi_blob_states() {
     assert!(picks.as_slice()[0].resolved.is_none());
 
     let mut disambiguated = ir_template.clone();
-    let histories = HashMap::from([(
+    let histories = crate::test_support::history::settled_histories([(
         move_scope.id.clone(),
         "f3d:asset/Breps.BlobParts/BREP.a.smbh:asm-history#1".to_owned(),
     )]);
@@ -854,7 +855,7 @@ mod tail_bodies {
         records: &Records,
         scope_definition: &ProductDefinitionId,
         body_tails: &[TailBodyNodes],
-        scope_histories: &HashMap<String, String>,
+        scope_histories: &ScopeHistories,
         head_consumed: &BTreeMap<(String, u64), BodyId>,
     ) -> (Vec<Mark>, Vec<LossNote>) {
         let mut marks = Vec::new();
@@ -942,13 +943,14 @@ mod tail_bodies {
                 base_ir(features, Some((&creator_id, held_topology(&self.held))));
             let mut records = document.records;
             records.histories.push(self.history);
-            let mut scope_histories = HashMap::new();
+            let mut scope_histories = Vec::new();
             if self.consumer_state.is_some() {
-                scope_histories.insert(consumer.id.clone(), HISTORY.to_owned());
+                scope_histories.push((consumer.id.clone(), HISTORY.to_owned()));
             }
             if let Some(bound) = self.creator_bound {
-                scope_histories.insert(creator.id.clone(), bound.to_owned());
+                scope_histories.push((creator.id.clone(), bound.to_owned()));
             }
+            let scope_histories = crate::test_support::history::settled_histories(scope_histories);
             let (marks, losses) = resolve_removal(
                 &mut ir,
                 &records,
@@ -1258,11 +1260,11 @@ mod tail_bodies {
         let (mut ir, scope_def) = base_ir(features, Some((&creator_id, held)));
         let mut records = document.records;
         records.histories.extend(histories);
-        let mut scope_histories = HashMap::new();
-        scope_histories.insert(creator.id.clone(), history_b.to_owned());
+        let mut scope_histories = vec![(creator.id.clone(), history_b.to_owned())];
         if matches!(case, 1 | 5 | 6) {
-            scope_histories.insert(consumer.id.clone(), history_b.to_owned());
+            scope_histories.push((consumer.id.clone(), history_b.to_owned()));
         }
+        let scope_histories = crate::test_support::history::settled_histories(scope_histories);
         let mut marks = Vec::new();
         let mut losses = Vec::new();
         resolve(
@@ -1437,7 +1439,7 @@ mod extrude_extents {
             &records,
             &definition,
             &Inputs {
-                scope_histories: &HashMap::new(),
+                scope_histories: &ScopeHistories::default(),
                 body_tails: &[],
                 bound_move_faces: &BTreeSet::new(),
             },
@@ -1687,7 +1689,7 @@ mod extrude_extents {
         }
 
         let inputs = Inputs {
-            scope_histories: &HashMap::new(),
+            scope_histories: &ScopeHistories::default(),
             body_tails: &[],
             bound_move_faces: &BTreeSet::new(),
         };
@@ -1929,7 +1931,7 @@ fn sweep_path_keeps_its_native_seed_when_the_input_edge_resolves() {
         &records,
         &definition,
         &Inputs {
-            scope_histories: &HashMap::new(),
+            scope_histories: &ScopeHistories::default(),
             body_tails: &[],
             bound_move_faces: &BTreeSet::new(),
         },

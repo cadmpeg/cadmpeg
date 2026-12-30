@@ -5,6 +5,7 @@ use super::{group, recipe_edge_operand, recipe_reference};
 use crate::design::edge_resolve::edge_flange_edges;
 use crate::design::edge_resolve::group_edges::{self, GroupEdges};
 use crate::design::scope_members::Operands;
+use crate::history::scope_histories::ScopeHistories;
 use crate::loss::F3dLossCode;
 use cadmpeg_core::serde_erase::json;
 use cadmpeg_f3d_native::records::identity::Located;
@@ -79,7 +80,7 @@ fn bound(
         &group_edges::BindInputs {
             scopes: &[],
             histories: &[],
-            scope_histories: &HashMap::new(),
+            scope_histories: &ScopeHistories::default(),
             selected: &selected,
             operands,
             identities: &[],

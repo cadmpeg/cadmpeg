@@ -3,7 +3,7 @@
 
 use crate::design::scope_members::Operands;
 use crate::design::sketches::{SketchEntity, SketchFrame};
-use std::collections::HashMap;
+use crate::history::scope_histories::ScopeHistories;
 
 use crate::design::profiles::{PlanarProfileRef, ProfileRef, SketchProfileRegion};
 use cadmpeg_ir::math::{Point3, Vector3};
@@ -246,7 +246,7 @@ fn bind_cut_selection(
                     } else {
                         &[]
                     },
-                    scope_histories: &HashMap::new(),
+                    scope_histories: &ScopeHistories::default(),
                     linear_tolerance: REGION_TOLERANCE,
                     angular_tolerance: ANGULAR_TOLERANCE,
                     profile_work: &work,

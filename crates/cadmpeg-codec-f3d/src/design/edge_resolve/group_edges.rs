@@ -11,6 +11,7 @@ use super::{
 };
 use crate::design::scope_members::{Operands, ScopeGroups};
 use crate::design::treatment_sets::{self, Bevel, Law, Scalar};
+use crate::history::scope_histories::{HistoryDraft, ScopeHistories};
 use cadmpeg_core::matching;
 use cadmpeg_f3d_native::history_records::states::{
     effective_scope_previous_history_state_id, histories_of_scope,
@@ -251,7 +252,7 @@ impl<'a> treatment_sets::Records<'a> for ScopeRecords<'_, 'a> {
 
 pub(crate) fn resolve<'a>(
     sources: Sources<'a>,
-    (histories, scope_histories): (&[AsmHistory], &HashMap<String, String>),
+    (histories, scope_histories): (&[AsmHistory], &HistoryDraft),
     losses: &mut Vec<LossNote>,
 ) -> Resolved<'a> {
     let mut resolved = Resolved {
@@ -300,7 +301,7 @@ pub(crate) fn resolve<'a>(
                         identities,
                         effective_scope_previous_history_state_id(
                             scope,
-                            histories_of_scope(&scope.id, scope_histories, histories),
+                            histories_of_scope(scope_histories.of(&scope.id), histories),
                         ),
                     );
                     let edges = super::mark_side_neighbor_selection(group, operands, edges, losses);
@@ -455,7 +456,7 @@ impl Resolved<'_> {
 pub(crate) struct BindInputs<'a> {
     pub(crate) scopes: &'a [DesignParameterScope],
     pub(crate) histories: &'a [AsmHistory],
-    pub(crate) scope_histories: &'a HashMap<String, String>,
+    pub(crate) scope_histories: &'a ScopeHistories,
     pub(crate) selected: &'a HashMap<String, GroupEdges>,
     pub(crate) operands: &'a [DesignEdgeOperand],
     pub(crate) identities: &'a [DesignEdgeIdentityOperand],
@@ -621,7 +622,7 @@ pub(crate) fn bind(
                 else {
                     continue;
                 };
-                let bound_history = scope_histories.get(&scope.id).map(String::as_str);
+                let bound_history = scope_histories.of(&scope.id);
                 let matching_histories = histories
                     .iter()
                     .filter(|history| {

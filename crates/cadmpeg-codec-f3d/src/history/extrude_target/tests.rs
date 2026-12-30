@@ -6,6 +6,7 @@ use crate::history::face_operand_history::{
     bind_historical_face_operand_candidates, FaceOperandCaches, FaceOperandTransition,
 };
 use crate::history::fallback_face::Withdrawals;
+use crate::history::scope_histories::ScopeHistories;
 use crate::test_support::extrusion::{extrusion, travel};
 use cadmpeg_core::serde_erase::json;
 use cadmpeg_f3d_native::history_records::fast_map::FastMap;
@@ -253,7 +254,7 @@ fn run_steps(
             operands: std::slice::from_mut(&mut operand),
             own_names: &mut own_names,
             histories: &histories,
-            scope_histories: &HashMap::new(),
+            scope_histories: &ScopeHistories::default(),
             linear_tolerance: LINEAR_TOLERANCE,
             angular_tolerance: ANGULAR_TOLERANCE,
         },
@@ -464,7 +465,7 @@ fn a_target_cap_from_an_earlier_link_of_the_state_chain_selects_the_recipe_face(
             operands: std::slice::from_mut(&mut operand),
             own_names: &mut Vec::new(),
             histories: &[history],
-            scope_histories: &HashMap::new(),
+            scope_histories: &ScopeHistories::default(),
             linear_tolerance: LINEAR_TOLERANCE,
             angular_tolerance: ANGULAR_TOLERANCE,
         },

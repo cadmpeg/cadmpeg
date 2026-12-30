@@ -1,7 +1,10 @@
 // SPDX-License-Identifier: Apache-2.0
 //! The edge of a `SurfaceExtend` that only the two-clause recipe tail selects.
 
+use std::collections::HashMap;
+
 use crate::design::edge_resolve::group_edges::{bind, BindInputs};
+use crate::history::scope_histories::ScopeHistories;
 use crate::test_support::two_clause_edge_recipe::decoded_with_the_tail_alone;
 use cadmpeg_ir::design::ops::surface::Extend;
 
@@ -26,7 +29,7 @@ fn a_reloaded_extension_keeps_the_edge_of_the_tail() {
         &BindInputs {
             scopes: std::slice::from_ref(&source.scope),
             histories: &[],
-            scope_histories: &HashMap::new(),
+            scope_histories: &ScopeHistories::default(),
             selected: &HashMap::new(),
             operands: std::slice::from_ref(&operand),
             identities: &[],
@@ -69,7 +72,7 @@ fn a_reloaded_extension_keeps_the_edge_of_the_tail() {
         records.design_parameter_scopes.push(source.scope.clone());
         records.design_construction_operand_groups.push(group);
         records.design_edge_operands.push(reloaded(&operand));
-        let scope_histories = HashMap::from([(
+        let scope_histories = crate::test_support::history::settled_histories([(
             source.scope.id.clone(),
             "f3d:asset/Breps.BlobParts/BREP.own.smbh:asm-history#1".to_owned(),
         )]);
@@ -151,7 +154,7 @@ fn a_tail_edge_leaves_the_assumption_of_a_side_neighbor_to_its_member() {
         &BindInputs {
             scopes: std::slice::from_ref(&source.scope),
             histories: &[],
-            scope_histories: &HashMap::new(),
+            scope_histories: &ScopeHistories::default(),
             selected: &HashMap::new(),
             operands: &operands,
             identities: &[],
@@ -167,7 +170,7 @@ fn a_tail_edge_leaves_the_assumption_of_a_side_neighbor_to_its_member() {
     records.design_construction_operand_groups.extend(groups);
     records.design_edge_operands = operands;
     let mut losses = Vec::new();
-    let slots = OperandSlots::new(&records, &HashMap::new(), &mut losses);
+    let slots = OperandSlots::new(&records, &ScopeHistories::default(), &mut losses);
     for (record, edge, inferred) in expected {
         assert!(
             matches!(

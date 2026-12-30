@@ -2,6 +2,7 @@
 //! The faces that `SurfaceTrim` operations divide, and the numbers of their
 //! pieces.
 
+use crate::history::scope_histories::ScopeHistories;
 use cadmpeg_f3d_native::history_records::states::{histories_of_scope, scope_state_pair};
 use cadmpeg_f3d_native::history_records::{
     AsmHistoricalPersistentSubentityTag, AsmHistoricalTopology, AsmHistory,
@@ -12,7 +13,7 @@ use cadmpeg_f3d_native::records::feature::surface_ops::{
     DesignSurfaceTrimOperation, DesignSurfaceTrimPartition, DesignSurfaceTrimPiece,
 };
 use cadmpeg_f3d_native::records::topology::body_recipe::AsmHistoricalEntityKind;
-use std::collections::{BTreeSet, HashMap};
+use std::collections::BTreeSet;
 
 pub(super) struct TrimPieceJob {
     operation_index: usize,
@@ -29,7 +30,7 @@ pub(super) fn prepare_trim_pieces(
     operations: &[DesignSurfaceTrimOperation],
     scopes: &[DesignParameterScope],
     histories: &[AsmHistory],
-    scope_histories: &HashMap<String, String>,
+    scope_histories: &ScopeHistories,
 ) -> Vec<(usize, usize, TrimPieceJob)> {
     let mut jobs = Vec::new();
     for (operation_index, operation) in operations.iter().enumerate() {
@@ -41,7 +42,7 @@ pub(super) fn prepare_trim_pieces(
         let Some(scope) = owners.next().filter(|_| owners.next().is_none()) else {
             continue;
         };
-        let held = histories_of_scope(&scope.id, scope_histories, histories);
+        let held = histories_of_scope(scope_histories.of(&scope.id), histories);
         let Some((history, state, previous)) = scope_state_pair(scope, held) else {
             continue;
         };

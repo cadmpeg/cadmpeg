@@ -1,4 +1,5 @@
 // SPDX-License-Identifier: Apache-2.0
+use crate::history::scope_histories::HistoryDraft;
 use crate::test_support::history::history_scope;
 use crate::test_support::history::operand_group_wire;
 use cadmpeg_core::serde_erase::json;
@@ -163,7 +164,7 @@ fn shell_recipe_reads_tags_before_later_face_deletion() {
             &[group(42, &[110])],
             &[],
             std::slice::from_ref(&history),
-            &std::collections::HashMap::new(),
+            &HistoryDraft::default(),
         )
     })
     .unwrap();
@@ -448,7 +449,7 @@ fn bind_bounded_shell_operand_with_aliases(
             &[group(42, &[110])],
             &[],
             std::slice::from_ref(&history),
-            &std::collections::HashMap::new(),
+            &HistoryDraft::default(),
         )
     })
     .unwrap();

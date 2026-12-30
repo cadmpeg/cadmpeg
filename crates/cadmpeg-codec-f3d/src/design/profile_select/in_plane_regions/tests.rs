@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: Apache-2.0
 
 use crate::design::scope_members::Operands;
+use crate::history::scope_histories::ScopeHistories;
 use std::f64::consts::{FRAC_PI_2, PI, TAU};
 
 use super::{interval, InPlaneSketch};
@@ -269,7 +270,7 @@ fn with_extrude_of<T>(
                     spatial_sketches: &spatial_sketches,
                     spatial_entities: &entities,
                     histories: &[],
-                    scope_histories: &std::collections::HashMap::new(),
+                    scope_histories: &ScopeHistories::default(),
                     linear_tolerance: TOLERANCE,
                     angular_tolerance: 1.0e-9,
                     profile_work: &work,

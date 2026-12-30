@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: Apache-2.0
 //! The stored records that the design layer of a Fusion document reads.
 
+use crate::history::scope_histories::ScopeHistories;
 use std::borrow::Cow;
 use std::collections::{BTreeMap, BTreeSet, HashMap};
 
@@ -217,7 +218,7 @@ impl BodySlotIndex {
     pub(super) fn previous_state(
         &self,
         scope: &DesignParameterScope,
-        bound: Option<&String>,
+        bound: Option<&str>,
     ) -> Option<i64> {
         scope.previous_history_state_id().or_else(|| {
             let histories = self
@@ -254,7 +255,7 @@ impl BodySlotIndex {
     pub(super) fn inserted(
         &self,
         scope: &DesignParameterScope,
-        bound: Option<&String>,
+        bound: Option<&str>,
     ) -> Option<Vec<i64>> {
         let last = scope.history_state_id()?;
         let previous = self.previous_state(scope, bound)?;
@@ -690,15 +691,15 @@ impl Records {
     pub(super) fn previous_state(
         &self,
         scope: &DesignParameterScope,
-        scope_histories: &HashMap<String, String>,
+        scope_histories: &ScopeHistories,
     ) -> Option<i64> {
         if self.body_slots.is_populated() {
             self.body_slots
-                .previous_state(scope, scope_histories.get(&scope.id))
+                .previous_state(scope, scope_histories.of(&scope.id))
         } else {
             effective_scope_previous_history_state_id(
                 scope,
-                histories_of_scope(&scope.id, scope_histories, self.histories_of(&scope.id)),
+                histories_of_scope(scope_histories.of(&scope.id), self.histories_of(&scope.id)),
             )
         }
     }
@@ -738,7 +739,7 @@ impl Records {
             .unwrap_or_default()
     }
 
-    fn histories_needed_for_scopes(&self, scope_histories: &HashMap<String, String>) -> Vec<bool> {
+    fn histories_needed_for_scopes(&self, scope_histories: &ScopeHistories) -> Vec<bool> {
         let mut keep = vec![false; self.histories.len()];
         let by_id = self.histories.iter().enumerate().fold(
             FastMap::<&str, Option<usize>>::default(),
@@ -751,7 +752,7 @@ impl Records {
             if !scope_needs_combine_history(scope) && !scope_needs_move_face_history(scope) {
                 continue;
             }
-            let bound = scope_histories.get(&scope.id);
+            let bound = scope_histories.of(&scope.id);
             let states = scope
                 .history_state_id()
                 .zip(self.body_slots.previous_state(scope, bound));
@@ -759,16 +760,12 @@ impl Records {
                 continue;
             };
             let index = if let Some(bound) = bound {
-                by_id
-                    .get(bound.as_str())
-                    .copied()
-                    .flatten()
-                    .filter(|&index| {
-                        self.body_slots.histories[index]
-                            .links
-                            .pair(state_id, previous_state_id)
-                            .is_some()
-                    })
+                by_id.get(bound).copied().flatten().filter(|&index| {
+                    self.body_slots.histories[index]
+                        .links
+                        .pair(state_id, previous_state_id)
+                        .is_some()
+                })
             } else {
                 self.body_slots
                     .unique_history_state_pair(&scope.id, state_id, previous_state_id)
@@ -801,7 +798,7 @@ impl Records {
     pub(crate) fn compact_histories(
         &mut self,
         tail_nodes: &[TailBodyNodes],
-        scope_histories: Option<&HashMap<String, String>>,
+        scope_histories: Option<&ScopeHistories>,
     ) {
         if !self.body_slots.is_populated() {
             self.body_slots = BodySlotIndex::build(
@@ -957,7 +954,10 @@ mod tests {
                 10,
             );
             let scope = move_face_scope(1, state_id, previous_state_id);
-            let scope_histories = HashMap::from([(scope.id.clone(), history.id.clone())]);
+            let scope_histories = crate::test_support::history::settled_histories([(
+                scope.id.clone(),
+                history.id.clone(),
+            )]);
             let mut records = Records {
                 design_parameter_scopes: vec![scope],
                 histories: vec![history],
@@ -1053,7 +1053,7 @@ mod tests {
             ],
             ..Default::default()
         };
-        let scope_histories = HashMap::from([(
+        let scope_histories = crate::test_support::history::settled_histories([(
             move_scope.id.clone(),
             "f3d:BREP.move.smbh:asm-history#1".to_owned(),
         )]);

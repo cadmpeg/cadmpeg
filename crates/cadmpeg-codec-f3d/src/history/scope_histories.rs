@@ -3,7 +3,7 @@
 
 use super::brep_source::{is_history_of_blob, sole_history_for_faces, FaceMatch};
 use cadmpeg_f3d_native::history_records::fast_map::{FastMap, FastSet};
-use cadmpeg_f3d_native::history_records::states::{insert_scope_history_binding, StateLookup};
+use cadmpeg_f3d_native::history_records::states::StateLookup;
 use cadmpeg_f3d_native::history_records::AsmHistory;
 use cadmpeg_f3d_native::records::bodies::DesignBodyBinding;
 use cadmpeg_f3d_native::records::entity_header::DesignFeatureTimeline;
@@ -13,17 +13,119 @@ use cadmpeg_f3d_native::records::feature::scope::DesignParameterScope;
 use cadmpeg_f3d_native::records::feature::scope_layout::sole;
 use std::collections::{BTreeMap, HashMap, HashSet};
 
-/// The histories of the states of the scopes.
+use crate::design::stored_results::Producer;
+
+/// The histories of the states of the scopes, while evidence can still add to
+/// them.
+#[derive(Debug, Default)]
+pub(crate) struct HistoryDraft {
+    bound: HashMap<String, String>,
+    inferred: HashSet<String>,
+}
+
+/// The history that each scope reads, once no evidence is left to add.
+#[derive(Clone, Debug)]
 pub(crate) struct ScopeHistories {
-    /// The history that each scope reads, by scope id.
-    pub(crate) bound: HashMap<String, String>,
-    /// The scopes whose history an edge recipe selects, or that take it from
-    /// such a scope, and the scopes of derived bases whose saved result bodies
-    /// the Design body map does not place in the history.
-    pub(crate) inferred: HashSet<String>,
+    bound: HashMap<String, String>,
+    inferred: HashSet<String>,
 }
 
-pub(crate) fn bind_scope_histories(
+impl HistoryDraft {
+    pub(crate) fn of(&self, scope: &str) -> Option<&str> {
+        self.bound.get(scope).map(String::as_str)
+    }
+
+    fn bind(&mut self, scope: &str, history: &str) {
+        self.bound.insert(scope.to_owned(), history.to_owned());
+    }
+
+    /// Binds a scope to a history that its stored data does not name.
+    pub(crate) fn infer(&mut self, scope: String, history: String) {
+        self.inferred.insert(scope.clone());
+        self.bound.insert(scope, history);
+    }
+
+    /// Unbinds a scope whose selectors name different histories.
+    pub(crate) fn release(&mut self, scope: &str) {
+        self.bound.remove(scope);
+    }
+
+    /// Takes the bindings of the scopes that `held` accepts from `other` alone.
+    pub(crate) fn replace(&mut self, other: Self, held: impl Fn(&str) -> bool) {
+        self.bound.retain(|scope, _| !held(scope));
+        self.inferred.retain(|scope| !held(scope));
+        self.bound
+            .extend(other.bound.into_iter().filter(|(scope, _)| held(scope)));
+        self.inferred
+            .extend(other.inferred.into_iter().filter(|scope| held(scope)));
+    }
+
+    /// A derived base group is one feature: an inference in one of its scopes
+    /// is an inference of the scope that produces its bodies.
+    pub(crate) fn settle(self, producers: &[Producer<'_>]) -> ScopeHistories {
+        let Self {
+            bound,
+            mut inferred,
+        } = self;
+        for producer in producers {
+            let mut group = producer.group.iter().flatten();
+            if group.any(|scope| inferred.contains(&scope.id)) {
+                inferred.insert(producer.scope.id.clone());
+            }
+        }
+        ScopeHistories { bound, inferred }
+    }
+}
+
+impl Default for ScopeHistories {
+    fn default() -> Self {
+        HistoryDraft::default().settle(&[])
+    }
+}
+
+impl ScopeHistories {
+    pub(crate) fn of(&self, scope: &str) -> Option<&str> {
+        self.bound.get(scope).map(String::as_str)
+    }
+
+    pub(crate) fn is_inferred(&self, scope: &str) -> bool {
+        self.inferred.contains(scope)
+    }
+
+    pub(crate) fn is_empty(&self) -> bool {
+        self.bound.is_empty()
+    }
+
+    /// The ids that the histories hold.
+    pub(crate) fn texts(&self) -> impl Iterator<Item = &str> {
+        self.bound
+            .iter()
+            .flat_map(|(scope, history)| [scope, history])
+            .chain(&self.inferred)
+            .map(String::as_str)
+    }
+
+    /// The histories of an archive member, under the ids of the archive.
+    pub(crate) fn mapped(&self, map: impl Fn(&str) -> String) -> Self {
+        Self {
+            bound: self
+                .bound
+                .iter()
+                .map(|(scope, history)| (map(scope), map(history)))
+                .collect(),
+            inferred: self.inferred.iter().map(|scope| map(scope)).collect(),
+        }
+    }
+
+    /// The histories of the documents of one archive.
+    pub(crate) fn joined(mut self, member: Self) -> Self {
+        self.bound.extend(member.bound);
+        self.inferred.extend(member.inferred);
+        self
+    }
+}
+
+pub(crate) fn read(
     scopes: &[cadmpeg_f3d_native::records::feature::scope::DesignParameterScope],
     body_bindings: &[cadmpeg_f3d_native::records::bodies::DesignBodyBinding],
     body_recipe_operands: &[cadmpeg_f3d_native::records::topology::body_recipe::DesignBodyRecipeOperand],
@@ -31,28 +133,7 @@ pub(crate) fn bind_scope_histories(
     histories: &[AsmHistory],
     timelines: &[DesignFeatureTimeline],
     losses: &mut Vec<cadmpeg_ir::report::loss::LossNote>,
-) -> HashMap<String, String> {
-    read_scope_histories(
-        scopes,
-        body_bindings,
-        body_recipe_operands,
-        edge_recipes,
-        histories,
-        timelines,
-        losses,
-    )
-    .bound
-}
-
-pub(crate) fn read_scope_histories(
-    scopes: &[cadmpeg_f3d_native::records::feature::scope::DesignParameterScope],
-    body_bindings: &[cadmpeg_f3d_native::records::bodies::DesignBodyBinding],
-    body_recipe_operands: &[cadmpeg_f3d_native::records::topology::body_recipe::DesignBodyRecipeOperand],
-    edge_recipes: super::edge_recipe_scope::Sources<'_>,
-    histories: &[AsmHistory],
-    timelines: &[DesignFeatureTimeline],
-    losses: &mut Vec<cadmpeg_ir::report::loss::LossNote>,
-) -> ScopeHistories {
+) -> HistoryDraft {
     let positions = TimelinePositions::new(timelines);
     let lookup = StateLookup::new(histories);
     let bodies = ScopeBodies::new(scopes, body_bindings);
@@ -69,22 +150,21 @@ pub(crate) fn read_scope_histories(
     let candidates = scope_candidates(scopes, &lookup, histories);
     let past_faces = cadmpeg_f3d_native::records::sketch_links::past_faces(edge_recipes.tags);
     let edge_index = std::cell::OnceCell::new();
-    let mut resolved = HashMap::<String, String>::new();
-    let mut inferred_scopes = HashSet::<String>::new();
+    let mut draft = HistoryDraft::default();
     let mut unconfirmed = Vec::new();
     for (scope, candidates) in &candidates {
         let group = bodies.group(scope);
         let selected = super::scope_identities::history(scope, candidates.iter().copied())
             .filter(|_| candidates.len() > 1);
         if let Some(history) = selected {
-            insert_scope_history_binding(&mut resolved, &scope.id, &history.id);
+            draft.bind(&scope.id, &history.id);
             continue;
         }
         if !confirms_results(scope, group, candidates) {
             unconfirmed.push(scope.id.as_str());
         }
         if candidates.len() == 1 {
-            insert_scope_history_binding(&mut resolved, &scope.id, &candidates[0].id);
+            draft.bind(&scope.id, &candidates[0].id);
             continue;
         }
         let occurrence = cadmpeg_f3d_native::ids::member_key(&scope.id);
@@ -94,11 +174,11 @@ pub(crate) fn read_scope_histories(
             })
             .or_else(|| combine_body_node_history(scope, group, candidates))
         {
-            insert_scope_history_binding(&mut resolved, &scope.id, history_id);
+            draft.bind(&scope.id, history_id);
             continue;
         }
         if let Some(history_id) = bodies.suffix_history(scope, candidates) {
-            insert_scope_history_binding(&mut resolved, &scope.id, history_id);
+            draft.bind(&scope.id, history_id);
             continue;
         }
         let candidate_faces = recipes
@@ -121,7 +201,7 @@ pub(crate) fn read_scope_histories(
                 FaceMatch::Any,
                 edge_recipes.primary_brep,
             ) {
-                insert_scope_history_binding(&mut resolved, &scope.id, &history.id);
+                draft.bind(&scope.id, &history.id);
                 continue;
             }
         }
@@ -129,8 +209,7 @@ pub(crate) fn read_scope_histories(
             .get_or_init(|| super::edge_recipe_scope::Index::new(edge_recipes))
             .select(scope, candidates)
         {
-            insert_scope_history_binding(&mut resolved, &scope.id, &history.id);
-            inferred_scopes.insert(scope.id.clone());
+            draft.infer(scope.id.clone(), history.id.clone());
             losses.push(crate::loss::F3dLossCode::HistoricalEdgeRecipeHistoryInferred.note(format!(
                 "scope {}: its state pair occurs in several histories; it reads {}, whose BREP blob agrees with every qualified edge-recipe face candidate.",
                 scope.id, history.id
@@ -138,31 +217,22 @@ pub(crate) fn read_scope_histories(
         }
     }
     loop {
-        let grouped =
-            bind_by_state_pair_groups(&candidates, &mut resolved, &mut inferred_scopes, losses);
-        let consumed = bind_producers_of_consumed_states(
-            &candidates,
-            &positions,
-            &mut resolved,
-            &mut inferred_scopes,
-            losses,
-        );
+        let grouped = bind_by_state_pair_groups(&candidates, &mut draft, losses);
+        let consumed =
+            bind_producers_of_consumed_states(&candidates, &positions, &mut draft, losses);
         if !grouped && !consumed {
             break;
         }
     }
     for scope in unconfirmed {
-        if let Some(history) = resolved.get(scope) {
-            inferred_scopes.insert(scope.to_owned());
+        if let Some(history) = draft.bound.get(scope) {
+            draft.inferred.insert(scope.to_owned());
             losses.push(crate::loss::F3dLossCode::DerivedBaseHistoryAssumed.note(format!(
                 "scope {scope}: it is taken to commit its states to {history}, and the Design body map does not name the BREP blob of that history for each of its saved result bodies."
             )));
         }
     }
-    ScopeHistories {
-        bound: resolved,
-        inferred: inferred_scopes,
-    }
+    draft
 }
 
 type ScopeCandidates<'a> = (&'a DesignParameterScope, Vec<&'a AsmHistory>);
@@ -305,8 +375,7 @@ pub(crate) fn named_by_stored_data(
 
 fn bind_by_state_pair_groups(
     candidates: &[ScopeCandidates<'_>],
-    resolved: &mut HashMap<String, String>,
-    inferred_scopes: &mut HashSet<String>,
+    draft: &mut HistoryDraft,
     losses: &mut Vec<cadmpeg_ir::report::loss::LossNote>,
 ) -> bool {
     let mut bound = false;
@@ -335,8 +404,8 @@ fn bind_by_state_pair_groups(
         let mut duplicate_assigned = false;
         for index in members {
             let (scope, _) = &candidates[*index];
-            if let Some(history_id) = resolved.get(&scope.id) {
-                if !assigned_unique.insert(history_id.as_str()) {
+            if let Some(history_id) = draft.of(&scope.id) {
+                if !assigned_unique.insert(history_id) {
                     duplicate_assigned = true;
                     break;
                 }
@@ -348,8 +417,8 @@ fn bind_by_state_pair_groups(
         let mut open = Vec::with_capacity(members.len());
         for index in members {
             let (scope, scope_candidates) = &candidates[*index];
-            if let Some(history_id) = resolved.get(&scope.id) {
-                open.push(vec![history_id.as_str()]);
+            if let Some(history_id) = draft.of(&scope.id) {
+                open.push(vec![history_id]);
             } else {
                 open.push(
                     scope_candidates
@@ -365,7 +434,7 @@ fn bind_by_state_pair_groups(
             .iter()
             .zip(open)
             .filter_map(|(&index, selected)| match selected.as_slice() {
-                [history_id] if !resolved.contains_key(&candidates[index].0.id) => {
+                [history_id] if draft.of(&candidates[index].0.id).is_none() => {
                     Some((index, (*history_id).to_owned()))
                 }
                 _ => None,
@@ -373,12 +442,12 @@ fn bind_by_state_pair_groups(
             .collect();
         let rests_on_inference = members
             .iter()
-            .any(|other| inferred_scopes.contains(&candidates[*other].0.id));
+            .any(|other| draft.inferred.contains(&candidates[*other].0.id));
         for (index, history_id) in winners {
             let scope = candidates[index].0;
-            insert_scope_history_binding(resolved, &scope.id, &history_id);
+            draft.bind(&scope.id, &history_id);
             if rests_on_inference {
-                inferred_scopes.insert(scope.id.clone());
+                draft.inferred.insert(scope.id.clone());
                 losses.push(crate::loss::F3dLossCode::HistoricalEdgeRecipeHistoryInferred.note(format!(
                     "scope {}: it reads {}, the only candidate history that no other scope with its state pair holds, and one of those scopes reads its history through edge-recipe face candidates.",
                     scope.id, history_id
@@ -433,14 +502,13 @@ impl TimelinePositions {
 fn bind_producers_of_consumed_states(
     candidates: &[ScopeCandidates<'_>],
     positions: &TimelinePositions,
-    resolved: &mut HashMap<String, String>,
-    inferred_scopes: &mut HashSet<String>,
+    draft: &mut HistoryDraft,
     losses: &mut Vec<cadmpeg_ir::report::loss::LossNote>,
 ) -> bool {
     let mut bound = false;
     for (consumer, _) in candidates {
         let (Some(history_id), Some(previous_state_id), Some(stream)) = (
-            resolved.get(&consumer.id).cloned(),
+            draft.bound.get(&consumer.id).cloned(),
             consumer.previous_history_state_id(),
             cadmpeg_f3d_native::ids::native_stream(&consumer.id),
         ) else {
@@ -453,20 +521,18 @@ fn bind_producers_of_consumed_states(
                     && producer.history_state_id() == Some(previous_state_id)
                     && positions.precedes(producer, consumer)
                     && histories.iter().any(|history| history.id == history_id)
-                    && resolved
-                        .get(&producer.id)
-                        .is_none_or(|held| held == &history_id)
+                    && draft.of(&producer.id).is_none_or(|held| held == history_id)
             })
             .collect::<Vec<_>>();
         let [(producer, _)] = producers.as_slice() else {
             continue;
         };
-        if resolved.contains_key(&producer.id) {
+        if draft.of(&producer.id).is_some() {
             continue;
         }
-        insert_scope_history_binding(resolved, &producer.id, &history_id);
-        if inferred_scopes.contains(&consumer.id) {
-            inferred_scopes.insert(producer.id.clone());
+        draft.bind(&producer.id, &history_id);
+        if draft.inferred.contains(&consumer.id) {
+            draft.inferred.insert(producer.id.clone());
             losses.push(crate::loss::F3dLossCode::HistoricalEdgeRecipeHistoryInferred.note(format!(
                 "scope {}: it reads {}, the history in which scope {} continues from its state, and that scope reads its history through edge-recipe face candidates.",
                 producer.id, history_id, consumer.id
@@ -599,11 +665,11 @@ mod tests {
             (&scope_b, vec![&h1]),
             (&scope_c, vec![&h2, &h3]),
         ];
-        let mut resolved = HashMap::from([(scope_b.id.clone(), h1.id.clone())]);
-        let mut inferred = HashSet::new();
+        let mut draft = HistoryDraft::default();
+        draft.bind(&scope_b.id, &h1.id);
         let mut losses = Vec::new();
-        bind_by_state_pair_groups(&candidates, &mut resolved, &mut inferred, &mut losses);
-        assert_eq!(resolved.get(&scope_b.id), Some(&h1.id));
-        assert!(!resolved.contains_key(&scope_a.id));
+        bind_by_state_pair_groups(&candidates, &mut draft, &mut losses);
+        assert_eq!(draft.of(&scope_b.id), Some(h1.id.as_str()));
+        assert_eq!(draft.of(&scope_a.id), None);
     }
 }

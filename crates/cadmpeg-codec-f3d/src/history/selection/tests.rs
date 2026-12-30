@@ -150,7 +150,7 @@ fn body_recipe_and_edge_identity_bind_expected_slots() {
     };
     use cadmpeg_f3d_native::records::topology::edge_identity::DesignEdgeIdentityOperand;
     use cadmpeg_ir::ids::FaceId;
-    use std::collections::{HashMap, HashSet};
+    use std::collections::HashSet;
 
     let candidate = FaceId::mint("f3d:brep:entity#10").expect("identity grammar");
     let relation = |owner_ref, member_refs| AsmHistoricalRelation {
@@ -203,7 +203,7 @@ fn body_recipe_and_edge_identity_bind_expected_slots() {
     let mut recipe_operands = Vec::new();
     let mut edge_scopes = Vec::new();
     let mut edge_operands = Vec::new();
-    let mut scope_histories = HashMap::new();
+    let mut scope_histories = crate::history::scope_histories::HistoryDraft::default();
 
     for index in 0..4_u32 {
         let base_state = i64::from(index) * 10 + 1;
@@ -257,7 +257,7 @@ fn body_recipe_and_edge_identity_bind_expected_slots() {
                 draft.history_state_id = Some(curr_id);
             })
             .unwrap();
-        scope_histories.insert(r_scope.id.clone(), hist_id.clone());
+        scope_histories.infer(r_scope.id.clone(), hist_id.clone());
         recipe_scopes.push(r_scope);
 
         recipe_operands.push(
@@ -333,7 +333,7 @@ fn body_recipe_and_edge_identity_bind_expected_slots() {
                 "paired_byte_offset": 200
             }))
             .expect("Fillet scope");
-        scope_histories.insert(fillet_scope.id.clone(), hist_id.clone());
+        scope_histories.infer(fillet_scope.id.clone(), hist_id.clone());
         edge_scopes.push(fillet_scope);
 
         edge_operands.push(

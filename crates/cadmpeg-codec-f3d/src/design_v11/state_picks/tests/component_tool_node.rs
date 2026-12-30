@@ -2,7 +2,8 @@
 //! `Combine` tools that take the body of another component from a body browser
 //! node.
 
-use std::collections::{BTreeSet, HashMap};
+use crate::history::scope_histories::ScopeHistories;
+use std::collections::BTreeSet;
 
 use cadmpeg_core::serde_erase::json;
 use cadmpeg_ir::design::feature::{FeatureOperation, OperationFamily};
@@ -73,7 +74,7 @@ fn tool(named_by_node: bool, held: &[&str]) -> (Option<Vec<EntityRef>>, Option<E
         &records,
         &scope_definition,
         &Inputs {
-            scope_histories: &HashMap::new(),
+            scope_histories: &ScopeHistories::default(),
             body_tails: &[],
             bound_move_faces: &BTreeSet::new(),
         },

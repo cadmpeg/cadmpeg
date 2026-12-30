@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: Apache-2.0
 //! The reason of a Sweep path or guide pick that keeps its native identity.
 
+use crate::history::scope_histories::ScopeHistories;
 use cadmpeg_f3d_native::records::topology::edge_identity::DesignEdgeOperand;
 
 use super::*;
@@ -101,7 +102,7 @@ fn path_losses(operand: Option<DesignEdgeOperand>, guide: bool) -> Vec<String> {
         &records,
         &definition,
         &Inputs {
-            scope_histories: &HashMap::new(),
+            scope_histories: &ScopeHistories::default(),
             body_tails: &[],
             bound_move_faces: &BTreeSet::new(),
         },

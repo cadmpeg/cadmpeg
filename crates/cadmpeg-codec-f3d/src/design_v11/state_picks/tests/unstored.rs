@@ -2,6 +2,7 @@
 //! Blend picks whose entering state a later item's evaluation stores, or that
 //! the document does not store.
 
+use crate::history::scope_histories::ScopeHistories;
 use cadmpeg_ir::design::selection::Members;
 
 use super::*;
@@ -148,7 +149,7 @@ fn run(ir: &mut CadIr, scope: &ProductDefinitionId, marks: &mut Vec<Mark>) -> Ve
         &records(),
         scope,
         &Inputs {
-            scope_histories: &HashMap::new(),
+            scope_histories: &ScopeHistories::default(),
             body_tails: &[],
             bound_move_faces: &BTreeSet::new(),
         },

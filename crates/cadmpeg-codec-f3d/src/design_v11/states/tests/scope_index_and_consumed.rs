@@ -3,6 +3,7 @@
 //! compact `ConsumedTimeline` / content-ordered `ConsumedRank`, aggregate-capped
 //! `DigestCache`, and scan-free `Reader::emit` fast paths (T17, T18, T23, T25).
 
+use crate::history::scope_histories::ScopeHistories;
 use std::collections::{BTreeMap, BTreeSet, HashMap, HashSet};
 use std::sync::Arc;
 
@@ -642,7 +643,8 @@ fn t23_scope_current_index_built_once_and_emit_fast_paths_skip_redundant_scans()
         &[pcb_record],
     );
     let scope_id = records.design_parameter_scopes[0].id.clone();
-    let scope_histories = HashMap::from([(scope_id, stream_name)]);
+    let scope_histories =
+        crate::test_support::history::settled_histories([(scope_id, stream_name)]);
     let history_owners = HashMap::new();
     let fidelity = no_fidelity();
     let walk = Inputs {
@@ -748,7 +750,7 @@ fn t23_scope_current_index_built_once_and_emit_fast_paths_skip_redundant_scans()
         .expect("multi histories")
         .expect("ok");
     assert_eq!(multi_histories.len(), 3);
-    let empty_scopes = HashMap::new();
+    let empty_scopes = ScopeHistories::default();
     let multi_walk = Inputs {
         histories: HistorySource::Member(&multi_scan),
         scope_histories: &empty_scopes,

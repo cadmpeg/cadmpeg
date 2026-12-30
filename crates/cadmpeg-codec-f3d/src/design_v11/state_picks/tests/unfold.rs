@@ -3,6 +3,7 @@
 
 use super::loft_sections::cube_topology_with_slots;
 use super::*;
+use crate::history::scope_histories::ScopeHistories;
 
 #[test]
 fn an_unfold_marks_the_fields_of_its_stationary_face_and_its_bends() {
@@ -53,7 +54,7 @@ fn an_unfold_marks_the_fields_of_its_stationary_face_and_its_bends() {
         &records,
         &definition,
         &Inputs {
-            scope_histories: &HashMap::new(),
+            scope_histories: &ScopeHistories::default(),
             body_tails: &[],
             bound_move_faces: &BTreeSet::new(),
         },

@@ -18,6 +18,7 @@ use super::vertex_recipes::{common_recipe_vertex, input_state};
 use crate::design::decode::operands::datum_inputs::{
     DatumBody, DatumInputName, DatumInputPick, DatumLocus, DatumRecipe,
 };
+use crate::history::scope_histories::HistoryDraft;
 use cadmpeg_core::CodecError;
 use cadmpeg_f3d_native::history_records::face_points::VertexPositions;
 use cadmpeg_f3d_native::history_records::fast_map::{FastMap, FastSet};
@@ -73,7 +74,7 @@ pub(super) fn prepare_datum_inputs<'a>(
     picks: &'a [DatumInputPick],
     timelines: &[DesignFeatureTimeline],
     histories: &[AsmHistory],
-    scope_histories: &HashMap<String, String>,
+    scope_histories: &HistoryDraft,
 ) -> Vec<(usize, usize, DatumInputJob<'a>)> {
     let order = crate::design::features::ordinals(scopes, timelines);
     let features = FeatureStates::new(scopes, &order.positions, histories, scope_histories);
@@ -254,7 +255,7 @@ pub(crate) fn bind(
     picks: Vec<DatumInputPick>,
     timelines: &[DesignFeatureTimeline],
     histories: &[AsmHistory],
-    scope_histories: &HashMap<String, String>,
+    scope_histories: &HistoryDraft,
     model_blobs: &[String],
 ) -> Result<(), CodecError> {
     let jobs = prepare_datum_inputs(scopes, &picks, timelines, histories, scope_histories);

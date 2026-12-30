@@ -5,6 +5,7 @@
 use super::face_sources::{indexed_operand_recipes, referenced_operand_faces};
 use crate::design::decode::dimension_frames::RecipeTags;
 use crate::design::decode::own_reference::joining_faces;
+use crate::history::scope_histories::HistoryDraft;
 use crate::layout::{
     indexed_design_record_header as indexed_header, sketch_profile_text_selection as text_selection,
 };
@@ -18,7 +19,7 @@ use cadmpeg_f3d_native::records::sketch_links::PersistentSubentityTag;
 use cadmpeg_f3d_native::records::topology::edge_identity::DesignEdgeOperand;
 use cadmpeg_f3d_native::records::topology::face::DesignFaceOperand;
 use cadmpeg_f3d_native::records::topology::sketch_profile::DesignSketchProfileOperand;
-use std::collections::{HashMap, HashSet};
+use std::collections::HashSet;
 
 pub(crate) fn bind_face_operand_candidates(
     operands: &mut [DesignFaceOperand],
@@ -73,7 +74,7 @@ pub(crate) fn bind_face_operand_candidates(
 pub(crate) fn bind_past_datum_faces(
     operands: &mut [DesignFaceOperand],
     scopes: &[DesignParameterScope],
-    scope_histories: &HashMap<String, String>,
+    scope_histories: &HistoryDraft,
     recipes: &[ConstructionRecipe],
     (tags, replaced): (&[PersistentSubentityTag], &[PersistentSubentityTag]),
 ) {
@@ -83,7 +84,7 @@ pub(crate) fn bind_past_datum_faces(
             matches!(
                 scope.kind(),
                 DesignFeatureKind::WorkPlane | DesignFeatureKind::WorkAxis
-            ) && !scope_histories.contains_key(&scope.id)
+            ) && scope_histories.of(&scope.id).is_none()
         })
         .map(|scope| (native_stream(&scope.id), scope.record_index))
         .collect::<HashSet<_>>();

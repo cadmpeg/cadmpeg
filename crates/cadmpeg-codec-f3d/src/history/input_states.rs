@@ -4,6 +4,7 @@
 
 #![cfg_attr(not(test), deny(clippy::arithmetic_side_effects))]
 
+use crate::history::scope_histories::ScopeHistories;
 use std::collections::{BTreeMap, BTreeSet, HashMap};
 
 use cadmpeg_core::decode::{u64_from_index, DecodeContext};
@@ -70,7 +71,7 @@ pub(crate) fn bind(
     scopes: &mut [DesignParameterScope],
     sources: &Sources<'_>,
     histories: &mut [AsmHistory],
-    scope_histories: &HashMap<String, String>,
+    scope_histories: &ScopeHistories,
     ctx: &DecodeContext<'_>,
 ) -> Result<(), CodecError> {
     let direct_jobs = prepare_direct_hole_start_faces(scopes, &[], histories, scope_histories);
@@ -137,12 +138,12 @@ pub(super) fn prepare_input_state_jobs(
     scopes: &[DesignParameterScope],
     sources: &Sources<'_>,
     histories: &[AsmHistory],
-    scope_histories: &HashMap<String, String>,
+    scope_histories: &ScopeHistories,
 ) -> Vec<(usize, usize, InputStateJob)> {
     let requests = requests(scopes, sources, scope_histories);
     let mut jobs = Vec::new();
     for (position, scope) in scopes.iter().enumerate() {
-        let held_histories = histories_of_scope(&scope.id, scope_histories, histories);
+        let held_histories = histories_of_scope(scope_histories.of(&scope.id), histories);
         let mut read = requests.get(&position).cloned().unwrap_or_default();
         let first = joins_bodies(&scope.kind())
             .then(|| effective_scope_previous_history_state_id(scope, held_histories))
@@ -300,7 +301,7 @@ pub(super) fn collect_hole_followup_jobs(
     scopes: &[DesignParameterScope],
     sources: &Sources<'_>,
     histories: &[AsmHistory],
-    scope_histories: &HashMap<String, String>,
+    scope_histories: &ScopeHistories,
 ) -> Vec<(usize, usize, InputStateJob)> {
     let mut jobs = Vec::new();
     for (position, scope) in scopes.iter().enumerate() {
@@ -319,7 +320,7 @@ pub(super) fn collect_hole_followup_jobs(
         if entities.is_empty() {
             continue;
         }
-        let held_histories = histories_of_scope(&scope.id, scope_histories, histories);
+        let held_histories = histories_of_scope(scope_histories.of(&scope.id), histories);
         let held = scope
             .history_state_id()
             .and_then(|result| {
@@ -440,11 +441,11 @@ fn prepare_placement_job(
 pub(super) fn prepare_placement_faces(
     scopes: &mut [DesignParameterScope],
     histories: &[AsmHistory],
-    scope_histories: &HashMap<String, String>,
+    scope_histories: &ScopeHistories,
 ) -> Vec<(usize, usize, PlacementPlaneJob)> {
     let mut jobs = Vec::new();
     for (scope_index, scope) in scopes.iter_mut().enumerate() {
-        let held = histories_of_scope(&scope.id, scope_histories, histories);
+        let held = histories_of_scope(scope_histories.of(&scope.id), histories);
         let job = (|| {
             let construction = scope.hole_construction()?;
             let selection = construction.face_selection.as_ref()?;
@@ -475,7 +476,7 @@ pub(super) fn prepare_direct_hole_start_faces(
     scopes: &[DesignParameterScope],
     operands: &[DesignFaceOperand],
     histories: &[AsmHistory],
-    scope_histories: &HashMap<String, String>,
+    scope_histories: &ScopeHistories,
 ) -> Vec<(usize, usize, PlacementPlaneJob)> {
     let mut jobs = Vec::new();
     for scope in scopes {
@@ -495,7 +496,7 @@ pub(super) fn prepare_direct_hole_start_faces(
         {
             continue;
         }
-        let held = histories_of_scope(&scope.id, scope_histories, histories);
+        let held = histories_of_scope(scope_histories.of(&scope.id), histories);
         if let Some(job) = prepare_placement_job(position, scope, histories, held) {
             jobs.push(job);
         }
@@ -713,7 +714,7 @@ pub(crate) fn bind_direct_hole_start_faces(
     scopes: &[DesignParameterScope],
     operands: &mut [DesignFaceOperand],
     histories: &[AsmHistory],
-    scope_histories: &HashMap<String, String>,
+    scope_histories: &ScopeHistories,
 ) {
     for operand in operands.iter_mut() {
         operand.placement_face = None;
@@ -758,7 +759,7 @@ fn direct_placement_face(
     scope: &DesignParameterScope,
     operand: &DesignFaceOperand,
     histories: &[AsmHistory],
-    scope_histories: &HashMap<String, String>,
+    scope_histories: &ScopeHistories,
 ) -> Option<DesignPlacementFace> {
     let construction = scope.hole_construction()?;
     if construction
@@ -772,17 +773,17 @@ fn direct_placement_face(
     }
     placement_plane(
         scope,
-        histories_of_scope(&scope.id, scope_histories, histories),
+        histories_of_scope(scope_histories.of(&scope.id), histories),
     )
 }
 
 pub(crate) fn hole_start_face(
     scope: &DesignParameterScope,
-    scope_histories: &HashMap<String, String>,
+    scope_histories: &ScopeHistories,
 ) -> Option<(i64, StartFaceEvidence)> {
     let selection = scope.hole_construction()?.face_selection.as_ref()?;
     selection.input_face_slot(
-        scope_histories.get(&scope.id).map(String::as_str),
+        scope_histories.of(&scope.id),
         scope.previous_history_state_id(),
     )
 }
@@ -790,7 +791,7 @@ pub(crate) fn hole_start_face(
 fn requests(
     scopes: &[DesignParameterScope],
     sources: &Sources<'_>,
-    scope_histories: &HashMap<String, String>,
+    scope_histories: &ScopeHistories,
 ) -> cadmpeg_f3d_native::history_records::fast_map::FastMap<usize, Requests> {
     let positions = scopes
         .iter()

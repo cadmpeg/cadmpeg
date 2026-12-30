@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: Apache-2.0
 
 use super::*;
+use crate::history::scope_histories::ScopeHistories;
 use crate::test_support::history::delta_state;
 use crate::test_support::history::history_scope;
 use crate::test_support::producers::{FeatureRow, Made};
@@ -87,7 +88,7 @@ fn collect(
     features: &[FeatureRow],
     scopes: &[DesignParameterScope],
     histories: &[AsmHistory],
-    scope_histories: &HashMap<String, String>,
+    scope_histories: &ScopeHistories,
     primary_brep: Option<&str>,
 ) -> BodyHistoryTails {
     let bound = crate::test_support::producers::bind_feature_outputs(
@@ -221,7 +222,10 @@ fn a_feature_at_the_head_state_retains_no_change_when_its_previous_state_is_unli
         })
         .unwrap();
     let bound_history = history_at("panel.smbh", None);
-    let binding = HashMap::from([(scope.id.clone(), bound_history.id.clone())]);
+    let binding = crate::test_support::history::settled_histories([(
+        scope.id.clone(),
+        bound_history.id.clone(),
+    )]);
     let conflicting_histories = [
         bound_history.clone(),
         history_at("other.smbh", Some(7)),
@@ -262,7 +266,10 @@ fn a_stored_result_in_another_history_retains_its_unproved_tail() {
         history_at("other.smbh", Some(59)),
         history_at("third.smbh", Some(7)),
     ];
-    let bindings = HashMap::from([(scope.id.clone(), histories[0].id.clone())]);
+    let bindings = crate::test_support::history::settled_histories([(
+        scope.id.clone(),
+        histories[0].id.clone(),
+    )]);
     let mut owner = definition();
     owner.bodies = results.as_slice().to_vec();
     let mut features = vec![feature];

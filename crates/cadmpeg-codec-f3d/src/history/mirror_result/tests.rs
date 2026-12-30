@@ -2,6 +2,7 @@
 //! The plane of a Mirror from the plane faces that it adds.
 
 use super::plane;
+use crate::history::scope_histories::HistoryDraft;
 use crate::history::selection::bind_mirror_selection_planes;
 use crate::loss::F3dLossCode;
 use cadmpeg_core::serde_erase::json;
@@ -10,7 +11,6 @@ use cadmpeg_f3d_native::history_records::{
 };
 use cadmpeg_f3d_native::records::feature::scope::{DesignFeatureKind, DesignScopePayloadMut};
 use cadmpeg_ir::math::{Point3, Vector3};
-use std::collections::HashMap;
 
 const X: [f64; 3] = [1.0, 0.0, 0.0];
 const Y: [f64; 3] = [0.0, 1.0, 0.0];
@@ -191,7 +191,7 @@ fn bound(faces: &[i64]) -> (Option<Vector3>, Vec<cadmpeg_ir::report::loss::LossK
             face_operands: &[operand],
             identities: &[],
             histories: std::slice::from_ref(&history),
-            scope_histories: &HashMap::new(),
+            scope_histories: &HistoryDraft::default(),
             design_types: &[],
         },
     );

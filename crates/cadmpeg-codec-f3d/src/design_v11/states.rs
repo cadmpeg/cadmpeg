@@ -98,6 +98,7 @@
 
 #![cfg_attr(not(test), deny(clippy::arithmetic_side_effects))]
 
+use crate::history::scope_histories::ScopeHistories;
 use cadmpeg_ir::topology_arenas;
 use std::collections::{BTreeMap, BTreeSet, HashMap, HashSet};
 use std::hash::BuildHasher;
@@ -1004,11 +1005,7 @@ pub(crate) fn prepare_projection_with_workers_and_ids(
     })
 }
 
-pub(crate) fn owns_states(
-    records: &Records,
-    histories: &HashMap<String, String>,
-    scope: &Scope,
-) -> bool {
+pub(crate) fn owns_states(records: &Records, histories: &ScopeHistories, scope: &Scope) -> bool {
     !owned::Items::new(records, histories)
         .within(&scope.items)
         .is_empty()

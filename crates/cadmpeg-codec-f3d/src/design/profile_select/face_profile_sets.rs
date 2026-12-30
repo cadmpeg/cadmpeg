@@ -27,7 +27,8 @@
 
 #![cfg_attr(not(test), deny(clippy::arithmetic_side_effects))]
 
-use std::collections::{HashMap, HashSet};
+use crate::history::scope_histories::ScopeHistories;
+use std::collections::HashSet;
 
 use crate::design::scope_members::{Operands, ScopeGroups};
 use cadmpeg_core::decode::DecodeContext;
@@ -87,7 +88,7 @@ pub(crate) struct FaceProfileSetResolution<'a> {
     pub(crate) groups: &'a ScopeGroups<'a>,
     pub(crate) operands: &'a Operands<'a, DesignFaceOperand>,
     pub(crate) histories: &'a [AsmHistory],
-    pub(crate) scope_histories: &'a HashMap<String, String>,
+    pub(crate) scope_histories: &'a ScopeHistories,
     pub(crate) linear_tolerance: f64,
     pub(crate) ctx: &'a DecodeContext<'a>,
 }
@@ -290,8 +291,7 @@ fn bind_one(
         return Ok(Vec::new());
     };
     let histories = cadmpeg_f3d_native::history_records::states::histories_of_scope(
-        &scope.id,
-        resolution.scope_histories,
+        resolution.scope_histories.of(&scope.id),
         resolution.histories,
     );
     let Some((history, state, previous_state)) =

@@ -2,6 +2,7 @@
 //! Bind the Extrude terminations that select a face of another component, or of
 //! another occurrence of the same component.
 
+use crate::history::scope_histories::ScopeHistories;
 use std::collections::{BTreeSet, HashMap};
 
 use cadmpeg_core::decode::{BudgetExhausted, WorkBudget};
@@ -52,7 +53,7 @@ pub(crate) struct Inputs<'a> {
     pub(crate) scopes: &'a [DesignParameterScope],
     pub(crate) timelines: &'a [DesignFeatureTimeline],
     pub(crate) histories: &'a [AsmHistory],
-    pub(crate) scope_histories: &'a HashMap<String, String>,
+    pub(crate) scope_histories: &'a ScopeHistories,
     pub(crate) linear_tolerance: f64,
     pub(crate) angular_tolerance: f64,
 }
@@ -283,8 +284,11 @@ impl Inputs<'_> {
             let FaceLimit::End(offset) = limit else {
                 return None;
             };
-            let state =
-                extrude_selection_state(extrusion.scope, self.scope_histories, self.histories)?;
+            let state = extrude_selection_state(
+                extrusion.scope,
+                self.scope_histories.of(&extrusion.scope.id),
+                self.histories,
+            )?;
             let history = &self.histories[state.history];
             let before = history.topology(&history.states()[state.previous])?;
             let target = end_plane(&before, slot, offset?)?;
@@ -311,8 +315,11 @@ impl Inputs<'_> {
             let sweep = normal.unit()?;
             let height = extrusion.travel.start_height();
             let start = height.map(|height| frame.origin.get().translated(normal, height));
-            let state =
-                extrude_selection_state(extrusion.scope, self.scope_histories, self.histories)?;
+            let state = extrude_selection_state(
+                extrusion.scope,
+                self.scope_histories.of(&extrusion.scope.id),
+                self.histories,
+            )?;
             let history = &self.histories[state.history];
             let current = &history.states()[state.state];
             let previous = &history.states()[state.previous];
@@ -370,8 +377,11 @@ impl Inputs<'_> {
         }
         if places.same_component() {
             let withdrawn = self.withdrawn.get(&operand.id).copied();
-            let state =
-                extrude_selection_state(extrusion.scope, self.scope_histories, self.histories);
+            let state = extrude_selection_state(
+                extrusion.scope,
+                self.scope_histories.of(&extrusion.scope.id),
+                self.histories,
+            );
             if let Some(state) = state {
                 let history = &self.histories[state.history];
                 let entered = (history, &history.states()[state.previous]);
@@ -651,8 +661,7 @@ impl Inputs<'_> {
     }
 
     fn history_of(&self, stream: &str, scope: &DesignParameterScope) -> Option<&str> {
-        let bound =
-            |scope: &DesignParameterScope| self.scope_histories.get(&scope.id).map(String::as_str);
+        let bound = |scope: &DesignParameterScope| self.scope_histories.of(&scope.id);
         bound(scope).or_else(|| {
             let collection = scope.component_item?.collection.value;
             let mut histories = self
@@ -714,8 +723,11 @@ impl Inputs<'_> {
         let read = || -> Option<Vec<AsmHistoricalPlane>> {
             let frame = profile_frame(&extrusion.profile, self.sketches)?;
             let sweep = frame.normal.get().unit()?;
-            let state =
-                extrude_selection_state(extrusion.scope, self.scope_histories, self.histories)?;
+            let state = extrude_selection_state(
+                extrusion.scope,
+                self.scope_histories.of(&extrusion.scope.id),
+                self.histories,
+            )?;
             let history = &self.histories[state.history];
             let current = &history.states()[state.state];
             let previous = &history.states()[state.previous];

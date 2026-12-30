@@ -6,6 +6,7 @@ use crate::design::profile_select::{
 };
 use crate::design::profiles::{PlanarProfileRef, ProfileRef};
 use crate::design::scope_members::Operands;
+use crate::history::scope_histories::ScopeHistories;
 use cadmpeg_f3d_native::records::feature::scope::{DesignParameterScope, DesignScopePayload};
 
 fn bind(selections: &[DesignProfileCurveSelection]) -> (ProfileRef, usize) {
@@ -43,7 +44,7 @@ fn bind(selections: &[DesignProfileCurveSelection]) -> (ProfileRef, usize) {
                     spatial_sketches: &[],
                     spatial_entities: &[],
                     histories: &[],
-                    scope_histories: &HashMap::new(),
+                    scope_histories: &ScopeHistories::default(),
                     linear_tolerance: 1.0e-7,
                     angular_tolerance: 1.0e-9,
                     profile_work: &work,

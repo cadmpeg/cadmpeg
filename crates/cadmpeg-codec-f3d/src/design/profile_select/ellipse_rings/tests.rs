@@ -4,6 +4,7 @@ use super::*;
 use crate::design::geometry::{closed_sketch_profiles, ProfileGeometryWork};
 use crate::design::profile_select::{region_members, ExtrudeProfileResolution};
 use crate::design::trimmed_regions::TrimmedRegions;
+use crate::history::scope_histories::ScopeHistories;
 use crate::test_support::stream_sketch_curve;
 use cadmpeg_f3d_native::records::topology::sketch_profile::{
     DesignRegionIncidence, DesignSketchProfileRegionMember,
@@ -116,7 +117,7 @@ impl Fixture {
     fn arranged(&self, operand: &DesignSketchProfileOperand) -> bool {
         crate::test_support::with_decode_context(|ctx| {
             let work = ProfileGeometryWork::new();
-            let histories = std::collections::HashMap::new();
+            let histories = ScopeHistories::default();
             let resolution = ExtrudeProfileResolution {
                 entities: &self.entities,
                 spatial_sketches: &[],

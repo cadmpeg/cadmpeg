@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: Apache-2.0
 //! Datum face candidates whose slot two BREP blobs hold.
 
+use crate::history::scope_histories::ScopeHistories;
 use cadmpeg_ir::design::construction::InputReference;
 use cadmpeg_ir::design::ops::datum::DatumElement;
 
@@ -69,7 +70,7 @@ fn bound_with_past(
         &records,
         &definition,
         &Inputs {
-            scope_histories: &HashMap::new(),
+            scope_histories: &ScopeHistories::default(),
             body_tails: &[],
             bound_move_faces: &BTreeSet::new(),
         },

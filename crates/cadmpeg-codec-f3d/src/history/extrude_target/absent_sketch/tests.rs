@@ -1,4 +1,5 @@
 // SPDX-License-Identifier: Apache-2.0
+use crate::history::scope_histories::ScopeHistories;
 use std::f64::consts::FRAC_1_SQRT_2;
 
 use super::*;
@@ -354,7 +355,7 @@ fn read_all(cases: &[Case], before: &[Face], after: &[Face]) -> Vec<CapProfile> 
         &selections,
         &Inputs {
             histories: &[history],
-            scope_histories: &HashMap::new(),
+            scope_histories: &ScopeHistories::default(),
             linear_tolerance: 1.0e-6,
             angular_tolerance: 1.0e-9,
         },

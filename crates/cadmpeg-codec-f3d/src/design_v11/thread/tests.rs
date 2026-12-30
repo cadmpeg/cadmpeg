@@ -4,6 +4,7 @@ use super::*;
 use crate::design_v11::body::tests::{group, referring, scope, scope_at, Document, Stated, STREAM};
 use crate::design_v11::records::Records;
 use crate::design_v11::StateTailsIndex;
+use crate::history::scope_histories::ScopeHistories;
 use cadmpeg_core::serde_erase::json;
 use cadmpeg_core::text::NonBlankString;
 use cadmpeg_f3d_native::records::feature::scope::{DesignFeatureKind, DesignScopePayload};
@@ -191,7 +192,7 @@ fn a_thread_that_its_hole_states_is_no_scope_without_a_feature() {
     let unprojected = |operation: &FeatureOperation,
                        scopes: &[&DesignParameterScope],
                        suppressed: [bool; 2],
-                       histories: [Option<&HashMap<String, String>>; 2]| {
+                       histories: [Option<&ScopeHistories>; 2]| {
         let [hole, thread] = [scopes[0], scopes[1]];
         let records = crate::design_v11::records::Records {
             design_parameter_scopes: scopes.iter().map(|scope| (*scope).clone()).collect(),
@@ -231,12 +232,16 @@ fn a_thread_that_its_hole_states_is_no_scope_without_a_feature() {
     assert!(unprojected(&with_thread, &pair, [false; 2], [None; 2]).is_empty());
     assert!(unprojected(&with_thread, &idle, [true; 2], [None; 2]).is_empty());
     let bound = |thread_history: &str| {
-        HashMap::from([
+        crate::test_support::history::settled_histories([
             (hole.id.clone(), "history a".to_owned()),
             (thread.id.clone(), thread_history.to_owned()),
         ])
     };
-    let [same, other, none] = [bound("history a"), bound("history b"), HashMap::new()];
+    let [same, other, none] = [
+        bound("history a"),
+        bound("history b"),
+        ScopeHistories::default(),
+    ];
     for histories in [[Some(&same), None], [Some(&none), Some(&same)]] {
         assert!(unprojected(&with_thread, &pair, [false; 2], histories).is_empty());
     }

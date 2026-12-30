@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: Apache-2.0
 //! Regression tests for historical face matching, text guards, and chain walks.
 
-use std::collections::HashMap;
+use crate::history::scope_histories::ScopeHistories;
 
 use super::resolution_rules::{
     circle_entity, extrude_group, face_member_topology, history_with_topologies, make_member,
@@ -40,7 +40,7 @@ fn sole_loop_with_non_construction_text_does_not_bind_loop_zero() {
     let member = make_member(group.record_index, 0, 10, None);
     crate::test_support::with_decode_context(|ctx| {
         let profile_work = ProfileGeometryWork::new();
-        let scope_histories = HashMap::new();
+        let scope_histories = ScopeHistories::default();
         let scoped = ExtrudeProfileResolution {
             entities: &entities,
             spatial_sketches: &[],
@@ -177,7 +177,7 @@ fn resolve_historical_faces_to_sketch_rejects_five_degree_tilt() {
     let history = history_with_topologies(&[topo0, topo1]);
     let got = crate::test_support::with_decode_context(|ctx| {
         let profile_work = ProfileGeometryWork::new();
-        let scope_histories = HashMap::new();
+        let scope_histories = ScopeHistories::default();
         let scoped = ExtrudeProfileResolution {
             entities: &entities,
             spatial_sketches: &[],
@@ -225,7 +225,7 @@ fn transition_profile_selection_follows_more_than_eight_empty_steps() {
     let history = history_with_topologies(&topologies);
     let got = crate::test_support::with_decode_context(|ctx| {
         let profile_work = ProfileGeometryWork::new();
-        let scope_histories = HashMap::new();
+        let scope_histories = ScopeHistories::default();
         let scoped = ExtrudeProfileResolution {
             entities: &entities,
             spatial_sketches: &[],
@@ -348,7 +348,7 @@ fn region_division_skipped_emits_loss_code() {
     let mut losses = Vec::new();
     let result = crate::test_support::with_decode_context(|ctx| {
         let profile_work = ProfileGeometryWork::new();
-        let scope_histories = HashMap::new();
+        let scope_histories = ScopeHistories::default();
         let resolution = ExtrudeProfileResolution {
             entities: &entities,
             spatial_sketches: &[],

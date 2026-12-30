@@ -9,6 +9,7 @@ use crate::design::revolutions::Revolution;
 use crate::design::scope_members::Operands;
 use crate::design::sketches::Sketch;
 use crate::design::sketches::SketchGeometry;
+use crate::history::scope_histories::ScopeHistories;
 use crate::record_ids::neutral_sketch_id;
 use crate::test_support::stream_sketch_curve;
 use cadmpeg_f3d_native::records::feature::scope::{DesignParameterScope, DesignScopePayload};
@@ -128,7 +129,7 @@ fn binding_with_regions(
     let resolution = SketchProfileResolution {
         entities: &entities,
         histories: &[],
-        scope_histories: &std::collections::HashMap::new(),
+        scope_histories: &ScopeHistories::default(),
         linear_tolerance: 1.0e-7,
         angular_tolerance: 1.0e-9,
         paths: EntitySelectionPathResolution {

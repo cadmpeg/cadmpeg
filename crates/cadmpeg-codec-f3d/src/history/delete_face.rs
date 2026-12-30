@@ -5,6 +5,7 @@
 use super::face_boundaries::{face_turnover_across_state_chain, FaceTurnover};
 use super::face_recipe::MAX_FACE_RECIPE_MATCH_WORK;
 use super::fallback_face::Withdrawals;
+use crate::history::scope_histories::HistoryDraft;
 use cadmpeg_core::decode::{BudgetExhausted, WorkBudget};
 use cadmpeg_core::matching;
 use cadmpeg_f3d_native::history_records::fast_map::{FastMap, FastSet};
@@ -14,7 +15,7 @@ use cadmpeg_f3d_native::records::feature::scope::{DesignFeatureKind, DesignParam
 use cadmpeg_f3d_native::records::topology::construction::DesignConstructionOperandGroup;
 use cadmpeg_f3d_native::records::topology::extrude_selection::DesignOperandRole;
 use cadmpeg_f3d_native::records::topology::face::DesignFaceOperand;
-use std::collections::{BTreeSet, HashMap};
+use std::collections::BTreeSet;
 
 struct Member {
     record_index: u32,
@@ -28,7 +29,7 @@ pub(super) fn bind_delete_face_groups(
     scopes: &[DesignParameterScope],
     operand_groups: &[DesignConstructionOperandGroup],
     histories: &[AsmHistory],
-    scope_histories: &HashMap<String, String>,
+    scope_histories: &HistoryDraft,
     withdrawals: &mut Withdrawals,
 ) {
     for scope in scopes
@@ -181,11 +182,11 @@ fn remaining_faces(
     scope: &DesignParameterScope,
     members: &[Member],
     histories: &[AsmHistory],
-    scope_histories: &HashMap<String, String>,
+    scope_histories: &HistoryDraft,
 ) -> Option<BTreeSet<i64>> {
     let (history, state, previous) = scope_state_pair(
         scope,
-        histories_of_scope(&scope.id, scope_histories, histories),
+        histories_of_scope(scope_histories.of(&scope.id), histories),
     )?;
     let turnover = face_turnover_across_state_chain(history, state, previous.state_id)?;
     if turnover.deleted.len() != members.len() {

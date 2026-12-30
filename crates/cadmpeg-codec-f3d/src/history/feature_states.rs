@@ -2,6 +2,7 @@
 //! The history states that the features of a Design stream leave, in authored
 //! order.
 
+use crate::history::scope_histories::HistoryDraft;
 use cadmpeg_f3d_native::history_records::states::StateLookup;
 use cadmpeg_f3d_native::history_records::AsmHistory;
 use cadmpeg_f3d_native::ids::native_stream;
@@ -38,7 +39,7 @@ pub(super) struct FeatureState {
 pub(super) struct FeatureStates<'a> {
     positions: &'a HashMap<(&'a str, u32), u64>,
     lookup: StateLookup<'a>,
-    scope_histories: &'a HashMap<String, String>,
+    scope_histories: &'a HistoryDraft,
     streams: HashMap<&'a str, Vec<FeatureState>>,
 }
 
@@ -47,7 +48,7 @@ impl<'a> FeatureStates<'a> {
         scopes: &'a [DesignParameterScope],
         positions: &'a HashMap<(&'a str, u32), u64>,
         histories: &'a [AsmHistory],
-        scope_histories: &'a HashMap<String, String>,
+        scope_histories: &'a HistoryDraft,
     ) -> Self {
         let mut states = Self {
             positions,
@@ -83,7 +84,7 @@ impl<'a> FeatureStates<'a> {
 
     fn left(&self, scope: &DesignParameterScope) -> Option<(Option<usize>, LeftState)> {
         let id = scope.history_state_id()?;
-        let binding = self.scope_histories.get(&scope.id);
+        let binding = self.scope_histories.of(&scope.id);
         let bound = binding.and_then(|name| self.lookup.named(name));
         let holders = match binding {
             Some(_) => bound.into_iter().collect(),

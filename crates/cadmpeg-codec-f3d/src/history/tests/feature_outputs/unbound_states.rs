@@ -1,10 +1,10 @@
 // SPDX-License-Identifier: Apache-2.0
 
 use super::{bodies_topology, native_base_feature, state};
+use crate::history::scope_histories::ScopeHistories;
 use crate::loss::F3dLossCode;
 use crate::test_support::producers::{bind_feature_outputs, FeatureRow, Made};
 use cadmpeg_f3d_native::history_records::AsmHistory;
-use std::collections::HashMap;
 
 type Bound = (Vec<cadmpeg_ir::ids::BodyId>, Vec<String>);
 
@@ -49,7 +49,7 @@ fn bind(
     scope: &cadmpeg_f3d_native::records::feature::scope::DesignParameterScope,
     histories: &mut [AsmHistory],
     body: &cadmpeg_ir::topology::Body,
-    scope_histories: &HashMap<String, String>,
+    scope_histories: &ScopeHistories,
 ) -> Bound {
     let mut feature = feature.clone();
     let losses = bind_feature_outputs(
@@ -115,8 +115,10 @@ fn producers<'a>(
 #[test]
 fn a_held_state_binds_through_the_previous_state_its_histories_link() {
     let (feature, scope, history, body) = unstored_previous();
-    let none = HashMap::new();
-    let bound_to = |id: &str| HashMap::from([(scope.id.clone(), id.to_owned())]);
+    let none = ScopeHistories::default();
+    let bound_to = |id: &str| {
+        crate::test_support::history::settled_histories([(scope.id.clone(), id.to_owned())])
+    };
     let bound = (vec![body.id.clone()], Vec::new());
     assert_eq!(
         bind(&feature, &scope, &mut [history.clone()], &body, &none),
@@ -312,7 +314,7 @@ fn a_derived_base_group_reads_the_linked_previous_state_of_its_first_scope() {
             ),
         ],
     );
-    let none = HashMap::new();
+    let none = ScopeHistories::default();
     let bound = crate::history::feature_outputs::bind_source_outputs(
         &producers,
         &mut [history.clone()],
@@ -461,7 +463,7 @@ fn a_stored_copy_paste_result_survives_an_interval_in_another_history() {
     unread_transition.states_mut()[0].transition = None;
     for history in [inferred_history, unread_transition] {
         let mut histories = [history, copied_history.clone()];
-        let scope_histories = crate::history::scope_histories::bind_scope_histories(
+        let scope_histories = crate::history::scope_histories::read(
             &scopes,
             &bindings,
             &[],
@@ -469,7 +471,8 @@ fn a_stored_copy_paste_result_survives_an_interval_in_another_history() {
             &histories,
             &[],
             &mut Vec::new(),
-        );
+        )
+        .settle(&producers);
         assert!(scope_histories.is_empty());
         let result = crate::history::feature_outputs::bind_source_outputs(
             &producers,
@@ -505,7 +508,7 @@ fn a_resolved_base_feature_with_an_unlinked_state_is_not_charged() {
             &scope,
             &mut [history.clone(), linked_tail(7)],
             &body,
-            &HashMap::new()
+            &ScopeHistories::default()
         ),
         (vec![body.id.clone()], Vec::new())
     );
@@ -517,7 +520,7 @@ fn a_resolved_base_feature_with_an_unlinked_state_is_not_charged() {
             &scope,
             &mut [history.clone(), linked_tail(7)],
             &body,
-            &HashMap::new()
+            &ScopeHistories::default()
         ),
         (vec![body.id.clone()], Vec::new())
     );

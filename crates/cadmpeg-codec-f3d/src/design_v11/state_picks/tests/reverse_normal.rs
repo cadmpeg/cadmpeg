@@ -2,6 +2,7 @@
 //! The body picks of a Reverse Normal.
 
 use super::*;
+use crate::history::scope_histories::ScopeHistories;
 use cadmpeg_ir::design::options::NativeOption;
 
 fn reverse_normal_body_pick(
@@ -87,7 +88,7 @@ fn reverse_normal_body_case(
         &records,
         &definition,
         &Inputs {
-            scope_histories: &HashMap::new(),
+            scope_histories: &ScopeHistories::default(),
             body_tails: &[],
             bound_move_faces: &BTreeSet::new(),
         },

@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: Apache-2.0
 
 use super::super::operand_groups::validate_edge_identity_operands;
-use std::collections::HashMap;
+use crate::history::scope_histories::HistoryDraft;
 
 fn native() -> cadmpeg_f3d_native::native::F3dNative {
     use cadmpeg_f3d_native::records::{
@@ -52,7 +52,7 @@ fn edge_identity_rechecks_stored_candidates_under_the_depth_limit() {
     let ctx = super::validation_ctx(&ir, &native, &limited);
     let mut findings = Vec::new();
     assert!(matches!(
-        validate_edge_identity_operands(&ctx, &mut findings, &[], &HashMap::new()),
+        validate_edge_identity_operands(&ctx, &mut findings, &[], &HistoryDraft::default()),
         Err(CodecError::ResourceLimit(limit)) if limit.dimension == ResourceDimension::RecursionDepth
     ));
     assert!(findings.is_empty());
@@ -61,7 +61,8 @@ fn edge_identity_rechecks_stored_candidates_under_the_depth_limit() {
     let admitted = DecodeContext::for_loaded_input(&arena, &policy, 0).unwrap();
     let ctx = super::validation_ctx(&ir, &native, &admitted);
     let records =
-        validate_edge_identity_operands(&ctx, &mut findings, &[], &HashMap::new()).unwrap();
+        validate_edge_identity_operands(&ctx, &mut findings, &[], &HistoryDraft::default())
+            .unwrap();
     assert!(records.is_empty());
     assert_eq!(findings.len(), 1);
     assert_eq!(findings[0].check, Check::NativeLinks);

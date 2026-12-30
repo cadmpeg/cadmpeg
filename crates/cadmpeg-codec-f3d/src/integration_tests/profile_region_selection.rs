@@ -2,8 +2,8 @@
 //! Counted partial-curve selections bind trimmed neutral Extrude regions.
 
 use crate::design::scope_members::Operands;
+use crate::history::scope_histories::ScopeHistories;
 use cadmpeg_core::serde_erase::json;
-use std::collections::HashMap;
 
 use crate::design::profiles::{
     NonEmpty, PlanarProfileRef, ProfileRef, SketchProfileBoundaryUse, SketchProfileRegion,
@@ -185,7 +185,7 @@ fn bound_scopes(
                     spatial_sketches: &[],
                     spatial_entities: &[],
                     histories: &[],
-                    scope_histories: &HashMap::new(),
+                    scope_histories: &ScopeHistories::default(),
                     linear_tolerance: REGION_TOLERANCE,
                     angular_tolerance: ANGULAR_TOLERANCE,
                     profile_work: work,
@@ -627,7 +627,7 @@ fn bound_whole_loop_region_that_holds_an_unlisted_loop_divides_with_a_loss() {
                     spatial_sketches: &[],
                     spatial_entities: &[],
                     histories: &[],
-                    scope_histories: &HashMap::new(),
+                    scope_histories: &ScopeHistories::default(),
                     linear_tolerance: REGION_TOLERANCE,
                     angular_tolerance: ANGULAR_TOLERANCE,
                     profile_work: &work,

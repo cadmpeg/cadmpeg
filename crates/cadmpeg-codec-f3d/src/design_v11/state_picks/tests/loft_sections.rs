@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: Apache-2.0
 //! Loft section and terminal point state-pick resolution tests.
 
+use crate::history::scope_histories::ScopeHistories;
 use cadmpeg_ir::design::ops::swept::{Loft, SectionForm};
 use cadmpeg_ir::design::selection::PickTarget;
 use cadmpeg_ir::geometry::{InlineCurve, InlineSurface};
@@ -193,7 +194,7 @@ fn run_loft_resolve(
         records,
         scope_def,
         &Inputs {
-            scope_histories: &HashMap::new(),
+            scope_histories: &ScopeHistories::default(),
             body_tails: &[],
             bound_move_faces: &BTreeSet::new(),
         },

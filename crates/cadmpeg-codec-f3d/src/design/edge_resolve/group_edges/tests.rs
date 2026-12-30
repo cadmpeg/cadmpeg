@@ -1,5 +1,6 @@
 // SPDX-License-Identifier: Apache-2.0
 
+use crate::history::scope_histories::ScopeHistories;
 use cadmpeg_core::serde_erase::json;
 
 #[test]
@@ -43,7 +44,7 @@ fn only_a_blend_proven_group_assumes_member_order_and_charges_a_loss() {
         };
         let mut groups = [group.clone()];
         let mut losses = Vec::new();
-        let scope_histories = std::collections::HashMap::default();
+        let scope_histories = ScopeHistories::default();
         bind(
             &mut groups,
             &BindInputs {

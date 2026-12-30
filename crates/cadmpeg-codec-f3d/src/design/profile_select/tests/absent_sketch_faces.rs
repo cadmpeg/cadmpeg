@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: Apache-2.0
 
-use std::collections::HashMap;
+use crate::history::scope_histories::ScopeHistories;
 
 use super::resolution_rules::{extrude_group, history_with_topologies, make_member};
 use crate::design::geometry::ProfileGeometryWork;
@@ -125,7 +125,7 @@ fn profile_with(operands: Option<Vec<DesignSketchProfileOperand>>) -> ProfileRef
                     spatial_sketches: &[],
                     spatial_entities: &[],
                     histories: &histories,
-                    scope_histories: &HashMap::new(),
+                    scope_histories: &ScopeHistories::default(),
                     linear_tolerance: 1.0e-6,
                     angular_tolerance: 1.0e-9,
                     profile_work: &work,

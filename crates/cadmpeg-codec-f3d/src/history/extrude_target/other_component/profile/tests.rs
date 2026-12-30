@@ -40,7 +40,7 @@ fn run_from(
     let mut operands = operands.to_vec();
     let extrude = source_scope(EXTRUDE_RECORD, 2);
     let source = source_scope(SOURCE_RECORD, 3);
-    let scope_histories = HashMap::from([
+    let scope_histories = crate::test_support::history::settled_histories([
         (extrude.id.clone(), history_id("b")),
         (source.id.clone(), history_id("a")),
     ]);

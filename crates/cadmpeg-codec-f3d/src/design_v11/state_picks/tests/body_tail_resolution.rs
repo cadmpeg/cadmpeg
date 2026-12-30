@@ -2,7 +2,8 @@
 //! Unit tests for `head_consumed` body-tail matching, multi-node operand
 //! tails, and `Standard` `Combine` tail fallback.
 
-use std::collections::{BTreeMap, BTreeSet, HashMap};
+use crate::history::scope_histories::ScopeHistories;
+use std::collections::{BTreeMap, BTreeSet};
 
 use cadmpeg_ir::design::feature::{FeatureOperation, OperationFamily};
 use cadmpeg_ir::design::ops::body::ReverseBodies;
@@ -106,9 +107,9 @@ fn history_only_multi_body_insertion(two_histories: bool) {
         let mut other = history(&[], &[7]);
         other.id = "f3d:asset/Breps.BlobParts/BREP.b.smbh:asm-history#1".to_owned();
         records.histories.push(other);
-        HashMap::new()
+        ScopeHistories::default()
     } else {
-        HashMap::from([
+        crate::test_support::history::settled_histories([
             (creator.id.clone(), HISTORY.to_owned()),
             (consumer.id.clone(), HISTORY.to_owned()),
         ])
@@ -153,7 +154,7 @@ fn history_only_head_consumed_rejects_wrong_blob_and_disagreement() {
         let (mut ir, scope_def) = removal_ir(&creator, &consumer, operation);
         let mut records = document.records;
         records.histories.push(history(&[], inserted));
-        let scope_histories = HashMap::from([
+        let scope_histories = crate::test_support::history::settled_histories([
             (creator.id.clone(), HISTORY.to_owned()),
             (consumer.id.clone(), HISTORY.to_owned()),
         ]);
@@ -240,7 +241,7 @@ fn multi_node_operand_tail_binds_all_or_nothing() {
         let (mut ir, scope_def) = base_ir(features, Some((&creator_id, held_topology(held_ids))));
         let mut records = document.records;
         records.histories.push(history(&[], &[5, 6]));
-        let scope_histories = HashMap::from([
+        let scope_histories = crate::test_support::history::settled_histories([
             (creator.id.clone(), HISTORY.to_owned()),
             (consumer.id.clone(), HISTORY.to_owned()),
         ]);
@@ -373,10 +374,11 @@ fn the_recipe_of_an_operand_with_several_browser_nodes_names_no_sole_body() {
             named_by_node: false,
         });
         records.design_body_recipe_operands.push(operand);
-        let scope_histories = scopes
-            .iter()
-            .map(|scope| (scope.id.clone(), HISTORY.to_owned()))
-            .collect::<HashMap<_, _>>();
+        let scope_histories = crate::test_support::history::settled_histories(
+            scopes
+                .iter()
+                .map(|scope| (scope.id.clone(), HISTORY.to_owned())),
+        );
         let mut losses = Vec::new();
         resolve_with_head_consumed(
             &mut ir,
@@ -472,7 +474,7 @@ fn a_browser_node_confirms_one_of_two_disputed_bodies() {
         let mut operand = body_recipe(21, 0, Some(recipe));
         operand.disputed_body_slot = Some(disputed);
         records.design_body_recipe_operands.push(operand);
-        let scope_histories = HashMap::from([
+        let scope_histories = crate::test_support::history::settled_histories([
             (creator.id.clone(), HISTORY.to_owned()),
             (consumer.id.clone(), HISTORY.to_owned()),
         ]);
@@ -587,7 +589,7 @@ fn standard_combine_falls_back_to_body_reference_tails() {
     );
     let mut records = document.records;
     records.histories.push(history(&[], &[5, 6]));
-    let scope_histories = HashMap::from([
+    let scope_histories = crate::test_support::history::settled_histories([
         (creator.id.clone(), HISTORY.to_owned()),
         (consumer.id.clone(), HISTORY.to_owned()),
     ]);
@@ -648,7 +650,10 @@ fn stateless_remove_body_matches_kept_body_from_creator_state_and_rejects_unknow
             &records.design_construction_operand_groups,
             Some(&document.body_tails),
         );
-        let scope_histories = HashMap::from([(creator.id.clone(), HISTORY.to_owned())]);
+        let scope_histories = crate::test_support::history::settled_histories([(
+            creator.id.clone(),
+            HISTORY.to_owned(),
+        )]);
         let (marks, losses) = resolve_removal(
             &mut ir,
             &records,
@@ -694,7 +699,7 @@ fn fallback_history_only_pair_resolves_unique_blob_via_head_consumed() {
             &records,
             &scope_def,
             &document.body_tails,
-            &HashMap::new(),
+            &ScopeHistories::default(),
             &head_consumed,
         );
         let bodies = delete_bodies(ir.design.features.last().unwrap());
