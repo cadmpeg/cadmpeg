@@ -124,7 +124,9 @@ impl<'a> Visit<'a> for RecordPicks {
         match &selection.picks {
             Picks::Unread => {}
             Picks::Named(members) => {
-                members.as_slice().iter().for_each(|pick| self.take(pick));
+                for pick in members.as_slice() {
+                    self.take(pick);
+                }
             }
             Picks::Rule {
                 terms,
@@ -135,13 +137,14 @@ impl<'a> Visit<'a> for RecordPicks {
                 // The entities of a rule stand for all of its seeds.
                 if cached.is_empty() || cached.iter().any(stays_native) {
                     for term in terms.iter().chain(excluded) {
-                        term.seeds
-                            .as_slice()
-                            .iter()
-                            .for_each(|pick| self.take(pick));
+                        for pick in term.seeds.as_slice() {
+                            self.take(pick);
+                        }
                     }
                 }
-                cached.iter().for_each(|pick| self.take(pick));
+                for pick in cached {
+                    self.take(pick);
+                }
             }
         }
         Ok(())
