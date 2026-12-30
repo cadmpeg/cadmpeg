@@ -366,7 +366,7 @@ fn weld(records: &Records<'_>, record: &Value) -> Option<(Weld, Vec<String>)> {
                                     .count();
                                 bad_picks = bad_picks.checked_add(n)?;
                             }
-                            _ => {}
+                            Picks::Rule { .. } => {}
                         }
                     }
                     Some(op)

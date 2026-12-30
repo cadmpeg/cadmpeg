@@ -156,12 +156,7 @@ fn dimensions_bind_parameters_of_their_quantity() {
         panic!("a radius bound to an angle is no radial dimension");
     };
     assert_eq!(kind.as_str(), "creo:radius");
-    assert_eq!(
-        values,
-        [ScalarDimension::Angle(Dimension::Parameter(parameter(
-            "angle"
-        )))]
-    );
+    assert!(values.is_empty());
 }
 
 #[test]

@@ -168,8 +168,8 @@ mod tests {
     #[test]
     fn parameter_colliding_with_parents_merges_into_a_list_without_error() {
         let scan = crate::test_support::empty_container_scan();
-        let parent = FeatureId::mint("creo:feature#1").unwrap();
-        let child = FeatureId::mint("creo:feature#2").unwrap();
+        let parent = FeatureId::mint("creo:model:feature#1").unwrap();
+        let child = FeatureId::mint("creo:model:feature#2").unwrap();
         let order = [parent.clone(), child.clone()];
         let names = Names::new(&scan, &order);
         let owners = Owners::new(&scan, &[], &[]).unwrap();

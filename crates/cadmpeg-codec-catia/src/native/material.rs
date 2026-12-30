@@ -153,14 +153,17 @@ fn rendering<'n>(named: &NamedRecords<'n>, material: &NamedRecord<'n>) -> Stored
     };
     let diffuse = color("DiffuseColor");
     let mut properties = BTreeMap::new();
-    for name in RENDERING_COLORS {
-        if let Some(Color { r, g, b, .. }) = color(name) {
-            unread |= !cadmpeg_ir::appearance::Appearance::set_channel(
-                &mut properties,
-                name,
-                &[Some(r.get()), Some(g.get()), Some(b.get())],
-            );
-        }
+    let colors: Vec<_> = RENDERING_COLORS
+        .into_iter()
+        .filter_map(|name| Some((name, color(name)?)))
+        .collect();
+    drop(color);
+    for (name, Color { r, g, b, .. }) in colors {
+        unread |= !cadmpeg_ir::appearance::Appearance::set_channel(
+            &mut properties,
+            name,
+            &[Some(r.get()), Some(g.get()), Some(b.get())],
+        );
     }
     for name in RENDERING_SCALARS {
         match stored.reals(name).as_deref() {

@@ -35,6 +35,8 @@ use crate::units::MM_PER_M;
 
 /// The fewest sections a lofted flange has.
 const MIN_SECTIONS: usize = 2;
+
+type RequiredLoft = (Vec<Section>, Dimension<PositiveLength>, Vec<String>);
 /// The thickness side values: the left and the right of the profile walk.
 const LEFT_OF_WALK: f64 = 1.0;
 const RIGHT_OF_WALK: f64 = 2.0;
@@ -123,10 +125,7 @@ impl Flange<'_, '_> {
 
     /// The sections and the thickness, without which the feature has no
     /// operation.
-    fn required(
-        &self,
-        ir: &CadIr,
-    ) -> Result<(Vec<Section>, Dimension<PositiveLength>, Vec<String>), String> {
+    fn required(&self, ir: &CadIr) -> Result<RequiredLoft, String> {
         if self.profiles.len() < MIN_SECTIONS {
             return Err(format!(
                 "the feature names {} section profile(s)",
