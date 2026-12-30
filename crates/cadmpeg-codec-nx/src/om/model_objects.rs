@@ -496,6 +496,13 @@ pub(super) fn read_model_ref(bytes: &[u8], at: &mut usize, self_idx: usize) -> O
             *at = at.checked_add(token.raw().len())?;
             Some(ModelRef::Index(usize::try_from(token.value()).ok()?))
         }
+        0x91..=0x9f => {
+            let b1 = *bytes.get(at.checked_add(1)?)?;
+            let b2 = *bytes.get(at.checked_add(2)?)?;
+            *at = at.checked_add(3)?;
+            let value = (usize::from(b0 & 0x0f) << 16) | (usize::from(b1) << 8) | usize::from(b2);
+            Some(ModelRef::Index(value))
+        }
         _ => None,
     }
 }
