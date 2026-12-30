@@ -9,7 +9,7 @@ use cadmpeg_core::text::NonBlankString;
 use cadmpeg_ir::design::construction::{AxisValue, FrameValue, PlaneValue};
 use cadmpeg_ir::design::ids::ArrangementId;
 use cadmpeg_ir::design::ids::FeatureId;
-use cadmpeg_ir::design::ids::{SketchEntityId, SketchId};
+use cadmpeg_ir::design::ids::{SketchConstraintId, SketchEntityId, SketchId};
 use cadmpeg_ir::design::ops::dressup::StandardSize;
 use cadmpeg_ir::design::ops::sketch::PlanarCurve;
 use cadmpeg_ir::ids::{BodyId, FaceId};
@@ -23,6 +23,7 @@ use crate::om::feature_constructions::{
     ResolvedThicken,
 };
 use crate::om::operation_state::OperationState;
+use crate::om::sketch_constraints::{ResolvedConstraintKind, ResolvedConstraintOperand};
 
 #[derive(Debug, Clone, PartialEq)]
 pub(crate) struct Operation {
@@ -506,8 +507,105 @@ pub(crate) struct SketchRecord {
     pub(crate) entities: Vec<SketchEntityRecord>,
     /// Whether the sketch has entities that are not read.
     pub(crate) entities_unprojected: bool,
+    /// Decoded constraints and dimensions owned by this sketch.
+    pub(crate) constraints: Vec<SketchConstraintRecord>,
+    /// Whether the sketch's constraint list header and references were read.
+    pub(crate) constraint_list_decoded: bool,
+    /// Count of constraints or dimensions on this sketch left unread.
+    pub(crate) unread_constraint_count: usize,
     /// The earlier coordinate system whose frame is the plane of the sketch.
     pub(crate) frame: Option<FeatureId>,
+}
+
+#[derive(Debug, Clone, PartialEq)]
+pub(crate) enum SketchConstraintOperand {
+    Entity(SketchEntityId),
+    FrameXAxis,
+    FrameYAxis,
+}
+
+#[derive(Debug, Clone, PartialEq)]
+pub(crate) enum SketchConstraintKind {
+    Horizontal(SketchEntityId),
+    Vertical(SketchEntityId),
+    Parallel(SketchEntityId, SketchEntityId),
+    Perpendicular(SketchEntityId, SketchEntityId),
+    Collinear(SketchEntityId, SketchEntityId),
+    Tangent(SketchEntityId, SketchEntityId),
+    Equal(SketchEntityId, SketchEntityId),
+    Fixed(SketchEntityId),
+    Radial {
+        entity: SketchEntityId,
+        diameter: bool,
+        value: PositiveLength,
+    },
+    Angle {
+        a: SketchConstraintOperand,
+        b: SketchConstraintOperand,
+        value: cadmpeg_ir::scalar::Angle,
+    },
+}
+
+#[derive(Debug, Clone, PartialEq)]
+pub(crate) struct SketchConstraintRecord {
+    pub(crate) id: SketchConstraintId,
+    pub(crate) kind: SketchConstraintKind,
+    pub(crate) source_offset: u64,
+}
+
+impl SketchConstraintOperand {
+    pub(crate) fn resolve(
+        operand: ResolvedConstraintOperand,
+        by_oid: &BTreeMap<u32, SketchEntityId>,
+    ) -> Option<Self> {
+        match operand {
+            ResolvedConstraintOperand::Entity(oid) => by_oid.get(&oid).cloned().map(Self::Entity),
+            ResolvedConstraintOperand::FrameXAxis => Some(Self::FrameXAxis),
+            ResolvedConstraintOperand::FrameYAxis => Some(Self::FrameYAxis),
+        }
+    }
+}
+
+impl SketchConstraintKind {
+    pub(crate) fn resolve(
+        kind: &ResolvedConstraintKind,
+        by_oid: &BTreeMap<u32, SketchEntityId>,
+    ) -> Option<Self> {
+        Some(match kind {
+            ResolvedConstraintKind::Horizontal(oid) => Self::Horizontal(by_oid.get(oid)?.clone()),
+            ResolvedConstraintKind::Vertical(oid) => Self::Vertical(by_oid.get(oid)?.clone()),
+            ResolvedConstraintKind::Parallel(a, b) => {
+                Self::Parallel(by_oid.get(a)?.clone(), by_oid.get(b)?.clone())
+            }
+            ResolvedConstraintKind::Perpendicular(a, b) => {
+                Self::Perpendicular(by_oid.get(a)?.clone(), by_oid.get(b)?.clone())
+            }
+            ResolvedConstraintKind::Collinear(a, b) => {
+                Self::Collinear(by_oid.get(a)?.clone(), by_oid.get(b)?.clone())
+            }
+            ResolvedConstraintKind::Tangent(a, b) => {
+                Self::Tangent(by_oid.get(a)?.clone(), by_oid.get(b)?.clone())
+            }
+            ResolvedConstraintKind::Equal(a, b) => {
+                Self::Equal(by_oid.get(a)?.clone(), by_oid.get(b)?.clone())
+            }
+            ResolvedConstraintKind::Fixed(oid) => Self::Fixed(by_oid.get(oid)?.clone()),
+            ResolvedConstraintKind::Radial {
+                object_id,
+                diameter,
+                value,
+            } => Self::Radial {
+                entity: by_oid.get(object_id)?.clone(),
+                diameter: *diameter,
+                value: *value,
+            },
+            ResolvedConstraintKind::Angle { a, b, value } => Self::Angle {
+                a: SketchConstraintOperand::resolve(*a, by_oid)?,
+                b: SketchConstraintOperand::resolve(*b, by_oid)?,
+                value: *value,
+            },
+        })
+    }
 }
 
 impl SketchRecord {

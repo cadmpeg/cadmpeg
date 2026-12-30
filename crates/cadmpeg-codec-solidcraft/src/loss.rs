@@ -72,6 +72,10 @@ pub(crate) enum SolidcraftLossCode {
     ViewUndecoded,
     MaterialDataUndecoded,
     WriterHistoryStepFallback,
+    /// A fillet or chamfer is written with only the edges its members name,
+    /// since the source selects a set that nothing states and no stored result
+    /// can replace the feature.
+    WriterSelectionPartial,
     WriterTextParameterOmitted,
     WriterSpreadsheetLayoutOmitted,
     WriterDatumOmitted,
@@ -175,6 +179,7 @@ impl SolidcraftLossCode {
         Self::ViewUndecoded,
         Self::MaterialDataUndecoded,
         Self::WriterHistoryStepFallback,
+        Self::WriterSelectionPartial,
         Self::WriterTextParameterOmitted,
         Self::WriterSpreadsheetLayoutOmitted,
         Self::WriterDatumOmitted,
@@ -267,6 +272,7 @@ impl SolidcraftLossCode {
             Self::ViewUndecoded => "document.view-undecoded",
             Self::MaterialDataUndecoded => "appearance.material-data-undecoded",
             Self::WriterHistoryStepFallback => "writer.history-step-fallback",
+            Self::WriterSelectionPartial => "writer.selection-partial",
             Self::WriterTextParameterOmitted => "writer.text-parameter-omitted",
             Self::WriterSpreadsheetLayoutOmitted => "writer.spreadsheet-layout-omitted",
             Self::WriterDatumOmitted => "writer.datum-omitted",
@@ -363,6 +369,7 @@ impl SolidcraftLossCode {
             | Self::WriterSketchJointAssumed
             | Self::WriterBodyNameAssumed
             | Self::WriterPositionHistoryBaked
+            | Self::WriterSelectionPartial
             | Self::WriterMirrorPlaneBaked
             | Self::WriterSketchPlaneBaked
             | Self::WriterPlaneComponentOmitted
@@ -416,6 +423,7 @@ impl SolidcraftLossCode {
             | Self::NativeValueOmitted
             | Self::SplitSideInferred
             | Self::WriterHistoryStepFallback
+            | Self::WriterSelectionPartial
             | Self::WriterPresentationFeatureOmitted
             | Self::WriterAssemblyMarkerOmitted
             | Self::WriterProductMarkerOmitted
@@ -566,6 +574,7 @@ mod tests {
                 "document.view-undecoded",
                 "appearance.material-data-undecoded",
                 "writer.history-step-fallback",
+                "writer.selection-partial",
                 "writer.text-parameter-omitted",
                 "writer.spreadsheet-layout-omitted",
                 "writer.datum-omitted",

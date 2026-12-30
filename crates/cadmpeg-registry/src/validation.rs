@@ -1,5 +1,7 @@
 // SPDX-License-Identifier: Apache-2.0
 //! Shared neutral, fidelity, native, and measurement validators.
+
+#![cfg_attr(not(test), deny(clippy::arithmetic_side_effects))]
 use crate::InputCatalog;
 use std::collections::BTreeSet;
 
@@ -55,33 +57,38 @@ impl GeometryFindings {
     }
 }
 
-fn topology_record_count(geometry: &cadmpeg_ir::brep::Topology) -> usize {
-    geometry.bodies.len()
-        + geometry.regions.len()
-        + geometry.shells.len()
-        + geometry.faces.len()
-        + geometry.loops.len()
-        + geometry.coedges.len()
-        + geometry.edges.len()
-        + geometry.vertices.len()
-        + geometry.points.len()
-        + geometry.surfaces.len()
-        + geometry.curves.len()
-        + geometry.subds.len()
-        + geometry.pcurves.len()
-        + geometry.procedural_surfaces.len()
-        + geometry.procedural_curves.len()
+fn topology_record_count(geometry: &cadmpeg_ir::brep::Topology) -> Option<usize> {
+    [
+        geometry.bodies.len(),
+        geometry.regions.len(),
+        geometry.shells.len(),
+        geometry.faces.len(),
+        geometry.loops.len(),
+        geometry.coedges.len(),
+        geometry.edges.len(),
+        geometry.vertices.len(),
+        geometry.points.len(),
+        geometry.surfaces.len(),
+        geometry.curves.len(),
+        geometry.subds.len(),
+        geometry.pcurves.len(),
+        geometry.procedural_surfaces.len(),
+        geometry.procedural_curves.len(),
+    ]
+    .into_iter()
+    .try_fold(0_usize, usize::checked_add)
 }
 
-fn validation_record_count(document: &CadIr) -> usize {
-    let evaluation_records: usize = document
+fn validation_record_count(document: &CadIr) -> Option<usize> {
+    let evaluation_records = document
         .design
         .evaluations
         .iter()
         .filter_map(|evaluation| evaluation.content.as_ref())
-        .map(|content| topology_record_count(&content.delta.records))
-        .sum();
-    topology_record_count(&document.geometry) + evaluation_records
+        .try_fold(0_usize, |total, content| {
+            total.checked_add(topology_record_count(&content.delta.records)?)
+        })?;
+    topology_record_count(&document.geometry)?.checked_add(evaluation_records)
 }
 
 fn run_validation_phases<E>(
@@ -188,8 +195,9 @@ pub fn check_with_context(
     } else {
         TWO_PHASE_EVALUATION_RECORDS
     };
-    let two_phase =
-        workers > 1 && measures && validation_record_count(document) >= two_phase_threshold;
+    let two_phase = workers > 1
+        && measures
+        && validation_record_count(document).is_none_or(|count| count >= two_phase_threshold);
     let shared_index = ModelIndex::build(document);
     if workers > 1 {
         shared_index.warm_geometry();

@@ -1428,3 +1428,75 @@ fn unresolved_intersection_unknown_id_uses_stream_ordinal() {
         .expect("emitted procedural intersection unknown record");
     assert_eq!(procedural_actual, expected);
 }
+
+#[test]
+fn swept_surface_zero_or_null_scale_is_unset_while_nonzero_scale_is_checked() {
+    use cadmpeg_ir::geometry::analytic::CircleCurve;
+    use cadmpeg_ir::math::Vector3;
+
+    assert!(!super::swept_scale_is_stated(None));
+    assert!(!super::swept_scale_is_stated(Some(0.0)));
+    assert!(!super::swept_scale_is_stated(Some(-0.0)));
+    assert!(super::swept_scale_is_stated(Some(1.0e-3)));
+    assert!(super::swept_scale_is_stated(Some(-1.0e-3)));
+
+    let curve_id = CurveId::mint("test:xt:curve#1").expect("valid curve id");
+    let section = SolvedCurveGeometry::Circle(
+        CircleCurve::try_new(
+            Point3::new(0.0, 0.0, 0.0),
+            Vector3::new(0.0, 0.0, 1.0),
+            Vector3::new(1.0, 0.0, 0.0),
+            10.0,
+        )
+        .expect("circle"),
+    );
+    let mut ir = cadmpeg_ir::CadIr::empty();
+    ir.geometry
+        .curves
+        .push(Curve::new(curve_id.clone(), CurveGeometry::Solved(section)));
+    let mut curves_by_xmt = BTreeMap::new();
+    curves_by_xmt.insert(10, curve_id);
+    let dir = cadmpeg_ir::scalar::SumSquaresUnitVector3::new(Vector3::new(0.0, 0.0, 1.0))
+        .expect("direction");
+    let swept = [
+        crate::xt::topology::SweptSurface {
+            xmt: 20,
+            section: 10,
+            direction: dir,
+            scale: Some(0.0),
+            pos: 0,
+        },
+        crate::xt::topology::SweptSurface {
+            xmt: 21,
+            section: 10,
+            direction: dir,
+            scale: Some(0.01),
+            pos: 100,
+        },
+        crate::xt::topology::SweptSurface {
+            xmt: 22,
+            section: 10,
+            direction: dir,
+            scale: Some(0.02),
+            pos: 200,
+        },
+    ];
+    let arena = cadmpeg_core::decode::DecodeArena::new();
+    let policy = cadmpeg_core::decode::DecodePolicy::service();
+    let ctx = cadmpeg_core::decode::DecodeContext::new(
+        &arena,
+        &policy,
+        cadmpeg_core::decode::DecodeDepth::Design,
+    );
+    let matched = super::section_radius_scales(&ctx, &ir, &swept, &curves_by_xmt)
+        .expect("scale check completes");
+    assert!(
+        matched.contains(&21),
+        "matching circle radius must be accepted"
+    );
+    assert!(!matched.contains(&20), "zero scale is skipped");
+    assert!(
+        !matched.contains(&22),
+        "mismatched nonzero scale is rejected"
+    );
+}
