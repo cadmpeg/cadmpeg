@@ -673,7 +673,11 @@ mod tests {
         assert!(lineage.losses.borrow().is_empty());
         lineage.partial_sets = PartialSets::Write;
         // The set is then read as its one seed, and the loss says so.
-        drop(edges(&ir, &lineage, "Fillet", &selection));
+        let read = edges(&ir, &lineage, "Fillet", &selection);
+        assert!(!matches!(
+            read,
+            Err(CodecError::NotImplemented(reason)) if reason.contains(UNSTATED_SET)
+        ));
         assert_eq!(lineage.losses.borrow().len(), 1);
     }
 

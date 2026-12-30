@@ -2429,8 +2429,9 @@ fn independent_histories<'a>(
 }
 
 /// The generated document. An edge set that nothing states refuses its
-/// feature, which a stored result then replaces. Where none can, the design is
-/// written with the edges that the set's members name, rather than not at all.
+/// feature, which a stored result then replaces. Where the design cannot be
+/// written so, each such feature is written with the edges that the set's
+/// members name.
 fn build_document(
     ctx: &DecodeContext<'_>,
     ir: &CadIr,
