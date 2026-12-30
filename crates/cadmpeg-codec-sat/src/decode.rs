@@ -132,7 +132,7 @@ fn decode_binary(
     let whole = if extensions.is_some() {
         Some(RECORD_EXTENSIONS)
     } else {
-        (unread_tail.is_some() && !unmarked_end).then_some(UNREAD_PART)
+        unread_tail.is_some().then_some(UNREAD_PART)
     };
     if let Some(text) = extensions {
         result.body.losses.push(
@@ -146,10 +146,15 @@ fn decode_binary(
         } else {
             SatLossCode::FramingRecordsUnread
         };
+        let retained_clause = if whole.is_some() {
+            "complete stream retained"
+        } else {
+            "independent records retained"
+        };
         result
             .body
             .losses
-            .push(code.note(format!("{text}; complete stream retained")));
+            .push(code.note(format!("{text}; {retained_clause}")));
     }
     let header_span = header
         .metadata

@@ -246,6 +246,12 @@ fn decode_sab_bytes(
             return Ok((None, 1.0));
         }
     };
+    if let Some(text) = solved.unread_tail_loss() {
+        losses.push(
+            DwgLossCode::AcisDecodePartial
+                .note(format!("{} handle 0x{handle:x}: {text}", kind.label())),
+        );
+    }
     // DWG SAB streams store raw drawing units and record mm/unit in `header.metadata.scale`.
     // `cadmpeg-asm` multiplies binary SAB lengths by 10 (assuming cm), so rescale by mm_per_unit / 10.
     let mm_per_unit = header

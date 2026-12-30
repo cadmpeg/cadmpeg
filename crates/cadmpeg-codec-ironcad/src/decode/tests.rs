@@ -165,7 +165,9 @@ fn given_up(payload: &[u8], bodies: Bodies, losses: Vec<LossNote>) -> (LossNote,
 
 #[test]
 fn a_result_record_that_does_not_frame_is_given_up_as_unreadable() {
-    let broken = acis_stream(&[Sab::Name("body"), Sab::Ref(-1)]);
+    let mut broken = acis_stream(&[]);
+    broken.truncate(broken.len() - 18);
+    broken.extend_from_slice(b"\x0d\x04body\x0c");
     let payload = part(&plane_face_body(), &broken);
     let (bodies, losses) = classified(&payload);
     assert!(bodies.brep.is_none());
@@ -256,7 +258,9 @@ fn a_parasolid_result_with_user_fields_is_given_up_as_undecoded() {
 
 #[test]
 fn a_failed_result_leaves_a_single_decoded_result_unqualified() {
-    let broken = acis_stream(&[Sab::Name("body"), Sab::Ref(-1)]);
+    let mut broken = acis_stream(&[]);
+    broken.truncate(broken.len() - 18);
+    broken.extend_from_slice(b"\x0d\x04body\x0c");
     let body = plane_face_body();
     let payload = node(&[part(&body, &broken), part(&body, &body)]);
     let (bodies, _) = classified(&payload);
