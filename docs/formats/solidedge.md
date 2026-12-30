@@ -3895,7 +3895,10 @@ object stores:
 The `CLSID_JPattern2d` object states the counts, the spacings and the sketch
 geometry as for a part pattern (§8.1), with `E` the offset 84 bytes after the
 zero byte that ends the ASCII text `JPattern2dGeomsFunction` in the object.
-The profile that lists the object as a member states the layout frame. The pattern object ends with the copy list:
+The profile that lists the object as a member states the layout frame. The
+component pattern of a circular layout states the count and the angle and no
+field of the arc, so the arc can have any length (§5.2). The pattern object
+ends with the copy list:
 a `u32` count `m`, one byte, `m` items and 12 bytes. An item is the `u32`
 identifier of a `CLSID_JAsmPatternOcc` object, the byte `0x10`, the
 identifier in decimal ASCII and a zero byte.
