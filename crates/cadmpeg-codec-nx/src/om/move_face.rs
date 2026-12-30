@@ -44,7 +44,18 @@ pub(crate) struct CoreView<'a> {
     bytes: &'a [u8],
     selectors: [u8; 3],
     relation_start: usize,
-    entries: Vec<(u8, u32, usize, std::num::NonZeroU8, u32, usize)>,
+    #[cfg(test)]
+    groups_start: usize,
+    #[cfg(test)]
+    images_start: usize,
+    entries: Vec<(
+        u8,
+        super::body_write::BodyWriteIndex,
+        usize,
+        std::num::NonZeroU8,
+        super::body_write::BodyWriteIndex,
+        usize,
+    )>,
     pub(crate) byte_len: usize,
     zero_terminated: bool,
 }
@@ -88,6 +99,7 @@ impl<'a> CoreView<'a> {
         r.fixed(b"\x01")?;
         let count = r.byte()?;
         let entry_count = count.checked_sub(1).filter(|n| *n > 0)?;
+        let groups_start = r.at;
         let mut groups = Vec::with_capacity(usize::from(entry_count));
         for _ in 0..entry_count {
             let body_at = r.at;
@@ -97,6 +109,7 @@ impl<'a> CoreView<'a> {
             groups.push((identity, group, body_at));
         }
         r.fixed(&[1, count])?;
+        let images_start = r.at;
         let mut entries = Vec::with_capacity(usize::from(entry_count));
         for (identity, group, body_at) in groups {
             let (class, image, image_at) = r.image()?;
@@ -116,6 +129,10 @@ impl<'a> CoreView<'a> {
             bytes,
             selectors: [owner, face, orient],
             relation_start,
+            #[cfg(test)]
+            groups_start,
+            #[cfg(test)]
+            images_start,
             entries,
             byte_len: r.at,
             zero_terminated,

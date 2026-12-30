@@ -321,7 +321,7 @@ impl Serialize for DisplayJtDocument {
             format_minor: self.version.minor(),
             byte_order: super::ConstU8::<0>,
             toc_offset: self.toc_offset,
-            lsg_segment_id: (&self.lsg_segment_id).into(),
+            lsg_segment_id: NativeBytes::<&[u8]>::from(&self.lsg_segment_id),
             toc_entries: &self.toc_entries,
             physical_byte_len: self.physical_byte_len,
             source_offset: self.source_offset,

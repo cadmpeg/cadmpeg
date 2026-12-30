@@ -11,6 +11,7 @@ use super::{
     FeatureDraftConstructionIdentityFrame, FeatureDraftConstructionIndexLane,
     FeatureDraftConstructionIndices, FeatureDraftConstructionTerminalLane,
 };
+use crate::om::compact::RawCompactIndex;
 use serde::ser::SerializeMap;
 use serde::Serialize;
 
@@ -24,9 +25,14 @@ impl Serialize for FeatureDraftConstructionIndexLane {
                 serialize_located_tokens(
                     &mut wire,
                     ("indices", "raw_indices", None, Some("source_offsets")),
-                    frame
-                        .indices()
-                        .map(|index| (index.atom.value(), index.atom.raw(), None, index.offset)),
+                    frame.indices().map(|index| {
+                        (
+                            index.atom.value(),
+                            RawCompactIndex(index.atom),
+                            None,
+                            index.offset,
+                        )
+                    }),
                 )?;
             }
             FeatureDraftConstructionIndices::Resolved(frame) => {
@@ -42,7 +48,7 @@ impl Serialize for FeatureDraftConstructionIndexLane {
                     frame.indices().map(|index| {
                         (
                             index.atom.value(),
-                            index.atom.raw(),
+                            RawCompactIndex(index.atom),
                             Some(index.target.as_str()),
                             index.offset,
                         )
@@ -133,7 +139,7 @@ impl Serialize for FeatureDraftConstructionTerminalLane {
             self.lane.indices().iter().map(|token| {
                 (
                     token.atom.value(),
-                    token.atom.raw().as_slice(),
+                    NativeBytes::from(token.atom.raw().as_slice()),
                     None,
                     token.offset,
                 )

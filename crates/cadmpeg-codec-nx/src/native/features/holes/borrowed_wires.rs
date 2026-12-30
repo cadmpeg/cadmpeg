@@ -29,9 +29,12 @@ impl Serialize for FeatureSimpleHoleRepeatedScalarLane {
     fn serialize<S: serde::Serializer>(&self, serializer: S) -> Result<S::Ok, S::Error> {
         let mut wire = serializer.serialize_map(None)?;
         serialize_feature_header(&mut wire, &self.id, &self.operation_label)?;
-        serialize_column(&mut wire, "values", &self.values, |t| {
-            t.scalar.value().get()
-        })?;
+        serialize_column(
+            &mut wire,
+            "values",
+            &self.values,
+            |t: &crate::om::scalar::RepeatedScalar<u64>| t.scalar.value().get(),
+        )?;
         serialize_column(&mut wire, "raw_values", &self.values, |t| {
             cadmpeg_ir::native::bytes::NativeBytes::from(t.scalar.raw())
         })?;
@@ -137,7 +140,7 @@ impl Serialize for FeatureHolePackageConstructionGroupLane {
             self.references.iter().map(|item| {
                 (
                     item.token.value(),
-                    item.token.raw(),
+                    cadmpeg_ir::native::bytes::NativeBytes::from(item.token.raw()),
                     Some(item.data_block.as_str()),
                     item.source_offset,
                 )

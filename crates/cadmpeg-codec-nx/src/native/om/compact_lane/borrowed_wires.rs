@@ -2,7 +2,7 @@
 //! Borrowed compact lane wire columns.
 
 use super::{DataBlockAbrReferenceLane, DataBlockCountedIndexLane};
-use crate::om::compact::CompactIndexAtom;
+use crate::om::compact::{CompactIndexAtom, RawCompactIndex};
 use cadmpeg_core::iter_wire::IterWire;
 use serde::ser::SerializeMap;
 use serde::Serialize;
@@ -47,7 +47,7 @@ impl Serialize for DataBlockCountedIndexLane {
             self.frame.members().map(|index| {
                 (
                     index.atom.value(),
-                    index.atom.raw(),
+                    RawCompactIndex(index.atom),
                     Some(index.target.as_str()),
                     index.offset,
                 )

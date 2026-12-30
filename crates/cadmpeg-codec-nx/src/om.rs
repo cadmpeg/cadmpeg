@@ -1875,7 +1875,7 @@ pub(crate) fn identical_instance_output_payload_lane(
         return None;
     }
     let mut scratch = Vec::new();
-    let mut decode = |start: usize| {
+    let decode = |start: usize| {
         let leading_schema_index = *record.payload().get(start)?;
         let count_schema_index =
             IdenticalInstanceSchemaIndex::new(*record.payload().get(start.checked_add(1)?)?)?;

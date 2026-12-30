@@ -6,6 +6,7 @@ use super::{
     FeatureDatumPlaneDescriptor, FeatureDatumPlanePayload, FeaturePayloadBlock,
     FeaturePayloadContent,
 };
+use crate::om::compact::RawCompactIndex;
 use crate::om::datum_index::DatumIndexLane;
 use serde::ser::SerializeMap;
 use serde::Serialize;
@@ -40,8 +41,14 @@ impl Serialize for IndexColumns<'_> {
                     None,
                     Some("index_lane_value_offsets"),
                 ),
-                lane.indices()
-                    .map(|entry| (entry.atom.value(), entry.atom.raw(), None, entry.offset)),
+                lane.indices().map(|entry| {
+                    (
+                        entry.atom.value(),
+                        RawCompactIndex(entry.atom),
+                        None,
+                        entry.offset,
+                    )
+                }),
             )?;
             wire.serialize_entry("index_lane_trailer", &lane.trailer())?;
         }

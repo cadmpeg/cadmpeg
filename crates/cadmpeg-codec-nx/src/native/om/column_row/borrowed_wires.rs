@@ -13,7 +13,7 @@ trait ColumnRowFrameWire {
     fn serialize_offsets<M: SerializeMap>(&self, wire: &mut M) -> Result<(), M::Error>;
 }
 
-pub(in crate::native) fn serialize_compact_index<M: SerializeMap>(
+fn serialize_compact_index<M: SerializeMap>(
     wire: &mut M,
     field: &str,
     raw_field: &str,
@@ -28,16 +28,21 @@ pub(in crate::native) fn serialize_compact_index<M: SerializeMap>(
     )
 }
 
-pub(in crate::native) fn serialize_indices<M: SerializeMap, const N: usize>(
+fn serialize_indices<M: SerializeMap, const N: usize>(
     wire: &mut M,
     indices: &[PositionedIndex<'_, String, u64>; N],
 ) -> Result<(), M::Error> {
     crate::native::features::borrowed_wires::serialize_located_tokens(
         wire,
         ("indices", "raw_indices", None, None),
-        indices
-            .iter()
-            .map(|index| (index.atom.value(), index.atom.raw(), None, index.offset)),
+        indices.iter().map(|index| {
+            (
+                index.atom.value(),
+                cadmpeg_ir::native::bytes::NativeBytes::from(index.atom.raw()),
+                None,
+                index.offset,
+            )
+        }),
     )
 }
 

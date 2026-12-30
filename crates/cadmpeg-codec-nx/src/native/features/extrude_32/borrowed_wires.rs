@@ -5,6 +5,7 @@ use cadmpeg_ir::native::bytes::NativeBytes;
 
 use super::super::borrowed_wires::serialize_feature_header;
 use super::FeatureExtrudePayload32Branch;
+use crate::om::compact::RawCompactIndex;
 use cadmpeg_core::iter_wire::IterWire;
 use serde::ser::SerializeMap;
 use serde::Serialize;
@@ -46,7 +47,7 @@ impl Serialize for FeatureExtrudePayload32Branch {
             ("first_indices", "raw_first_indices", None, None),
             frame
                 .first_indices()
-                .map(|(token, _, offset)| (token.value(), token.raw(), None, offset)),
+                .map(|(token, _, offset)| (token.value(), RawCompactIndex(token), None, offset)),
         )?;
         wire.serialize_entry(
             "first_index_source_offsets",
@@ -65,7 +66,7 @@ impl Serialize for FeatureExtrudePayload32Branch {
             ("second_indices", "raw_second_indices", None, None),
             frame
                 .second_indices()
-                .map(|(token, _, offset)| (token.value(), token.raw(), None, offset)),
+                .map(|(token, _, offset)| (token.value(), RawCompactIndex(token), None, offset)),
         )?;
         wire.serialize_entry(
             "second_index_source_offsets",

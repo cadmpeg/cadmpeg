@@ -740,7 +740,12 @@ pub(in crate::native) fn feature_draft_construction_graph_payloads(
         else {
             continue;
         };
-        if crate::container::OffsetBlockId::store(&content.block_ids()[0]) != Some(store) {
+        if content
+            .block_ids()
+            .next()
+            .and_then(|id| crate::container::OffsetBlockId::store(id))
+            != Some(store)
+        {
             continue;
         }
         let Some((_, key)) = lane.id.rsplit_once('#') else {

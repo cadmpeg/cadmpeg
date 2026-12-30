@@ -14,7 +14,7 @@ use cadmpeg_core::CodecError;
 use cadmpeg_parasolid::xt::grouping::group_pairs;
 
 pub(super) mod construction_records;
-use construction_records::{resolved_feature_payload_references, unique_offset_data_block_id};
+use construction_records::unique_offset_data_block_id;
 
 pub(super) mod delete;
 pub(super) mod draft;
@@ -43,7 +43,7 @@ pub(super) mod block_reference;
 mod body_reference_wire;
 pub(super) mod body_scalar_triple;
 mod body_write_wire;
-mod borrowed_wires;
+pub(in crate::native) mod borrowed_wires;
 mod branch_reference;
 mod common_frame_wire;
 mod datum_plane_wire;

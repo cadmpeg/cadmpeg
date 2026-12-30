@@ -960,6 +960,8 @@ fn unreadable_expression_entry_and_extref_tail_charge_losses() {
         id: "nx:external-reference-record:bad#1".to_owned(),
         record_id: 1,
         entry_ordinal: 0,
+        declared_count: 1,
+        id_slots: [0; 4],
         handles: crate::container::extref_handles::ExtrefHandles::new(vec![1]).unwrap(),
         tail_byte_len: 8,
         source_entry: "/Root/UG_PART/ExternalReferences".to_owned(),

@@ -16,34 +16,54 @@ impl Serialize for FeatureOperationBodyReferenceLane {
         wire.serialize_entry("body_reference_ordinal", &self.body_reference_ordinal)?;
         wire.serialize_entry("body_object_index", &self.body_object_index)?;
         wire.serialize_entry("branch", &self.branch)?;
-        let (encoding, references) = match &self.references {
-            FeatureOperationBodyReferences::CompactIndex(references) => (
-                FeatureOperationBodyReferenceLaneEncoding::CompactIndex,
-                references,
-            ),
-            FeatureOperationBodyReferences::PayloadObjectIndex(references) => (
-                FeatureOperationBodyReferenceLaneEncoding::PayloadObjectIndex,
-                references,
-            ),
-        };
-        wire.serialize_entry("encoding", &encoding)?;
-        serialize_located_tokens(
-            &mut wire,
-            (
-                "object_indices",
-                "raw_object_indices",
-                Some("data_blocks"),
-                Some("source_offsets"),
-            ),
-            references.iter().map(|r| {
-                (
-                    r.token.value(),
-                    r.token.raw(),
-                    r.data_block.as_deref(),
-                    r.source_offset,
-                )
-            }),
-        )?;
+        match &self.references {
+            FeatureOperationBodyReferences::CompactIndex(references) => {
+                wire.serialize_entry(
+                    "encoding",
+                    &FeatureOperationBodyReferenceLaneEncoding::CompactIndex,
+                )?;
+                serialize_located_tokens(
+                    &mut wire,
+                    (
+                        "object_indices",
+                        "raw_object_indices",
+                        Some("data_blocks"),
+                        Some("source_offsets"),
+                    ),
+                    references.iter().map(|r| {
+                        (
+                            r.token.value(),
+                            cadmpeg_ir::native::bytes::NativeBytes::from(r.token.raw()),
+                            r.data_block.as_deref(),
+                            r.source_offset,
+                        )
+                    }),
+                )?;
+            }
+            FeatureOperationBodyReferences::PayloadObjectIndex(references) => {
+                wire.serialize_entry(
+                    "encoding",
+                    &FeatureOperationBodyReferenceLaneEncoding::PayloadObjectIndex,
+                )?;
+                serialize_located_tokens(
+                    &mut wire,
+                    (
+                        "object_indices",
+                        "raw_object_indices",
+                        Some("data_blocks"),
+                        Some("source_offsets"),
+                    ),
+                    references.iter().map(|r| {
+                        (
+                            r.token.value(),
+                            cadmpeg_ir::native::bytes::NativeBytes::from(r.token.raw()),
+                            r.data_block.as_deref(),
+                            r.source_offset,
+                        )
+                    }),
+                )?;
+            }
+        }
         wire.end()
     }
 }

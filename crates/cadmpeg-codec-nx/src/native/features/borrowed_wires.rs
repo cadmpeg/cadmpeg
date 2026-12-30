@@ -87,20 +87,18 @@ pub(in crate::native) fn serialize_token_pair<M: SerializeMap>(
     wire.serialize_entry(raw_key, &NativeBytes::from(raw))
 }
 
-pub(in crate::native) fn serialize_located_tokens<'a, M, I>(
+pub(in crate::native) fn serialize_located_tokens<'a, M, I, R>(
     wire: &mut M,
     (values_key, raw_key, blocks_key, offsets_key): (&str, &str, Option<&str>, Option<&str>),
     entries: I,
 ) -> Result<(), M::Error>
 where
     M: SerializeMap,
-    I: Iterator<Item = (u32, &'a [u8], Option<&'a str>, u64)> + Clone,
+    I: Iterator<Item = (u32, R, Option<&'a str>, u64)> + Clone,
+    R: Serialize,
 {
     wire.serialize_entry(values_key, &IterWire(entries.clone().map(|(v, _, _, _)| v)))?;
-    wire.serialize_entry(
-        raw_key,
-        &IterWire(entries.clone().map(|(_, r, _, _)| NativeBytes::from(r))),
-    )?;
+    wire.serialize_entry(raw_key, &IterWire(entries.clone().map(|(_, r, _, _)| r)))?;
     if let Some(key) = blocks_key {
         wire.serialize_entry(key, &IterWire(entries.clone().map(|(_, _, b, _)| b)))?;
     }
@@ -358,7 +356,12 @@ impl Serialize for FeatureDatumCsysConstruction {
                 .iter()
                 .zip(offsets)
                 .map(|((token, binding), offset)| {
-                    (token.value(), token.raw(), Some(binding.as_str()), offset)
+                    (
+                        token.value(),
+                        NativeBytes::from(token.raw()),
+                        Some(binding.as_str()),
+                        offset,
+                    )
                 }),
         )?;
         wire.end()
@@ -645,9 +648,14 @@ impl Serialize for FeatureBooleanOperation {
                 None,
                 Some("tool_source_offsets"),
             ),
-            self.tools
-                .iter()
-                .map(|tool| (tool.token.value(), tool.token.raw(), None, tool.offset)),
+            self.tools.iter().map(|tool| {
+                (
+                    tool.token.value(),
+                    NativeBytes::from(tool.token.raw()),
+                    None,
+                    tool.offset,
+                )
+            }),
         )?;
         wire.serialize_entry("source_offset", &self.source_offset)?;
         wire.end()
