@@ -10,13 +10,15 @@ use super::nominals::BoundParameters;
 use crate::validate::tolerances::{check_tolerance, ToleranceIssue, ToleranceSubject};
 use cadmpeg_ir::design::dimension::Dimension;
 use cadmpeg_ir::design::parameter::{Deviations, FitDeviations, LimitSide, Tolerance};
+use cadmpeg_ir::index::ModelIndex;
 use cadmpeg_ir::pmi::{PmiAnnotation, PmiDimension, PmiQuantity};
 use cadmpeg_ir::report::check::{Check, Finding, Ruled};
 use cadmpeg_ir::rule_name;
 use cadmpeg_ir::scalar::FiniteReal;
 
-pub(super) fn check_dimension_statements(
-    context: Option<&Context<'_, '_>>,
+pub(super) fn check_dimension_statements<'a>(
+    context: Option<&Context<'a>>,
+    ids: &ModelIndex<'a>,
     parameters: &BoundParameters<'_>,
     annotation: &PmiAnnotation,
     dimension: &PmiDimension,
@@ -27,7 +29,7 @@ pub(super) fn check_dimension_statements(
     let nominal = parameters.nominal(dimension);
     let quantity = dimension.dimension.quantity().or(nominal.quantity);
     let general = if matches!(dimension.tolerance, Some(Tolerance::General)) {
-        general_lookup(context, record, dimension, nominal.number, findings)
+        general_lookup(context, ids, record, dimension, nominal.number, findings)
     } else {
         None
     };
@@ -48,11 +50,11 @@ pub(super) fn check_dimension_statements(
         dimension_rule,
         findings,
     );
-    let bound = match &dimension.nominal {
-        Some(Dimension::Parameter(id)) => parameters.design(id.as_str()).map(|p| (p, false)),
-        Some(Dimension::Negated(id)) => parameters.design(id.as_str()).map(|p| (p, true)),
-        Some(Dimension::Literal(_)) | None => None,
-    };
+    let bound = dimension
+        .nominal
+        .as_ref()
+        .and_then(Dimension::binding)
+        .and_then(|(id, negated)| parameters.design(id.as_str()).map(|p| (p, negated)));
     if let Some((parameter, negated)) = bound {
         let in_dimension_sign = if negated {
             parameter.tolerance.as_ref().and_then(mirrored)
@@ -127,7 +129,8 @@ fn dimension_rule(issue: ToleranceIssue) -> (Check, cadmpeg_ir::report::check::R
 }
 
 fn general_lookup<'a>(
-    context: Option<&'a Context<'_, '_>>,
+    context: Option<&Context<'a>>,
+    ids: &ModelIndex<'a>,
     record: &PmiAnnotation,
     dimension: &PmiDimension,
     nominal_number: Option<f64>,
@@ -139,7 +142,7 @@ fn general_lookup<'a>(
 )> {
     let annotation = record.id.as_str();
     let context = context?;
-    let definition = match context.of_dimension(record, dimension) {
+    let definition = match context.of_dimension(ids, record, dimension) {
         Agreement::One(definition) => definition,
         Agreement::None => {
             error(

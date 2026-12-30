@@ -92,18 +92,12 @@ impl Design {
                 else {
                     continue;
                 };
-                let checked = in_force.len();
-                crate::design::configuration::try_push_unreplaced_in(
-                    &mut in_force,
-                    checked,
-                    arrangement,
-                    || {
-                        if arrangement.unstated.is_some() {
-                            return Err(EditError::Unstated(id.as_str().to_owned()));
-                        }
-                        Ok(())
-                    },
-                )?;
+                if !crate::design::configuration::replaced(&in_force, arrangement) {
+                    if arrangement.unstated.is_some() {
+                        return Err(EditError::Unstated(id.as_str().to_owned()));
+                    }
+                    in_force.push(arrangement);
+                }
             }
         }
         Ok(in_force)
@@ -458,16 +452,12 @@ impl CadIr {
         features: impl DoubleEndedIterator<Item = &'f FeatureId>,
         configuration: Option<&ConfigurationId>,
     ) -> Result<Option<&'f FeatureId>, EditError> {
-        match crate::design::anchored::walk_back_stateless(
-            &mut (),
-            features,
-            |(), _| None::<()>,
-            |(), feature| self.is_stateless(feature, configuration),
-        )? {
-            crate::design::anchored::WalkBack::Stopped(feature) => Ok(Some(feature)),
-            crate::design::anchored::WalkBack::Found(())
-            | crate::design::anchored::WalkBack::Exhausted => Ok(None),
+        for feature in features.rev() {
+            if !self.is_stateless(feature, configuration)? {
+                return Ok(Some(feature));
+            }
         }
+        Ok(None)
     }
 
     /// Moves the bodies of the current states of a scope to its unproduced

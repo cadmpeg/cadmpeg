@@ -21,7 +21,6 @@ use cadmpeg_ir::eval::admission::EvaluationAdmission;
 use cadmpeg_ir::eval::arc_chart::ArcChart;
 use cadmpeg_ir::eval::model_surface_point::subset_intervals;
 use cadmpeg_ir::geometry::pcurve::{Pcurve, PcurveGeometry};
-use cadmpeg_ir::geometry::procedural_curves::ProceduralCurveDefinition;
 use cadmpeg_ir::geometry::procedural_surfaces::ProceduralSurfaceDefinition;
 use cadmpeg_ir::geometry::surface_payloads::SubsetSurfaceConstruction;
 use cadmpeg_ir::geometry::{
@@ -47,7 +46,7 @@ pub struct ReboundPcurveUse {
 }
 
 /// Owner of a [`ReboundPcurveUse`].
-#[derive(Debug, Clone)]
+#[derive(Debug, Clone, PartialEq, Eq, Hash)]
 pub enum ReboundOwner {
     /// A coedge pcurve list.
     Coedge(CoedgeId),
@@ -88,7 +87,8 @@ impl RedrawnPcurves {
     }
 
     /// States the redrawn curves and the subsets in `ir` and removes the
-    /// undrawn curves with their uses. Returns the curves removed.
+    /// undrawn curves with their uses. Returns the curves removed or stripped
+    /// from at least one use.
     pub fn apply(self, ir: &mut CadIr) -> Vec<PcurveId> {
         let mut redrawn: HashMap<_, _> = self
             .curves
@@ -118,15 +118,12 @@ impl RedrawnPcurves {
                 }
                 ReboundOwner::Loop(id) => {
                     if let Some(boundary) = ir.geometry.loops.iter_mut().find(|l| l.id == id) {
-                        let mut at = 0_usize;
-                        boundary.visit_vertex_pcurves_mut(|use_| {
-                            if at == rebind.index && use_.pcurve == rebind.from {
-                                use_.pcurve = rebind.to.clone();
+                        if let Some(use_) = boundary.boundary.vertex_pcurves_mut().nth(rebind.index)
+                        {
+                            if use_.pcurve == rebind.from {
+                                use_.pcurve = rebind.to;
                             }
-                            if let Some(next) = at.checked_add(1) {
-                                at = next;
-                            }
-                        });
+                        }
                     }
                 }
             }
@@ -141,8 +138,10 @@ impl RedrawnPcurves {
                 }
             }
         }
+        let mut reported = self.undrawn.clone();
         let mut removed_uses = self.removed_uses;
         removed_uses.sort_by_key(|entry| std::cmp::Reverse(entry.1));
+        let mut seen_removed: HashSet<PcurveId> = reported.iter().cloned().collect();
         for (owner, index, from) in removed_uses {
             match owner {
                 ReboundOwner::Coedge(id) => {
@@ -165,6 +164,9 @@ impl RedrawnPcurves {
                     }
                 }
             }
+            if seen_removed.insert(from.clone()) {
+                reported.push(from);
+            }
         }
         if !self.undrawn.is_empty() {
             let undrawn: HashSet<_> = self.undrawn.iter().collect();
@@ -181,7 +183,7 @@ impl RedrawnPcurves {
                 .pcurves
                 .retain(|pcurve| !undrawn.contains(&pcurve.id));
         }
-        self.undrawn
+        reported
     }
 }
 
@@ -404,40 +406,11 @@ pub fn redrawn_pcurves(
         }
     }
     let records = &written.records;
-    let subsets_by_construction: HashMap<&str, _> = model
-        .procedural_curves
-        .iter()
-        .filter_map(|p| match p.definition() {
-            ProceduralCurveDefinition::Subset(subset) => Some((p.id.as_str(), subset)),
-            _ => None,
-        })
-        .collect();
-    let edge_local_range = |edge: &cadmpeg_ir::topology::Edge| -> Option<FiniteVector<2>> {
-        let range = edge.param_range()?;
-        let subset = edge
-            .curve()
-            .and_then(|id| records.curves(id.as_str()))
-            .and_then(|curve| curve.geometry.procedural_construction())
-            .and_then(|id| subsets_by_construction.get(id.as_str()).copied());
-        match subset {
-            Some(subset) => {
-                let [start, end] = subset.parameter_range().endpoints();
-                let [r0, r1] = range.get();
-                let local = if *subset.sense() {
-                    [r0 - start, r1 - start]
-                } else {
-                    [end - r1, end - r0]
-                };
-                FiniteVector::new(local)
-            }
-            None => Some(range),
-        }
-    };
     let on_edges = model.coedges.iter().filter_map(|coedge| {
         let chart = *loops.get(&coedge.owner_loop)?;
         let edge_range = records
             .edges(coedge.edge.as_str())
-            .and_then(edge_local_range);
+            .and_then(cadmpeg_ir::topology::Edge::param_range);
         Some(coedge.pcurves.iter().enumerate().map(move |(index, use_)| {
             (
                 use_,
@@ -518,20 +491,14 @@ pub fn redrawn_pcurves(
             let target_id = if group_index == 0 {
                 Some(pcurve.id.clone())
             } else {
-                let mut suffix = Some(group_index);
-                let mut minted = None;
-                while let Some(n) = suffix {
-                    let candidate = format!("{}.chart{n}", pcurve.id);
-                    if !taken_ids.contains(&candidate) {
-                        if let Ok(id) = PcurveId::mint(candidate.clone()) {
-                            taken_ids.insert(candidate);
-                            minted = Some(id);
-                            break;
-                        }
-                    }
-                    suffix = n.checked_add(1);
-                }
-                minted
+                (group_index..)
+                    .map(|n| format!("{}.chart{n}", pcurve.id))
+                    .find(|candidate| !taken_ids.contains(candidate))
+                    .and_then(|candidate| {
+                        let id = PcurveId::mint(candidate.clone()).ok()?;
+                        taken_ids.insert(candidate);
+                        Some(id)
+                    })
             };
             let Some(target_id) = target_id else {
                 for (owner, index) in &group.sites {

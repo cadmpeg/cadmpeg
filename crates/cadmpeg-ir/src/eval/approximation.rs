@@ -1977,79 +1977,137 @@ fn trims_meet_vertices(
                     if misses.within(allowance).is_none() {
                         return false;
                     }
-                    let (edge_start, edge_end) = if misses.along <= misses.against {
-                        (start, end)
-                    } else {
-                        (end, start)
-                    };
-                    let mut curve_samples = Vec::new();
-                    if let (Some(curve), Some(edge_range)) = (
+                    let (Some(curve), Some(edge_range)) = (
                         edge.curve(),
                         edge.param_range().map(crate::scalar::FiniteVector::get),
-                    ) {
-                        for step in 0..=EDGE_DOMAIN_SAMPLES {
-                            let fraction = real(step) / real(EDGE_DOMAIN_SAMPLES);
-                            let Some(sample) = keep_refusal(
-                                &evaluation.refusal,
-                                evaluation.admission().within_work_slice(
-                                    &evaluation.work,
-                                    |admission| {
-                                        model_curve_point_by_id(
-                                            admission,
-                                            index,
-                                            curve,
-                                            parameter(edge_range, fraction),
-                                        )
-                                    },
-                                ),
-                            ) else {
-                                curve_samples.clear();
-                                break;
-                            };
-                            curve_samples.push(sample.get());
-                        }
-                        if misses.along > misses.against {
-                            curve_samples.reverse();
-                        }
+                    ) else {
+                        continue;
+                    };
+                    let eval_edge = |t: f64| {
+                        keep_refusal(
+                            &evaluation.refusal,
+                            evaluation
+                                .admission()
+                                .within_work_slice(&evaluation.work, |admission| {
+                                    model_curve_point_by_id(admission, index, curve, t)
+                                }),
+                        )
+                        .map(crate::scalar::FinitePoint3::get)
+                    };
+                    let mut curve_params = Vec::with_capacity(EDGE_DOMAIN_SAMPLES + 1);
+                    let mut curve_samples = Vec::with_capacity(EDGE_DOMAIN_SAMPLES + 1);
+                    for step in 0..=EDGE_DOMAIN_SAMPLES {
+                        let fraction = real(step) / real(EDGE_DOMAIN_SAMPLES);
+                        let t = parameter(edge_range, fraction);
+                        let Some(sample) = eval_edge(t) else {
+                            curve_samples.clear();
+                            break;
+                        };
+                        curve_params.push(t);
+                        curve_samples.push(sample);
                     }
                     if curve_samples.len() < 2 {
-                        curve_samples = vec![edge_start, edge_end];
+                        continue;
+                    }
+                    if misses.along > misses.against {
+                        curve_params.reverse();
+                        curve_samples.reverse();
                     }
                     let mut arc = Vec::with_capacity(curve_samples.len());
                     arc.push(0.0_f64);
                     for pair in curve_samples.windows(2) {
                         arc.push(arc.last().copied().unwrap_or(0.0) + pair[0].distance(pair[1]));
                     }
-                    let mut furthest = 0.0_f64;
-                    for step in 1..EDGE_DOMAIN_SAMPLES {
-                        let fraction = real(step) / real(EDGE_DOMAIN_SAMPLES);
-                        let Some(point) = place(parameter([first, second], fraction)) else {
-                            return false;
-                        };
-                        let mut best_distance = f64::INFINITY;
-                        let mut best_arc = 0.0_f64;
-                        for (seg, pair) in curve_samples.windows(2).enumerate() {
-                            let ab = pair[1].vector_from(pair[0]);
-                            let len_sq = ab.dot(ab);
-                            let u = if len_sq > 0.0 {
-                                (point.vector_from(pair[0]).dot(ab) / len_sq).clamp(0.0, 1.0)
-                            } else {
-                                0.0
-                            };
-                            let nearest = pair[0].translated(ab, u);
-                            let distance = point.distance(nearest);
-                            if distance < best_distance {
-                                best_distance = distance;
-                                best_arc = arc[seg] + u * (arc[seg + 1] - arc[seg]);
+                    let span = (edge_range[1] - edge_range[0]).abs();
+                    let min_step = 1.0e-12 * span.max(1.0);
+                    let arc_at = |t: f64| -> f64 {
+                        for (seg, pair) in curve_params.windows(2).enumerate() {
+                            let (t0, t1) = (pair[0], pair[1]);
+                            let (lo, hi) = (t0.min(t1), t0.max(t1));
+                            if t >= lo && t <= hi {
+                                let d = t1 - t0;
+                                let u = if d != 0.0 {
+                                    ((t - t0) / d).clamp(0.0, 1.0)
+                                } else {
+                                    0.0
+                                };
+                                return arc[seg] + u * (arc[seg + 1] - arc[seg]);
                             }
                         }
-                        if !best_distance.is_finite()
-                            || best_distance > allowance
+                        if (t - curve_params[0]).abs()
+                            <= (t - curve_params[curve_params.len() - 1]).abs()
+                        {
+                            0.0
+                        } else {
+                            arc[arc.len() - 1]
+                        }
+                    };
+                    let mut furthest = 0.0_f64;
+                    let mut check_interior = |point: Point3| -> bool {
+                        // Bracket around the closest coarse curve sample and refine on the curve.
+                        let (best_idx, init_dist) = curve_samples
+                            .iter()
+                            .enumerate()
+                            .map(|(i, s)| (i, point.distance(*s)))
+                            .min_by(|a, b| a.1.total_cmp(&b.1))
+                            .unwrap_or((0, f64::INFINITY));
+                        let (mut a, mut b) = (
+                            curve_params[best_idx.saturating_sub(1)],
+                            curve_params[(best_idx + 1).min(curve_params.len() - 1)],
+                        );
+                        let phi = 0.618_033_988_749_894_9_f64;
+                        let mut probe = |t: f64, best: &mut (f64, f64)| -> Option<f64> {
+                            let dist = point.distance(eval_edge(t)?);
+                            if dist < best.0 {
+                                *best = (dist, t);
+                            }
+                            Some(dist)
+                        };
+                        let mut best = (init_dist, curve_params[best_idx]);
+                        let (mut c, mut d) = (b - phi * (b - a), a + phi * (b - a));
+                        if let (Some(mut fc), Some(mut fd)) =
+                            (probe(c, &mut best), probe(d, &mut best))
+                        {
+                            for _ in 0..40 {
+                                if (b - a).abs() <= min_step || best.0 <= allowance * 0.25 {
+                                    break;
+                                }
+                                if fc < fd {
+                                    (b, d, fd) = (d, c, fc);
+                                    c = b - phi * (b - a);
+                                    let Some(dist) = probe(c, &mut best) else {
+                                        break;
+                                    };
+                                    fc = dist;
+                                } else {
+                                    (a, c, fc) = (c, d, fd);
+                                    d = a + phi * (b - a);
+                                    let Some(dist) = probe(d, &mut best) else {
+                                        break;
+                                    };
+                                    fd = dist;
+                                }
+                            }
+                        }
+                        let (best_dist, best_t) = best;
+                        let best_arc = arc_at(best_t);
+                        if !best_dist.is_finite()
+                            || best_dist > allowance
                             || best_arc + allowance < furthest
                         {
                             return false;
                         }
                         furthest = furthest.max(best_arc);
+                        true
+                    };
+                    for step in 1..EDGE_DOMAIN_SAMPLES {
+                        let fraction = real(step) / real(EDGE_DOMAIN_SAMPLES);
+                        let Some(point) = place(parameter([first, second], fraction)) else {
+                            return false;
+                        };
+                        if !check_interior(point) {
+                            return false;
+                        }
                     }
                 }
             }
@@ -2403,6 +2461,7 @@ fn curve_domain(
     if let Some(domain) = carrier
         .geometry
         .solved()
+        .filter(|solved| matches!(solved, SolvedCurveGeometry::Nurbs(_)))
         .and_then(SolvedCurveGeometry::closed_traversal_range)
     {
         return Some(domain.endpoints());
@@ -2440,6 +2499,13 @@ fn curve_domain(
         .iter()
         .filter_map(|edge| edge.param_range().map(crate::scalar::FiniteVector::get))
         .reduce(|a, b| [a[0].min(b[0]), a[1].max(b[1])])
+        .or_else(|| {
+            carrier
+                .geometry
+                .solved()
+                .and_then(SolvedCurveGeometry::closed_traversal_range)
+                .map(crate::scalar::IncreasingParameterInterval::endpoints)
+        })
         .or_else(|| {
             let source =
                 index.curves(definition?.plane_offset()?.source.as_str(), StandardIndex)?;
@@ -2557,7 +2623,7 @@ fn exact_projection_or_offset(
 mod certified;
 mod linear_sweep;
 
-pub use certified::{certified_polyline, CertifiedBound, CertifiedPolylineOutcome};
+pub use certified::{certified_polyline, Refusal};
 
 use linear_sweep::LinearSweep;
 

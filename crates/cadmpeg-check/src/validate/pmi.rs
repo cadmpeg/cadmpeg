@@ -70,7 +70,7 @@ pub(super) fn check_pmi(
             } => states_coordinates(placement.as_ref(), movable.as_ref()),
             _ => false,
         })
-        .then(|| context::Context::with_index(ir, ids));
+        .then(|| context::Context::new(ir));
     for annotation in &ir.model.pmi {
         for key in
             super::shared_option_keys(&annotation.native_options, &annotation.source_settings)
@@ -372,6 +372,7 @@ pub(super) fn check_pmi(
                 nominals::check_bound_nominal(&bound_parameters, id, dimension, findings);
                 tolerances::check_dimension_statements(
                     stated.then_some(context.as_ref()).flatten(),
+                    ids,
                     &bound_parameters,
                     annotation,
                     dimension,
@@ -569,7 +570,7 @@ pub(super) fn check_pmi(
             } => {
                 let definition = context
                     .as_ref()
-                    .and_then(|context| context.of_datum_target(annotation));
+                    .and_then(|context| context.of_datum_target(ids, annotation));
                 if stated
                     && states_coordinates(placement.as_ref(), movable.as_ref())
                     && definition.is_none()

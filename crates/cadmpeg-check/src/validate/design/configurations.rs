@@ -398,7 +398,9 @@ fn check_arrangements_in_force(index: &DesignRecords<'_>, findings: &mut Vec<Fin
                 .iter()
                 .filter_map(|id| index.arrangements.get(id.as_str()))
             {
-                cadmpeg_ir::design::configuration::push_unreplaced(&mut in_force, arrangement);
+                if !cadmpeg_ir::design::configuration::replaced(&in_force, arrangement) {
+                    in_force.push(arrangement);
+                }
             }
         }
         for arrangement in in_force {

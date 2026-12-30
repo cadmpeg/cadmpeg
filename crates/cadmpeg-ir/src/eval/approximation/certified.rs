@@ -13,11 +13,9 @@ use crate::scalar::{OrthonormalFrame3, UnitVector3};
 
 mod source_bounds;
 
-/// Outcome of [`certified_polyline`].
-pub enum CertifiedPolylineOutcome {
-    /// A degree-1 spline covering the domain within the tolerance.
-    Solved(NurbsCurve),
-    /// The span budget or subdivision resolution refused the polyline.
+/// Why a certified polyline or span bound could not be completed.
+pub enum Refusal {
+    /// The span budget, evaluation, or subdivision resolution refused it.
     Refused,
     /// No bound could be produced for a span.
     Unbounded,
@@ -26,6 +24,11 @@ pub enum CertifiedPolylineOutcome {
 /// Builds a degree-1 B-spline polyline over `range` starting from `breaks`:
 /// pops spans from a stack, checks `bound`, halves until within `tolerance` or
 /// `max_spans` is hit, and returns the resulting curve over `parameters`.
+///
+/// # Errors
+///
+/// Returns [`Refusal`] when evaluation, budget, or subdivision refuses or a
+/// span has no bound.
 pub fn certified_polyline<S, C>(
     ctx: &mut C,
     range: [f64; 2],
@@ -33,65 +36,42 @@ pub fn certified_polyline<S, C>(
     max_spans: usize,
     tolerance: f64,
     mut eval: impl FnMut(&mut C, f64) -> Option<Point3>,
-    mut bound: impl FnMut(&mut C, [f64; 2], &S) -> CertifiedBound,
-) -> CertifiedPolylineOutcome
+    mut bound: impl FnMut(&mut C, [f64; 2], &S) -> Result<f64, Refusal>,
+) -> Result<NurbsCurve, Refusal>
 where
     S: Copy,
 {
     let mut spans = initial.len();
     if spans > max_spans {
-        return CertifiedPolylineOutcome::Refused;
+        return Err(Refusal::Refused);
     }
     let mut pending = initial;
-    let Some(start) = eval(ctx, range[0]) else {
-        return CertifiedPolylineOutcome::Refused;
-    };
+    let start = eval(ctx, range[0]).ok_or(Refusal::Refused)?;
     let mut points = vec![start];
     let mut parameters = vec![range[0]];
     while let Some(([a, b], state)) = pending.pop() {
         let h = b - a;
         let middle = f64::midpoint(a, b);
         if h <= 0.0 || middle == a || middle == b {
-            return CertifiedPolylineOutcome::Refused;
+            return Err(Refusal::Refused);
         }
-        match bound(ctx, [a, b], &state) {
-            CertifiedBound::Value(value) if value.is_finite() && value <= tolerance => {
-                let Some(end) = eval(ctx, b) else {
-                    return CertifiedPolylineOutcome::Refused;
-                };
-                points.push(end);
-                parameters.push(b);
+        let value = bound(ctx, [a, b], &state)?;
+        if value.is_finite() && value <= tolerance {
+            let end = eval(ctx, b).ok_or(Refusal::Refused)?;
+            points.push(end);
+            parameters.push(b);
+        } else {
+            if spans >= max_spans {
+                return Err(Refusal::Refused);
             }
-            CertifiedBound::Value(_) => {
-                if spans >= max_spans {
-                    return CertifiedPolylineOutcome::Refused;
-                }
-                let Some(next) = spans.checked_add(1) else {
-                    return CertifiedPolylineOutcome::Refused;
-                };
-                spans = next;
-                pending.push(([middle, b], state));
-                pending.push(([a, middle], state));
-            }
-            CertifiedBound::Refused => return CertifiedPolylineOutcome::Refused,
-            CertifiedBound::Unbounded => return CertifiedPolylineOutcome::Unbounded,
+            spans = spans.checked_add(1).ok_or(Refusal::Refused)?;
+            pending.push(([middle, b], state));
+            pending.push(([a, middle], state));
         }
     }
     let knots = linear_knots(parameters);
-    match NurbsCurve::new(1, knots, NurbsPoles3::Polynomial { points }, false) {
-        Ok(curve) => CertifiedPolylineOutcome::Solved(curve),
-        Err(_) => CertifiedPolylineOutcome::Refused,
-    }
-}
-
-/// Result of checking a span's certified chord bound.
-pub enum CertifiedBound {
-    /// Upper bound on chord deviation over the span.
-    Value(f64),
-    /// Evaluation or budget refused the span.
-    Refused,
-    /// No bound exists for the span.
-    Unbounded,
+    NurbsCurve::new(1, knots, NurbsPoles3::Polynomial { points }, false)
+        .map_err(|_| Refusal::Refused)
 }
 
 pub(super) fn fit(
@@ -177,7 +157,7 @@ pub(super) fn fit(
         };
         pending.push((range, bounds));
     }
-    let CertifiedPolylineOutcome::Solved(curve) = certified_polyline(
+    let Ok(curve) = certified_polyline(
         &mut evaluate,
         range,
         pending,
@@ -188,9 +168,7 @@ pub(super) fn fit(
             let [speed, acceleration] = bounds;
             let h = b - a;
             let middle = f64::midpoint(a, b);
-            let Some(point) = evaluate(source, middle) else {
-                return CertifiedBound::Refused;
-            };
+            let point = evaluate(source, middle).ok_or(Refusal::Refused)?;
             let reach = speed * h * 0.5;
             let bound = match surface {
                 SolvedSurfaceGeometry::Plane(_) => acceleration,
@@ -240,9 +218,9 @@ pub(super) fn fit(
                                 / denominator
                     }
                 }
-                _ => return CertifiedBound::Unbounded,
+                _ => return Err(Refusal::Unbounded),
             };
-            CertifiedBound::Value(bound * h * h / 8.0)
+            Ok(bound * h * h / 8.0)
         },
     ) else {
         return None;

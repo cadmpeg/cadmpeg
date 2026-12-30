@@ -616,25 +616,11 @@ impl NativeRecord {
             if let Some(rest) = self.text.strip_prefix(ID_MEMBER) {
                 let bytes = rest.as_bytes();
                 if bytes.first() == Some(&b'"') {
-                    let mut i = 1_usize;
-                    while let Some(offset) = bytes
-                        .get(i..)
-                        .and_then(|slice| memchr::memchr2(b'"', b'\\', slice))
-                    {
-                        let Some(hit) = i.checked_add(offset) else {
-                            break;
-                        };
-                        if bytes[hit] == b'"' {
-                            let Some(after_start) = hit.checked_add(1) else {
-                                break;
-                            };
-                            let after = &rest[after_start..];
-                            return after.strip_prefix(',').unwrap_or(after);
-                        }
-                        i = hit
-                            .checked_add(2)
-                            .filter(|&n| n < bytes.len())
-                            .unwrap_or(bytes.len());
+                    let mut scan = crate::bounds::Scan::default();
+                    let after_start = scan.skip_string(bytes, 0);
+                    if !scan.string {
+                        let after = &rest[after_start..];
+                        return after.strip_prefix(',').unwrap_or(after);
                     }
                 }
             }

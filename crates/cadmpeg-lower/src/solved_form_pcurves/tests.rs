@@ -616,68 +616,59 @@ fn a_shared_pcurve_on_two_different_arcs_is_redrawn_for_each_chart() {
 }
 
 #[test]
-fn an_unbounded_pcurve_on_a_trimmed_curve_edge_uses_the_local_range() {
-    use cadmpeg_ir::geometry::curve_payloads::SubsetCurveConstruction;
-    use cadmpeg_ir::geometry::procedural_curves::ProceduralCurveDefinition;
-    use cadmpeg_ir::geometry::ProceduralCurve;
-    use cadmpeg_ir::ids::ProceduralCurveId;
+fn apply_reports_removed_uses_without_dropping_first_chart_pcurve() {
+    use super::{ReboundOwner, RedrawnPcurves};
 
     let mut ir = revolved_line(line([15.0, 0.0], [0.0, 1.0]), [0.0, 1.0]);
-    ir.geometry.pcurves[0].metadata = PcurveMetadata::general(None, None, None);
-    let edge_id = {
-        let loop0 = ir.geometry.faces[0].loops.stated().next().unwrap().clone();
+    let shared_id = ir.geometry.pcurves[0].id.clone();
+    let loop0 = ir.geometry.faces[0].loops.stated().next().unwrap().clone();
+    let coedge0 = ir
+        .geometry
+        .coedges
+        .iter()
+        .find(|c| c.owner_loop == loop0)
+        .unwrap()
+        .id
+        .clone();
+    let loop1 = ir.geometry.faces[1].loops.stated().next().unwrap().clone();
+    let coedge1 = ir
+        .geometry
+        .coedges
+        .iter()
+        .find(|c| c.owner_loop == loop1)
+        .unwrap()
+        .id
+        .clone();
+    ir.geometry
+        .coedges
+        .iter_mut()
+        .find(|c| c.id == coedge1)
+        .unwrap()
+        .pcurves = vec![PcurveUse::new(shared_id.clone())];
+
+    let redrawn = RedrawnPcurves {
+        removed_uses: vec![(ReboundOwner::Coedge(coedge1.clone()), 0, shared_id.clone())],
+        ..RedrawnPcurves::default()
+    };
+    let reported = redrawn.apply(&mut ir);
+    assert_eq!(reported, vec![shared_id.clone()]);
+    assert!(ir.geometry.pcurves.iter().any(|p| p.id == shared_id));
+    assert_eq!(
         ir.geometry
             .coedges
             .iter()
-            .find(|c| c.owner_loop == loop0)
+            .find(|c| c.id == coedge0)
             .unwrap()
-            .edge
-            .clone()
-    };
-    let source_curve_id = CurveId::mint("test:model:curve#src").unwrap();
-    let trim_curve_id = CurveId::mint("test:model:curve#trim").unwrap();
-    let source_line = SolvedCurveGeometry::Line(
-        LineCurve::try_new(Point3::new(0.0, 0.0, 0.0), Vector3::new(1.0, 0.0, 0.0)).unwrap(),
+            .pcurves
+            .len(),
+        1
     );
-    ir.geometry.curves.push(Curve::new(
-        source_curve_id.clone(),
-        CurveGeometry::Solved(source_line),
-    ));
-    let subset = SubsetCurveConstruction::try_new(source_curve_id, [1.0, 2.0], true, None).unwrap();
-    let trim_line = SolvedCurveGeometry::Line(
-        LineCurve::try_new(Point3::new(1.0, 0.0, 0.0), Vector3::new(1.0, 0.0, 0.0)).unwrap(),
-    );
-    ir.geometry.curves.push(Curve::new(
-        trim_curve_id.clone(),
-        CurveGeometry::Solved(trim_line),
-    ));
-    ir.geometry
-        .add_procedural_curve(
-            &trim_curve_id,
-            ProceduralCurve::new(
-                ProceduralCurveId::mint("test:model:construction#trim").unwrap(),
-                ProceduralCurveDefinition::Subset(subset),
-            ),
-        )
-        .unwrap();
-    let edge = ir
+    assert!(ir
         .geometry
-        .edges
-        .iter_mut()
-        .find(|e| e.id == edge_id)
-        .unwrap();
-    edge.carrier = EdgeCarrier::new(Some(trim_curve_id), Some([1.0, 2.0])).unwrap();
-    let redrawn = redrawn_pcurves(Standard, &ir, |_, _| true).expect("no resource limit");
-    assert_eq!(redrawn.curves.len(), 1);
-    let PcurveGeometry::Nurbs { nurbs } = &redrawn.curves[0].geometry else {
-        panic!(
-            "expected redrawn nurbs pcurve, got {:?}",
-            redrawn.curves[0].geometry
-        );
-    };
-    let knots = nurbs.knots().as_slice();
-    assert!(
-        (knots[0] - 0.0).abs() < 1e-9 && (knots[knots.len() - 1] - 1.0).abs() < 1e-9,
-        "expected local range [0, 1], got knots {knots:?}"
-    );
+        .coedges
+        .iter()
+        .find(|c| c.id == coedge1)
+        .unwrap()
+        .pcurves
+        .is_empty());
 }

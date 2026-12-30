@@ -514,13 +514,19 @@ fn write_step_outcome_core(
             )
         },
     )?;
-    let undrawn = undrawn_message("STEP", &redrawn.undrawn);
-    let ir = if undrawn.is_some() || !redrawn.subsets.is_empty() {
+    let (ir, undrawn) = if !redrawn.undrawn.is_empty()
+        || !redrawn.subsets.is_empty()
+        || !redrawn.rebound.is_empty()
+        || !redrawn.removed_uses.is_empty()
+    {
         let mut owned = ir.into_owned();
-        std::mem::take(&mut redrawn).apply(&mut owned);
-        std::borrow::Cow::Owned(owned)
+        let reported = std::mem::take(&mut redrawn).apply(&mut owned);
+        (
+            std::borrow::Cow::Owned(owned),
+            undrawn_message("STEP", &reported),
+        )
     } else {
-        ir
+        (ir, None)
     };
     let (ir, edge_overrides, coedge_overrides) = if opts.add_periodic_seams {
         seam::add_periodic_seams(
@@ -825,6 +831,155 @@ mod tests {
         assert!(
             builder.fatal_error.is_some(),
             "resource limit from directed_use_range must be recorded"
+        );
+    }
+
+    #[test]
+    fn step_export_rebinds_shared_pcurve_across_different_charts() {
+        use cadmpeg_core::decode::{DecodeArena, DecodeContext, DecodeDepth, DecodePolicy};
+        use cadmpeg_ir::examples::unit_cube;
+        use cadmpeg_ir::geometry::analytic::LineCurve;
+        use cadmpeg_ir::geometry::nurbs::{NurbsCurve, NurbsPoles3, NurbsSurface, RationalArc};
+        use cadmpeg_ir::geometry::pcurve::{LinePcurve, Pcurve, PcurveGeometry, PcurveMetadata};
+        use cadmpeg_ir::geometry::procedural_surfaces::ProceduralSurfaceDefinition;
+        use cadmpeg_ir::geometry::surface_payloads::RevolutionSurfaceConstruction;
+        use cadmpeg_ir::geometry::{
+            Curve, CurveGeometry, ProceduralSurface, RecordBounds, SolvedCurveGeometry,
+            SolvedSurfaceGeometry, SurfaceGeometry,
+        };
+        use cadmpeg_ir::ids::{CurveId, PcurveId, ProceduralSurfaceId};
+        use cadmpeg_ir::math::{Point2, Point3, Vector3};
+        use cadmpeg_ir::scalar::{DirectedParameterRange, FinitePoint3, UnitVector3};
+        use std::collections::HashSet;
+        use std::f64::consts::{FRAC_PI_2, PI};
+
+        let mut ir = unit_cube().expect("unit cube");
+        let origin = Point3::new(0.0, 0.0, 0.0);
+        let axis = UnitVector3::try_new(Vector3::new(0.0, 0.0, 1.0)).unwrap();
+        for (face_idx, (suffix, end_angle)) in [("a", PI), ("b", FRAC_PI_2)].into_iter().enumerate()
+        {
+            let profile = NurbsCurve::new(
+                1,
+                vec![0.0, 0.0, 1.0, 1.0],
+                NurbsPoles3::Polynomial {
+                    points: vec![Point3::new(10.0, 0.0, 0.0), Point3::new(10.0, 0.0, 10.0)],
+                },
+                false,
+            )
+            .unwrap();
+            let turn = RationalArc::circular([0.0, end_angle], [0.0, end_angle]).unwrap();
+            let directrix = CurveId::mint(format!("test:model:curve#dir_{suffix}")).unwrap();
+            ir.geometry.curves.push(Curve::new(
+                directrix.clone(),
+                CurveGeometry::Solved(SolvedCurveGeometry::Line(
+                    LineCurve::try_new(Point3::new(10.0, 0.0, 0.0), *axis.as_raw()).unwrap(),
+                )),
+            ));
+            let proc_id =
+                ProceduralSurfaceId::mint(format!("test:model:proc#rev_{suffix}")).unwrap();
+            ir.geometry.procedural_surfaces.push(ProceduralSurface::new(
+                proc_id.clone(),
+                ProceduralSurfaceDefinition::Revolution(
+                    RevolutionSurfaceConstruction::try_new(
+                        directrix,
+                        (FinitePoint3::new(origin).unwrap(), axis),
+                        [0.0, end_angle],
+                        None,
+                        Some([0.0, 1.0]),
+                        false,
+                        None,
+                    )
+                    .unwrap(),
+                ),
+                Some(RecordBounds::try_new([Some(0.0), Some(10.0), None, None]).unwrap()),
+            ));
+            let surf_id = ir.geometry.faces[face_idx].surface.clone();
+            ir.geometry
+                .surfaces
+                .iter_mut()
+                .find(|s| s.id == surf_id)
+                .unwrap()
+                .geometry = SurfaceGeometry::Procedural {
+                construction: proc_id,
+                cache: Some(SolvedSurfaceGeometry::Nurbs(
+                    NurbsSurface::revolved(&profile, origin, axis, turn, false).unwrap(),
+                )),
+            };
+        }
+        let shared = PcurveId::mint("test:model:pcurve#shared").unwrap();
+        ir.geometry.pcurves.push(Pcurve {
+            id: shared.clone(),
+            geometry: PcurveGeometry::Line(
+                LinePcurve::try_new(Point2::new(0.0, 0.0), Point2::new(0.5, 0.5)).unwrap(),
+            ),
+            metadata: PcurveMetadata::default(),
+        });
+        for face_idx in [0, 1] {
+            let loop_id = ir.geometry.faces[face_idx]
+                .loops
+                .stated()
+                .next()
+                .unwrap()
+                .clone();
+            ir.geometry
+                .coedges
+                .iter_mut()
+                .find(|c| c.owner_loop == loop_id)
+                .unwrap()
+                .pcurves = vec![cadmpeg_ir::topology::PcurveUse {
+                parameter_range: Some(DirectedParameterRange::new([0.0, 1.0]).unwrap()),
+                ..cadmpeg_ir::topology::PcurveUse::new(shared.clone())
+            }];
+        }
+        let arena = DecodeArena::new();
+        let context = DecodeContext::new(&arena, &DecodePolicy::default(), DecodeDepth::Design);
+        let mut out = Vec::new();
+        let opts = crate::StepWriteOptions::default();
+        let (owned, undrawn) = {
+            let mut redrawn = super::redrawn_pcurves(
+                cadmpeg_ir::eval::admission::EvaluationAdmission::Write(&context),
+                &ir,
+                |_, definition| {
+                    !super::states_construction(
+                        None,
+                        definition,
+                        &super::FastMap::default(),
+                        crate::StepSchema::Ap214.supports_operator_3d(),
+                    )
+                },
+            )
+            .expect("redrawn_pcurves");
+            assert_eq!(redrawn.rebound.len(), 1, "expected one rebound use");
+            assert!(redrawn.undrawn.is_empty());
+            assert!(redrawn.subsets.is_empty());
+            assert!(redrawn.removed_uses.is_empty());
+            let mut owned = ir.clone();
+            let reported = std::mem::take(&mut redrawn).apply(&mut owned);
+            (owned, reported)
+        };
+        assert!(undrawn.is_empty());
+        assert!(owned
+            .geometry
+            .pcurves
+            .iter()
+            .any(|p| p.id.as_str() == "test:model:pcurve#shared.chart1"));
+        super::write_step_outcome(
+            &ir,
+            &mut out,
+            crate::StepSchema::Ap214,
+            &opts,
+            HashSet::new(),
+            &context,
+        )
+        .expect("step export succeeds");
+        let text = String::from_utf8(out).expect("utf8 step");
+        let chart1_line = text
+            .lines()
+            .find(|l| l.contains("test:model:pcurve#shared.chart1"));
+        let pcurve_lines: Vec<&str> = text.lines().filter(|l| l.contains("PCURVE(")).collect();
+        assert!(
+            chart1_line.is_some() || pcurve_lines.len() >= 2,
+            "expected rebound chart1 pcurve in STEP export, got pcurves={pcurve_lines:?}"
         );
     }
 

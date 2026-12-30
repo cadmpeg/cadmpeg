@@ -268,7 +268,9 @@ impl CadIr {
             .arrangements_in_force(prototype, configuration.as_ref())
             .ok()?
         {
-            crate::design::configuration::push_unreplaced_in(&mut in_force, own, arrangement);
+            if !crate::design::configuration::replaced(&in_force[..own], arrangement) {
+                in_force.push(arrangement);
+            }
         }
         let chain = self.chain_of(configuration.as_ref())?;
         let mut levels = vec![entries];

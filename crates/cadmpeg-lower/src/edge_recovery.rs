@@ -11,9 +11,7 @@ use cadmpeg_core::decode::{DecodeContext, ResourceLimit, WorkBudget};
 
 use cadmpeg_ir::document::CadIr;
 use cadmpeg_ir::eval::admission::EvaluationAdmission;
-use cadmpeg_ir::eval::approximation::{
-    certified_polyline, Approximator, CertifiedBound, CertifiedPolylineOutcome,
-};
+use cadmpeg_ir::eval::approximation::{certified_polyline, Approximator, Refusal};
 use cadmpeg_ir::eval::composition_bounds::CompositionBound;
 use cadmpeg_ir::eval::end_order::EndMisses;
 use cadmpeg_ir::eval::{
@@ -790,9 +788,7 @@ fn certified_composition(
         |(), [a, b], ()| {
             let deviation = match (&bound, segment) {
                 (Some(bound), _) => {
-                    let Some(middle) = uv(f64::midpoint(a, b)) else {
-                        return CertifiedBound::Refused;
-                    };
+                    let middle = uv(f64::midpoint(a, b)).ok_or(Refusal::Refused)?;
                     bound.chord_bound([parameter(a), parameter(b)], middle, work.work)
                 }
                 (None, Some((line, nurbs))) => {
@@ -806,7 +802,7 @@ fn certified_composition(
                         candidate_point(candidate, a, index, work),
                         candidate_point(candidate, b, index, work),
                     ) else {
-                        return CertifiedBound::Refused;
+                        return Err(Refusal::Refused);
                     };
                     cadmpeg_ir::eval::nurbs_surface_parameter_segment_chord_bound(
                         work.context,
@@ -821,18 +817,16 @@ fn certified_composition(
                 (None, None) => None,
             };
             match deviation {
-                Some(deviation) => CertifiedBound::Value(deviation),
-                None if work.work.exhausted() => CertifiedBound::Refused,
-                None => CertifiedBound::Unbounded,
+                Some(deviation) => Ok(deviation),
+                None if work.work.exhausted() => Err(Refusal::Refused),
+                None => Err(Refusal::Unbounded),
             }
         },
     );
     match outcome {
-        CertifiedPolylineOutcome::Solved(curve) => {
-            Composition::Solved(SolvedCurveGeometry::Nurbs(curve), [0.0, 1.0])
-        }
-        CertifiedPolylineOutcome::Unbounded => Composition::Unbounded,
-        CertifiedPolylineOutcome::Refused => Composition::Refused,
+        Ok(curve) => Composition::Solved(SolvedCurveGeometry::Nurbs(curve), [0.0, 1.0]),
+        Err(Refusal::Unbounded) => Composition::Unbounded,
+        Err(Refusal::Refused) => Composition::Refused,
     }
 }
 

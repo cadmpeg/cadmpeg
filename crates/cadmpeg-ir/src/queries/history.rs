@@ -207,7 +207,7 @@ impl History {
         history
     }
 
-    fn walk_under(&self, member: &Member, mut visit: impl FnMut(Member)) {
+    fn walk_under(&self, member: &Member, respect_rollback: bool, mut visit: impl FnMut(Member)) {
         let mut seen = BTreeSet::new();
         let mut stack = vec![member.clone()];
         while let Some(next) = stack.pop() {
@@ -216,7 +216,15 @@ impl History {
             }
             if let Member::Container(container) = &next {
                 if let Some((_, members)) = self.members.get(container.as_str()) {
-                    stack.extend(members.iter().rev().cloned());
+                    let shown = if respect_rollback {
+                        self.rollback_cutoffs
+                            .get(container.as_str())
+                            .and_then(|&cutoff| members.get(..cutoff))
+                            .unwrap_or(members.as_slice())
+                    } else {
+                        members.as_slice()
+                    };
+                    stack.extend(shown.iter().rev().cloned());
                 }
             }
             visit(next);
@@ -225,7 +233,7 @@ impl History {
 
     pub(crate) fn members_under(&self, member: &Member) -> Vec<Member> {
         let mut found = Vec::new();
-        self.walk_under(member, |next| found.push(next));
+        self.walk_under(member, false, |next| found.push(next));
         found
     }
 
@@ -259,7 +267,10 @@ impl History {
             Anchor::At(Position::After(root @ Member::Container(id)))
                 if self.path(root).is_none() && self.roots.contains_key(id.as_str()) =>
             {
-                return Some(Extent::Root(root));
+                match self.rollback_cutoffs.get(id.as_str()).copied() {
+                    Some(cutoff) => (id, Some(cutoff)),
+                    None => return Some(Extent::Root(root)),
+                }
             }
             Anchor::At(Position::After(Member::Container(id)))
                 if self.unstated.contains(id.as_str()) =>
@@ -396,7 +407,7 @@ impl History {
 
     pub(super) fn features_of(&self, member: &Member) -> Vec<FeatureId> {
         let mut found = Vec::new();
-        self.walk_under(member, |next| {
+        self.walk_under(member, true, |next| {
             if let Member::Feature(feature) = next {
                 found.push(feature);
             }
@@ -1027,5 +1038,62 @@ mod rollback_tests {
             !history.state_depends(&after_inner, &BTreeSet::from([f2])),
             "After(Container(inner)) must not depend on a feature behind its rollback bar"
         );
+    }
+
+    #[test]
+    fn root_and_outer_after_stop_at_rollback_bars() {
+        let root = ContainerId::mint("test:s:container#root").unwrap();
+        let inner = ContainerId::mint("test:s:container#inner").unwrap();
+        let f1 = FeatureId::mint("test:s:feature#1").unwrap();
+        let f2 = FeatureId::mint("test:s:feature#2").unwrap();
+        let f3 = FeatureId::mint("test:s:feature#3").unwrap();
+        let design = crate::document::Design {
+            containers: vec![
+                Container::Ordered {
+                    id: root.clone(),
+                    name: None,
+                    kind: crate::design::container::OrderedKind::Timeline,
+                    members: vec![
+                        Member::Container(inner.clone()),
+                        Member::Feature(f3.clone()),
+                    ],
+                    folders: vec![],
+                    rollback: Some(crate::design::container::Rollback::Before(Member::Feature(
+                        f3.clone(),
+                    ))),
+                    placement: None,
+                },
+                Container::Ordered {
+                    id: inner.clone(),
+                    name: None,
+                    kind: crate::design::container::OrderedKind::Body,
+                    members: vec![Member::Feature(f1.clone()), Member::Feature(f2.clone())],
+                    folders: vec![],
+                    rollback: Some(crate::design::container::Rollback::Before(Member::Feature(
+                        f2.clone(),
+                    ))),
+                    placement: None,
+                },
+            ],
+            scopes: vec![crate::design::scope::DesignScope {
+                definition: ProductDefinitionId::mint("test:s:definition#root").unwrap(),
+                roots: vec![root.clone()],
+                ..crate::design::scope::DesignScope::default()
+            }],
+            ..crate::document::Design::default()
+        };
+        let history = History::new(&design);
+        let after_root = Position::After(Member::Container(root.clone()));
+        assert!(history.state_depends(&after_root, &BTreeSet::from([f1.clone()])));
+        assert!(
+            !history.state_depends(&after_root, &BTreeSet::from([f2.clone()])),
+            "After(root) must stop at an inner container's rollback bar"
+        );
+        assert!(
+            !history.state_depends(&after_root, &BTreeSet::from([f3.clone()])),
+            "After(root) must stop at the root's own rollback bar"
+        );
+        let live = history.features_of(&Member::Container(root));
+        assert_eq!(live, vec![f1]);
     }
 }

@@ -1308,18 +1308,6 @@ impl Loop {
         }
     }
 
-    /// Visits every vertex pcurve use on this loop for in-place updates.
-    pub fn visit_vertex_pcurves_mut(&mut self, mut visit: impl FnMut(&mut PcurveUse)) {
-        match &mut self.boundary {
-            LoopBoundary::Vertex { pcurves, .. } => pcurves.iter_mut().for_each(visit),
-            LoopBoundary::Ring(ring) => {
-                for use_ in &mut ring.vertex_uses {
-                    use_.pcurves.iter_mut().for_each(&mut visit);
-                }
-            }
-        }
-    }
-
     /// Iterates over boundary vertices with their optional ring anchor and pcurves.
     pub fn vertex_occurrences(
         &self,

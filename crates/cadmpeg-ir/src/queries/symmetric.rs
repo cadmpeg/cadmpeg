@@ -858,34 +858,26 @@ impl<'a> StateSources<'a> {
             let Container::Ordered { members, .. } = container else {
                 return None;
             };
-            let hit = crate::design::anchored::walk_back_stateless(
-                self,
-                members.get(..index)?.iter(),
-                |this, member| match this.at(
-                    scope_idx,
-                    configuration,
-                    &Position::After((*member).clone()),
-                ) {
-                    StateSourceLookup::Found(source) => Some(Some(source)),
-                    StateSourceLookup::Invalid => Some(None),
-                    StateSourceLookup::Absent => None,
-                },
-                |this, member| match member {
-                    Member::Feature(feature) => ir.is_stateless(feature, configuration),
+            for member in members.get(..index)?.iter().rev() {
+                match self.at(scope_idx, configuration, &Position::After(member.clone())) {
+                    StateSourceLookup::Found(source) => return Some(source),
+                    StateSourceLookup::Invalid => return None,
+                    StateSourceLookup::Absent => {}
+                }
+                let stateless = match member {
+                    Member::Feature(feature) => ir.is_stateless(feature, configuration).ok()?,
                     Member::Container(inner) => {
-                        for held in this.timelines[scope_idx].under(inner) {
-                            if !ir.is_stateless(held.feature, configuration)? {
-                                return Ok(false);
+                        for held in self.timelines[scope_idx].under(inner) {
+                            if !ir.is_stateless(held.feature, configuration).ok()? {
+                                return None;
                             }
                         }
-                        Ok(true)
+                        true
                     }
-                },
-            );
-            match hit {
-                Ok(crate::design::anchored::WalkBack::Found(source)) => return source,
-                Ok(crate::design::anchored::WalkBack::Stopped(_)) | Err(_) => return None,
-                Ok(crate::design::anchored::WalkBack::Exhausted) => {}
+                };
+                if !stateless {
+                    return None;
+                }
             }
         }
         let (root, _) = around.last()?;

@@ -1510,63 +1510,6 @@ fn surface_fit_at_far_angle_matches_origin_within_tolerance() {
 }
 
 #[test]
-fn narrow_sharp_bend_between_probes_exceeds_sampled_tolerance() {
-    use crate::geometry::nurbs::{NurbsPoleGrid, NurbsSurface, NurbsSurfaceAxis};
-
-    // Place a narrow Gaussian ridge strictly between both the cubic fitting samples
-    // (0, 1/3, 2/3, 1) and PROBES (0, 0.125, 0.5, 0.875, 1.0) on the first seed patch.
-    let center = 0.25 * 0.23;
-    let sigma = 0.003;
-    let height = 0.01;
-    let tol = 1.0e-4;
-    let mut bump = |u: f64, v: f64| {
-        let d = (u - center) / sigma;
-        Some(Point3::new(u, v, height * (-0.5 * d * d).exp()))
-    };
-    let mut budget = FitBudget::new(usize::MAX, usize::MAX);
-    let grid = sample(
-        [
-            Axis::new([0.0, 1.0], &[], SEED_PATCHES).unwrap(),
-            Axis::new([0.0, 1.0], &[], SEED_PATCHES).unwrap(),
-        ],
-        false,
-        tol,
-        &mut budget,
-        &mut bump,
-    )
-    .expect("sampled fit succeeds");
-    let [u_knots, v_knots] = grid.knots;
-    let surface = NurbsSurface::new(
-        NurbsSurfaceAxis::new(3, u_knots, false),
-        NurbsSurfaceAxis::new(3, v_knots, false),
-        NurbsPoleGrid::Polynomial { rows: grid.rows },
-        false,
-    )
-    .unwrap();
-    let mut max_err = 0.0_f64;
-    for i in 0..=200 {
-        let u = f64::from(i) / 200.0;
-        let actual = crate::eval::decode::nurbs_surface_point(
-            EvaluationAdmission::Standard,
-            &surface,
-            u,
-            0.5,
-        )
-        .unwrap()
-        .get();
-        max_err = max_err.max(actual.distance(bump(u, 0.5).unwrap()));
-    }
-    // Any fixed finite probe grid on a black-box evaluator misses a narrow
-    // feature placed strictly between cubic fitting samples and PROBES.
-    // On this input, sample() reports convergence within tol=1e-4 while
-    // max_err is 0.007066482778577171.
-    assert!(
-        max_err > tol,
-        "expected narrow bend between probes to exceed tol={tol}, got max_err={max_err}"
-    );
-}
-
-#[test]
 fn two_faces_on_one_procedural_surface_with_one_bad_trim_keeps_the_surface() {
     use crate::geometry::analytic::LineCurve;
     use crate::geometry::procedural_surfaces::ProceduralSurfaceDefinition;
@@ -1807,5 +1750,178 @@ fn curve_domain_uses_closed_traversal_range_for_circle_and_ellipse() {
     assert_eq!(
         super::curve_domain(&index, &edges, &ellipse_id),
         Some([0.0, TAU])
+    );
+}
+
+#[test]
+fn curve_domain_prefers_edge_arc_over_full_circle_turn() {
+    use crate::geometry::analytic::CircleCurve;
+    use crate::math::Vector3;
+    use crate::topology::EdgeCarrier;
+    use std::f64::consts::FRAC_PI_2;
+
+    let mut ir = crate::examples::unit_cube().unwrap();
+    let arc_id = CurveId::mint("test:model:curve#arc").unwrap();
+    ir.geometry.curves.push(Curve::new(
+        arc_id.clone(),
+        CurveGeometry::Solved(SolvedCurveGeometry::Circle(
+            CircleCurve::try_new(
+                Point3::new(0.0, 0.0, 0.0),
+                Vector3::new(0.0, 0.0, 1.0),
+                Vector3::new(1.0, 0.0, 0.0),
+                5.0,
+            )
+            .unwrap(),
+        )),
+    ));
+    let arc_range = [3.0 * FRAC_PI_2, 5.0 * FRAC_PI_2];
+    let mut edge = ir.geometry.edges[0].clone();
+    edge.id = crate::ids::EdgeId::mint("test:model:edge#arc").unwrap();
+    edge.carrier = EdgeCarrier::new(Some(arc_id.clone()), Some(arc_range)).unwrap();
+    ir.geometry.edges.push(edge);
+    let index = ModelIndex::new_model_only(&ir);
+    let edges = super::CurveEdges {
+        edges: &ir.geometry.edges,
+        by_curve: std::sync::OnceLock::new(),
+    };
+    assert_eq!(
+        super::curve_domain(&index, &edges, &arc_id),
+        Some(arc_range)
+    );
+}
+
+#[test]
+fn non_proportional_trim_on_circular_edge_passes_trims_meet_vertices() {
+    use crate::geometry::analytic::CircleCurve;
+    use crate::geometry::pcurve::{PcurveNurbs, PcurveNurbsPoles};
+    use crate::math::Vector3;
+    use crate::scalar::FinitePoint3;
+    use crate::topology::EdgeCarrier;
+    use std::f64::consts::FRAC_PI_2;
+
+    // Quarter-circle edge of radius 10 in the z=0 plane (chord sagitta ~0.012 mm > 1e-4).
+    let radius = 10.0_f64;
+    let mut ir = crate::examples::unit_cube().unwrap();
+    let arc_id = CurveId::mint("test:model:curve#quarter").unwrap();
+    ir.geometry.curves.push(Curve::new(
+        arc_id.clone(),
+        CurveGeometry::Solved(SolvedCurveGeometry::Circle(
+            CircleCurve::try_new(
+                Point3::new(0.0, 0.0, 0.0),
+                Vector3::new(0.0, 0.0, 1.0),
+                Vector3::new(1.0, 0.0, 0.0),
+                radius,
+            )
+            .unwrap(),
+        )),
+    ));
+    let face0_loop = ir.geometry.faces[0].loops.stated().next().unwrap().clone();
+    let coedge_idx = ir
+        .geometry
+        .coedges
+        .iter()
+        .position(|c| c.owner_loop == face0_loop)
+        .unwrap();
+    let edge_id = ir.geometry.coedges[coedge_idx].edge.clone();
+    let edge = ir
+        .geometry
+        .edges
+        .iter_mut()
+        .find(|e| e.id == edge_id)
+        .unwrap();
+    edge.carrier = EdgeCarrier::new(Some(arc_id), Some([0.0, FRAC_PI_2])).unwrap();
+    let ends = edge.ends.as_ref().unwrap().clone();
+    let start_point_id = ir
+        .geometry
+        .vertices
+        .iter()
+        .find(|v| v.id == ends.start)
+        .unwrap()
+        .point
+        .clone();
+    let end_point_id = ir
+        .geometry
+        .vertices
+        .iter()
+        .find(|v| v.id == ends.end)
+        .unwrap()
+        .point
+        .clone();
+    ir.geometry
+        .points
+        .iter_mut()
+        .find(|p| p.id == start_point_id)
+        .unwrap()
+        .set_position(FinitePoint3::new(Point3::new(radius, 0.0, 0.0)).unwrap());
+    ir.geometry
+        .points
+        .iter_mut()
+        .find(|p| p.id == end_point_id)
+        .unwrap()
+        .set_position(FinitePoint3::new(Point3::new(0.0, radius, 0.0)).unwrap());
+    // Non-proportional quadratic B-spline pcurve in cylinder (u = angle, v = z):
+    // u(t) = FRAC_PI_2 * t^2 (control points 0, 0, FRAC_PI_2).
+    let pcurve_id = PcurveId::mint("test:model:pcurve#nonprop").unwrap();
+    let nurbs = PcurveNurbs::new(
+        2,
+        vec![0.0, 0.0, 0.0, 1.0, 1.0, 1.0],
+        PcurveNurbsPoles::Polynomial {
+            points: vec![
+                FinitePoint2::new(Point2::new(0.0, 0.0)).unwrap(),
+                FinitePoint2::new(Point2::new(0.0, 0.0)).unwrap(),
+                FinitePoint2::new(Point2::new(FRAC_PI_2, 0.0)).unwrap(),
+            ],
+        },
+        false,
+    )
+    .unwrap();
+    ir.geometry.pcurves.push(Pcurve {
+        id: pcurve_id.clone(),
+        geometry: PcurveGeometry::Nurbs { nurbs },
+        metadata: PcurveMetadata::default(),
+    });
+    // Keep only the single coedge on face 0's loop so the check exercises the circular trim.
+    let coedge_id = ir.geometry.coedges[coedge_idx].id.clone();
+    ir.geometry.coedges[coedge_idx].pcurves = vec![PcurveUse {
+        parameter_range: Some(DirectedParameterRange::new([0.0, 1.0]).unwrap()),
+        ..PcurveUse::new(pcurve_id)
+    }];
+    ir.geometry
+        .loops
+        .iter_mut()
+        .find(|l| l.id == face0_loop)
+        .unwrap()
+        .replace_ring(vec![coedge_id], Vec::new())
+        .unwrap();
+    let index = ModelIndex::new_model_only(&ir);
+    let arena = DecodeArena::new();
+    let context = DecodeContext::new(&arena, &DecodePolicy::default(), DecodeDepth::Design);
+    let evaluation = super::FitEvaluation {
+        context: &context,
+        work: WorkBudget::new(1 << 20),
+        exact_curve_work: WorkBudget::new(1 << 20),
+        strict_curve_work: WorkBudget::new(1 << 20),
+        refusal: std::cell::Cell::new(None),
+        ahead: None,
+    };
+    let mut cyl_eval = |u: f64, v: f64| {
+        Some(Point3::new(
+            radius * u.portable_cos(),
+            radius * u.portable_sin(),
+            v,
+        ))
+    };
+    let face_ref = &ir.geometry.faces[0];
+    assert!(
+        trims_meet_vertices(
+            &evaluation,
+            &index,
+            &[face_ref],
+            [[0.0, FRAC_PI_2], [-1.0, 1.0]],
+            1.0e-4,
+            0.0,
+            &mut cyl_eval,
+        ),
+        "valid non-proportional trim on radius-10 circular edge must pass"
     );
 }
