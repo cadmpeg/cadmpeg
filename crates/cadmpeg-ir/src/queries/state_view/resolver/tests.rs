@@ -804,7 +804,7 @@ fn resolve_with_parent_advances_incrementally_and_preserves_scope_and_limits() {
 fn composing_from_the_parent_alone_equals_the_shared_session() {
     let delta = |removed: Vec<RecordRef>, bodies: Vec<Body>, regions: Vec<Region>| StateDelta {
         removed,
-        records: crate::document::Topology {
+        records: crate::brep::Topology {
             bodies,
             regions,
             ..Default::default()
@@ -900,7 +900,7 @@ fn composing_from_the_parent_alone_keeps_equal_records_and_duplicates_alike() {
         1,
         StateBase::Empty,
         StateDelta {
-            records: crate::document::Topology {
+            records: crate::brep::Topology {
                 points: vec![point(1, 0.0), point(2, 1.0)],
                 ..Default::default()
             },
@@ -914,7 +914,7 @@ fn composing_from_the_parent_alone_keeps_equal_records_and_duplicates_alike() {
         StateDelta {
             // The reference names a body; the record of that identity is a point.
             removed: vec![RecordRef::Body(id("point", 2))],
-            records: crate::document::Topology {
+            records: crate::brep::Topology {
                 points: vec![point(1, -0.0)],
                 ..Default::default()
             },
