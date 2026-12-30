@@ -25,11 +25,11 @@ use std::collections::{BTreeSet, HashMap};
 mod output_steps;
 
 /// What `feature.output-body-unbound` reports of a Base Feature.
-pub(crate) const UNBOUND_BINDING: &str =
+const UNBOUND_BINDING: &str =
     "a Base Feature body binding without a unique active body in its BREP namespace.";
 /// What `feature.output-body-unbound` reports of any other feature, after the
 /// number of its slots.
-pub(crate) const UNBOUND_SLOTS: &str =
+const UNBOUND_SLOTS: &str =
     " affected body slot(s) without a unique active body in its BREP namespace.";
 
 pub(crate) fn combine_deletes_solid(
@@ -293,7 +293,8 @@ pub(crate) fn bind_source_outputs(
             } else {
                 losses.push(
                     crate::loss::F3dLossCode::FeatureOutputBodyUnbound
-                        .note(format!("{} has {UNBOUND_BINDING}", producer.id)),
+                        .note(format!("{} has {UNBOUND_BINDING}", producer.id))
+                        .about(&producer.id),
                 );
                 None
             }
@@ -442,7 +443,9 @@ fn producer_outputs(
         })?;
         losses.push(
             crate::loss::F3dLossCode::FeatureOutputBodyUnbound
-                .note(format!("{} has {missing}{UNBOUND_SLOTS}", producer.id)),
+                .note(format!("{} has {missing}{UNBOUND_SLOTS}", producer.id))
+                .about(&producer.id)
+                .with_tally(missing),
         );
     }
     Ok(Some(ProducerOutputs {

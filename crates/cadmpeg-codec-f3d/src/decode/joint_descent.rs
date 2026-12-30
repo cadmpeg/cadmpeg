@@ -146,11 +146,11 @@ pub(crate) fn rebind_joint_descent(
         .collect();
     let mut yielded = std::collections::BTreeSet::new();
     for joint in joints.iter_mut() {
-        let binding_prefix = format!("joint {}: linked assembly member", joint.id);
-        losses.retain(|note| {
-            note.code != F3dLossCode::AssemblyLinkedMemberUnjoined.kind()
-                || !note.message.contains(&binding_prefix)
-        });
+        cadmpeg_ir::report::loss::withdraw(
+            losses,
+            &F3dLossCode::AssemblyLinkedMemberUnjoined.kind(),
+            &joint.id,
+        );
         let root_keys = if groups.contains(&joint.scope) {
             &group_keys
         } else {
@@ -250,7 +250,7 @@ pub(crate) fn bind_linked_operand(
     } else {
         losses.push(F3dLossCode::AssemblyLinkedMemberUnjoined.note(
             format!("joint {joint}: linked assembly member has no unique source occurrence under a decoded insertion; its asset and occurrence keys stay unjoined"),
-        ));
+        ).about(joint));
         false
     }
 }

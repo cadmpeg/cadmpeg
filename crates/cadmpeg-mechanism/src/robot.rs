@@ -15,6 +15,7 @@ use cadmpeg_core::decode::DecodeContext;
 use cadmpeg_ir::codec::write::{
     ArenaDisposition, ArenaDispositions, DesignArenaDispositions, ProcessArenaDispositions,
 };
+use cadmpeg_ir::design::dimension::Dimension;
 use cadmpeg_ir::design::feature::{Feature, FeatureOperation};
 use cadmpeg_ir::design::ops::shared::DriveAxis;
 use cadmpeg_ir::ids::OccurrenceId;
@@ -22,7 +23,7 @@ use cadmpeg_ir::math::portable::Portable;
 use cadmpeg_ir::math::{Point3, Vector3};
 use cadmpeg_ir::queries::followers::{applied_coupling, followers, Coordinate};
 use cadmpeg_ir::queries::joint_sides::{JointSides, ROTATION_TOLERANCE};
-use cadmpeg_ir::queries::joint_trees::{applied_motion, joint_trees, TreeJoint};
+use cadmpeg_ir::queries::joint_trees::{applied_motion, link_trees, TreeJoint};
 use cadmpeg_ir::report::loss::LossNote;
 use cadmpeg_ir::scalar::FiniteVector3;
 use cadmpeg_ir::transform::Transform;
@@ -50,6 +51,11 @@ const WATER: f64 = 1000.0;
 /// The mass of a link that has none, in kilograms. No simulator moves a link
 /// without a mass.
 const LIGHT: f64 = 1e-3;
+
+/// The share by which the sum of two moments of inertia is more than the third.
+/// The two are equal in a flat body, and a rounded sum can then be less, which
+/// a simulator refuses.
+const THICKNESS: f64 = 1e-9;
 
 /// The parts of a document as links, and what holds them.
 #[derive(Debug, Clone, Default)]
@@ -111,7 +117,8 @@ pub struct Inertial {
     pub mass: f64,
     /// The center of mass, on the principal axes of the inertia.
     pub center: Pose,
-    /// The inertia about the principal axes.
+    /// The inertia about the principal axes. The sum of each two is more than
+    /// the third.
     pub moments: [f64; 3],
 }
 
@@ -218,6 +225,8 @@ impl Robot {
         let assembly = Assembly::of(&ir).map_err(MechanismError::Placement)?;
         let still = still(&ir, &assembly);
         hold_still(&mut ir, &assembly, &still);
+        // The links of a robot hold each other by either side of a joint.
+        losses.retain(|loss| !MechanismLossCode::JointOutsideTree.names(loss));
         let robot = Self::of_complete(&ir, &assembly, still, &mut losses);
         Ok((robot, losses))
     }
@@ -244,7 +253,7 @@ impl Robot {
             at: BTreeMap::new(),
             freedoms: BTreeMap::new(),
             // Robot formats have a body or a link of this name.
-            names: Names(BTreeMap::from([("world".to_owned(), 1)])),
+            names: Names::of(["world"]),
             joint_names: Names::default(),
             robot: Self {
                 name: Names::default().unique(name, "robot"),
@@ -258,12 +267,19 @@ impl Robot {
         };
         builder.trees();
         builder.follow();
-        let light = builder.masses(assembly);
+        let (light, raised) = builder.masses(assembly);
         if !light.is_empty() {
             losses.push(MechanismLossCode::MassAssumed.note(format!(
                 "{} link(s) have no mass and take {LIGHT} kg: {}",
                 light.len(),
                 light.join(", ")
+            )));
+        }
+        if !raised.is_empty() {
+            losses.push(MechanismLossCode::InertiaRaised.note(format!(
+                "{} link(s) state moments of inertia that no body has, and take the least that one can have: {}",
+                raised.len(),
+                raised.join(", ")
             )));
         }
         for (&part, &link) in &builder.at {
@@ -460,10 +476,17 @@ fn mirror() -> Option<Transform> {
 /// Names of ASCII letters, digits, and underscores, each given once. Each name
 /// has the last count that was added to it.
 #[derive(Debug, Default)]
-struct Names(BTreeMap<String, u64>);
+pub struct Names(BTreeMap<String, u64>);
 
 impl Names {
-    fn unique(&mut self, stated: Option<&str>, kind: &str) -> String {
+    /// The names `given`, and no other.
+    pub fn of<'a>(given: impl IntoIterator<Item = &'a str>) -> Self {
+        Self(given.into_iter().map(|name| (name.to_owned(), 1)).collect())
+    }
+
+    /// The name `stated`, or `kind` where it has no letter or digit, with a
+    /// count where it is given already.
+    pub fn unique(&mut self, stated: Option<&str>, kind: &str) -> String {
         let mut base: String = stated
             .unwrap_or_default()
             .chars()
@@ -537,7 +560,7 @@ fn titles(ir: &CadIr) -> BTreeMap<&str, &str> {
 
 impl<'ir> Builder<'ir> {
     fn trees(&mut self) {
-        let trees = joint_trees(self.ir);
+        let trees = link_trees(self.ir, |feature| self.placed(feature).is_some());
         for tree in &trees {
             let grounded = tree
                 .joints
@@ -560,6 +583,15 @@ impl<'ir> Builder<'ir> {
                 self.unread.push(feature.id.as_str());
             }
         }
+        let ranges = self.ir.design.features.iter().filter(|feature| {
+            let stated =
+                feature.unstated.is_none() && feature.suppressed != Some(Dimension::Literal(true));
+            stated
+                && matches!(&feature.definition.operation, FeatureOperation::Joint(joint)
+                    if crate::parts::ranges(joint))
+        });
+        self.unread
+            .extend(ranges.map(|feature| feature.id.as_str()));
     }
 
     /// Adds the link that `held` holds, or lets it loose where the joint is not
@@ -717,10 +749,11 @@ impl<'ir> Builder<'ir> {
         self.uncoupled = uncoupled;
     }
 
-    /// Gives the links their mass, and returns the names of those without one.
-    fn masses(&mut self, assembly: &Assembly) -> Vec<&str> {
+    /// Gives the links their mass, and returns the names of those without one,
+    /// and of those whose moments of inertia it raises.
+    fn masses(&mut self, assembly: &Assembly) -> (Vec<&str>, Vec<&str>) {
         let stated = Stated::of(self.ir, assembly);
-        let mut light = Vec::new();
+        let (mut light, mut raised) = (Vec::new(), Vec::new());
         for (&index, &at) in &self.at {
             let part = &self.parts[index];
             let properties = part.target.as_ref().map(|target| stated.part(part, target));
@@ -728,16 +761,22 @@ impl<'ir> Builder<'ir> {
             let inertial = properties
                 .and_then(|properties| Inertial::of(&properties, part.placement, &upright));
             match inertial {
-                Some(inertial) => self.robot.links[at].inertial = inertial,
+                Some(mut inertial) => {
+                    if inertial.thicken() {
+                        raised.push(at);
+                    }
+                    self.robot.links[at].inertial = inertial;
+                }
                 None => light.push(at),
             }
         }
-        light.sort_unstable();
         let links = &self.robot.links;
-        light
-            .into_iter()
-            .map(|at| links[at].name.as_str())
-            .collect()
+        let named = |mut at: Vec<usize>| -> Vec<&str> {
+            at.sort_unstable();
+            let names = at.into_iter().map(|at| links[at].name.as_str());
+            names.collect()
+        };
+        (named(light), named(raised))
     }
 }
 
@@ -750,6 +789,31 @@ impl Inertial {
             center: Pose::default(),
             moments: [0.4 * mass * radius * radius; 3],
         }
+    }
+
+    /// Raises the two smaller moments until their sum is above the greatest
+    /// one, and returns whether they were too small by more than a rounding.
+    fn thicken(&mut self) -> bool {
+        let [mut least, mut middle, mut greatest] = self.moments.each_mut();
+        if *least > *middle {
+            std::mem::swap(&mut least, &mut middle);
+        }
+        if *middle > *greatest {
+            std::mem::swap(&mut middle, &mut greatest);
+        }
+        if *least > *middle {
+            std::mem::swap(&mut least, &mut middle);
+        }
+        let share = THICKNESS * *greatest;
+        let short = *greatest - *least - *middle + share;
+        if short <= 0.0 {
+            return false;
+        }
+        // The middle one stays the middle one.
+        let raised = (short / 2.0).min(*greatest - *middle);
+        *middle += raised;
+        *least += short - raised;
+        short > 2.0 * share
     }
 
     /// The properties of a part at `placement` in the coordinates of its link.

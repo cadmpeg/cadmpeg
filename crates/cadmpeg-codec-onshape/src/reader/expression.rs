@@ -147,14 +147,41 @@ pub(super) fn stored(parameter: &Value, dimension: Dimension) -> Option<f64> {
     value.is_finite().then_some(value)
 }
 
+/// The resolved value of `parameter` in the unit of `dimension`, accepting a scalar expression
+/// followed by a unit suffix, or else its stored number.
+pub(super) fn quantity(parameter: &Value, dimension: Dimension, history: &History) -> Reading<f64> {
+    let evaluated = parameter.get("expression").map(|source| {
+        let text = source
+            .as_str()
+            .ok_or("quantity expression must be a string")?;
+        evaluate(text, dimension, history)
+            .map(|value| value.value)
+            .or_else(|reason| {
+                let Some((scalar, unit_word)) = text.trim().rsplit_once(char::is_whitespace) else {
+                    return Err(reason);
+                };
+                let Some((factor, actual, _)) = unit(unit_word) else {
+                    return Err(reason);
+                };
+                if actual != dimension {
+                    return Err(reason);
+                }
+                let value = evaluate(scalar, Dimension::Scalar, history)?.value * factor;
+                value.is_finite().then_some(value).ok_or(reason)
+            })
+    });
+    if let Some(Ok(value)) = evaluated {
+        return Ok(value);
+    }
+    stored(parameter, dimension).ok_or_else(|| match evaluated {
+        Some(Err(reason)) => reason,
+        _ => "quantity has no finite value in supported units".into(),
+    })
+}
+
 /// The value that the expression of `parameter` gives with `history`, or else its stored number.
 pub(super) fn value(parameter: &Value, dimension: Dimension, history: &History) -> Option<f64> {
-    parameter
-        .get("expression")
-        .and_then(Value::as_str)
-        .and_then(|source| evaluate(source, dimension, history).ok())
-        .map(|evaluated| evaluated.value)
-        .or_else(|| stored(parameter, dimension))
+    quantity(parameter, dimension, history).ok()
 }
 
 pub(super) fn literal(source: &str) -> bool {

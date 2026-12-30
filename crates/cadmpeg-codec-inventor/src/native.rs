@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: Apache-2.0
 //! Typed Inventor-native structural records.
 
+pub(crate) mod arena;
 pub(crate) mod protein;
 pub(crate) mod ufrx;
 
@@ -1630,14 +1631,13 @@ impl ActiveCarrierRecord {
     }
 
     pub(crate) fn read(namespace: &NativeNamespace) -> Result<Self, NativeConvertError> {
-        let [record] = <[_; 1]>::try_from(namespace.arena_as::<Self>("active_carrier")?).map_err(
-            |records: Vec<_>| {
+        let [record] = <[_; 1]>::try_from(namespace.arena_as::<Self>(arena::ACTIVE_CARRIER)?)
+            .map_err(|records: Vec<_>| {
                 serde_json::Error::custom(format!(
                     "active_carrier must contain exactly one record; found {}",
                     records.len()
                 ))
-            },
-        )?;
+            })?;
         Ok(record)
     }
 

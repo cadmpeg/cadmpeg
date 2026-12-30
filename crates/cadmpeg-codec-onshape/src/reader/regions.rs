@@ -11,7 +11,7 @@ use cadmpeg_ir::design::ids::{SketchEntityId, SketchId};
 use cadmpeg_ir::design::ops::sketch::EllipseAxes;
 use cadmpeg_ir::design::regions::chains::{bounds_area, loops};
 use cadmpeg_ir::design::regions::nesting::{admit_simple_ring, Nesting};
-use cadmpeg_ir::design::regions::Arrangement;
+use cadmpeg_ir::design::regions::{ArrangedEntity, Arrangement, EntityRole};
 use cadmpeg_ir::math::point_grid::PointGrid;
 use cadmpeg_ir::math::Point2;
 use cadmpeg_ir::numeric::planar::segment::angle_in_sweep;
@@ -1246,13 +1246,19 @@ fn walk_boundary(
     }
     let mut by_id = BTreeMap::new();
     let mut entities = Vec::new();
-    for entity in solved.all_entities().filter(|e| !e.construction) {
-        if matches!(entity.geometry.kind(), "point" | "text") {
-            continue;
-        }
+    for entity in solved.all_entities() {
         let Ok(planar) = entity.planar(&solved.id) else {
+            if entity.construction {
+                continue;
+            }
             return Ok(false);
         };
+        if matches!(
+            ArrangedEntity::from(&planar).role(),
+            EntityRole::Construction | EntityRole::Point | EntityRole::NonCurve
+        ) {
+            continue;
+        }
         by_id.insert(&entity.id, entity);
         entities.push(planar);
     }

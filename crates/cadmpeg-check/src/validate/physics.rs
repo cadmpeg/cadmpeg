@@ -46,10 +46,11 @@ impl<'ir> Arenas<'ir> {
 }
 
 fn missing(findings: &mut Vec<Finding>, owner: &str, (kind, target): (&'static str, String)) {
-    crate::validate::record_error(
+    crate::validate::record_missing(
         findings,
         Check::ReferentialIntegrity,
         owner,
+        &target,
         cadmpeg_ir::rule!(
             "physics.references-missing",
             "references missing {kind} `{target}`"

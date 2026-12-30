@@ -784,12 +784,17 @@ pub struct LossNote {
     /// that [`withdraw`] finds it. The wire form leaves it out.
     #[serde(skip)]
     #[cfg_attr(feature = "schema", schemars(skip))]
-    subject: Option<Box<str>>,
+    subjects: Vec<Box<str>>,
     /// The field names this note reports, when a later step narrows them
     /// without parsing [`Self::message`]. The wire form leaves them out.
     #[serde(skip)]
     #[cfg_attr(feature = "schema", schemars(skip))]
     fields: Option<Box<[Box<str>]>>,
+    /// The number that [`Self::message`] states, when a later step lowers it.
+    /// The wire form leaves it out; [`Self::count`] is the number it carries.
+    #[serde(skip)]
+    #[cfg_attr(feature = "schema", schemars(skip))]
+    tally: Option<usize>,
 }
 
 impl LossNote {
@@ -804,8 +809,9 @@ impl LossNote {
             count: None,
             entity: None,
             give_up: None,
-            subject: None,
+            subjects: Vec::new(),
             fields: None,
+            tally: None,
         }
     }
 
@@ -837,18 +843,56 @@ impl LossNote {
         self
     }
 
-    /// Names what this note is about for a later [`withdraw`].
+    /// Names one thing this note is about for a later [`withdraw`]. A note can
+    /// be about more than one.
     #[must_use]
     pub fn about(mut self, subject: impl fmt::Display) -> Self {
-        self.subject = Some(subject.to_string().into());
+        self.add_subject(subject);
         self
+    }
+
+    /// Names one more thing this note is [about](Self::about).
+    pub fn add_subject(&mut self, subject: impl fmt::Display) {
+        self.subjects.push(subject.to_string().into());
     }
 
     /// Returns whether this note is [about](Self::about) `subject`.
     #[must_use]
     pub fn is_about(&self, subject: impl fmt::Display) -> bool {
         let subject = subject.to_string();
-        self.subject.as_deref() == Some(subject.as_str())
+        self.subjects().any(|held| held == subject)
+    }
+
+    /// What this note is [about](Self::about).
+    pub fn subjects(&self) -> impl Iterator<Item = &str> {
+        self.subjects.iter().map(AsRef::as_ref)
+    }
+
+    /// Replaces each thing this note is [about](Self::about) by what `map`
+    /// gives for it, where the records it names take other ids.
+    pub fn map_subjects(&mut self, map: impl Fn(&str) -> String) {
+        for subject in &mut self.subjects {
+            *subject = map(subject).into();
+        }
+    }
+
+    /// States the number that [`Self::message`] gives, so that a later step can
+    /// lower it without parsing the text.
+    #[must_use]
+    pub const fn with_tally(mut self, tally: usize) -> Self {
+        self.tally = Some(tally);
+        self
+    }
+
+    /// Returns the number stated with [`Self::with_tally`].
+    #[must_use]
+    pub const fn tally(&self) -> Option<usize> {
+        self.tally
+    }
+
+    /// Replaces the number stated with [`Self::with_tally`].
+    pub const fn set_tally(&mut self, tally: usize) {
+        self.tally = Some(tally);
     }
 
     /// Attaches the field names this note reports so a later step can narrow
@@ -875,7 +919,7 @@ impl LossNote {
 /// `subject`, because a later step settled the loss.
 pub fn withdraw(losses: &mut Vec<LossNote>, code: &LossKind, subject: impl fmt::Display) {
     let subject = subject.to_string();
-    losses.retain(|loss| loss.code != *code || loss.subject.as_deref() != Some(subject.as_str()));
+    losses.retain(|loss| loss.code != *code || !loss.subjects().any(|held| held == subject));
 }
 
 /// The subjects that the notes of kind `code` are [about](LossNote::about).
@@ -883,7 +927,8 @@ pub fn subjects(losses: &[LossNote], code: &LossKind) -> BTreeSet<String> {
     losses
         .iter()
         .filter(|loss| loss.code == *code)
-        .filter_map(|loss| loss.subject.as_deref().map(str::to_owned))
+        .flat_map(LossNote::subjects)
+        .map(str::to_owned)
         .collect()
 }
 
@@ -894,11 +939,7 @@ pub fn withdraw_all(losses: &mut Vec<LossNote>, code: &LossKind, subjects: &BTre
         return;
     }
     losses.retain(|loss| {
-        loss.code != *code
-            || loss
-                .subject
-                .as_deref()
-                .is_none_or(|subject| !subjects.contains(subject))
+        loss.code != *code || !loss.subjects().any(|subject| subjects.contains(subject))
     });
 }
 

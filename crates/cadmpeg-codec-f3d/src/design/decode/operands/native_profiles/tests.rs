@@ -113,7 +113,10 @@ fn a_stated_reason_has_no_second_one() {
     let id = &groups[0].id;
 
     let own = format!("{}: 1 operand names no Sketch.", feature());
-    let absent = F3dLossCode::FeatureExtrudeProfileSketchAbsent.note(own.clone());
+    let feature_id = crate::record_ids::neutral_feature_id(&scope());
+    let absent = F3dLossCode::FeatureExtrudeProfileSketchAbsent
+        .note(own.clone())
+        .about(&feature_id);
     assert_eq!(charged(id, &records, vec![absent]), [own]);
 
     let disputed = format!("Extrude profile group {id} stays native: a cap cannot be read.");
@@ -122,17 +125,17 @@ fn a_stated_reason_has_no_second_one() {
         F3dLossCode::FeatureExtrudeProfileFaceSearchCapped,
     ] {
         assert_eq!(
-            charged(id, &records, vec![code.note(disputed.clone())]),
+            charged(id, &records, vec![code.note(disputed.clone()).about(id)]),
             [format!("{}: {disputed}", feature())]
         );
     }
 
-    let other = F3dLossCode::FeatureProfileRegionUnresolved.note(format!(
-        "{}1 keeps its profile as a native pick.",
-        feature()
-    ));
+    let other = F3dLossCode::FeatureProfileRegionUnresolved
+        .note(format!("{} is not the subject.", feature()))
+        .about(format!("{feature_id}1"));
     let longer = F3dLossCode::FeatureExtrudeProfileFaceSetDisputed
-        .note(format!("Extrude profile group {id}1 stays native."));
+        .note(format!("Extrude profile group {id} is not the subject."))
+        .about(format!("{id}1"));
     assert_eq!(charged(id, &records, vec![other, longer]).len(), 3);
 }
 
@@ -317,8 +320,12 @@ fn a_face_profile_that_no_state_holds_has_one_reason() {
     let region = "Feature f3d:model:feature#3 keeps its profile as a native pick: a reason.";
     let unstored = "feature f3d:model:feature#4: 1 picks resolve to entities of a state.";
     let mut losses = vec![
-        F3dLossCode::FeatureProfileRegionUnresolved.note(region.to_owned()),
-        F3dLossCode::FeaturePickStateUnstored.note(unstored.to_owned()),
+        F3dLossCode::FeatureProfileRegionUnresolved
+            .note(region.to_owned())
+            .about(&features[2].id),
+        F3dLossCode::FeaturePickStateUnstored
+            .note(unstored.to_owned())
+            .about(&features[3].id),
         F3dLossCode::FeatureDesignOperandNative
             .note(format!("feature {}: native.", features[0].id)),
     ];

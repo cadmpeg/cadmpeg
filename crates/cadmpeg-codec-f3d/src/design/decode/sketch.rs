@@ -3,6 +3,7 @@
 
 #![cfg_attr(not(test), deny(clippy::arithmetic_side_effects))]
 
+use crate::design::parameters::DESIGN_LENGTH_TO_MILLIMETRE;
 use crate::loss::named_records::NamedRecords;
 use cadmpeg_core::decode::{u64_from_index, unique_index};
 use cadmpeg_f3d_native::bytes::{empty_prologue_end, zeros_in, Utf16Controls};
@@ -2489,7 +2490,10 @@ fn decode_sketch_points_with_frames(
                     frame.design_type.version
                 ))
             })?;
-            let (u, v) = (decoded.coordinates[0] * 10.0, decoded.coordinates[1] * 10.0);
+            let (u, v) = (
+                decoded.coordinates[0] * DESIGN_LENGTH_TO_MILLIMETRE,
+                decoded.coordinates[1] * DESIGN_LENGTH_TO_MILLIMETRE,
+            );
             let backlink = decoded
                 .owner_reference
                 .and_then(|target| SketchBacklink::resolve(&groups, record_index, target));
@@ -2810,7 +2814,10 @@ fn read_text_placement(payload: &[u8], cursor: &mut usize) -> Option<FrameTextPl
     if mirrored {
         return Some(FrameTextPlacement::Mirrored);
     }
-    let anchor = Point2::new(at(0, 3)? * 10.0, at(1, 3)? * 10.0);
+    let anchor = Point2::new(
+        at(0, 3)? * DESIGN_LENGTH_TO_MILLIMETRE,
+        at(1, 3)? * DESIGN_LENGTH_TO_MILLIMETRE,
+    );
     let anchor = FinitePoint2::new(anchor)?;
     Some(FrameTextPlacement::Planar(TextPlacement {
         anchor,
@@ -2882,7 +2889,8 @@ fn read_sketch_text_metrics(
     } else {
         after_font
     };
-    let height = PositiveLength::new(View::f64_le_at(payload, height_at)? * 10.0)?;
+    let height =
+        PositiveLength::new(View::f64_le_at(payload, height_at)? * DESIGN_LENGTH_TO_MILLIMETRE)?;
     *cursor = height_at.checked_add(8)?;
     Some((color, font_family, height))
 }
@@ -3209,8 +3217,8 @@ fn decode_txt_tag_sketch_text_tail(
     let neutral_orientation = payload.get(cursor..cursor.checked_add(2)?)? == [0; 2];
     cursor = cursor.checked_add(2)?;
     let anchor = Point2::new(
-        View::f64_le_at(payload, cursor)? * 10.0,
-        View::f64_le_at(payload, cursor.checked_add(8)?)? * 10.0,
+        View::f64_le_at(payload, cursor)? * DESIGN_LENGTH_TO_MILLIMETRE,
+        View::f64_le_at(payload, cursor.checked_add(8)?)? * DESIGN_LENGTH_TO_MILLIMETRE,
     );
     let anchor = FinitePoint2::new(anchor)?;
     let anchor_run = if class_version < TXT_TAG_ANCHOR_MEMBER_VERSION {
@@ -3547,7 +3555,7 @@ fn decode_sketch_point_members(
         View::f64_le_at(payload, cursor)?,
         View::f64_le_at(payload, cursor.checked_add(8)?)?,
     ];
-    let depth = View::f64_le_at(payload, cursor.checked_add(16)?)? * 10.0;
+    let depth = View::f64_le_at(payload, cursor.checked_add(16)?)? * DESIGN_LENGTH_TO_MILLIMETRE;
     cursor = cursor.checked_add(24)?;
     let selector = View::u64_le_at(payload, cursor)?;
     let state = *payload.get(cursor.checked_add(8)?)?;
@@ -5209,11 +5217,12 @@ fn decode_arc_fields<const N: usize, const R: usize>(
         return Ok(None);
     };
     for radius in &mut radii {
-        *radius = PositiveLength::new(radius.get() * 10.0).ok_or_else(|| {
-            crate::design::text::malformed_design(format_args!(
-                "F3D sketch {kind} at byte {record_at} overflows millimetres"
-            ))
-        })?;
+        *radius =
+            PositiveLength::new(radius.get() * DESIGN_LENGTH_TO_MILLIMETRE).ok_or_else(|| {
+                crate::design::text::malformed_design(format_args!(
+                    "F3D sketch {kind} at byte {record_at} overflows millimetres"
+                ))
+            })?;
     }
     Ok(Some(ArcFields {
         center: scale_sketch_point(center, record_at, kind)?,
@@ -5268,7 +5277,11 @@ fn scale_sketch_point(
 
 fn scaled_sketch_point(point_centimetres: FinitePoint3) -> Option<FinitePoint3> {
     let point = point_centimetres.get();
-    FinitePoint3::new(Point3::new(point.x * 10.0, point.y * 10.0, point.z * 10.0))
+    FinitePoint3::new(Point3::new(
+        point.x * DESIGN_LENGTH_TO_MILLIMETRE,
+        point.y * DESIGN_LENGTH_TO_MILLIMETRE,
+        point.z * DESIGN_LENGTH_TO_MILLIMETRE,
+    ))
 }
 
 fn unread_geometry_offset(
@@ -5559,7 +5572,7 @@ fn admit_source_sketch_nurbs(
     let Some(fit_tolerance_cm) = NonNegativeLength::new(fit_tolerance_cm) else {
         return Ok(None);
     };
-    let fit_tolerance_mm = fit_tolerance_cm.get() * 10.0;
+    let fit_tolerance_mm = fit_tolerance_cm.get() * DESIGN_LENGTH_TO_MILLIMETRE;
     let Some(fit_tolerance_mm) = NonNegativeLength::new(fit_tolerance_mm) else {
         return Err(crate::design::text::malformed_design(format_args!(
             "F3D sketch NURBS at byte {record_at} fit tolerance overflows millimetres"

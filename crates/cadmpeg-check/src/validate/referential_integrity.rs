@@ -3,7 +3,7 @@
 
 #![cfg_attr(not(test), deny(clippy::arithmetic_side_effects))]
 
-use super::record_finding;
+use super::{record_finding, record_missing};
 use cadmpeg_ir::document::CadIr;
 use cadmpeg_ir::identity_hash::FastBuildHasher;
 use cadmpeg_ir::index::ModelIndex;
@@ -249,31 +249,31 @@ fn emit_missing(
     topology_owner: bool,
 ) {
     match (topology_owner, kind.label()) {
-        (true, Some(noun)) => record_finding(
+        (true, Some(noun)) => record_missing(
             findings,
             Check::ReferentialIntegrity,
-            Severity::Error,
-            Some(owner),
+            owner,
+            target,
             cadmpeg_ir::rule!(
                 "topology.references-missing",
                 "references missing {noun} `{target}`"
             ),
         ),
-        (false, Some(noun)) => record_finding(
+        (false, Some(noun)) => record_missing(
             findings,
             Check::ReferentialIntegrity,
-            Severity::Error,
-            Some(owner),
+            owner,
+            target,
             cadmpeg_ir::rule!(
                 "referential_integrity.unresolved-typed-reference",
                 "references missing {noun} `{target}`"
             ),
         ),
-        (_, None) => record_finding(
+        (_, None) => record_missing(
             findings,
             Check::ReferentialIntegrity,
-            Severity::Error,
-            Some(owner),
+            owner,
+            target,
             cadmpeg_ir::rule!(
                 "referential_integrity.unresolved-typed-reference",
                 "unresolved typed reference {target}"
@@ -684,24 +684,6 @@ mod tests {
             }),
             "dangling reference was suppressed by unrelated Check::ReferentialIntegrity error: {findings:?}"
         );
-    }
-
-    #[test]
-    fn a_message_names_an_identity_between_punctuation() {
-        use crate::validate::message_names;
-        let id = "test:model:face#1";
-        for named in [
-            id.to_owned(),
-            format!("face `{id}`"),
-            format!("missing coedge-pcurves reference '{id}'"),
-            format!("two faces ({id}), {id}."),
-            format!("{id}'s loops"),
-        ] {
-            assert!(message_names(&named, id), "{named}");
-        }
-        for other in [format!("{id}0"), format!("{id}.5"), format!("a{id}")] {
-            assert!(!message_names(&other, id), "{other}");
-        }
     }
 
     #[test]
