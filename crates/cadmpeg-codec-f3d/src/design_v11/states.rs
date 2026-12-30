@@ -102,8 +102,7 @@ use std::hash::BuildHasher;
 
 use cadmpeg_asm::history::{ExecutionAuthority, MemoryLedger, MemoryReservation};
 use cadmpeg_core::decode::{
-    u64_from_index, AtomicWorkPool, DecodeArena, DecodeContext, DecodeTrace, ForkOptions, Forked,
-    WorkBudget,
+    u64_from_index, AtomicWorkPool, DecodeArena, DecodeContext, DecodeTrace, WorkBudget,
 };
 use cadmpeg_core::parallelism::Schedule;
 use cadmpeg_core::CodecError;
@@ -4913,7 +4912,6 @@ impl<'r> Reader<'r, '_> {
         config: &mut ReadsConfig<'_>,
     ) -> Result<Vec<WalkId>, ReadAbort> {
         const WINDOW: u64 = 64 << 20;
-        const NORMAL_WINDOW: u64 = 16 << 20;
         const HEAVY_BYTES: usize = 4 << 20;
         const SPECULATIVE_LEDGER_BYTES: u64 = 256 << 20;
         const PASS1_TIER2_TRIM_BYTES: u64 = 192 << 20;
@@ -5142,18 +5140,16 @@ impl<'r> Reader<'r, '_> {
             .map(|&i| histories[i].blob.len())
             .max()
             .unwrap_or(0);
+        #[cfg(test)]
         let (heavy_concurrent, heavy_wave_cap) =
+            heavy_concurrency_plan(workers, remaining_heavy.len(), max_heavy_blob);
+        #[cfg(not(test))]
+        let (heavy_concurrent, _) =
             heavy_concurrency_plan(workers, remaining_heavy.len(), max_heavy_blob);
         #[cfg(test)]
         if remaining_heavy.len() >= 2 {
             MAX_HEAVY_CONCURRENT_SEEN.fetch_max(heavy_concurrent, Relaxed);
         }
-        let mut options = ForkOptions {
-            workers: workers.max(1),
-            max_inflight_weight: Some(NORMAL_WINDOW),
-        }
-        .with_heavy_weight(u64_from_index(HEAVY_BYTES));
-        options.max_heavy_concurrent = heavy_concurrent;
         let active_pool = crate::archive_pool::active_pool();
         if config.authority == ExecutionAuthority::GlobalCoordinator {
             if let Some((pool, _)) = &active_pool {
@@ -5165,129 +5161,20 @@ impl<'r> Reader<'r, '_> {
         // walks cannot permanently latch `serial_oversized`. Speculative workers
         // share `config.ledger` so nested member waves stay bounded together.
         let spec_budget = config.ledger.budget_bytes().min(SPECULATIVE_LEDGER_BYTES);
-        let decoupled_spec_ledger = config.authority == ExecutionAuthority::GlobalCoordinator;
+        let decoupled_spec_ledger = config.authority == ExecutionAuthority::GlobalCoordinator
+            && config.ledger.budget_bytes() >= SPECULATIVE_LEDGER_BYTES;
         let speculative_ledger = if decoupled_spec_ledger {
             MemoryLedger::with_budget(spec_budget)
         } else {
             config.ledger.clone()
         };
 
-        let mut held_heavy: BTreeMap<usize, Forked<SpeculativeOutcome>> = BTreeMap::new();
-        let mut held_normal: BTreeMap<usize, Forked<SpeculativeOutcome>> = BTreeMap::new();
+        let mut held_heavy: BTreeMap<usize, HeldFork> = BTreeMap::new();
+        let mut held_normal: BTreeMap<usize, HeldFork> = BTreeMap::new();
         let mut wave_aborted_by_refusal = false;
         let mut serial_oversized = false;
         let mut first_wave = true;
         let step = (2 * workers.max(1)).clamp(16, 32);
-
-        let speculate_batch = |batch: &[usize],
-                               reach_val: usize,
-                               work_rem: usize,
-                               rev_rem: usize,
-                               spec_ledger: &MemoryLedger|
-         -> (Vec<(usize, Forked<SpeculativeOutcome>)>, bool) {
-            #[cfg(test)]
-            WAVE_LAUNCHES.fetch_add(1, Relaxed);
-
-            let batch_heavy_count = batch
-                .iter()
-                .filter(|&&i| histories[i].blob.len() >= HEAVY_BYTES)
-                .count();
-            let active_heavy = heavy_concurrent.min(batch_heavy_count).max(1);
-            let heavy_inner_workers = if active_heavy <= 1 {
-                outer_workers.max(1)
-            } else {
-                heavy_inner_workers_for(outer_workers, active_heavy)
-            };
-            let shared = AtomicUsize::new(reach_val);
-            let state_pool = Arc::new(AtomicWorkPool::new(work_rem, workers));
-            let revision_pool = Arc::new(AtomicWorkPool::new(rev_rem, workers));
-            let forks = self.ctx.fork_each_with(
-                options,
-                batch,
-                |&index| u64_from_index(histories[index].blob.len()),
-                |local, &index| {
-                    crate::archive_pool::with_optional_active_pool(active_pool.as_ref(), || {
-                        active_outer.fetch_add(1, Relaxed);
-                        let _guard = OuterGuard(&active_outer);
-                        let local_reader = stored_states::StateReader::with_budget(
-                            ir.tolerances,
-                            WorkBudget::drawing_from(&state_pool, work_rem),
-                        );
-                        let local_revision =
-                            Rc::new(WorkBudget::drawing_from(&revision_pool, rev_rem));
-                        let active = active_outer.load(Relaxed).max(1);
-                        let is_heavy_item = histories[index].blob.len() >= HEAVY_BYTES;
-                        let item_workers = if is_heavy_item {
-                            heavy_inner_workers
-                        } else if active < outer_workers && batch.len() < outer_workers {
-                            (outer_workers / active).clamp(1, 4)
-                        } else {
-                            1
-                        };
-                        let attempt = read(
-                            local,
-                            &local_reader,
-                            &local_revision,
-                            index,
-                            Reach(shared.load(Relaxed)),
-                            Some(&shared),
-                            item_workers,
-                        )
-                        .ok()?;
-                        if local.resource_refusal().is_some()
-                            || local_reader.work.exhausted()
-                            || local_revision.exhausted()
-                        {
-                            return None;
-                        }
-                        let stored_walk = attempt.walk;
-                        let est_bytes = estimate_walk_bytes_with_trace_estimate(
-                            &stored_walk,
-                            SPECULATIVE_TRACE_PAD_BYTES,
-                        );
-                        let reservation = match spec_ledger.try_reserve(est_bytes) {
-                            Some(res) => res,
-                            None => {
-                                let retried = if decoupled_spec_ledger {
-                                    None
-                                } else {
-                                    if let Some((pool, _)) = &active_pool {
-                                        pool.evict_unpinned_to_fit(est_bytes);
-                                    }
-                                    spec_ledger.try_reserve(est_bytes)
-                                };
-                                match retried {
-                                    Some(res) => res,
-                                    None => {
-                                        drop(stored_walk);
-                                        #[cfg(test)]
-                                        SPECULATIVE_RESERVATION_DENIALS.fetch_add(1, Relaxed);
-                                        return Some(SpeculativeOutcome::ReservationDenied);
-                                    }
-                                }
-                            }
-                        };
-                        if !attempt.cancelled {
-                            shared.fetch_min(attempt.stop, Relaxed);
-                        }
-                        Some(SpeculativeOutcome::Complete(Box::new(
-                            CompletedSpeculativeWalk {
-                                walk: stored_walk,
-                                items: attempt.items,
-                                stop: attempt.stop,
-                                state_work: local_reader.work.consumed(),
-                                rev_work: local_revision.consumed(),
-                                cancelled: attempt.cancelled,
-                                reservation,
-                            },
-                        )))
-                    })
-                },
-            );
-            let complete = forks.len() == batch.len();
-            let paired = batch.iter().copied().zip(forks).collect();
-            (paired, complete)
-        };
 
         // Shared post-commit helper (single debit on PendingDebit, zero double-debit on AlreadyDebited).
         let commit_post = |reader: &stored_states::StateReader,
@@ -5371,7 +5258,7 @@ impl<'r> Reader<'r, '_> {
             if let Some(fork) = held_fork {
                 remaining_normal.remove(&index);
                 remaining_heavy.remove(&index);
-                match &fork.value {
+                match fork.outcome() {
                     SpeculativeOutcome::ReservationDenied => {
                         // Do NOT commit discarded fork's trace!
                         drop(fork);
@@ -5380,8 +5267,11 @@ impl<'r> Reader<'r, '_> {
                         let work_ok = completed.state_work <= reader.work.remaining()
                             && completed.rev_work <= revision_work.remaining();
                         if !completed.cancelled && completed.items == live_items && work_ok {
-                            match self.ctx.commit_fork_with_trace(fork) {
-                                Some((SpeculativeOutcome::Complete(completed), trace)) => {
+                            let HeldFork::Stream(stream_fork) = fork;
+                            if self.ctx.accept_trace(&stream_fork.trace) {
+                                if let SpeculativeOutcome::Complete(completed) = stream_fork.outcome
+                                {
+                                    let trace = stream_fork.trace;
                                     let CompletedSpeculativeWalk {
                                         walk,
                                         stop,
@@ -5471,10 +5361,8 @@ impl<'r> Reader<'r, '_> {
                                     out.push(walk_id);
                                     continue;
                                 }
-                                Some((SpeculativeOutcome::ReservationDenied, _)) => {}
-                                None => {
-                                    wave_aborted_by_refusal = true;
-                                }
+                            } else {
+                                wave_aborted_by_refusal = true;
                             }
                         } else {
                             if !work_ok {
@@ -5490,9 +5378,10 @@ impl<'r> Reader<'r, '_> {
                 if serial_oversized && speculative_ledger.live_bytes() <= spec_budget / 2 {
                     serial_oversized = false;
                 }
-                // Not held: launch a bounded speculative wave that commits in strict
-                // `0..histories.len()` order while prefetching up to `heavy_wave_cap`
-                // heaviest remaining histories alongside normal histories.
+                // Not held: launch a continuous streaming work-stealing dispatch that
+                // prioritizes heavy histories LPT up to `HEAVY_WAVE_RAW_BYTES_CAP` and
+                // commits ready contiguous prefix items in strict `0..histories.len()` order
+                // while workers immediately steal the next eligible history without barriers.
                 let pending_misses = remaining_normal.len() + remaining_heavy.len();
                 let in_pending =
                     remaining_normal.contains(&index) || remaining_heavy.contains(&index);
@@ -5506,96 +5395,495 @@ impl<'r> Reader<'r, '_> {
                         // discarded-value: best-effort headroom reservation before speculative wave; falls back under pressure.
                         let _ = headroom.resize(headroom_target);
                     }
-                    let wave_cap = if first_wave {
+                    let lookahead = if first_wave {
                         first_wave = false;
                         workers
                     } else {
                         step
                     };
-                    let mut batch = Vec::with_capacity(wave_cap.min(pending_misses));
-                    let mut heavy_in_wave = held_heavy.len();
-                    let mut normal_in_flight = held_normal.len();
-                    let mut heavy_raw_bytes: u64 = held_heavy
-                        .keys()
-                        .map(|&i| u64_from_index(histories[i].blob.len()))
-                        .sum();
-                    if remaining_heavy.contains(&index) {
-                        let blob_bytes = u64_from_index(histories[index].blob.len());
-                        if let Some(next_raw) = heavy_raw_bytes.checked_add(blob_bytes) {
-                            if heavy_in_wave < heavy_wave_cap
-                                && (heavy_in_wave == 0 || next_raw <= HEAVY_WAVE_RAW_BYTES_CAP)
+                    let mut heavy_queue: Vec<usize> = remaining_heavy.iter().copied().collect();
+                    heavy_queue
+                        .sort_unstable_by_key(|&i| (std::cmp::Reverse(histories[i].blob.len()), i));
+                    #[cfg(test)]
+                    let tranche_cap = if !heavy_queue.is_empty() && remaining_normal.is_empty() {
+                        heavy_wave_cap.max(1)
+                    } else {
+                        lookahead.max(1)
+                    };
+                    let normal_queue: BTreeSet<usize> = remaining_normal.iter().copied().collect();
+                    let dispatch = std::sync::Mutex::new(StreamDispatch {
+                        heavy_queue,
+                        normal_queue,
+                        completed: BTreeMap::new(),
+                        running_heavy: 0,
+                        running_heavy_raw: 0,
+                        normal_inflight_weight: 0,
+                        active_workers: 0,
+                        live_helpers: 0,
+                        started_helpers: 0,
+                        next_commit: index,
+                        lookahead,
+                        #[cfg(test)]
+                        tranche_claimed: 0,
+                        #[cfg(test)]
+                        tranche_cap,
+                        stop: false,
+                    });
+                    let state_cv = std::sync::Condvar::new();
+                    let work_rem = reader.work.remaining();
+                    let rev_rem = revision_work.remaining();
+                    let shared = AtomicUsize::new(reach.0);
+                    let state_pool = Arc::new(AtomicWorkPool::new(work_rem, workers));
+                    let revision_pool = Arc::new(AtomicWorkPool::new(rev_rem, workers));
+                    let origin_checkpoint = self.ctx.checkpoint();
+                    let spec_ledger = &speculative_ledger;
+                    let pool_helpers = if workers > 1 { workers.abs_diff(1) } else { 0 }
+                        .min(cadmpeg_core::parallelism::available_helpers());
+                    let active_pool_ref = active_pool.as_ref();
+                    if pool_helpers == 0 {
+                        remaining_normal.remove(&index);
+                        remaining_heavy.remove(&index);
+                    } else {
+                        #[cfg(test)]
+                        WAVE_LAUNCHES.fetch_add(1, Relaxed);
+
+                        let worker_loop = || {
                             {
-                                batch.push(index);
-                                heavy_in_wave += 1;
-                                heavy_raw_bytes = next_raw;
+                                let mut st = dispatch
+                                    .lock()
+                                    .unwrap_or_else(std::sync::PoisonError::into_inner);
+                                st.started_helpers += 1;
+                                st.live_helpers += 1;
                             }
-                        }
-                    } else if remaining_normal.contains(&index) {
-                        batch.push(index);
-                        normal_in_flight += 1;
-                    }
-                    if batch.len() < wave_cap && heavy_in_wave < heavy_wave_cap {
-                        let mut heavy_candidates: Vec<usize> = remaining_heavy
-                            .iter()
-                            .copied()
-                            .filter(|&i| i != index)
-                            .collect();
-                        heavy_candidates.sort_unstable_by_key(|&i| {
-                            (std::cmp::Reverse(histories[i].blob.len()), i)
-                        });
-                        for candidate in heavy_candidates {
-                            if batch.len() >= wave_cap || heavy_in_wave >= heavy_wave_cap {
-                                break;
-                            }
-                            let blob_bytes = u64_from_index(histories[candidate].blob.len());
-                            let Some(next_raw) = heavy_raw_bytes.checked_add(blob_bytes) else {
-                                continue;
+                            state_cv.notify_all();
+                            let _helper_guard = HelperGuard {
+                                dispatch: &dispatch,
+                                cv: &state_cv,
                             };
-                            if heavy_in_wave > 0 && next_raw > HEAVY_WAVE_RAW_BYTES_CAP {
+                            loop {
+                                let claimed = {
+                                    let mut st = dispatch
+                                        .lock()
+                                        .unwrap_or_else(std::sync::PoisonError::into_inner);
+                                    st.claim(histories, heavy_concurrent, outer_workers)
+                                };
+                                let Some(claimed) = claimed else {
+                                    return;
+                                };
+                                #[cfg(test)]
+                                if claimed.new_tranche {
+                                    WAVE_LAUNCHES.fetch_add(1, Relaxed);
+                                }
+                                let result = crate::archive_pool::with_optional_active_pool(
+                                    active_pool_ref,
+                                    || {
+                                        active_outer.fetch_add(1, Relaxed);
+                                        let _guard = OuterGuard(&active_outer);
+                                        let local_arena = DecodeArena::new();
+                                        let local = origin_checkpoint.resume(&local_arena);
+                                        let local_reader = stored_states::StateReader::with_budget(
+                                            ir.tolerances,
+                                            WorkBudget::drawing_from(&state_pool, work_rem),
+                                        );
+                                        let local_revision = Rc::new(WorkBudget::drawing_from(
+                                            &revision_pool,
+                                            rev_rem,
+                                        ));
+                                        let attempt = read(
+                                            &local,
+                                            &local_reader,
+                                            &local_revision,
+                                            claimed.index,
+                                            Reach(shared.load(Relaxed)),
+                                            Some(&shared),
+                                            claimed.item_workers,
+                                        )
+                                        .ok()?;
+                                        let trace = local.take_trace();
+                                        if trace.is_refused()
+                                            || local.resource_refusal().is_some()
+                                            || local_reader.work.exhausted()
+                                            || local_revision.exhausted()
+                                        {
+                                            return None;
+                                        }
+                                        let stored_walk = attempt.walk;
+                                        let est_bytes = estimate_walk_bytes_with_trace_estimate(
+                                            &stored_walk,
+                                            SPECULATIVE_TRACE_PAD_BYTES,
+                                        );
+                                        let reservation = match spec_ledger.try_reserve(est_bytes) {
+                                            Some(res) => res,
+                                            None => {
+                                                let retried = if decoupled_spec_ledger {
+                                                    None
+                                                } else {
+                                                    if let Some((pool, _)) = active_pool_ref {
+                                                        pool.evict_unpinned_to_fit(est_bytes);
+                                                    }
+                                                    spec_ledger.try_reserve(est_bytes)
+                                                };
+                                                match retried {
+                                                    Some(res) => res,
+                                                    None => {
+                                                        drop(stored_walk);
+                                                        #[cfg(test)]
+                                                        SPECULATIVE_RESERVATION_DENIALS
+                                                            .fetch_add(1, Relaxed);
+                                                        return Some(CompletedStreamFork {
+                                                    outcome: SpeculativeOutcome::ReservationDenied,
+                                                    trace,
+                                                });
+                                                    }
+                                                }
+                                            }
+                                        };
+                                        if !attempt.cancelled {
+                                            shared.fetch_min(attempt.stop, Relaxed);
+                                        }
+                                        Some(CompletedStreamFork {
+                                            outcome: SpeculativeOutcome::Complete(Box::new(
+                                                CompletedSpeculativeWalk {
+                                                    walk: stored_walk,
+                                                    items: attempt.items,
+                                                    stop: attempt.stop,
+                                                    state_work: local_reader.work.consumed(),
+                                                    rev_work: local_revision.consumed(),
+                                                    cancelled: attempt.cancelled,
+                                                    reservation,
+                                                },
+                                            )),
+                                            trace,
+                                        })
+                                    },
+                                );
+                                {
+                                    let mut st = dispatch
+                                        .lock()
+                                        .unwrap_or_else(std::sync::PoisonError::into_inner);
+                                    st.completed.insert(claimed.index, result);
+                                    if claimed.is_heavy {
+                                        st.running_heavy = st.running_heavy.abs_diff(1);
+                                        st.running_heavy_raw =
+                                            st.running_heavy_raw.abs_diff(claimed.blob_bytes);
+                                    } else {
+                                        st.normal_inflight_weight =
+                                            st.normal_inflight_weight.abs_diff(claimed.blob_bytes);
+                                    }
+                                    st.active_workers = st.active_workers.abs_diff(1);
+                                }
+                                state_cv.notify_all();
+                            }
+                        };
+
+                        let mut stream_abort: Option<ReadAbort> = None;
+                        cadmpeg_core::parallelism::join_pool(pool_helpers, &worker_loop, || {
+                            loop {
+                                // 1. Drain any ready contiguous prefix items while workers steal more.
+                                let mut drained_any = false;
+                                while out.len() < histories.len() && stream_abort.is_none() {
+                                    let cur_idx = out.len();
+                                    let (cur_key, cur_live_items, _) = build_key(cur_idx, reach);
+
+                                    // Live Memo Hit commits immediately without waiting on workers.
+                                    if let Some(memo_walk_id) = memo.get(&cur_key) {
+                                        if let Some(stored) = arena.get(memo_walk_id) {
+                                            let state_work = stored.state_work_used;
+                                            let rev_work = stored.rev_work_used;
+                                            if state_work <= reader.work.remaining()
+                                                && rev_work <= revision_work.remaining()
+                                                && self.ctx.accept_trace(&stored.trace)
+                                            {
+                                                let stop = recompute_stop(
+                                                    &stored.outcome,
+                                                    &cur_live_items,
+                                                    cur_idx,
+                                                );
+                                                held_normal.remove(&cur_idx);
+                                                held_heavy.remove(&cur_idx);
+                                                remaining_normal.remove(&cur_idx);
+                                                remaining_heavy.remove(&cur_idx);
+                                                memo.record_hit();
+                                                commit_post(
+                                                    &reader,
+                                                    &revision_work,
+                                                    &mut reach,
+                                                    WorkAccounting::PendingDebit {
+                                                        state: state_work,
+                                                        revision: rev_work,
+                                                    },
+                                                    stop,
+                                                    memo_walk_id,
+                                                    cur_key,
+                                                    false,
+                                                    config.memo_enabled,
+                                                    arena,
+                                                    memo,
+                                                );
+                                                out.push(memo_walk_id);
+                                                let mut st = dispatch.lock().unwrap_or_else(
+                                                    std::sync::PoisonError::into_inner,
+                                                );
+                                                st.next_commit = out.len();
+                                                drained_any = true;
+                                                continue;
+                                            }
+                                        }
+                                    }
+
+                                    let ready = {
+                                        let mut st = dispatch
+                                            .lock()
+                                            .unwrap_or_else(std::sync::PoisonError::into_inner);
+                                        st.completed.remove(&cur_idx)
+                                    };
+                                    let Some(ready_opt) = ready else {
+                                        break;
+                                    };
+                                    remaining_normal.remove(&cur_idx);
+                                    remaining_heavy.remove(&cur_idx);
+                                    drained_any = true;
+                                    let Some(stream_fork) = ready_opt else {
+                                        wave_aborted_by_refusal = true;
+                                        let mut st = dispatch
+                                            .lock()
+                                            .unwrap_or_else(std::sync::PoisonError::into_inner);
+                                        st.stop = true;
+                                        break;
+                                    };
+                                    match stream_fork.outcome {
+                                        SpeculativeOutcome::ReservationDenied => {
+                                            drop(stream_fork);
+                                            let mut st = dispatch
+                                                .lock()
+                                                .unwrap_or_else(std::sync::PoisonError::into_inner);
+                                            st.stop = true;
+                                            break;
+                                        }
+                                        SpeculativeOutcome::Complete(completed) => {
+                                            let work_ok = completed.state_work
+                                                <= reader.work.remaining()
+                                                && completed.rev_work <= revision_work.remaining();
+                                            if !completed.cancelled
+                                                && completed.items == cur_live_items
+                                                && work_ok
+                                                && self.ctx.accept_trace(&stream_fork.trace)
+                                            {
+                                                let trace = stream_fork.trace;
+                                                let CompletedSpeculativeWalk {
+                                                    walk,
+                                                    stop,
+                                                    state_work,
+                                                    rev_work,
+                                                    reservation: spec_reservation,
+                                                    ..
+                                                } = *completed;
+                                                let actual_bytes =
+                                                    estimate_walk_bytes(&walk, &trace);
+                                                // Immediately release speculative reservation upon commit!
+                                                drop(spec_reservation);
+                                                let reservation = loop {
+                                                    if let Some(res) =
+                                                        config.ledger.try_reserve(actual_bytes)
+                                                    {
+                                                        break res;
+                                                    }
+                                                    if let Some((pool, _)) = &active_pool {
+                                                        if pool.evict_unpinned_to_fit(actual_bytes)
+                                                            > 0
+                                                        {
+                                                            if let Some(res) = config
+                                                                .ledger
+                                                                .try_reserve(actual_bytes)
+                                                            {
+                                                                break res;
+                                                            }
+                                                        }
+                                                    }
+                                                    if headroom.bytes() > 0 {
+                                                        headroom.shrink(0);
+                                                        if let Some(res) =
+                                                            config.ledger.try_reserve(actual_bytes)
+                                                        {
+                                                            break res;
+                                                        }
+                                                    }
+                                                    let current_out: FastSet<WalkId> =
+                                                        out.iter().copied().collect();
+                                                    let mut protected = current_out.clone();
+                                                    if !config.pass1_spilled {
+                                                        protected.extend(
+                                                            config.protected_roots.iter().copied(),
+                                                        );
+                                                    }
+                                                    if memo.evict_unrooted(&protected, arena) > 0 {
+                                                        continue;
+                                                    }
+                                                    match config.authority {
+                                                        ExecutionAuthority::SpeculativeWorker => {
+                                                            stream_abort =
+                                                                Some(ReadAbort::ReservationDenied);
+                                                            break config
+                                                                .ledger
+                                                                .reserve_mandatory(0);
+                                                        }
+                                                        ExecutionAuthority::GlobalCoordinator => {
+                                                            if (config.on_pressure)(
+                                                                arena,
+                                                                memo,
+                                                                &current_out,
+                                                            ) {
+                                                                config.pass1_spilled = true;
+                                                                if let Some(res) = config
+                                                                    .ledger
+                                                                    .try_reserve(actual_bytes)
+                                                                {
+                                                                    break res;
+                                                                }
+                                                            }
+                                                            break config
+                                                                .ledger
+                                                                .reserve_mandatory(actual_bytes);
+                                                        }
+                                                    }
+                                                };
+                                                if stream_abort.is_some() {
+                                                    let mut st = dispatch.lock().unwrap_or_else(
+                                                        std::sync::PoisonError::into_inner,
+                                                    );
+                                                    st.stop = true;
+                                                    break;
+                                                }
+                                                let cacheable = !trace.is_refused()
+                                                    && self.ctx.resource_refusal().is_none();
+                                                match arena.insert(StoredWalk {
+                                                    outcome: walk,
+                                                    state_work_used: state_work,
+                                                    rev_work_used: rev_work,
+                                                    trace,
+                                                    reservation,
+                                                }) {
+                                                    Ok(walk_id) => {
+                                                        memo.record_miss();
+                                                        commit_post(
+                                                            &reader,
+                                                            &revision_work,
+                                                            &mut reach,
+                                                            WorkAccounting::PendingDebit {
+                                                                state: state_work,
+                                                                revision: rev_work,
+                                                            },
+                                                            Some(stop),
+                                                            walk_id,
+                                                            cur_key,
+                                                            cacheable,
+                                                            config.memo_enabled,
+                                                            arena,
+                                                            memo,
+                                                        );
+                                                        out.push(walk_id);
+                                                        let mut st =
+                                                            dispatch.lock().unwrap_or_else(
+                                                                std::sync::PoisonError::into_inner,
+                                                            );
+                                                        st.next_commit = out.len();
+                                                    }
+                                                    Err(err) => {
+                                                        stream_abort = Some(err.into());
+                                                        let mut st =
+                                                            dispatch.lock().unwrap_or_else(
+                                                                std::sync::PoisonError::into_inner,
+                                                            );
+                                                        st.stop = true;
+                                                        break;
+                                                    }
+                                                }
+                                            } else {
+                                                if !work_ok
+                                                    || (!completed.cancelled
+                                                        && completed.items == cur_live_items)
+                                                {
+                                                    wave_aborted_by_refusal = true;
+                                                }
+                                                drop(completed);
+                                                let mut st = dispatch.lock().unwrap_or_else(
+                                                    std::sync::PoisonError::into_inner,
+                                                );
+                                                st.stop = true;
+                                                break;
+                                            }
+                                        }
+                                    }
+                                }
+
+                                // 2. Wait for running/starting helpers or finish once all helpers exit.
+                                let st = dispatch
+                                    .lock()
+                                    .unwrap_or_else(std::sync::PoisonError::into_inner);
+                                let mut st = st;
+                                if stream_abort.is_some() {
+                                    st.stop = true;
+                                }
+                                if st.live_helpers == 0 && st.active_workers == 0 {
+                                    if st.started_helpers == 0
+                                        && st.completed.is_empty()
+                                        && !st.stop
+                                    {
+                                        // Wait briefly for spawned pool helpers to wake up before falling back.
+                                        let (_guard, timeout) = state_cv
+                                            .wait_timeout(st, std::time::Duration::from_millis(20))
+                                            .unwrap_or_else(std::sync::PoisonError::into_inner);
+                                        if timeout.timed_out() {
+                                            break;
+                                        }
+                                        continue;
+                                    }
+                                    break;
+                                }
+                                if !drained_any && !st.completed.contains_key(&out.len()) {
+                                    let _guard = state_cv
+                                        .wait(st)
+                                        .unwrap_or_else(std::sync::PoisonError::into_inner);
+                                }
+                            }
+                        });
+
+                        let final_dispatch = dispatch
+                            .into_inner()
+                            .unwrap_or_else(std::sync::PoisonError::into_inner);
+                        let mut had_any_completed = false;
+                        for (idx, ready_opt) in final_dispatch.completed {
+                            had_any_completed = true;
+                            if idx < out.len() {
                                 continue;
                             }
-                            batch.push(candidate);
-                            heavy_in_wave += 1;
-                            heavy_raw_bytes = next_raw;
-                        }
-                    }
-                    for &candidate in &remaining_normal {
-                        if batch.len() >= wave_cap
-                            || (normal_in_flight >= wave_cap && batch.len() >= 2)
-                        {
-                            break;
-                        }
-                        if candidate != index {
-                            batch.push(candidate);
-                            normal_in_flight += 1;
-                        }
-                    }
-                    if batch.len() > 1 && batch.contains(&index) {
-                        batch.sort_unstable();
-                        for &i in &batch {
-                            remaining_normal.remove(&i);
-                            remaining_heavy.remove(&i);
-                        }
-                        let (forks, complete) = speculate_batch(
-                            &batch,
-                            reach.0,
-                            reader.work.remaining(),
-                            revision_work.remaining(),
-                            &speculative_ledger,
-                        );
-                        for (idx, fork) in forks {
-                            if histories[idx].blob.len() >= HEAVY_BYTES {
-                                held_heavy.insert(idx, fork);
+                            if let Some(stream_fork) = ready_opt {
+                                remaining_normal.remove(&idx);
+                                remaining_heavy.remove(&idx);
+                                if histories[idx].blob.len() >= HEAVY_BYTES {
+                                    held_heavy.insert(idx, HeldFork::Stream(stream_fork));
+                                } else {
+                                    held_normal.insert(idx, HeldFork::Stream(stream_fork));
+                                }
                             } else {
-                                held_normal.insert(idx, fork);
+                                wave_aborted_by_refusal = true;
                             }
                         }
-                        if !complete {
-                            wave_aborted_by_refusal = true;
+                        if let Some(abort) = stream_abort {
+                            return Err(abort);
                         }
-                        continue;
+                        if !had_any_completed
+                            && out.len() == index
+                            && !held_normal.contains_key(&index)
+                            && !held_heavy.contains_key(&index)
+                        {
+                            // Pool gave 0 helpers or nothing was claimable; fall through to serial replay.
+                            remaining_normal.remove(&index);
+                            remaining_heavy.remove(&index);
+                        } else {
+                            continue;
+                        }
                     }
-                    // Single-item batch falls through to serial replay.
                 }
                 remaining_normal.remove(&index);
                 remaining_heavy.remove(&index);
@@ -7624,6 +7912,7 @@ fn heavy_concurrency_plan(
     (heavy_concurrent, heavy_wave_cap)
 }
 
+#[cfg(test)]
 fn heavy_inner_workers_for(outer_workers: usize, active_heavy: usize) -> usize {
     if outer_workers <= 1 {
         return 1;
@@ -7631,6 +7920,196 @@ fn heavy_inner_workers_for(outer_workers: usize, active_heavy: usize) -> usize {
     (outer_workers / active_heavy.max(1))
         .clamp(2, 6)
         .min(outer_workers)
+}
+
+fn dynamic_heavy_inner_workers(outer_workers: usize, active_outer: usize) -> usize {
+    if outer_workers <= 1 {
+        return 1;
+    }
+    (outer_workers / active_outer.max(1)).clamp(2, outer_workers)
+}
+
+const STREAM_NORMAL_WINDOW: u64 = 16 << 20;
+
+struct CompletedStreamFork {
+    outcome: SpeculativeOutcome,
+    trace: DecodeTrace,
+}
+
+enum HeldFork {
+    Stream(CompletedStreamFork),
+}
+
+impl HeldFork {
+    fn outcome(&self) -> &SpeculativeOutcome {
+        match self {
+            Self::Stream(fork) => &fork.outcome,
+        }
+    }
+}
+
+struct StreamDispatch {
+    heavy_queue: Vec<usize>,
+    normal_queue: BTreeSet<usize>,
+    completed: BTreeMap<usize, Option<CompletedStreamFork>>,
+    running_heavy: usize,
+    running_heavy_raw: u64,
+    normal_inflight_weight: u64,
+    active_workers: usize,
+    live_helpers: usize,
+    started_helpers: usize,
+    next_commit: usize,
+    lookahead: usize,
+    #[cfg(test)]
+    tranche_claimed: usize,
+    #[cfg(test)]
+    tranche_cap: usize,
+    stop: bool,
+}
+
+struct ClaimedItem {
+    index: usize,
+    is_heavy: bool,
+    blob_bytes: u64,
+    item_workers: usize,
+    #[cfg(test)]
+    new_tranche: bool,
+}
+
+struct HelperGuard<'a> {
+    dispatch: &'a std::sync::Mutex<StreamDispatch>,
+    cv: &'a std::sync::Condvar,
+}
+
+impl Drop for HelperGuard<'_> {
+    fn drop(&mut self) {
+        let mut st = self
+            .dispatch
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner);
+        st.live_helpers = st.live_helpers.abs_diff(1);
+        drop(st);
+        self.cv.notify_all();
+    }
+}
+
+impl StreamDispatch {
+    fn claim(
+        &mut self,
+        histories: &[History<'_>],
+        heavy_concurrent: usize,
+        outer_workers: usize,
+    ) -> Option<ClaimedItem> {
+        if self.stop {
+            return None;
+        }
+        // 1. Prioritize heavy histories LPT up to `heavy_concurrent` and
+        //    `HEAVY_WAVE_RAW_BYTES_CAP`.
+        if self.running_heavy < heavy_concurrent && !self.heavy_queue.is_empty() {
+            let pick_pos = self.heavy_queue.iter().position(|&idx| {
+                let blob_bytes = u64_from_index(histories[idx].blob.len());
+                self.running_heavy == 0
+                    || self
+                        .running_heavy_raw
+                        .checked_add(blob_bytes)
+                        .is_some_and(|next| next <= HEAVY_WAVE_RAW_BYTES_CAP)
+            });
+            if let Some(pos) = pick_pos {
+                let index = self.heavy_queue.remove(pos);
+                let blob_bytes = u64_from_index(histories[index].blob.len());
+                let next_raw = if self.running_heavy == 0 {
+                    blob_bytes
+                } else {
+                    let Some(sum) = self.running_heavy_raw.checked_add(blob_bytes) else {
+                        self.heavy_queue.insert(pos, index);
+                        return None;
+                    };
+                    sum
+                };
+                self.running_heavy += 1;
+                self.running_heavy_raw = next_raw;
+                self.active_workers += 1;
+                // Estimate how many heavy histories can run concurrently right now
+                // so inner workers never oversubscribe (`F3`).
+                let mut fit_heavy = self.running_heavy;
+                let mut fit_raw = self.running_heavy_raw;
+                for &cand in &self.heavy_queue {
+                    if fit_heavy >= heavy_concurrent {
+                        break;
+                    }
+                    let cb = u64_from_index(histories[cand].blob.len());
+                    if let Some(next_raw) = fit_raw.checked_add(cb) {
+                        if next_raw <= HEAVY_WAVE_RAW_BYTES_CAP {
+                            fit_heavy += 1;
+                            fit_raw = next_raw;
+                        }
+                    }
+                }
+                let item_workers = dynamic_heavy_inner_workers(outer_workers, fit_heavy.max(1));
+                #[cfg(test)]
+                let new_tranche = {
+                    let crossed = self.tranche_claimed > 0
+                        && self.tranche_claimed.is_multiple_of(self.tranche_cap.max(1));
+                    self.tranche_claimed += 1;
+                    crossed
+                };
+                return Some(ClaimedItem {
+                    index,
+                    is_heavy: true,
+                    blob_bytes,
+                    item_workers,
+                    #[cfg(test)]
+                    new_tranche,
+                });
+            }
+        }
+        // 2. Claim lowest-index normal history within lookahead window and STREAM_NORMAL_WINDOW.
+        if let Some(&cand) = self.normal_queue.iter().next() {
+            let blob_bytes = u64_from_index(histories[cand].blob.len());
+            let within_lookahead = self
+                .next_commit
+                .checked_add(self.lookahead)
+                .is_none_or(|end| cand < end);
+            let next_weight = if self.normal_inflight_weight == 0 {
+                Some(blob_bytes)
+            } else {
+                self.normal_inflight_weight
+                    .checked_add(blob_bytes)
+                    .filter(|&next| next <= STREAM_NORMAL_WINDOW)
+            };
+            if within_lookahead {
+                if let Some(next_weight) = next_weight {
+                    self.normal_queue.remove(&cand);
+                    self.normal_inflight_weight = next_weight;
+                    self.active_workers += 1;
+                    let item_workers = if self.active_workers < outer_workers
+                        && self.heavy_queue.is_empty()
+                        && self.normal_queue.is_empty()
+                    {
+                        (outer_workers / self.active_workers.max(1)).clamp(1, 4)
+                    } else {
+                        1
+                    };
+                    #[cfg(test)]
+                    let new_tranche = {
+                        let crossed = self.tranche_claimed > 0
+                            && self.tranche_claimed.is_multiple_of(self.tranche_cap.max(1));
+                        self.tranche_claimed += 1;
+                        crossed
+                    };
+                    return Some(ClaimedItem {
+                        index: cand,
+                        is_heavy: false,
+                        blob_bytes,
+                        item_workers,
+                        #[cfg(test)]
+                        new_tranche,
+                    });
+                }
+            }
+        }
+        None
+    }
 }
 
 fn release_unpinned_history_raw(source: HistorySource<'_>) {
@@ -7930,4 +8409,25 @@ fn sort(topology: &mut Topology) {
         };
     }
     topology_arenas!(order);
+}
+
+#[cfg(test)]
+mod streaming_tests {
+    use super::*;
+
+    #[test]
+    fn dynamic_heavy_inner_workers_scales_solo_straggler_without_oversubscribing() {
+        assert_eq!(dynamic_heavy_inner_workers(1, 1), 1);
+        assert_eq!(dynamic_heavy_inner_workers(16, 1), 16);
+        assert_eq!(dynamic_heavy_inner_workers(16, 2), 8);
+        assert_eq!(dynamic_heavy_inner_workers(16, 3), 5);
+        assert_eq!(dynamic_heavy_inner_workers(16, 4), 4);
+        assert_eq!(dynamic_heavy_inner_workers(16, 10), 2);
+        assert_eq!(dynamic_heavy_inner_workers(2, 1), 2);
+        assert_eq!(dynamic_heavy_inner_workers(2, 4), 2);
+        // Product of active outer heavy workers and per-item inner workers never exceeds outer_workers (when active <= outer_workers / 2).
+        for active in 1..=8 {
+            assert!(active * dynamic_heavy_inner_workers(16, active) <= 16);
+        }
+    }
 }

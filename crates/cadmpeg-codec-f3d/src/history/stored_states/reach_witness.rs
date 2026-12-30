@@ -282,6 +282,22 @@ impl StringInterner {
         &self.buf[start..start + bytes.len()] == bytes
     }
 
+    #[inline]
+    fn name_matches(&self, node: NodeId, id: &str) -> bool {
+        let idx = node.index();
+        if node == NodeId::SUPER_ROOT || idx >= self.spans.len() {
+            return false;
+        }
+        let span = self.spans[idx];
+        if span.len != 0 || id.is_empty() {
+            return self.eq_name_bytes(node.0, id.as_bytes());
+        }
+        self.overflow
+            .as_deref()
+            .and_then(|ov| ov.get(id))
+            .is_some_and(|&mapped| mapped == node)
+    }
+
     fn get_or_insert_with(
         &mut self,
         id: &str,
@@ -508,6 +524,12 @@ impl WitnessReachGraph {
             witness_child_pos.push(NONE_POS);
             Ok(NodeId(raw))
         })
+    }
+
+    /// Returns whether `node` was interned with the exact identity string `id`.
+    #[inline]
+    pub(crate) fn name_matches(&self, node: NodeId, id: &str) -> bool {
+        self.names.name_matches(node, id)
     }
 
     /// Whether `node` is currently reachable from the active seed set.
