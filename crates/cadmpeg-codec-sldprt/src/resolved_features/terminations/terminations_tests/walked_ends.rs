@@ -291,7 +291,7 @@ fn heights(references: Vec<Option<WalkedEndTarget>>, bytes: &[u8], end: usize) -
 #[test]
 fn a_walked_end_has_the_plane_of_the_face_of_another_document_that_it_stores() {
     let first_height = |target, bytes: &[u8], end| heights(vec![Some(target)], bytes, end)[0];
-    let lead = vec![0; 30];
+    let lead = [0; 30];
     let flat = stored(&flat_sheet([0.0, 0.0, 0.25]));
     let one = [&lead[..], &flat].concat();
     let end = 120 + one.len();
