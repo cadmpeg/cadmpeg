@@ -138,6 +138,10 @@ impl Family {
         }
     }
 
+    pub(crate) const fn is_drawing_content(self) -> bool {
+        !matches!(self, Self::Application)
+    }
+
     pub(crate) const fn type_name(self) -> &'static str {
         match self {
             Self::Document => "DlDocDcSegmentType",
@@ -393,12 +397,15 @@ impl<'a> SegmentDescriptor<'a> {
     }
 
     pub(crate) fn readable_version(&self) -> Option<u8> {
-        self.version_major().filter(|&version| {
-            crate::pmdc::record_version_supported(version)
-                && (matches!(self.kind, SegmentKind::PmDc | SegmentKind::PmBRep)
-                    || !crate::pmdc::class_offsets::stores_class_offsets(version))
-        })
+        self.version_major()
+            .filter(|&version| readable_version_for(self.kind.label(), version))
     }
+}
+
+pub(crate) fn readable_version_for(kind: &str, version: u8) -> bool {
+    crate::pmdc::record_version_supported(version)
+        && (matches!(kind, "pm_dc" | "pm_brep")
+            || !crate::pmdc::class_offsets::stores_class_offsets(version))
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -854,7 +861,7 @@ fn document_kind_for_segments(segments: &[SegmentDescriptor<'_>]) -> DocumentKin
     let has_drawing = segments.iter().any(|segment| {
         matches!(
             segment.kind,
-            SegmentKind::Drawing(family) if family != Family::Application
+            SegmentKind::Drawing(family) if family.is_drawing_content()
         )
     });
     let has_presentation = segments
@@ -1615,10 +1622,6 @@ mod tests {
 
     #[test]
     fn class_offset_brep_kernel_links_reach_their_own_reader() {
-        const KERNEL_LINK: [u8; 16] = [
-            0x21, 0x75, 0x0f, 0xcc, 0xd1, 0x11, 0x27, 0x80, 0xe3, 0x86, 0x19, 0x96, 0x22, 0x59,
-            0x01, 0x7a,
-        ];
         let mut plain = Vec::new();
         push_fields(&mut plain, "u32:1 u16:2 u32:3");
         plain.push(0);
@@ -1632,7 +1635,10 @@ mod tests {
                 crate::test_support::test_fixtures::primary_envelope_fixture_with_brep_records(
                     &crate::test_support::test_fixtures::acis_sphere_kernel_stream(21_800),
                     &[([0x39; 16], vec![0x27; 24])],
-                    vec![(KERNEL_LINK, marked.clone())],
+                    vec![(
+                        crate::pmdc::class_offsets::KERNEL_ENTITY_LINK_TYPE,
+                        marked.clone(),
+                    )],
                     major,
                     false,
                 );

@@ -119,10 +119,14 @@ fn withdrawn_under(
 fn losses(root: &str, member: &str) -> Vec<LossNote> {
     let order = F3dLossCode::FeatureExtrudeProfileFaceOrderAssumed;
     let own_name = F3dLossCode::FeatureFaceRecipeOwnNameAssumed;
+    let note = |code: F3dLossCode, subject: &str| {
+        code.note(format!("{root} and {member} select faces."))
+            .about(subject)
+    };
     vec![
-        order.note(format!("Extrude profile group {root}: its members.")),
-        own_name.note(format!("Face operand {member} selects a face.")),
-        own_name.note(format!("Face operand {member}1 selects a face.")),
+        note(order, root),
+        note(own_name, member),
+        note(own_name, &format!("{member}1")),
     ]
 }
 

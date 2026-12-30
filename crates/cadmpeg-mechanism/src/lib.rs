@@ -14,6 +14,7 @@ mod freedom;
 mod loss;
 mod mass;
 mod mates;
+pub mod model_file;
 mod parts;
 pub mod robot;
 
@@ -533,7 +534,7 @@ fn add_articulations(ir: &mut CadIr, losses: &mut Vec<LossNote>) {
     let apart = apart(ir, &trees);
     if !apart.is_empty() {
         losses.push(MechanismLossCode::JointOutsideTree.note(format!(
-            "{} joint(s) state a motion of their first component alone, which no tree of joints holds: {}",
+            "{} joint(s) state a motion of their first component alone, which no articulation takes: {}",
             apart.len(),
             apart.join(", ")
         )));

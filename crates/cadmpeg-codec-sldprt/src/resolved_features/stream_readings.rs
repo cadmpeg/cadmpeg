@@ -429,11 +429,8 @@ pub(super) fn note_dropped_reading(
     let note = code.note(format!(
         "sketch {marker}: {reading} {}; an entity of it has no planar geometry, so the sketch is not read",
         reason.text()
-    ));
-    if !losses
-        .iter()
-        .any(|existing| existing.code == note.code && existing.message == note.message)
-    {
+    )).about(marker);
+    if !losses.contains(&note) {
         losses.push(note);
     }
 }

@@ -2,7 +2,7 @@
 //! Bind the Extrude profiles whose members select faces of a body in another
 //! component ([spec §3.1](https://github.com/cadmpeg/cadmpeg/blob/main/docs/formats/f3d.md#31-design-metadata)).
 
-use std::collections::HashMap;
+use std::collections::{HashMap, HashSet};
 
 use cadmpeg_core::decode::WorkBudget;
 use cadmpeg_core::CodecError;
@@ -62,15 +62,15 @@ pub(crate) fn bind(
         let Some(faces) = inputs.profile_faces(entered, (group, places), &members, losses)? else {
             continue;
         };
-        let mut withdrawn = vec![format!("Extrude profile group {}", group.id)];
+        let mut withdrawn = HashSet::from([group.id.clone()]);
         for operand in operands
             .iter_mut()
             .filter(|operand| selects_for(operand, group))
         {
             clear(operand);
-            withdrawn.push(format!("Face operand {}", operand.id));
+            withdrawn.insert(operand.id.clone());
         }
-        losses.retain(|loss| !withdrawn.iter().any(|name| names(&loss.message, name)));
+        losses.retain(|loss| !loss.subjects().any(|subject| withdrawn.contains(subject)));
         extrusion.profile = ProfileRef::Planar(PlanarProfileRef::Native(group.id.clone()));
         extrusion.inferred = false;
         found.extend(faces.into_iter().map(|face| (scope.id.clone(), face)));
@@ -102,14 +102,6 @@ fn placed_group<'g, 'p>(
             && selects_profile(group)
     }))?;
     Some((group, places.get(&group.id)?))
-}
-
-/// Whether `message` holds `name`, and not as the start of a longer record
-/// number.
-pub(in crate::history::extrude_target) fn names(message: &str, name: &str) -> bool {
-    message
-        .split_once(name)
-        .is_some_and(|(_, rest)| !rest.starts_with(|next: char| next.is_ascii_digit()))
 }
 
 pub(crate) fn state(scopes: &mut [DesignParameterScope], faces: LimitFaces) {

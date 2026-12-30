@@ -368,21 +368,28 @@ pub(crate) fn joint_placed_identity_occurrences<'a>(
         .count()
 }
 
+/// What the joint-placed loss of a document is about: the root of that document.
+/// A member that joins an archive moves the subject with its other ids, so the
+/// loss of the member is about another root than the loss of the host.
+const JOINT_PLACED_ROOT: &str = "f3d:model:product-definition#root";
+
 pub(crate) fn joint_placed_occurrence_loss(
     joint_placed: usize,
 ) -> Option<cadmpeg_ir::report::loss::LossNote> {
     (joint_placed != 0).then(|| {
         F3dLossCode::JointPlacedOccurrenceUnsolved.note(format!(
             "{joint_placed} inserted-design occurrence(s) store the identity and are placed by their joints; the joint-solved pose is not computed, so they are placed at the identity."
-        ))
+        )).about(JOINT_PLACED_ROOT).with_tally(joint_placed)
     })
 }
 
 fn joint_placed_count(note: &cadmpeg_ir::report::loss::LossNote) -> Option<usize> {
-    if note.code != F3dLossCode::JointPlacedOccurrenceUnsolved.kind() {
+    if note.code != F3dLossCode::JointPlacedOccurrenceUnsolved.kind()
+        || !note.is_about(JOINT_PLACED_ROOT)
+    {
         return None;
     }
-    note.message.split(' ').next()?.parse().ok()
+    note.tally()
 }
 
 pub(crate) fn release_joint_placed(
@@ -1396,7 +1403,7 @@ fn scope_limits(
     };
     let scale = match limits.kind {
         DesignAssemblyLimitKind::Angular => 1.0,
-        DesignAssemblyLimitKind::Linear => 10.0,
+        DesignAssemblyLimitKind::Linear => crate::design::parameters::DESIGN_LENGTH_TO_MILLIMETRE,
     };
     let (minimum, maximum) = ordered_limits(limits.minimum() * scale, limits.maximum() * scale)
         .ok_or_else(|| {
@@ -1631,7 +1638,7 @@ fn project_assembly_joint(
     let angle = FiniteReal::new(alignment.angle())
         .ok_or_else(|| CodecError::Malformed("joint angle must be finite".into()))?;
     let [x, y, z] = alignment.offset().map(|value| {
-        FiniteReal::new(value * 10.0)
+        FiniteReal::new(value * crate::design::parameters::DESIGN_LENGTH_TO_MILLIMETRE)
             .ok_or_else(|| CodecError::Malformed("joint translation_offset must be finite".into()))
     });
     let offset = [x?, y?, z?];
@@ -1694,9 +1701,9 @@ fn rigid_group_member_joints(
         return projected;
     };
     let angle = FiniteReal::new(alignment.angle());
-    let offset = alignment
-        .offset()
-        .map(|value| FiniteReal::new(value * 10.0));
+    let offset = alignment.offset().map(|value| {
+        FiniteReal::new(value * crate::design::parameters::DESIGN_LENGTH_TO_MILLIMETRE)
+    });
     let first_frame = super::components::neutral_transform(first.frame.transform.rows());
     let (Some(angle), [Some(x), Some(y), Some(z)], Ok(first_frame)) = (angle, offset, first_frame)
     else {
