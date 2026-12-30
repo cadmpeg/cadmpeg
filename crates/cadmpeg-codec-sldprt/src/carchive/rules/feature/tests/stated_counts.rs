@@ -58,6 +58,29 @@ fn a_body_selector_can_hold_more_than_64_identifiers() {
 }
 
 #[test]
+fn a_body_selector_with_an_identifier_word_is_recognized() {
+    let mut bytes = Vec::new();
+    push_fields(&mut bytes, "00*4 u32:1 u32:7 u32:0x1234 00*8 01 80");
+    let classes = HashMap::from([(1, "moCompSolidBody_c".into())]);
+    read_with_classes(&bytes, classes, 2, None, |reader| {
+        assert!(sketch::body_selector_at(reader, 4));
+    });
+}
+
+#[test]
+fn patternparam_restores_mate_flag_on_error() {
+    let mut bytes = Vec::new();
+    push_fields(&mut bytes, "00 00 00 00 05 00 00 00 01 80");
+    let classes = HashMap::from([(1, "moLineRef_w".into())]);
+    read_with_classes(&bytes, classes, 6, Some(12_000), |reader| {
+        reader.objs.insert(5, "moLineRef_w".into());
+        reader.st.mate = false;
+        let _ = feature::patternparam(reader);
+        assert!(!reader.st.mate, "patternparam leaked st.mate on error");
+    });
+}
+
+#[test]
 fn an_identifier_list_of_a_mark_record_can_hold_more_than_64_pairs() {
     let mut bytes = vec![0; 12];
     bytes.extend(u32::from(MORE_THAN_64).to_le_bytes());

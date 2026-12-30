@@ -661,4 +661,15 @@ mod tests {
             None
         );
     }
+
+    #[test]
+    fn thin_extrusion_classes_are_extrusions() {
+        for class in ["moBossThin_c", "moCutThin_c"] {
+            assert_eq!(native_object_class(class), NativeClassKind::Extrusion);
+            assert_eq!(
+                classify(&feature("Feature", "arbitrary", "Custom", Some(class))),
+                Some(FeatureClass::Extrude)
+            );
+        }
+    }
 }

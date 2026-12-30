@@ -658,3 +658,17 @@ fn multi_frame_chained_wrapped_stream_is_deterministic_serial_vs_parallel() {
     assert_eq!(par_unread, serial_unread);
     assert_eq!(par_usage, serial_usage);
 }
+
+#[test]
+fn a_truncated_single_wrapped_stream_reports_unread() {
+    let arena = DecodeArena::new();
+    let (ctx, _) = DecodeContext::from_root_bytes(&[], &arena, &DecodePolicy::service()).unwrap();
+    let stream = parasolid_payload("partition body", "SCH_SW_33103_11000");
+    let member = zlib_member(&stream);
+    let mut payload = wrapped_frame(&stream, &member);
+    payload.truncate(payload.len() - 4);
+
+    let extracted = crate::parasolid::extract_streams_with_offsets(&payload, &ctx).unwrap();
+    assert!(extracted.streams.is_empty());
+    assert_eq!(extracted.unread, [0..payload.len()]);
+}

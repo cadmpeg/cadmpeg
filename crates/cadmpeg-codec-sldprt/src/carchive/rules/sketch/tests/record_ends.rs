@@ -137,3 +137,58 @@ fn a_short_dimension_tail_ends_before_empty_relation_groups() {
     )));
     assert!(!ends(&format!("{handle} u16:1 u16:0 00*32")));
 }
+
+#[test]
+fn pntpntdist_records_a_layout_assumption_when_falling_back_to_34_bytes() {
+    let mut bytes = Vec::new();
+    push_fields(&mut bytes, "00*4 00 00 11*40");
+    read_with_classes(&bytes, HashMap::new(), 2, Some(12_000), |reader| {
+        reader.trace.push(crate::carchive::reader::Trace {
+            class: "sgPntPntDist".into(),
+            body: 0,
+            at: 0,
+        });
+        pntpntdist(reader).expect("fallback dimension tail");
+        assert_eq!(reader.p, 40);
+        assert_eq!(reader.layout_assumptions.len(), 1);
+    });
+}
+
+#[test]
+fn contourchooser_u32_count_form_skips_zero_before_second_ob_array() {
+    use super::super::contourchooser;
+
+    let mut bytes = Vec::new();
+    push_fields(
+        &mut bytes,
+        "u16:0 u32:0 u32:1 u32:42 u16:0 05 00 u16:0 05 00 u32:1 01 80",
+    );
+    let classes = HashMap::from([(1, "moRefPlane_c".into())]);
+    read_with_classes(&bytes, classes, 6, Some(12_000), |reader| {
+        reader.objs.insert(5, "suObArray".into());
+        let _ = contourchooser(reader).expect("chooser u32-count form");
+    });
+}
+
+#[test]
+fn sketchextref_propagates_refused_budget_from_comp_ent_group_member() {
+    use super::super::sketchextref;
+    use crate::carchive::reader::{Reader, Stop};
+    use cadmpeg_core::decode::{DecodeArena, DecodeContext, DecodePolicy};
+
+    let mut bytes = Vec::new();
+    push_fields(&mut bytes, "05 00 01 80");
+    let arena = DecodeArena::new();
+    let mut policy = DecodePolicy::desktop();
+    policy.limits.max_entities = 0;
+    let (ctx, _) = DecodeContext::from_root_bytes(&bytes, &arena, &policy).unwrap();
+    let classes = HashMap::from([(1, "moCompEdge_c".into())]);
+    let mut reader = Reader::new(&ctx, &bytes, 0, classes, 6, Some(12_000));
+    reader.objs.insert(5, "moCompEntGroup_c".into());
+    reader.trace.push(crate::carchive::reader::Trace {
+        class: "moGeneralCurveRef_w".into(),
+        body: 0,
+        at: 0,
+    });
+    assert!(matches!(sketchextref(&mut reader), Err(Stop::Refused(_))));
+}
