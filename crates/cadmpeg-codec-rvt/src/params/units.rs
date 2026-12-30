@@ -17,7 +17,8 @@ use crate::value::FieldValue;
 
 use crate::space::FEET_TO_MM;
 
-pub(crate) const FOOT_TO_M: f64 = 0.3048;
+pub(crate) const FOOT_TO_M: f64 = cadmpeg_ir::design::units::UnitSymbol::Ft.canonical().0
+    / cadmpeg_ir::design::units::UnitSymbol::M.canonical().0;
 pub(crate) const SQ_FT_TO_SQ_M: f64 = FOOT_TO_M * FOOT_TO_M;
 pub(crate) const CU_FT_TO_CU_M: f64 = FOOT_TO_M * FOOT_TO_M * FOOT_TO_M;
 const SQ_FT_TO_SQ_MM: f64 = FEET_TO_MM * FEET_TO_MM;
@@ -53,12 +54,13 @@ pub(crate) fn asset_length_to_mm(value: f64, unit: &str) -> Option<f64> {
     }
     let tail = unit.rsplit(':').next().unwrap_or(unit);
     let base = tail.split('-').next().unwrap_or(tail);
+    use cadmpeg_ir::design::units::UnitSymbol::{Cm, Ft, In, Mm, M};
     let factor = match base {
-        "millimeters" | "2" => 1.0,
-        "centimeters" | "1" => 10.0,
-        "meters" => 1_000.0,
-        "feet" | "3" => FEET_TO_MM,
-        "inches" | "6" => 25.4,
+        "millimeters" | "2" => Mm.canonical().0,
+        "centimeters" | "1" => Cm.canonical().0,
+        "meters" => M.canonical().0,
+        "feet" | "3" => Ft.canonical().0,
+        "inches" | "6" => In.canonical().0,
         _ => return None,
     };
     let mm = value * factor;

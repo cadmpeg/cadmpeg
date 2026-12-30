@@ -148,12 +148,14 @@ impl DocumentDisplayUnits {
 }
 
 fn display_unit(dimension: PmDcUnitDimension, code: i64) -> Option<DisplayUnit> {
+    use cadmpeg_ir::design::units::UnitSymbol::{Cm, Deg, In, Mm, Rad};
+    let cm = Cm.canonical().0;
     let (symbol, scale_to_internal, settled) = match (dimension, code) {
         (PmDcUnitDimension::Length, 11268) => ("cm", 1.0, false),
-        (PmDcUnitDimension::Length, 11269) => ("mm", 0.1, true),
-        (PmDcUnitDimension::Length, 11272) => ("in", 2.54, true),
-        (PmDcUnitDimension::Angle, 11278) => ("rad", 1.0, true),
-        (PmDcUnitDimension::Angle, 11279) => ("deg", std::f64::consts::PI / 180.0, true),
+        (PmDcUnitDimension::Length, 11269) => ("mm", Mm.canonical().0 / cm, true),
+        (PmDcUnitDimension::Length, 11272) => ("in", In.canonical().0 / cm, true),
+        (PmDcUnitDimension::Angle, 11278) => ("rad", Rad.canonical().0, true),
+        (PmDcUnitDimension::Angle, 11279) => ("deg", Deg.canonical().0, true),
         _ => return None,
     };
     Some(DisplayUnit {
