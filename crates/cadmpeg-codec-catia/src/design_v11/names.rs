@@ -1325,6 +1325,11 @@ impl<'r, 'a> Names<'r, 'a> {
                 return Some(cell);
             }
         }
+        if class == "GSMLoft" && key.is_empty() && sources.len() >= 2 {
+            if let Some(cell) = Self::loft_face(feature, sources, room) {
+                return Some(cell);
+            }
+        }
         let mut faces = Vec::new();
         let mut elements = Vec::new();
         for source in sources {
@@ -1551,6 +1556,28 @@ impl<'r, 'a> Names<'r, 'a> {
         };
         let role = role(record.class(), key, true)?;
         of_element(NameKind::Face, feature, Some(role), Some(element), room)
+            .map(|cell| cell.leaving_out(true))
+    }
+
+    /// A `GSMLoft` face (`key = ""`) generated from two or more sketch elements
+    /// or unassumed edge or face curves, with at least one decoded sketch
+    /// element. Section, guide, and support roles are not separated by the
+    /// naming report, so the generators are omitted and the name is marked
+    /// partial.
+    fn loft_face(feature: &FeatureId, sources: &[&Cell], room: &mut usize) -> Option<Cell> {
+        let mut has_sketch_element = false;
+        for source in sources {
+            match source {
+                Cell::Element(Some(_)) => has_sketch_element = true,
+                Cell::Element(None) => {}
+                Cell::Entity(entity)
+                    if !entity.assumed
+                        && matches!(entity.kind, Some(NameKind::Edge | NameKind::Face)) => {}
+                _ => return None,
+            }
+        }
+        has_sketch_element.then_some(())?;
+        made(generated(NameKind::Face, feature, None, None), room)
             .map(|cell| cell.leaving_out(true))
     }
 
