@@ -106,6 +106,7 @@ pub(crate) fn project(
     ir: &mut CadIr,
     spare: &mut Spare,
 ) -> Result<(), CodecError> {
+    let mut refused = Vec::new();
     container::partial_stream(ctx, snapshot, PUBLIC_ACCESS_DATA, spare, |stream| {
         let binding_count: usize = result_bodies.iter().map(Vec::len).sum();
         if binding_count == 0 {
@@ -151,11 +152,13 @@ pub(crate) fn project(
             &part_appearance_index,
             result_bodies,
             ir,
-            &mut spare.losses,
+            &mut refused,
         );
         admit_facets(ctx, facets, result_bodies, ir);
         Ok(Ok(()))
-    })
+    })?;
+    spare.losses.append(&mut refused);
+    Ok(())
 }
 
 fn admit_facets(
