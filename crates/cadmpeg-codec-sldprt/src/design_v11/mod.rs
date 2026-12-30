@@ -1533,15 +1533,14 @@ fn stated(features: &[Feature], reading: Reading) -> Result<(usize, Option<Unrea
     };
     let at = index(holder)?;
     let mut bar = features.len();
+    let suppressed =
+        |feature: &Feature| matches!(feature.suppressed, Some(Dimension::Literal(true)));
     for name in later {
         let position = index(name.clone())?;
         if position <= at {
             return Err(Unread::FeatureOutOfOrder { name });
         }
-        if !matches!(
-            features[position].suppressed,
-            Some(Dimension::Literal(true))
-        ) {
+        if !suppressed(&features[position]) {
             bar = bar.min(position);
         }
     }
@@ -1552,6 +1551,7 @@ fn stated(features: &[Feature], reading: Reading) -> Result<(usize, Option<Unrea
     };
     let unrecorded = features[at + 1..bar]
         .iter()
+        .filter(|feature| !suppressed(feature))
         .find(|feature| {
             feature
                 .name

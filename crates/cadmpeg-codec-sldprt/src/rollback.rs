@@ -502,7 +502,16 @@ fn join(chain: &MarkChain, records: &[MarkRecord], owners: &[MarkOwner]) -> Read
         });
     };
     let later = &records[index + 1..];
-    if later.iter().any(|record| main.contains(&record.mark)) {
+    // A mark on the main line precedes the current mark, so its feature is built.
+    let built = later.iter().filter(|record| main.contains(&record.mark));
+    let built = built.count();
+    if built == later.len() {
+        return match holder(&records[index]) {
+            Some(last) => Reading::End { last, recorded },
+            None => Reading::Unread(Unread::HolderUnresolved { current }),
+        };
+    }
+    if built > 0 {
         return Reading::Unread(Unread::LaterMarkOnMainLine { current });
     }
     if let Some(error) = chain.broken {
