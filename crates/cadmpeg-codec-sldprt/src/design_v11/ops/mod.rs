@@ -46,7 +46,7 @@ use super::swept::{changes_body, Context};
 use crate::history::classify::matches_alnum_ascii;
 use crate::loss::SldprtLossCode;
 use crate::records;
-pub(super) use swept::{BOOLEAN_FIELD, OWN_BOOLEAN_FIELD, UNREAD_BOOLEAN};
+pub(super) use swept::{BOOLEAN_FIELD, UNREAD_BOOLEAN};
 
 #[derive(Default)]
 pub(super) struct Foreign {
@@ -141,6 +141,8 @@ pub(super) struct Out {
     flex_trims: Vec<FeatureId>,
     /// The thickens whose side and merge follow from their words.
     thicken_words: Vec<FeatureId>,
+    /// The domes with no option byte set.
+    plain_domes: Vec<FeatureId>,
 }
 
 /// The operands whose missing reading has a loss code of its own.
@@ -371,6 +373,14 @@ impl Out {
                     NamedCount::of(&self.fillet_distances),
                 )),
             );
+        }
+        if !self.plain_domes.is_empty() {
+            notes.push(SldprtLossCode::DesignDomeFormAssumed.note(format!(
+                "{} domes set none of the option bytes that close their object: {}. Assumed: a \
+                 convex cap of the default form.",
+                self.plain_domes.len(),
+                NamedCount::of(&self.plain_domes),
+            )));
         }
         for feature in &self.planar_boundaries {
             notes.push(
@@ -936,8 +946,6 @@ pub(super) fn project(features: &mut [Feature], context: &Context<'_>) -> Out {
 /// The merge word of a thicken can stay set where no solid stands before the thicken, which then
 /// makes a new body.
 fn join_no_solid(features: &mut [Feature], context: &Context<'_>, out: &mut Out) {
-    use cadmpeg_ir::design::options::Boolean;
-
     let place = |feature: &Feature| context.order.get(&feature.id).copied();
     let solids = features
         .iter()
@@ -947,10 +955,8 @@ fn join_no_solid(features: &mut [Feature], context: &Context<'_>, out: &mut Out)
     };
     for feature in features.iter_mut() {
         let earlier = place(feature).is_some_and(|place| place <= first);
-        if let FeatureOperation::Thicken(thicken) = &mut feature.definition.operation {
-            if earlier && matches!(thicken.boolean, Some(Boolean::Apply { .. })) {
-                thicken.boolean = Some(Boolean::NewBody);
-                let path = "definition.operation.value.boolean";
+        if earlier && matches!(&feature.definition.operation, FeatureOperation::Thicken(_)) {
+            if let Some(path) = feature.definition.operation.promote_leading_new_body() {
                 out.inferred.push((feature.id.clone(), path));
             }
         }

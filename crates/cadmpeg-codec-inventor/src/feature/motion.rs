@@ -353,7 +353,7 @@ pub(crate) fn property_is_valid<'a>(
         PmDcFeaturePropertyKind::References {
             family: PmDcFeatureReferenceFamily::FeatureDimensions,
             ..
-        } => (super::FEATURE_DIMENSIONS_TYPE, None),
+        } => (crate::pmdc::class_offsets::FEATURE_DIMENSIONS_TYPE, None),
         PmDcFeaturePropertyKind::References {
             family: PmDcFeatureReferenceFamily::TransformList,
             ..
@@ -365,9 +365,13 @@ pub(crate) fn property_is_valid<'a>(
         PmDcFeaturePropertyKind::References {
             family: PmDcFeatureReferenceFamily::FaceCollection,
             ..
-        } => (super::FACE_COLLECTION_TYPE, Some(super::FACE_ITEM_TYPE)),
+        } => (
+            super::FACE_COLLECTION_TYPE,
+            Some(crate::pmdc::class_offsets::FACE_ITEM_TYPE),
+        ),
         PmDcFeaturePropertyKind::FaceItem { index_references } => {
-            return type_id_eq(id, super::FACE_ITEM_TYPE) && index_references.marker() == 2;
+            return type_id_eq(id, crate::pmdc::class_offsets::FACE_ITEM_TYPE)
+                && index_references.marker() == 2;
         }
         PmDcFeaturePropertyKind::Enumeration {
             family: PmDcFeatureEnumFamily::Motion,
@@ -381,18 +385,18 @@ pub(crate) fn property_is_valid<'a>(
         }
         PmDcFeaturePropertyKind::Boolean { .. } => {
             return type_id_eq(id, super::BOOLEAN_TYPE)
-                || type_id_eq(id, super::split::SPLIT_BOOLEAN_TYPE);
+                || type_id_eq(id, crate::pmdc::class_offsets::SPLIT_BOOLEAN_TYPE);
         }
         _ => {
             return ![
                 super::OBJECT_COLLECTION_TYPE,
-                super::FEATURE_DIMENSIONS_TYPE,
+                crate::pmdc::class_offsets::FEATURE_DIMENSIONS_TYPE,
                 super::SURFACE_BODY_TYPE,
                 super::BOOLEAN_TYPE,
                 TRANSFORM_LIST_TYPE,
                 BODY_SELECTION_TYPE,
                 super::FACE_COLLECTION_TYPE,
-                super::FACE_ITEM_TYPE,
+                crate::pmdc::class_offsets::FACE_ITEM_TYPE,
                 MOTION_MODE_TYPE,
             ]
             .into_iter()

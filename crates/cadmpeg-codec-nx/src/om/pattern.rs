@@ -194,13 +194,12 @@ impl PatternInstance {
     }
 
     pub(crate) fn from_wire(place: [u32; 2], key: u32, raw: &[u8]) -> Result<Self, &'static str> {
-        let instance = Self::read(raw)
-            .filter(|instance| instance.byte_len() == Some(raw.len()))
-            .ok_or("must contain two places and a key")?;
-        if instance.place() != place || instance.key() != key {
-            return Err("decoded place or key disagrees with its token");
-        }
-        Ok(instance)
+        super::check_wire(
+            Self::read(raw).filter(|instance| instance.byte_len() == Some(raw.len())),
+            |instance| instance.place() == place && instance.key() == key,
+            "must contain two places and a key",
+            "decoded place or key disagrees with its token",
+        )
     }
 
     /// The place in the grid of the pattern, from 0 in each direction.

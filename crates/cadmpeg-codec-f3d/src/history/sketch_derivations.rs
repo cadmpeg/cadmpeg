@@ -42,7 +42,9 @@ use crate::design::decode::meta::{
 use crate::design::decode::operands::construction_groups::{
     parse_construction_operand_group_with_offsets, ConstructionOperandGroupParse, RecordFrame,
 };
-use crate::design::decode::operands::face_operand_frames::{parse_face_operand, FaceOperandFrame};
+use crate::design::decode::operands::face_operand_frames::{
+    parse_face_operand_with_index, FaceOperandFrame, RecipeIndex,
+};
 use crate::design::decode::operands::face_sources::OperandHeaderIndex;
 use crate::design::decode::operands::limit_places::{self, LimitPlaces};
 use crate::design::decode::operands::recipe_operands::{
@@ -268,7 +270,7 @@ fn eval_derivation_job<'a>(
     state_id: i64,
     topology: &'a AsmHistoricalTopology,
     job: &PreparedDerivationJob<'_>,
-    recipes: &[ConstructionRecipe],
+    (recipes, recipe_index): (&[ConstructionRecipe], &RecipeIndex<'_>),
     caches: &mut SketchDerivationCaches<'a>,
 ) -> EvalOutcome {
     let hit = |entity: SourceEntity| SourceHit {
@@ -311,6 +313,7 @@ fn eval_derivation_job<'a>(
                 member_end: *member_end,
                 first_kind: *first_kind,
                 recipes,
+                recipe_index,
             };
             resolve_recipe_member(
                 local_ctx,
@@ -337,6 +340,7 @@ pub(super) struct SketchDerivationPrimaryOutcome {
 pub(super) struct SketchDerivationPlan<'r> {
     jobs: Vec<PreparedDerivationJob<'r>>,
     recipes: &'r [ConstructionRecipe],
+    recipe_index: RecipeIndex<'r>,
     histories: &'r [AsmHistory],
 }
 
@@ -762,6 +766,7 @@ pub(super) fn prepare_sketch_derivation_sources<'r>(
         plan: SketchDerivationPlan {
             jobs,
             recipes: inputs.recipes,
+            recipe_index: RecipeIndex::new(inputs.recipes),
             histories: inputs.histories,
         },
         requests: primary_requests,
@@ -787,7 +792,7 @@ pub(super) fn visit_sketch_derivation_primary_group(
             state_id,
             topology,
             &plan.jobs[job_idx],
-            plan.recipes,
+            (plan.recipes, &plan.recipe_index),
             &mut caches,
         );
         let projected = match (&outcome, &plan.jobs[job_idx].stored) {
@@ -814,6 +819,7 @@ pub(super) fn finish_sketch_derivation_sources(
     let SketchDerivationPlan {
         jobs,
         recipes,
+        recipe_index,
         histories,
     } = plan;
     let mut primary_outcomes: Vec<Option<EvalOutcome>> = (0..jobs.len()).map(|_| None).collect();
@@ -866,7 +872,7 @@ pub(super) fn finish_sketch_derivation_sources(
                             state_id,
                             topology,
                             &jobs[job_idx],
-                            recipes,
+                            (recipes, &recipe_index),
                             &mut caches,
                         );
                         out.push((job_idx, sib_rank, outcome));
@@ -1910,6 +1916,7 @@ struct RecipeMember<'r> {
     member_end: u64,
     first_kind: ConstructionRecipeKind,
     recipes: &'r [ConstructionRecipe],
+    recipe_index: &'r RecipeIndex<'r>,
 }
 
 fn resolve_recipe_member<'a>(
@@ -1929,11 +1936,12 @@ fn resolve_recipe_member<'a>(
         member_end,
         first_kind,
         recipes,
+        recipe_index,
     } = member;
     caches.search_exhausted = false;
     match first_kind {
         ConstructionRecipeKind::Face | ConstructionRecipeKind::BoundedFace => {
-            let Some(result) = parse_face_operand(
+            let Some(result) = parse_face_operand_with_index(
                 ctx,
                 bytes,
                 offsets,
@@ -1945,7 +1953,7 @@ fn resolve_recipe_member<'a>(
                     registered_frame: None,
                     header: member_header,
                 },
-                recipes,
+                recipe_index,
             ) else {
                 return Ok(None);
             };
