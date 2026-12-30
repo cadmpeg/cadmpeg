@@ -52,14 +52,7 @@ impl Design {
         self.parameters.walk(ctx, &mut visit)?;
         self.sheet_metal_rules.walk(ctx, &mut visit)?;
         self.programs.walk(ctx, &mut visit)?;
-        for config in &self.configurations {
-            config.walk(ctx, &mut visit)?;
-            for feature_override in config.overrides.features.values() {
-                if let Some(definition) = &feature_override.definition {
-                    definition.walk(ctx, &mut visit)?;
-                }
-            }
-        }
+        self.configurations.walk(ctx, &mut visit)?;
         self.arrangements.walk(ctx, &mut visit)?;
         self.publications.walk(ctx, &mut visit)?;
         for evaluation in &self.evaluations {

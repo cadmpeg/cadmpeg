@@ -26,8 +26,8 @@
 //!
 //! - `field: _` is the decision of the author of the entry.
 //! - The walk of a `Selection` reads its fields by name.
-//! - `Walk` shows nothing of a `Picked`, a `DefinitionOverride`, or a
-//!   `FeatureStateOverride`. The caller visits what these hold.
+//! - `Walk` shows nothing of a `Picked` or a `DefinitionOverride`. The caller
+//!   visits what these hold.
 //!
 //! The names of an entry are in walk order, which decides the order of the
 //! findings, so do not sort them.
