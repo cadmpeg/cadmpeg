@@ -324,6 +324,9 @@ pub(crate) fn decode_face_operands(
                 Some(DesignFeatureFamily::SurfaceTrim) => group.members().len() == 1,
                 _ => true,
             };
+        let is_surface_trim_tool = design_feature_family(&scope.kind())
+            == Some(DesignFeatureFamily::SurfaceTrim)
+            && is_shared_face_group;
         let is_split_face_operand = scope.kind()
             == cadmpeg_f3d_native::records::feature::scope::DesignFeatureKind::SplitFace
             && is_shared_face_group;

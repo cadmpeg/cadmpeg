@@ -5127,8 +5127,8 @@ mod pcurve_chart_tests {
                 )),
                 neutral.map(|p| {
                     Point2::new(
-                        p.u / DESIGN_LENGTH_TO_MILLIMETRE,
-                        p.v / DESIGN_LENGTH_TO_MILLIMETRE,
+                        p.u / crate::design::parameters::DESIGN_LENGTH_TO_MILLIMETRE,
+                        p.v / crate::design::parameters::DESIGN_LENGTH_TO_MILLIMETRE,
                     )
                 }),
             ),
