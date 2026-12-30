@@ -5,14 +5,17 @@
 use cadmpeg_core::decode::{u64_from_index, DecodeContext, View};
 use cadmpeg_core::CodecError;
 
-use super::assembly_operand_paths::{POSITION_PATH_WRAPPER_TYPE_GUID, WIDE_PATH_LOCATOR_TYPE_GUID};
+use super::assembly_operand_paths::WIDE_PATH_LOCATOR_TYPE_GUID;
 use super::shared_frames::rigid_transform_at;
 use crate::design::decode::meta::StreamTypes;
+use crate::design::decode::occurrence_path::{
+    parse_key_run, parse_wrapper_path, PATH_WRAPPER_TYPE_GUID,
+};
 use crate::layout::{
-    assembly_operand_path_wrapper as wrapper, component_mirror_item_prefix as item,
-    derived_instance_reference as plain_reference, indexed_design_record_header as header,
-    sketch_item_placement_base as base, sketch_item_placement_identity as identity_form,
-    sketch_item_placement_matrix as matrix_form, sketch_item_placement_path as selection,
+    component_mirror_item_prefix as item, derived_instance_reference as plain_reference,
+    indexed_design_record_header as header, sketch_item_placement_base as base,
+    sketch_item_placement_identity as identity_form, sketch_item_placement_matrix as matrix_form,
+    sketch_item_placement_path as selection,
 };
 use crate::metastream::IndexedRecordOffsets;
 use cadmpeg_f3d_native::bytes::TYPED_LOCAL_REFERENCE_LEN;
@@ -124,8 +127,10 @@ impl<'a> Reader<'a> {
         let wrapper = self.read(locator, WIDE_PATH_LOCATOR_TYPE_GUID, |frame| {
             locator_wrapper(frame, scope)
         })?;
-        let path = self.read(wrapper, POSITION_PATH_WRAPPER_TYPE_GUID, wrapped_path)?;
-        self.read(path, TYPED_OCCURRENCE_PATH_TYPE_GUID, path_keys)
+        let path = self.read(wrapper, PATH_WRAPPER_TYPE_GUID, parse_wrapper_path)?;
+        self.read(u64::from(path), TYPED_OCCURRENCE_PATH_TYPE_GUID, |frame| {
+            parse_key_run(frame).map(|(keys, _)| keys)
+        })
     }
 
     fn plane(&self, mirror: u64) -> Option<DesignComponentMirrorPlane> {
@@ -173,33 +178,6 @@ fn locator_wrapper(frame: &[u8], scope: u32) -> Option<u64> {
         let target = reference(frame, &mut at)?;
         (at.checked_add(LOCATOR_TAIL)? == frame.len()).then_some(target)
     })
-}
-
-/// The path record of a wrapper that counts one.
-fn wrapped_path(frame: &[u8]) -> Option<u64> {
-    zero_run(frame)?;
-    if View::u32_le_at(frame, wrapper::CONSTANT_ONE_WORD)? != 1 {
-        return None;
-    }
-    let mut at = wrapper::PATH_REFERENCE;
-    let target = reference(frame, &mut at)?;
-    (at == frame.len()).then_some(target)
-}
-
-fn path_keys(frame: &[u8]) -> Option<Vec<DesignOccurrenceKey>> {
-    zero_run(frame)?;
-    let count = View::u32_le_at(frame, item::PLACEMENT)?;
-    if !(1..=64).contains(&count) {
-        return None;
-    }
-    let mut at = item::PLACEMENT.checked_add(4)?;
-    let mut keys = Vec::new();
-    for _ in 0..count {
-        let (key, end) = crate::design::decode::text::occurrence_key_text(frame, at)?;
-        keys.push(key);
-        at = end;
-    }
-    Some(keys)
 }
 
 /// The plane selection and the frame of the placement of the item `mirror`.

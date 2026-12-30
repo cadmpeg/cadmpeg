@@ -191,7 +191,11 @@ def finding_rule_position(toks: list[Tok], i: int) -> bool:
         k -= 3
     if k >= 1 and toks[k].text == ":" and toks[k - 1].text == "rule":
         return True
-    if k >= 1 and (toks[k - 1].text, toks[k].text) in (("RuleName", "="), ("into_finding", "(")):
+    if k >= 1 and (toks[k - 1].text, toks[k].text) in (
+        ("RuleName", "="),
+        ("into_finding", "("),
+        ("validate_own_native", "("),
+    ):
         return True
     if toks[k].text == "," and k >= 1:
         if [tok.text for tok in toks[k - 4:k - 1]] == ["Check", ":", ":"]:

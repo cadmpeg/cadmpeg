@@ -91,7 +91,7 @@ impl<'a> Plan<'a> {
             }
         };
         let mut plan = Self::empty(ir, Some(scope));
-        let steps = steps(ir, scope, states);
+        let steps = steps(ir, scope, states, &mut plan.losses);
         let mut sketches = BTreeMap::new();
         for (at, step) in steps.iter().enumerate() {
             let name = match plan.write(ir, &steps, at, &mut sketches) {
@@ -109,7 +109,9 @@ impl<'a> Plan<'a> {
     pub(in crate::writer) fn none(ir: &'a CadIr, reason: &str) -> Self {
         let scope = ir.root_scope();
         let mut plan = Self::empty(ir, scope);
-        for step in scope.map_or_else(Vec::new, |scope| steps(ir, scope, BTreeMap::new())) {
+        for step in scope.map_or_else(Vec::new, |scope| {
+            steps(ir, scope, BTreeMap::new(), &mut plan.losses)
+        }) {
             let feature = step.feature;
             plan.losses.features.push((&feature.id, reason.to_owned()));
             plan.rows.push(step.row(ir, None));
@@ -470,6 +472,7 @@ fn steps<'a>(
     ir: &'a CadIr,
     scope: &'a DesignScope,
     mut states: BTreeMap<FeatureId, ConfiguredFeature>,
+    losses: &mut Losses<'a>,
 ) -> Vec<Step<'a>> {
     let features = ir
         .design
@@ -478,6 +481,9 @@ fn steps<'a>(
         .map(|feature| (&feature.id, feature))
         .collect::<BTreeMap<_, _>>();
     let timeline = Timelines::new(&ir.design).of(scope);
+    for problem in &timeline.problems {
+        losses.field(&scope.definition, &format!("malformed timeline: {problem}"));
+    }
     let ordered = |container: &Container| matches!(container, Container::Ordered { .. });
     let main = timeline
         .containers

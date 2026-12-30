@@ -165,6 +165,59 @@ pub(super) fn interiors_are_disjoint(
         .iter()
         .map(|rings| rings.iter().map(|ring| ScanRing::new(ring)).collect())
         .collect();
+    let mut scratch = PairScratch::default();
+    if regions.iter().all(|rings| rings[0].bounds.is_finite()) {
+        let mut order: Vec<usize> = (0..regions.len()).collect();
+        order.sort_by(|&a, &b| {
+            regions[a][0]
+                .bounds
+                .min_u
+                .total_cmp(&regions[b][0].bounds.min_u)
+                .then_with(|| a.cmp(&b))
+        });
+        for (pos, &first_index) in order.iter().enumerate() {
+            let first = &regions[first_index];
+            let first_max_u = first[0].bounds.max_u;
+            for &second_index in &order[pos + 1..] {
+                let second = &regions[second_index];
+                if second[0].bounds.min_u >= first_max_u {
+                    break;
+                }
+                if !pair_is_disjoint(first, second, points, tolerance, &mut scratch) {
+                    return false;
+                }
+            }
+        }
+    } else {
+        for (first_index, first) in regions.iter().enumerate() {
+            for second in &regions[first_index + 1..] {
+                if !pair_is_disjoint(first, second, points, tolerance, &mut scratch) {
+                    return false;
+                }
+            }
+        }
+    }
+    true
+}
+
+#[derive(Default)]
+struct PairScratch<'a> {
+    heights: Vec<f64>,
+    crossings: Vec<f64>,
+    ring_refs: Vec<&'a [Point2]>,
+    ring_boxes: Vec<super::Aabb2>,
+}
+
+fn pair_is_disjoint<'a>(
+    first: &[ScanRing<'a>],
+    second: &[ScanRing<'a>],
+    points: &[Point2],
+    tolerance: f64,
+    scratch: &mut PairScratch<'a>,
+) -> bool {
+    let Some(overlap) = first[0].bounds.interior_overlap(second[0].bounds) else {
+        return true;
+    };
     let contains = |rings: &[ScanRing<'_>], point: Point2| {
         rings[0].bounds.contains(point)
             && rings[0].contains(point)
@@ -181,54 +234,40 @@ pub(super) fn interiors_are_disjoint(
                 || clearance(point, hole.vertices) > tolerance
         })
     };
-    let mut heights = Vec::new();
-    let mut crossings = Vec::new();
-    let mut ring_refs = Vec::new();
-    let mut ring_boxes = Vec::new();
-    for (first_index, first) in regions.iter().enumerate() {
-        for second in &regions[first_index + 1..] {
-            let Some(overlap) = first[0].bounds.interior_overlap(second[0].bounds) else {
-                continue;
-            };
-            let shared_interior = |point| {
-                contains(first, point)
-                    && contains(second, point)
-                    && clear(first, point)
-                    && clear(second, point)
-            };
-            if points
-                .iter()
-                .copied()
-                .any(|point| overlap.contains(point) && shared_interior(point))
-            {
-                return false;
-            }
-            ring_refs.clear();
-            ring_boxes.clear();
-            for ring in first.iter().chain(second) {
-                ring_refs.push(ring.vertices);
-                ring_boxes.push(ring.bounds);
-            }
-            let mut disjoint = true;
-            super::visit_scanline_midpoints(
-                &ring_refs,
-                Some(&ring_boxes),
-                Some(overlap),
-                None,
-                &mut heights,
-                &mut crossings,
-                |point| {
-                    if shared_interior(point) {
-                        disjoint = false;
-                        return false;
-                    }
-                    true
-                },
-            );
-            if !disjoint {
-                return false;
-            }
-        }
+    let shared_interior = |point| {
+        contains(first, point)
+            && contains(second, point)
+            && clear(first, point)
+            && clear(second, point)
+    };
+    if points
+        .iter()
+        .copied()
+        .any(|point| overlap.contains(point) && shared_interior(point))
+    {
+        return false;
     }
-    true
+    scratch.ring_refs.clear();
+    scratch.ring_boxes.clear();
+    for ring in first.iter().chain(second) {
+        scratch.ring_refs.push(ring.vertices);
+        scratch.ring_boxes.push(ring.bounds);
+    }
+    let mut disjoint = true;
+    super::visit_scanline_midpoints(
+        &scratch.ring_refs,
+        Some(&scratch.ring_boxes),
+        Some(overlap),
+        None,
+        &mut scratch.heights,
+        &mut scratch.crossings,
+        |point| {
+            if shared_interior(point) {
+                disjoint = false;
+                return false;
+            }
+            true
+        },
+    );
+    disjoint
 }
