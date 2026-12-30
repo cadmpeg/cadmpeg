@@ -336,7 +336,7 @@ impl ProfileIndex<'_> {
                 || split_encloses(outer_ring, curve.middle())
         };
         let outside = self.by_id.values().any(|entity| {
-            let mut arranged = ArrangedEntity::from(entity);
+            let mut arranged = ArrangedEntity::from(*entity);
             arranged.point = entity.is_point();
             arranged.non_curve = self.non_curves.contains(entity.id.as_str());
             entity.sketch == context.sketch.id
