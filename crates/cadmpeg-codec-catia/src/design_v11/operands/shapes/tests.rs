@@ -218,6 +218,45 @@ fn a_trim_keeps_the_side_of_each_element() {
 }
 
 #[test]
+fn a_trim_with_a_missing_element_states_no_side() {
+    let sides = |user: NamedEntity| {
+        let result = after_surfaces(
+            user.property("OrientationPrevious", Property::Integers(vec![0]))
+                .property("OrientationNext", Property::Integers(vec![1, 1])),
+            Vec::new(),
+        );
+        operation(result.ir(), USER)["mode"]["kept"]["value"]["side"].clone()
+    };
+    let trim = |trimmed: &'static [u8]| feature("GSMTrim").list("Trimmed", trimmed);
+    assert!(!sides(trim(&[SURFACE, OTHER])).is_null());
+    assert!(sides(trim(&[SURFACE, 40, OTHER])).is_null());
+    assert!(sides(
+        trim(&[40, 41])
+            .one("Element1", SURFACE)
+            .one("Element2", OTHER)
+    )
+    .is_null());
+}
+
+#[test]
+fn a_profile_sweep_with_a_missing_first_guide_does_not_take_the_second_as_its_path() {
+    let path = |guides: &'static [u8]| {
+        let result = after_surfaces(
+            feature("GSMSweep").one("TypeObject", 30),
+            vec![
+                NamedEntity::new(30, "GSMSweepUnspec").one("PositioningInputs", 31),
+                NamedEntity::new(31, "GSMSweepUnspecPosInputs")
+                    .list("Guide", guides)
+                    .one("Profile", SURFACE),
+            ],
+        );
+        operation(result.ir(), USER)["path"].clone()
+    };
+    assert!(!path(&[OTHER]).is_null());
+    assert!(path(&[40, OTHER]).is_null());
+}
+
+#[test]
 fn an_extract_of_a_complement_keeps_its_fields_as_options() {
     let result = after_surfaces(
         feature("GSMExtract")

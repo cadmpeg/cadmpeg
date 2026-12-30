@@ -1313,14 +1313,10 @@ impl<'r, 'a> Reader<'r, 'a> {
     fn trim(&mut self, record: &NamedRecord<'a>) -> Result<Read, CodecError> {
         let mut elements = Vec::<Target>::new();
         let mut seen = BTreeSet::new();
-        let mut listed = 0_usize;
-        for trimmed in self.record_slots(record, "Trimmed") {
-            listed = listed
-                .checked_add(1)
-                .ok_or_else(|| CodecError::malformed("CATIA trim element count overflows usize"))?;
-            let Some(trimmed) = trimmed else {
-                continue;
-            };
+        let slots = self.record_slots(record, "Trimmed");
+        let listed = slots.len();
+        let whole = slots.iter().all(Option::is_some);
+        for trimmed in slots.into_iter().flatten() {
             let mut stated = if trimmed.class() == "GSMTrimElement" {
                 self.targets(trimmed, "Elements")?
             } else {
@@ -1343,7 +1339,7 @@ impl<'r, 'a> Reader<'r, 'a> {
                 );
             }
         }
-        let sides = (listed == elements.len())
+        let sides = (whole && listed == elements.len())
             .then(|| trim_sides(record, listed))
             .flatten();
         let shape = at_least(1, elements).map(|elements| Shape::Trim { elements, sides });
