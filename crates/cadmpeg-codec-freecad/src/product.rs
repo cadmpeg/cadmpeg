@@ -2293,10 +2293,9 @@ fn read_real_list<const N: usize>(
                 "product property {} has multiple {name} side entries",
                 property.id
             )),
-            real_list::EntryReadFault::Missing => CodecError::malformed(format_args!(
-                "{} references missing side entry",
-                property.id
-            )),
+            real_list::EntryReadFault::Missing(entry) => {
+                CodecError::malformed(format_args!("{} references missing {entry}", property.id))
+            }
             real_list::EntryReadFault::Payload(fault) => {
                 CodecError::malformed(format_args!("{name} {fault}"))
             }
@@ -2375,10 +2374,15 @@ fn single_value<'a>(
     name: &str,
     root: &str,
 ) -> Result<&'a crate::native::ValueRecord, CodecError> {
-    require_root(property, expected_type, name, root)?;
+    if property.type_name != expected_type {
+        return Err(CodecError::malformed(format_args!(
+            "product property {} has runtime type {}, expected {expected_type} for {name}",
+            property.id, property.type_name
+        )));
+    }
     property.sole_value(root).ok_or_else(|| {
         CodecError::malformed(format_args!(
-            "product property {} has multiple values for {name}",
+            "product property {} requires one {root} value for {name}",
             property.id
         ))
     })
@@ -2459,7 +2463,7 @@ fn element_count(property: &PropertyRecord) -> Result<u64, CodecError> {
 
 fn copy_on_change_value(property: &PropertyRecord) -> Result<NativeCopyOnChangePolicy, CodecError> {
     let raw = Enumeration::of(property)
-        .and_then(|_| property.values()[0].attributes.get("value"))
+        .and_then(|_| property.sole_value("Integer")?.attributes.get("value"))
         .ok_or_else(|| {
             CodecError::malformed(format_args!(
                 "product property {} has no enumeration value",
@@ -2488,7 +2492,7 @@ fn scale_property<'a>(
     }
     match stored(owned, "Scale", |property| {
         single_parsed_value(property, "App::PropertyFloat", "Scale", "Float", |raw| {
-            raw.parse::<f64>().ok().and_then(FiniteReal::new)
+            crate::native::parse_finite(raw).and_then(FiniteReal::new)
         })
         .map_err(|_| {
             CodecError::malformed(format_args!(

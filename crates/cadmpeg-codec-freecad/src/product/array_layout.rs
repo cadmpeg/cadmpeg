@@ -165,10 +165,7 @@ fn polar(owned: &[&PropertyRecord]) -> Result<CopyLayout, Refusal> {
     }
     let angle = property(owned, "Angle").ok_or("it stores no Angle")?;
     let degrees = single_parsed_value(angle, "App::PropertyAngle", "Angle", "Float", |value| {
-        value
-            .parse::<f64>()
-            .ok()
-            .filter(|degrees| degrees.is_finite() && *degrees != 0.0)
+        parse_finite(value).filter(|degrees| *degrees != 0.0)
     })
     .map_err(|_| Refusal::from("Angle turns no copy"))?;
     Ok(CopyLayout::Polar {

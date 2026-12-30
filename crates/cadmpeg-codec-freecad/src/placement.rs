@@ -152,9 +152,7 @@ fn placement_components_admitted(values: FiniteVector<7>) -> Option<FiniteFrame>
 const EPS_PITCH_POLE: f64 = 16.0 * f64::EPSILON;
 
 pub(crate) fn placement_axis_angle(property: &PropertyRecord) -> Option<([f64; 3], f64)> {
-    let [value] = property.values() else {
-        return None;
-    };
+    let value = property.sole_value("PropertyPlacement")?;
     let number = |name: &str| parse_finite(value.attributes.get(name)?);
     Some(([number("Ox")?, number("Oy")?, number("Oz")?], number("A")?))
 }

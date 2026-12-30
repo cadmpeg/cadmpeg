@@ -864,14 +864,7 @@ fn dependency_link(
         return false;
     }
     property.family == crate::native::PropertyFamily::Link
-        && !matches!(
-            property.type_name.as_str(),
-            "App::PropertyLinkHidden"
-                | "App::PropertyLinkListHidden"
-                | "App::PropertyLinkSubHidden"
-                | "App::PropertyLinkSubListHidden"
-                | "App::PropertyXLinkSubHidden"
-        )
+        && !property.type_name.ends_with("Hidden")
 }
 
 fn direct_spreadsheet_value<'a, 'input: 'a>(
@@ -1438,13 +1431,14 @@ fn append_operation_parameters(
                     None => (None, fallback_text),
                 };
                 known.insert(property.name.clone());
-                reads.push(stored_property_parameter(
+                reads.push(component_parameters::build_stored_parameter(
                     object,
                     Some(owner.clone()),
                     property,
-                    value,
+                    &property.name,
+                    Some(value),
                     expression,
-                    engine,
+                    engine.as_deref(),
                 )?);
                 continue;
             }
@@ -1588,8 +1582,14 @@ fn append_varset_parameters(
                 Some((engine, expression)) => (Some(engine), expression),
                 None => (None, fallback_text),
             };
-            reads.push(stored_property_parameter(
-                object, None, property, value, expression, engine,
+            reads.push(component_parameters::build_stored_parameter(
+                object,
+                None,
+                property,
+                &property.name,
+                Some(value),
+                expression,
+                engine.as_deref(),
             )?);
         }
     }
@@ -1598,38 +1598,6 @@ fn append_varset_parameters(
 
 pub(crate) fn has_real_angle(kind: &str) -> bool {
     matches!(kind, "Part::Revolution" | "PartDesign::PolarPattern")
-}
-
-fn stored_property_parameter(
-    object: &ObjectRecord,
-    owner: Option<FeatureId>,
-    property: &PropertyRecord,
-    value: StoredValue,
-    expression: String,
-    engine: Option<String>,
-) -> Result<StoredParameter, CodecError> {
-    let mut retained = BTreeMap::new();
-    if let Some(native_ref) = engine {
-        retained.insert(
-            cadmpeg_core::nonblank_literal!("expression_native_ref"),
-            native_ref,
-        );
-    }
-    Ok(StoredParameter {
-        id: parameter_id(object, ParameterPlace::Property(&property.name))?,
-        owner,
-        position: u32::try_from(property.order).map_err(|_| {
-            CodecError::malformed(format_args!(
-                "FreeCAD ordinal {} exceeds u32",
-                property.order
-            ))
-        })?,
-        name: property.name.clone(),
-        expression,
-        value: Some(value),
-        properties: retained,
-        native_ref: Some(property.id.clone()),
-    })
 }
 
 fn property_parameter(
@@ -1647,16 +1615,15 @@ fn property_parameter(
     } else {
         Some(StoredValue::Length(Length::from_assigned_real(value)))
     };
-    let mut parameter = stored_property_parameter(
+    component_parameters::build_stored_parameter(
         object,
         Some(owner),
         property,
-        StoredValue::Real(value),
+        &property.name,
+        stored,
         expression,
-        engine,
-    )?;
-    parameter.value = stored;
-    Ok(parameter)
+        engine.as_deref(),
+    )
 }
 
 struct SketchTransfer {

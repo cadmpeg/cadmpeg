@@ -13,7 +13,7 @@ use cadmpeg_ir::scalar::FiniteVector3;
 use roxmltree::Node;
 
 use crate::facts::codec_name;
-use crate::native::parse_bool;
+use crate::native::{parse_bool, parse_finite};
 
 #[derive(Clone, Copy)]
 pub(crate) enum Form {
@@ -173,6 +173,67 @@ pub(crate) fn fields(record_tag: &str) -> &'static [Field] {
         .map_or(&[], |(_, fields)| *fields)
 }
 
+const BASE_GEOMETRY: &[Field] = &[
+    field("GeomType", Form::Integer),
+    field("ExtractType", Form::Integer),
+    field("EdgeClass", Form::Integer),
+    field("HLRVisible", Form::Bool),
+    field("Reversed", Form::Bool),
+    field("Ref3D", Form::Integer),
+    field("Cosmetic", Form::Bool),
+    field("Source", Form::Integer),
+    field("SourceIndex", Form::Integer),
+    field("CosmeticTag", Form::Text),
+];
+
+const CIRCLE: &[Field] = &[field("Center", Form::Vector), field("Radius", Form::Real)];
+
+const ARC_OF_CIRCLE: &[Field] = &[
+    field("Center", Form::Vector),
+    field("Radius", Form::Real),
+    field("Start", Form::Vector),
+    field("End", Form::Vector),
+    field("Middle", Form::Vector),
+    field("StartAngle", Form::Real),
+    field("EndAngle", Form::Real),
+    field("Clockwise", Form::Bool),
+    field("Large", Form::Bool),
+];
+
+const GENERIC: &[Field] = &[field(
+    "Points",
+    Form::Items {
+        count: "PointsCount",
+        item: "Point",
+        form: &Form::Vector,
+    },
+)];
+
+/// The `BaseGeom` and branch-specific fields that follow `GeometryType`.
+pub(crate) fn geometry_fields(kind: i64) -> Option<(&'static [Field], &'static [Field])> {
+    let shape = match kind {
+        1 => CIRCLE,
+        2 => ARC_OF_CIRCLE,
+        7 => GENERIC,
+        _ => return None,
+    };
+    Some((BASE_GEOMETRY, shape))
+}
+
+pub(crate) fn parse_i64(node: Node<'_, '_>) -> Option<i64> {
+    node.attribute("value")?.parse().ok()
+}
+
+pub(crate) fn choice_in(record_tag: &str, field_name: &str, value: i64) -> bool {
+    fields(record_tag)
+        .iter()
+        .find(|field| field.name == field_name)
+        .is_some_and(|field| match field.form {
+            Form::Choice(last) => (0..=last).contains(&value),
+            _ => false,
+        })
+}
+
 pub(super) fn options(
     property: &str,
     record_tag: &str,
@@ -207,13 +268,10 @@ pub(super) fn options(
 fn value(node: Node<'_, '_>, form: Form) -> Option<NativeOption> {
     let text = node.attribute("value").unwrap_or_default();
     let typed = match form {
-        Form::Integer | Form::Choice(_) => text
-            .parse()
-            .ok()
-            .map(|value| NativeOption::Integer(Dimension::Literal(value))),
-        Form::Real => text
-            .parse()
-            .ok()
+        Form::Integer | Form::Choice(_) => {
+            parse_i64(node).map(|value| NativeOption::Integer(Dimension::Literal(value)))
+        }
+        Form::Real => parse_finite(text)
             .and_then(FiniteReal::new)
             .map(|value| NativeOption::Real(Dimension::Literal(value))),
         Form::Bool => parse_bool(text).map(|value| NativeOption::Bool(Dimension::Literal(value))),
@@ -232,7 +290,7 @@ fn value(node: Node<'_, '_>, form: Form) -> Option<NativeOption> {
 
 fn vector(node: Node<'_, '_>) -> Option<NativeOption> {
     let texts = ["X", "Y", "Z"].map(|name| node.attribute(name).unwrap_or_default());
-    let [x, y, z] = texts.map(|text| text.parse::<f64>().ok());
+    let [x, y, z] = texts.map(parse_finite);
     x.zip(y)
         .zip(z)
         .and_then(|((x, y), z)| FiniteVector3::new(cadmpeg_ir::math::Vector3 { x, y, z }))

@@ -79,15 +79,16 @@ impl<'l, 's, 'i> Subelements<'l, 's, 'i> {
     }
 
     pub(super) fn spread(&self, count: usize) -> Spread {
-        let mapped = self.len().max(self.unbound);
+        let slots = self.len().max(self.unbound);
+        let present = self.groups.len().max(self.unbound);
         if count == 1 {
             Spread::Whole
-        } else if mapped == 0 && (count == 0 || !self.holds_payload) {
+        } else if slots == 0 && (count == 0 || !self.holds_payload) {
             Spread::NoShape
-        } else if mapped == count {
+        } else if slots == count {
             Spread::Each
         } else {
-            Spread::Mismatch { mapped }
+            Spread::Mismatch { mapped: present }
         }
     }
 
@@ -189,5 +190,31 @@ mod tests {
             faces.at(Spread::Each, 1).collect::<Vec<_>>(),
             vec!["second-face"]
         );
+        let gapped = [
+            TopologyOccurrence {
+                property: "property".into(),
+                indexed_name: "Face",
+                source_index: 1,
+                topology_id: "first-face".into(),
+            },
+            TopologyOccurrence {
+                property: "property".into(),
+                indexed_name: "Face",
+                source_index: 3,
+                topology_id: "third-face".into(),
+            },
+        ];
+        let gapped_lookups = GuiLookups {
+            unbound: HashMap::new(),
+            shapes: ShapeIndex::new(
+                std::slice::from_ref(&property),
+                std::slice::from_ref(&payload),
+                &gapped,
+            ),
+            topology: TopologyIndex::new(&ir),
+        };
+        let gapped_faces = Subelements::of("object", Subelement::Face, &gapped_lookups).unwrap();
+        assert_eq!(gapped_faces.spread(2), Spread::Mismatch { mapped: 2 });
+        assert_eq!(gapped_faces.spread(3), Spread::Each);
     }
 }

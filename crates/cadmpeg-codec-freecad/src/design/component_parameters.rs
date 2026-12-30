@@ -41,23 +41,16 @@ pub(super) fn component<'a>(
         }
     );
     let (value, text) = match path {
-        [_] if source.type_name == "App::PropertyBool" => {
-            let value = source.sole_flag()?;
-            let text = if value { "True" } else { "False" };
-            (StoredValue::Boolean(value), text.to_owned())
-        }
-        [_] if dynamic => dynamic_component(source)?,
-        [_] if array
-            && matches!(
-                source.type_name.as_str(),
-                "App::PropertyInteger" | "App::PropertyAngle"
-            ) =>
+        [_] if source.type_name == "App::PropertyBool"
+            || ((bound || link_label) && source.type_name == "App::PropertyString")
+            || dynamic
+            || (array
+                && matches!(
+                    source.type_name.as_str(),
+                    "App::PropertyInteger" | "App::PropertyAngle"
+                )) =>
         {
             dynamic_component(source)?
-        }
-        [_] if (bound || link_label) && source.type_name == "App::PropertyString" => {
-            let text = crate::facts::attribute(source, "String")?;
-            (StoredValue::String(text.to_owned()), text.to_owned())
         }
         [_, axis @ ("x" | "y" | "z")]
             if matches!(
@@ -306,6 +299,40 @@ impl<'a> Wanted<'a> {
     }
 }
 
+pub(in crate::design) fn build_stored_parameter(
+    object: &ObjectRecord,
+    owner: Option<FeatureId>,
+    property: &PropertyRecord,
+    name: &str,
+    value: Option<StoredValue>,
+    expression: String,
+    engine: Option<&str>,
+) -> Result<StoredParameter, CodecError> {
+    let position = u32::try_from(property.order).map_err(|_| {
+        CodecError::malformed(format_args!(
+            "FreeCAD ordinal {} exceeds u32",
+            property.order
+        ))
+    })?;
+    let mut properties = BTreeMap::new();
+    if let Some(engine) = engine {
+        properties.insert(
+            cadmpeg_core::nonblank_literal!("expression_native_ref"),
+            engine.to_owned(),
+        );
+    }
+    Ok(StoredParameter {
+        id: parameter_id(object, ParameterPlace::Property(name))?,
+        owner,
+        position,
+        name: name.to_owned(),
+        expression,
+        value,
+        properties,
+        native_ref: Some(property.id.clone()),
+    })
+}
+
 pub(in crate::design) fn push_bound_parameter(
     out: &mut Vec<StoredParameter>,
     (existing, existing_owned): (&mut HashSet<ParameterId>, &mut HashSet<(FeatureId, String)>),
@@ -316,7 +343,7 @@ pub(in crate::design) fn push_bound_parameter(
     binding: Option<(&str, &str)>,
 ) -> Result<(), CodecError> {
     let id = parameter_id(object, ParameterPlace::Property(name))?;
-    if !existing.insert(id.clone()) {
+    if !existing.insert(id) {
         return Ok(());
     }
     if let Some(ref owner_id) = owner {
@@ -324,28 +351,19 @@ pub(in crate::design) fn push_bound_parameter(
             return Ok(());
         }
     }
-    let position = u32::try_from(component.source.order)
-        .map_err(|_| CodecError::malformed("FreeCAD parameter ordinal overflow"))?;
-    let mut properties = BTreeMap::new();
-    if let Some((engine, _)) = binding {
-        properties.insert(
-            cadmpeg_core::nonblank_literal!("expression_native_ref"),
-            engine.to_owned(),
-        );
-    }
-    out.push(StoredParameter {
-        id,
+    let (engine, expression) = match binding {
+        Some((engine, expression)) => (Some(engine), expression.to_owned()),
+        None => (None, component.text),
+    };
+    out.push(build_stored_parameter(
+        object,
         owner,
-        position,
-        name: name.to_owned(),
-        expression: match binding {
-            Some((_, expression)) => expression.to_owned(),
-            None => component.text,
-        },
-        value: Some(component.value),
-        properties,
-        native_ref: Some(component.source.id.clone()),
-    });
+        component.source,
+        name,
+        Some(component.value),
+        expression,
+        engine,
+    )?);
     Ok(())
 }
 

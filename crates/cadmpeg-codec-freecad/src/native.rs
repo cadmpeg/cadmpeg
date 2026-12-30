@@ -138,6 +138,24 @@ pub(crate) fn property<'a>(
         .find(|property| property.name == name)
 }
 
+pub(crate) fn sole_named_property<'a>(
+    owner: &str,
+    properties: &[&'a PropertyRecord],
+    name: &str,
+) -> Result<Option<&'a PropertyRecord>, CodecError> {
+    let mut matching = properties
+        .iter()
+        .copied()
+        .filter(|property| property.name == name);
+    let first = matching.next();
+    if matching.next().is_some() {
+        return Err(CodecError::malformed(format_args!(
+            "{owner} property {name} occurs more than once"
+        )));
+    }
+    Ok(first)
+}
+
 pub(crate) fn body_membership_property<'a>(
     properties: &[&'a PropertyRecord],
 ) -> Option<&'a PropertyRecord> {

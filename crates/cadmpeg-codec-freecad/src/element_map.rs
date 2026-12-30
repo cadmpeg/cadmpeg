@@ -1022,13 +1022,8 @@ fn parse_count(node: roxmltree::Node<'_, '_>, kind: &str) -> Result<usize, Codec
 }
 
 fn require_bool(value: &str) -> Result<bool, CodecError> {
-    match value {
-        "0" | "false" => Ok(false),
-        "1" | "true" => Ok(true),
-        _ => Err(CodecError::malformed(format_args!(
-            "invalid boolean {value:?}"
-        ))),
-    }
+    crate::native::parse_bool(value)
+        .ok_or_else(|| CodecError::malformed(format_args!("invalid boolean {value:?}")))
 }
 
 fn parse_decimal(value: &str, field: &str) -> Result<i64, CodecError> {

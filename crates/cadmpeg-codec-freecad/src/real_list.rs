@@ -116,18 +116,18 @@ pub(crate) fn read<const N: usize>(
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub(crate) enum EntryReadFault {
+pub(crate) enum EntryReadFault<'p> {
     Multiple,
-    Missing,
+    Missing(&'p str),
     Payload(RealListFault),
 }
 
 /// The groups of `N` reals from a property's sole side entry, or an empty
 /// vector when the property stores no side entry.
-pub(crate) fn read_property_list<'a, const N: usize>(
-    property: &crate::native::PropertyRecord,
+pub(crate) fn read_property_list<'p, 'a, const N: usize>(
+    property: &'p crate::native::PropertyRecord,
     lookup: impl FnOnce(&str) -> Option<View<'a>>,
-) -> Result<Vec<FiniteVector<N>>, EntryReadFault> {
+) -> Result<Vec<FiniteVector<N>>, EntryReadFault<'p>> {
     let [entry] = property.side_entries() else {
         return if property.side_entries().is_empty() {
             Ok(Vec::new())
@@ -135,7 +135,7 @@ pub(crate) fn read_property_list<'a, const N: usize>(
             Err(EntryReadFault::Multiple)
         };
     };
-    let view = lookup(entry).ok_or(EntryReadFault::Missing)?;
+    let view = lookup(entry).ok_or(EntryReadFault::Missing(entry.as_str()))?;
     read(view).map_err(EntryReadFault::Payload)
 }
 

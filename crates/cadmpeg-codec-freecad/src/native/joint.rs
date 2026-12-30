@@ -66,18 +66,19 @@ impl JointParameter {
     pub(crate) fn from_raw(name: &str, raw: String) -> Result<Self, String> {
         match ParameterKind::of(name) {
             Some(ParameterKind::Angle | ParameterKind::Length) => {
-                let value = raw
-                    .parse::<f64>()
-                    .map_err(|_| format!("joint parameter {name} has an invalid value {raw:?}"))?;
-                let value = FiniteReal::new(value).ok_or_else(|| {
-                    format!("joint parameter {name} has an invalid value {raw:?}")
-                })?;
+                let value = super::parse_finite(&raw)
+                    .and_then(FiniteReal::new)
+                    .ok_or_else(|| {
+                        format!("joint parameter {name} has an invalid value {raw:?}")
+                    })?;
                 Ok(Self::Scalar { raw, value })
             }
-            Some(ParameterKind::Boolean) => Ok(Self::Boolean {
-                value: raw == "true",
-                raw,
-            }),
+            Some(ParameterKind::Boolean) => {
+                let value = super::parse_bool(&raw).ok_or_else(|| {
+                    format!("joint parameter {name} has an invalid boolean {raw:?}")
+                })?;
+                Ok(Self::Boolean { raw, value })
+            }
             None => Ok(Self::Native { raw }),
         }
     }

@@ -6,44 +6,8 @@ use cadmpeg_core::CodecError;
 use roxmltree::Node;
 
 use super::property_value::{gui_list_count, validate_gui_records};
-use crate::drawing_formats::{field, fields, Field, Form, Place};
+use crate::drawing_formats::{fields, geometry_fields, parse_i64, Field, Form, Place};
 use crate::native::parse_bool;
-
-const BASE_GEOMETRY: &[Field] = &[
-    field("GeomType", Form::Integer),
-    field("ExtractType", Form::Integer),
-    field("EdgeClass", Form::Integer),
-    field("HLRVisible", Form::Bool),
-    field("Reversed", Form::Bool),
-    field("Ref3D", Form::Integer),
-    field("Cosmetic", Form::Bool),
-    field("Source", Form::Integer),
-    field("SourceIndex", Form::Integer),
-    field("CosmeticTag", Form::Text),
-];
-
-const CIRCLE: &[Field] = &[field("Center", Form::Vector), field("Radius", Form::Real)];
-
-const ARC_OF_CIRCLE: &[Field] = &[
-    field("Center", Form::Vector),
-    field("Radius", Form::Real),
-    field("Start", Form::Vector),
-    field("End", Form::Vector),
-    field("Middle", Form::Vector),
-    field("StartAngle", Form::Real),
-    field("EndAngle", Form::Real),
-    field("Clockwise", Form::Bool),
-    field("Large", Form::Bool),
-];
-
-const GENERIC: &[Field] = &[field(
-    "Points",
-    Form::Items {
-        count: "PointsCount",
-        item: "Point",
-        form: &Form::Vector,
-    },
-)];
 
 pub(super) fn validate_gui_techdraw_list(
     property: Node<'_, '_>,
@@ -86,19 +50,14 @@ impl Record<'_> {
         self.sequence(&mut rest, fields)?;
         if let Some(geometry) = stored.iter().find(|node| node.has_tag_name("GeometryType")) {
             let kind = self.integer(*geometry)?;
-            let shape = match kind {
-                1 => CIRCLE,
-                2 => ARC_OF_CIRCLE,
-                7 => GENERIC,
-                _ => {
-                    return Err(CodecError::NotImplemented(format!(
-                        "GUI property {} TechDraw geometry has an unsupported GeometryType",
-                        self.property_name
-                    )))
-                }
+            let Some((base_fields, shape)) = geometry_fields(kind) else {
+                return Err(CodecError::NotImplemented(format!(
+                    "GUI property {} TechDraw geometry has an unsupported GeometryType",
+                    self.property_name
+                )));
             };
             let base = rest;
-            self.sequence(&mut rest, BASE_GEOMETRY)?;
+            self.sequence(&mut rest, base_fields)?;
             if self.integer(base[0])? != kind {
                 return Err(self.error("GeometryType", "disagrees with GeomType"));
             }
@@ -177,9 +136,7 @@ impl Record<'_> {
     }
 
     fn integer(&self, node: Node<'_, '_>) -> Result<i64, CodecError> {
-        node.attribute("value")
-            .and_then(|value| value.parse().ok())
-            .ok_or_else(|| self.error(node.tag_name().name(), "is not an integer"))
+        parse_i64(node).ok_or_else(|| self.error(node.tag_name().name(), "is not an integer"))
     }
 
     fn error(&self, field: &str, detail: &str) -> CodecError {

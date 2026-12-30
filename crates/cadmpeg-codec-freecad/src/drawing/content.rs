@@ -156,17 +156,17 @@ fn scalar(node: roxmltree::Node<'_, '_>, name: &str) -> Option<f64> {
 
 /// An integer code. `1.0` and `1e0` are not codes.
 fn integer(node: roxmltree::Node<'_, '_>, name: &str) -> Option<i64> {
-    child(node, name)?.attribute("value")?.parse().ok()
+    crate::drawing_formats::parse_i64(child(node, name)?)
 }
 
 fn point(node: roxmltree::Node<'_, '_>) -> Option<FiniteVector<2>> {
-    let z = node.attribute("Z")?.parse::<f64>().ok()?;
+    let z = parse_finite(node.attribute("Z")?)?;
     if z != 0.0 {
         return None;
     }
     FiniteVector::new([
-        node.attribute("X")?.parse().ok()?,
-        node.attribute("Y")?.parse().ok()?,
+        parse_finite(node.attribute("X")?)?,
+        parse_finite(node.attribute("Y")?)?,
     ])
 }
 
@@ -239,7 +239,9 @@ fn cosmetic(node: roxmltree::Node<'_, '_>, source: CurveSource) -> Option<Drawin
 
 fn center_line(node: roxmltree::Node<'_, '_>, scale: Option<f64>) -> Option<DrawingCurve> {
     let references = integer(node, "Type")?;
-    if ![0, 1, 2].contains(&integer(node, "Mode")?) || ![0, 1, 2].contains(&references) {
+    if !crate::drawing_formats::choice_in("CenterLine", "Mode", integer(node, "Mode")?)
+        || !crate::drawing_formats::choice_in("CenterLine", "Type", references)
+    {
         return None;
     }
     let mut curve = cosmetic(node, CurveSource::CenterLine)?;

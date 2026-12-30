@@ -391,7 +391,7 @@ pub(crate) fn option(property: &PropertyRecord) -> Option<NativeOption> {
     };
     let real = |text: &str| {
         Some(NativeOption::Real(Dimension::Literal(FiniteReal::new(
-            text.parse().ok()?,
+            crate::native::parse_finite(text)?,
         )?)))
     };
     let items = |tag: &str, attribute: &str, of: &dyn Fn(&str) -> Option<NativeOption>| {
@@ -412,14 +412,13 @@ pub(crate) fn option(property: &PropertyRecord) -> Option<NativeOption> {
         | "App::PropertyInteger"
         | "App::PropertyIntegerConstraint"
         | "App::PropertyPercent" => integer(attribute(property, "Integer")?),
-        "App::PropertyLength" | "App::PropertyDistance" => Some(NativeOption::Length(
-            Dimension::Literal(Length::new(attribute(property, "Float")?.parse().ok()?)?),
-        )),
+        "App::PropertyLength" | "App::PropertyDistance" => {
+            Some(NativeOption::Length(Dimension::Literal(Length::new(
+                crate::native::parse_finite(attribute(property, "Float")?)?,
+            )?)))
+        }
         "App::PropertyAngle" => Some(NativeOption::Angle(Dimension::Literal(Angle::new(
-            attribute(property, "Float")?
-                .parse::<f64>()
-                .ok()?
-                .to_radians(),
+            crate::native::parse_finite(attribute(property, "Float")?)?.to_radians(),
         )?))),
         "App::PropertyFloat" | "App::PropertyFloatConstraint" | "App::PropertyPrecision" => {
             real(attribute(property, "Float")?)
@@ -431,7 +430,7 @@ pub(crate) fn option(property: &PropertyRecord) -> Option<NativeOption> {
         | "App::PropertyFileIncluded"
         | "App::PropertyPath"
         | "App::PropertyPersistentObject" => {
-            let tag = property.values().first()?.tag.as_str();
+            let tag = crate::property_type::property_type(kind)?.root?;
             Some(NativeOption::text(attribute(property, tag)?))
         }
         "App::PropertyVector" | "App::PropertyVectorDistance" | "App::PropertyDirection" => {

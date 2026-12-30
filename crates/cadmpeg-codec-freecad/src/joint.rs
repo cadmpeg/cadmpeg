@@ -126,11 +126,26 @@ fn grounded_object(property: &PropertyRecord) -> Result<Option<LinkTarget>, Code
         link.as_ref()
             .is_none_or(|link| link.subelements().iter().all(String::is_empty))
     };
-    match (property.type_name.as_str(), property.links()) {
-        ("App::PropertyLinkGlobal" | "App::PropertyLink", [link]) => Ok(link.clone()),
-        ("App::PropertyLinkSub", [link]) if whole(link) => Ok(link.clone()),
-        (type_name, _) => Err(CodecError::malformed(format_args!(
-            "ObjectToGround of type {type_name} does not name one object"
+    match (
+        crate::property_type::link_form(&property.type_name),
+        property.links(),
+    ) {
+        (Some(crate::property_type::LinkForm::Link), [link])
+            if matches!(
+                property.type_name.as_str(),
+                "App::PropertyLinkGlobal" | "App::PropertyLink"
+            ) =>
+        {
+            Ok(link.clone())
+        }
+        (Some(crate::property_type::LinkForm::LinkSub), [link])
+            if property.type_name == "App::PropertyLinkSub" && whole(link) =>
+        {
+            Ok(link.clone())
+        }
+        (_, _) => Err(CodecError::malformed(format_args!(
+            "ObjectToGround of type {} does not name one object",
+            property.type_name
         ))),
     }
 }
@@ -385,12 +400,12 @@ pub(crate) mod tests {
     #[test]
     fn primary_bool_values_are_retained_and_projected_exactly() {
         for (raw, expected) in [
-            ("true", true),
-            ("false", false),
-            ("1", false),
-            ("0", false),
-            ("TRUE", false),
-            ("maybe", false),
+            ("true", Some(true)),
+            ("false", Some(false)),
+            ("1", Some(true)),
+            ("0", Some(false)),
+            ("TRUE", Some(true)),
+            ("maybe", None),
         ] {
             let document = format!(
                 r#"<Document SchemaVersion="4" FileVersion="1">
@@ -418,22 +433,28 @@ pub(crate) mod tests {
                 .expect("native")
                 .arena_as::<crate::native::joint::JointRecord>("joints")
                 .expect("joints");
-            assert_eq!(joints[0].parameters().raw("Suppressed"), Some(raw));
-            assert_eq!(
-                joints[0].parameters().bool_value("Suppressed"),
-                Some(expected)
-            );
-            let restored = cadmpeg_ir::CadIr::from_json(
-                &json::to_string(result.ir()).expect("CADIR serialization"),
-            )
-            .expect("complete CADIR admission");
-            let restored_joints = restored
-                .native
-                .namespace_any("fcstd")
-                .expect("native")
-                .arena_as::<crate::native::joint::JointRecord>("joints")
-                .expect("joints");
-            assert_eq!(restored_joints[0].parameters().raw("Suppressed"), Some(raw));
+            assert_eq!(joints[0].parameters().bool_value("Suppressed"), expected);
+            if expected.is_some() {
+                assert_eq!(joints[0].parameters().raw("Suppressed"), Some(raw));
+                let restored = cadmpeg_ir::CadIr::from_json(
+                    &json::to_string(result.ir()).expect("CADIR serialization"),
+                )
+                .expect("complete CADIR admission");
+                let restored_joints = restored
+                    .native
+                    .namespace_any("fcstd")
+                    .expect("native")
+                    .arena_as::<crate::native::joint::JointRecord>("joints")
+                    .expect("joints");
+                assert_eq!(restored_joints[0].parameters().raw("Suppressed"), Some(raw));
+            } else {
+                assert_eq!(joints[0].parameters().raw("Suppressed"), None);
+                assert!(result
+                    .report()
+                    .losses
+                    .iter()
+                    .any(|loss| loss.code == crate::loss::FreecadLossCode::RecordUnreadable));
+            }
         }
     }
 
