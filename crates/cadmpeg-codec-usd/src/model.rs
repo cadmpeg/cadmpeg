@@ -255,6 +255,7 @@ const API_SCHEMAS_READ: &[&str] = &[
     "PhysicsMeshCollisionAPI",
     "PhysicsArticulationRootAPI",
     "PhysicsMaterialAPI",
+    crate::design::MATERIAL_DATA_API,
     crate::brep::solid::VERTEX_POINT_API,
     crate::brep::solid::EDGE_CURVE_API,
     crate::brep::solid::SURFACE_API,
@@ -459,6 +460,7 @@ pub(crate) fn build<'a>(
     }
     builder.own_occurrences()?;
     let pending = std::mem::take(&mut builder.pending_joints);
+    builder.materials_with_data()?;
     builder.joints(pending)?;
     builder.finish_physx()?;
     if builder.reads_design() {

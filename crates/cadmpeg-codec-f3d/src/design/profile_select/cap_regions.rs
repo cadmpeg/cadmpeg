@@ -16,6 +16,8 @@
 //! is selected when a plane parallel to the Sketch that the transition
 //! changed held the region's interior point before the transition and does
 //! not after it. Such a selection reports `feature.profile-cut-regions-assumed`.
+//! It also reports `feature.profile-cut-face-unread` when a changed face on
+//! another plane is not read.
 //!
 //! Each cap edge is drawn from a proven carrier where one exists: a straight
 //! edge whose curve axis runs along its chord, or a circle where the cap meets
@@ -35,6 +37,7 @@ pub(super) mod placed;
 pub(super) mod section_face;
 pub(super) mod spatial;
 pub(super) mod turned;
+mod unread_cut;
 
 use crate::design::geometry::profile_notes::ProfileNotes;
 use crate::design::profiles::SketchProfileBoundaryUse;
@@ -1184,7 +1187,7 @@ pub(super) fn removed_regions(
     let Some((planes, gaps)) = step.changed_planes_with_gaps(&before, sketch, tolerance) else {
         return Ok(None);
     };
-    if planes.is_empty() || !gaps.is_empty() {
+    if planes.is_empty() {
         return Ok(None);
     }
     let Some(regions) = atomic_sketch_regions(sketch, entities, tolerance, work, ctx)? else {
@@ -1193,6 +1196,7 @@ pub(super) fn removed_regions(
     let sampled = sample_regions(&regions, tolerance, work);
     let mut selected = Vec::new();
     let mut unread = Vec::new();
+    let mut undecided = Vec::new();
     let mut used = HashSet::new();
     for (index, region) in sampled.iter().enumerate() {
         if !beyond_profile
@@ -1202,10 +1206,21 @@ pub(super) fn removed_regions(
                 .iter()
                 .all(|use_| curves.contains(&use_.entity))
         {
+            let change = region
+                .point
+                .map(|point| MaterialChange::over(&planes, point))
+                .unwrap_or_default();
+            if change.lost && !gaps.is_empty() {
+                return Ok(None);
+            }
+            if !change.kept {
+                undecided.push(index);
+            }
             continue;
         }
         let Some(point) = region.point else {
             unread.push(index);
+            undecided.push(index);
             continue;
         };
         let MaterialChange { lost, kept, gained } = MaterialChange::over(&planes, point);
@@ -1215,6 +1230,8 @@ pub(super) fn removed_regions(
         if lost {
             selected.push(index);
             used.extend(region.region.boundary.iter().map(|use_| &use_.entity));
+        } else if !kept {
+            undecided.push(index);
         }
     }
     if selected.is_empty()
@@ -1232,8 +1249,24 @@ pub(super) fn removed_regions(
     {
         return Ok(None);
     }
+    if !gaps.is_empty()
+        && !unread_cut::confirms(
+            (&step, &before),
+            (&planes, &gaps),
+            sketch,
+            entities,
+            (&sampled, &selected, &undecided),
+            tolerance,
+            work,
+        )
+    {
+        return Ok(None);
+    }
     let selection = chosen_regions(&sampled, &selected, tolerance, work);
     if selection.is_some() {
+        if !gaps.is_empty() {
+            work.note(ProfileNotes::CUT_FACE_UNREAD);
+        }
         if beyond_profile {
             work.note(ProfileNotes::CUT_REGIONS_BEYOND_PROFILE);
         } else {
@@ -2054,11 +2087,17 @@ fn sampled_piece(
 
 fn full_circle(center: Point2, radius: f64, start: Point2) -> Option<PlanarSegment> {
     let start_angle = (start.v - center.v).atan2(start.u - center.u);
+    let turned = start_angle + TAU;
+    let end_angle = if turned - start_angle > TAU {
+        turned.next_down()
+    } else {
+        turned
+    };
     Some(PlanarSegment::Arc {
         center,
         radius: PositiveLength::try_from(radius).ok()?,
         start_angle,
-        end_angle: start_angle + TAU,
+        end_angle,
     })
 }
 
