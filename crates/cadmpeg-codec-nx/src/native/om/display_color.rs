@@ -3,9 +3,11 @@
 
 use super::{rmfastload_target_object_id, PartColorDefinition, RmFastLoadObjectId};
 use crate::container::Container;
+use crate::loss::NxLossCode;
 use crate::om::color::PaletteIndex;
 use crate::om::column_row::{scan, LinkedRow, TargetRow};
 use cadmpeg_core::CodecError;
+use cadmpeg_ir::report::loss::LossNote;
 use serde::{Deserialize, Serialize};
 
 mod borrowed_wires;
@@ -99,8 +101,11 @@ pub(in crate::native) fn rm_display_color_assignments(
     container: &Container,
     color_definitions: &[PartColorDefinition],
     object_ids: &[RmFastLoadObjectId],
+    losses: &mut Vec<LossNote>,
 ) -> Result<Vec<RmDisplayColorAssignment>, CodecError> {
     let mut assignments = Vec::new();
+    let mut missing_or_ambiguous = 0_usize;
+    let mut invalid_encoding = 0_usize;
     for (entry, section) in container
         .om_sections()?
         .into_iter()
@@ -132,10 +137,12 @@ pub(in crate::native) fn rm_display_color_assignments(
                     .iter()
                     .filter(|definition| definition.color_index == color),
             ) else {
+                missing_or_ambiguous += 1;
                 continue;
             };
             let Some(frame) = encoding.and_then(|encoding| DisplayColorFrame::new(encoding, color))
             else {
+                invalid_encoding += 1;
                 continue;
             };
             push_assignment(
@@ -146,6 +153,16 @@ pub(in crate::native) fn rm_display_color_assignments(
                 &entry.name,
             );
         }
+    }
+    if missing_or_ambiguous != 0 {
+        losses.push(NxLossCode::DisplayColorUnresolved.note(format!(
+            "{missing_or_ambiguous} RMFastLoad display-color row(s) reference a missing or ambiguous palette definition and were dropped."
+        )));
+    }
+    if invalid_encoding != 0 {
+        losses.push(NxLossCode::DisplayColorUnresolved.note(format!(
+            "{invalid_encoding} RMFastLoad display-color row(s) have an unrepresentable source offset or frame and were dropped."
+        )));
     }
     finalize_assignments(assignments)
 }

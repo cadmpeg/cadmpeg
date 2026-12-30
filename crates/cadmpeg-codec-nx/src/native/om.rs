@@ -2881,6 +2881,7 @@ pub(super) fn external_reference_records(
 pub(super) fn external_reference_indexed_records(
     container: &Container,
     decoded: &[ExternalReferenceRecord],
+    losses: &mut Vec<LossNote>,
 ) -> Vec<ExternalReferenceIndexedRecord> {
     let decoded_by_id = cadmpeg_core::decode::unique_index(
         decoded
@@ -2893,15 +2894,27 @@ pub(super) fn external_reference_indexed_records(
     let mut output = Vec::new();
     for (entry, record) in parsed {
         let Some((entry_offset, _)) = entry.file_span() else {
+            losses.push(NxLossCode::ContainerNoncanonical.note(format!(
+                "External reference entry '{}' has no readable file span for indexed record #{}.",
+                entry.name, record.record_id
+            )));
             continue;
         };
         let Some(source_offset) =
             entry_offset.checked_add(cadmpeg_core::decode::u64_from_index(record.offset))
         else {
+            losses.push(NxLossCode::ContainerNoncanonical.note(format!(
+                "External reference indexed record #{} in '{}' overflows source offset.",
+                record.record_id, entry.name
+            )));
             continue;
         };
         let byte_len = cadmpeg_core::decode::u64_from_index(record.byte_len);
         let Some(bytes) = container.bounded_entry_bytes(source_offset, byte_len) else {
+            losses.push(NxLossCode::ContainerNoncanonical.note(format!(
+                "External reference indexed record #{} in '{}' exceeds bounded entry bytes.",
+                record.record_id, entry.name
+            )));
             continue;
         };
         let entry_key = entry_keys
@@ -2935,11 +2948,16 @@ pub(super) fn external_reference_indexed_records(
 pub(super) fn external_reference_empty_records(
     container: &Container,
     indexed: &[ExternalReferenceIndexedRecord],
+    losses: &mut Vec<LossNote>,
 ) -> Vec<ExternalReferenceEmptyRecord> {
     let mut output = Vec::new();
     for record in indexed {
         let Some(bytes) = container.bounded_entry_bytes(record.source_offset, record.byte_len)
         else {
+            losses.push(NxLossCode::ContainerNoncanonical.note(format!(
+                "External reference record '{}' exceeds bounded entry bytes.",
+                record.id
+            )));
             continue;
         };
         let Some(closing_marker) = crate::container::parse_extref_empty_record(bytes) else {
@@ -2967,6 +2985,7 @@ fn external_reference_record_key(id: &str) -> &str {
 pub(super) fn external_reference_tail_reference_pairs(
     container: &Container,
     records: &[ExternalReferenceRecord],
+    losses: &mut Vec<LossNote>,
 ) -> Result<Vec<ExternalReferenceTailReferencePair>, cadmpeg_core::CodecError> {
     let mut out = Vec::new();
     for record in records {
@@ -2977,9 +2996,17 @@ pub(super) fn external_reference_tail_reference_pairs(
                     record.handles.prefix_byte_len(),
                 ))
         else {
+            losses.push(NxLossCode::ContainerNoncanonical.note(format!(
+                "External reference tail '{}' overflows source offset.",
+                record.id
+            )));
             continue;
         };
         let Some(bytes) = container.bounded_entry_bytes(source_offset, record.tail_byte_len) else {
+            losses.push(NxLossCode::ContainerNoncanonical.note(format!(
+                "External reference tail '{}' exceeds bounded entry bytes.",
+                record.id
+            )));
             continue;
         };
         for (ordinal, (offset, persistent_handle, tagged_reference)) in
@@ -4970,6 +4997,7 @@ pub(super) fn expression_declarations(
 pub(super) fn expressions(
     container: &Container,
     declarations: &[ExpressionDeclaration],
+    losses: &mut Vec<LossNote>,
 ) -> Result<Vec<ParameterFormula>, CodecError> {
     let mut unindexed = BTreeMap::<(String, String), Vec<(Option<String>, FiniteReal)>>::new();
     for (entry, section) in container.om_sections()? {
@@ -5038,7 +5066,14 @@ pub(super) fn expressions(
     }
     let mut expressions = Vec::new();
     for (entry_index, entry) in container.entries.iter().enumerate() {
+        if entry.file_span().is_none() {
+            continue;
+        }
         let Some((entry_offset, payload)) = entry.payload_in(&container.data) else {
+            losses.push(NxLossCode::ContainerNoncanonical.note(format!(
+                "Container entry '{}' has no readable payload when scanning expressions.",
+                entry.name
+            )));
             continue;
         };
         let markers = std::cell::OnceCell::new();
