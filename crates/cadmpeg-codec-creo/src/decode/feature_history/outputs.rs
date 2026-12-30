@@ -18,7 +18,6 @@ use cadmpeg_core::CodecError;
 use cadmpeg_ir::document::CadIr;
 use cadmpeg_ir::ids::{BodyId, EdgeId};
 use cadmpeg_ir::topology::owners::EntityOwners;
-use cadmpeg_ir::topology::BodyKind;
 use std::cell::RefCell;
 use std::collections::{BTreeMap, BTreeSet};
 use std::rc::Rc;
@@ -425,10 +424,7 @@ mod evaluated_kind_tests {
     use cadmpeg_ir::CadIr;
 
     fn body(id: &str, kind: BodyKind) -> Body {
-        Body {
-            kind,
-            ..Body::new(BodyId::mint(id).unwrap())
-        }
+        Body::new(BodyId::mint(id).unwrap(), kind)
     }
 
     #[test]

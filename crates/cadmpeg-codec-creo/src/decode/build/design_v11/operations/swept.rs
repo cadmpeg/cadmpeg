@@ -85,7 +85,7 @@ pub(super) fn extrude(
     let origin = value
         .measured_from_section
         .then_some(ExtrudeOrigin::ProfilePlane);
-    let output = output(value.effect, value.solid);
+    let output = output(value.effect, value.solid.clone());
     Projected {
         partial: super::super::super::coverage::extrude_incomplete(value)
             || direction.is_none()
@@ -124,7 +124,7 @@ pub(super) fn revolve(
             SymmetricMeasure::Total,
         )),
     });
-    let output = output(value.effect, value.solid);
+    let output = output(value.effect, value.solid.clone());
     Projected {
         partial: super::super::super::coverage::revolve_incomplete(value)
             || axis.is_none()

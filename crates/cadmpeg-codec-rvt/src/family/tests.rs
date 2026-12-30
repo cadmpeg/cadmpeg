@@ -810,18 +810,21 @@ fn blend_and_swept_blend_keep_unread_section_and_refuse_when_none_reads() {
             frame: xy_frame(0.0, false),
         },
     );
-    fdoc.sketch_curves.push(SketchCurveRecord {
-        id: 10,
-        sketch_id: Some(1),
-        plane_id: Some(1),
-        curve: Curve3::Line {
-            from: [0.0, 0.0, 0.0],
-            to: [1.0, 0.0, 0.0],
+    fdoc.curves.insert(
+        10,
+        SketchCurveRecord {
+            id: 10,
+            sketch_id: Some(1),
+            plane_id: Some(1),
+            curve: Curve3::Line {
+                from: [0.0, 0.0, 0.0],
+                to: [1.0, 0.0, 0.0],
+            },
+            is_axis: false,
+            is_old_axis: false,
+            is_reference_line: false,
         },
-        is_axis: false,
-        is_old_axis: false,
-        is_reference_line: false,
-    });
+    );
     fdoc.profile_symbol_loops.insert(
         60,
         vec![Curve3::Line {

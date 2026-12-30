@@ -1709,24 +1709,11 @@ fn a_scope_with_no_reference_records_still_reports_an_unstated_operation() {
 
 #[test]
 fn outputs_are_rejects_empty_output_bodies() {
-    let document = Document::new([scope_at(SCOPE, DesignScopePayload::Native(None))]);
+    let document = Document::new([scope_at(DesignScopePayload::Loft(None), SCOPE)]);
     let scope = &document.records.design_parameter_scopes[0];
-    let definitions = BTreeMap::new();
-    let places = BTreeMap::new();
-    let ids = FeatureIds {
-        definitions: &definitions,
-        places: &places,
-        inserted: None,
-    };
-    let index = Index::new(
-        &document.records,
-        &document.ir.model.assets,
-        None,
-        &document.ir.geometry,
-        &document.ir.design.features,
-    );
-    let read = Read::new(&index, &document.sketches, &ids, scope);
     assert!(scope.output_bodies.is_empty());
-    assert!(!read.outputs_are(scope, cadmpeg_ir::topology::BodyKind::Solid));
-    assert!(!read.outputs_are(scope, cadmpeg_ir::topology::BodyKind::Sheet));
+    document.with_read(|read, _, _| {
+        assert!(!read.outputs_are(scope, cadmpeg_ir::topology::BodyKind::Solid));
+        assert!(!read.outputs_are(scope, cadmpeg_ir::topology::BodyKind::Sheet));
+    });
 }
