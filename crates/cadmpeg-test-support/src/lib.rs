@@ -33,6 +33,7 @@ pub mod losses;
 pub mod model;
 pub mod native_serialization;
 pub mod polyhedron;
+pub mod product_state;
 pub mod refusal;
 pub mod revolve;
 pub mod roundtrip;

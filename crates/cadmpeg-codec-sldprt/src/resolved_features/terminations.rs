@@ -1996,9 +1996,13 @@ fn after_end(vote: &Termination, lane_key: &str, end: &WalkedEndSpec) -> bool {
     else {
         return false;
     };
-    let prefix = single_face_reference(lane_key, String::new());
-    let marker = reference.strip_prefix(&prefix);
-    marker.is_some_and(|marker| marker.parse::<usize>().is_ok_and(|at| at >= end.end))
+    scanned_marker(reference, lane_key).is_some_and(|at| at >= end.end)
+}
+
+/// The offset in its lane that a scanned face reference names.
+fn scanned_marker(reference: &str, lane_key: &str) -> Option<usize> {
+    let prefix = single_face_reference(lane_key, "");
+    reference.strip_prefix(&prefix)?.parse().ok()
 }
 
 fn walked_target(vote: &mut Termination, lane_key: &str, end: &WalkedEndSpec) {
@@ -2011,11 +2015,16 @@ fn walked_target(vote: &mut Termination, lane_key: &str, end: &WalkedEndSpec) {
             }),
             Termination::Face {
                 reference: FaceReference::Lane { reference, .. },
+                selection,
                 walked,
                 identity,
                 ..
             },
-        ) if *reference == single_face_reference(lane_key, *marker) => {
+        ) if *reference == single_face_reference(lane_key, *marker)
+            || (selection.is_none()
+                && scanned_marker(reference, lane_key)
+                    .is_some_and(|at| (end.header..*marker).contains(&at))) =>
+        {
             if foreign.is_some() {
                 *identity = format!("{foreign:?}:{list:?}");
             }

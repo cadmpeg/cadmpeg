@@ -1463,7 +1463,8 @@ pub(crate) struct Reader<'b> {
     pub(crate) end_specs: Vec<WalkedEndSpec>,
     pub(crate) end_direction: Option<[f64; 3]>,
     pub(crate) threads: Vec<WalkedThread>,
-    pub(crate) flat_faces: Vec<(String, Vec<u32>)>,
+    /// The fixed face of each flat pattern object read, with its name, in stream order.
+    pub(crate) flat_faces: Vec<(String, Option<Vec<u32>>)>,
     pub(crate) lines: Vec<WalkedLine>,
     /// The parts of structural members, each with the place of its object, in stream order.
     pub(crate) member_parts: Vec<(usize, MemberPart)>,

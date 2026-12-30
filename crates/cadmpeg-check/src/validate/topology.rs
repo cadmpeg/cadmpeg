@@ -28,10 +28,11 @@ fn ref_error(
     target_kind: impl fmt::Display,
     target: &str,
 ) {
-    crate::validate::record_error(
+    crate::validate::record_missing(
         findings,
         Check::ReferentialIntegrity,
         owner,
+        target,
         cadmpeg_ir::rule!(
             "topology.references-missing",
             "references missing {target_kind} `{target}`"

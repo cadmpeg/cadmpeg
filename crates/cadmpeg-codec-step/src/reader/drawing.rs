@@ -35,7 +35,6 @@ use crate::parse::{Exchange, RawRecord, Value};
 
 use super::geometry::GeometryData;
 use super::placement2::{placement2, Placement2};
-use super::reference::references;
 use super::{named_parameter, representation, RecordExt, StageOutcome, ValueExt};
 
 pub(super) mod curves;
@@ -325,19 +324,7 @@ impl<'a> Reader<'a> {
     }
 
     fn hidden_areas(&self) -> Result<BTreeSet<u64>, CodecError> {
-        let mut hidden = BTreeSet::new();
-        for (_, record) in self.exchange.entities("INVISIBILITY") {
-            let Some(items) = record
-                .partial("INVISIBILITY")
-                .and_then(|partial| partial.parameters.first())
-            else {
-                continue;
-            };
-            for item in references(items, self.ctx) {
-                hidden.insert(item?);
-            }
-        }
-        Ok(hidden)
+        super::presentation::hidden_entity_ids(self.exchange, self.ctx)
     }
 
     fn area_drawing(

@@ -400,14 +400,13 @@ fn refused(source: &Source<'_>, family: Option<OperationFamily>, refusal: Refusa
         Cause::Parameters | Cause::Parameter(_) | Cause::Absent
     ) {
         OnshapeLossCode::DesignOperationUnresolved
-    } else if source.kind() == Some("hole") && refusal.reason.starts_with("versioned hole row ") {
+    } else if refusal.cause == Cause::HoleVersion {
         OnshapeLossCode::HoleVersionUnsupported
     } else if source.kind() == Some("cPlane") {
         OnshapeLossCode::PlaneNotSupported
     } else if source.kind() == Some("loft") {
         OnshapeLossCode::LoftNotSupported
-    } else if matches!(refusal.cause, Cause::Form) && refusal.reason.starts_with("centered pattern")
-    {
+    } else if refusal.cause == Cause::CenteredPattern {
         OnshapeLossCode::PatternCenteredUnresolved
     } else if matches!(source.kind(), Some("linearPattern" | "circularPattern")) {
         OnshapeLossCode::PatternNotSupported

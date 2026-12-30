@@ -76,6 +76,8 @@ A mate relates a plane, a line, or a point of two components, such as two faces 
 - A joint that the source keeps out of an articulation closes a loop.
 - A joint whose first frame carries a motion of its own, or a limit or a drive off its free axis, holds its second component only. Where its first component is the one that it must hold, the joint closes no loop but stays outside the articulation. PhysX enforces it there. The MuJoCo solver of Newton does not, and that component falls.
 
+`link_trees` gives the trees of a link model (below), in the same order. Its links hold each other by either side of a joint, so that such a joint, or one that the source keeps out of an articulation, holds a component that no other joint holds. A joint whose motion a link model does not state is in no tree.
+
 ## Couplings
 
 `cadmpeg_ir::queries::followers` states the couplings of a document as coordinates that follow others: `follower = rate · leader + offset`, in radians and millimetres.
@@ -89,7 +91,7 @@ A mate relates a plane, a line, or a point of two components, such as two faces 
 
 ## Link models
 
-`cadmpeg_mechanism::robot` states a document as the links and joints that robot formats have. The writer of [MJCF](formats/mjcf.md) uses it. It adds the records above by itself, so these formats need `--simulation` only to state a `--density`.
+`cadmpeg_mechanism::robot` states a document as the links and joints that robot formats have. The writers of [MJCF](formats/mjcf.md) and [URDF](formats/urdf.md) use it. It adds the records above by itself, so these formats need `--simulation` only to state a `--density`.
 
 - A link is a part. It is in the coordinates of the part, without their scale. A mirrored part has its x axis turned back, and its geometry is mirrored. A sheared part takes the axes of the document.
 - The joint of a tree holds each link to the one before it. A part that no joint holds is free. One that is grounded, kinematic, or not enabled is fixed to the world, and the joints on it start there.
@@ -122,7 +124,7 @@ The mass properties of a part are the sum over its bodies. The volume, the centr
 | `mechanism/joint.without-motion` | A joint states no motion with a frame on each side, and it is no mate that is read and holds where the document places the components. It holds neither of them. |
 | `mechanism/mate.open` | A mate states limits, or a distance or an angle whose value is not known. The parts move further than the source lets them. |
 | `mechanism/mates.without-joint` | The mates between two parts leave a motion that no joint states. No joint holds the parts to each other. |
-| `mechanism/joint.outside-tree` | A joint names the component that it must hold first, and its motion does not reverse. No tree takes it. |
+| `mechanism/joint.outside-tree` | A joint names the component that it must hold first, and its motion does not reverse. No articulation takes it, but a link model does. |
 | `mechanism/mass.of-several-parts` | The stated mass of a component covers parts that move apart. |
 | `mechanism/placement.not-rigid` | The placement of a component mirrors or shears it, so no joint is added to it. |
 
@@ -136,6 +138,7 @@ A link model adds these:
 | `mechanism/body.velocity-omitted` | A body states a speed. It starts at rest. |
 | `mechanism/face.unmeshed` | A face has no mesh. |
 | `mechanism/mass.assumed` | A link has no mass. It takes 1 g. |
+| `mechanism/inertia.raised` | The sum of two moments of inertia of a link is less than the third, which no body has. The two are raised. |
 | `mechanism/collider.hull` | A body states another collider than its convex hull. It collides as the hull. |
 | `mechanism/collider.flat` | A body with a collider encloses no volume. It does not collide. |
 | `mechanism/collider.stretched` | The placement of a part stretches a primitive collider to a shape that is none. It does not collide. |
@@ -147,11 +150,11 @@ A link model adds these:
 
 The losses are on standard error and in `simulation` of the command report. `--reject-lossy` for the export refuses the write where one of them is at or above its floor.
 
-A target that holds no rigid bodies refuses `--simulation`. USD, MJCF, and CADIR hold them.
+A target that holds no rigid bodies refuses `--simulation`. USD, MJCF, URDF, and CADIR hold them.
 
 ## Check in a simulator
 
-[`scripts/check-simulation.py`](../scripts/check-simulation.py) converts assemblies of the corpus with `--simulation`, runs them in PhysX, in Newton with the MuJoCo solver, or as MJCF in MuJoCo, and verifies the motion that their joints leave. It also turns the leader of each kind of coupling and verifies the joint that follows.
+[`scripts/check-simulation.py`](../scripts/check-simulation.py) converts assemblies of the corpus with `--simulation`, runs them in PhysX, in Newton with the MuJoCo solver, or as MJCF and URDF in MuJoCo, and verifies the motion that their joints leave. It also turns the leader of each kind of coupling and verifies the joint that follows.
 
 The script shows the setup that a simulation needs:
 

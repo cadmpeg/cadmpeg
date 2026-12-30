@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: Apache-2.0
 //! `FCStd` writer unit tests.
 
+mod assemblies;
 mod formulas;
 mod live;
 pub(crate) mod losses;
