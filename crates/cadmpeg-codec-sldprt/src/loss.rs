@@ -470,7 +470,8 @@ pub(crate) enum SldprtLossCode {
     /// flag the archive walk does not read, or the flag is other than
     /// `0` or `1` (DI-110). The feature keeps the base
     /// suppression there: the active configuration's lane flag, else the
-    /// feature tree's (spec §5.11).
+    /// feature tree's (spec §5.11). Where no active configuration is known,
+    /// each feature keeps the feature tree's suppression.
     DesignConfigurationSuppressionUnread,
     DesignSuppressionLaneDisagreement,
     DesignConfigurationDefinitionUnstated,

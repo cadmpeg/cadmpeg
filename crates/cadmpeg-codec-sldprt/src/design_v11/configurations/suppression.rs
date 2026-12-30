@@ -56,7 +56,10 @@ impl Suppression {
         configurations: &[Configuration],
         walked: &HashMap<String, WalkedFields>,
     ) -> Self {
-        let configured = !configurations.is_empty() || !lanes.is_empty();
+        let configured = !lanes.is_empty()
+            || histories
+                .iter()
+                .any(|history| !history.configurations.is_empty());
         let lanes =
             configuration_lane_assignments(configurations.iter().map(Configuration::slot), lanes)
                 .into_iter()

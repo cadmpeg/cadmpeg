@@ -1011,6 +1011,38 @@ fn features_without_an_active_configuration_keep_the_tree_suppression_and_are_na
 }
 
 #[test]
+fn a_lane_without_a_stored_configuration_leaves_the_suppression_unread() {
+    let unread = |lane: Option<u16>| {
+        let mut source = sldprt_with_body(&triangle_body());
+        source.extend(make_block(
+            0x42,
+            "swXmlContents/KeyWords",
+            br#"<Keywords Name="Bracket">
+                <Extrusion Name="Boss" Type="BossExtrude" id="7">
+                    <Dimension Name="Depth">10mm</Dimension>
+                </Extrusion>
+            </Keywords>"#,
+        ));
+        if let Some(flag) = lane {
+            source.extend(make_block(
+                0x45,
+                "Contents/Config-0-ResolvedFeatures",
+                &resolved_feature_objects(&[("moExtrusion_c", "Boss", 7, flag)]),
+            ));
+        }
+        let (ir, losses) = decoded(&source);
+        let boss = design::feature(&ir, "Boss");
+        assert_eq!(boss.suppressed, Some(Dimension::Literal(false)));
+        losses
+            .iter()
+            .filter(|note| note.code == SldprtLossCode::DesignConfigurationSuppressionUnread.kind())
+            .count()
+    };
+    assert_eq!(unread(None), 0);
+    assert_eq!(unread(Some(1)), 1);
+}
+
+#[test]
 fn a_lane_that_builds_a_feature_the_tree_suppresses_is_named() {
     let (ir, losses) = with_suppression("Default", r#" Suppressed="1""#, [0, 1]);
     let boss = design::feature(&ir, "Boss");
