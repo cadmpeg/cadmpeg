@@ -92,16 +92,14 @@ fn fixed_scope() -> DesignParameterScope {
 }
 
 fn group(record_index: u32, member: u32) -> DesignConstructionOperandGroup {
-    json::from_value(cadmpeg_core::json!({
-        "id": format!("f3d:test:group-{record_index}"),
-        "scope_record_index": 1,
-        "scope_reference_ordinal": 0,
-        "record_index": record_index,
-        "byte_offset": 0,
-        "class_tag": "300",
-        "members": [member],
-        "member_offsets": [0],
-        "frame": {
+    json::from_value(crate::test_support::history::operand_group_with(
+        &format!("f3d:test:group-{record_index}"),
+        1,
+        &[member],
+        &cadmpeg_core::json!({
+            "record_index": record_index,
+            "class_tag": "300",
+            "frame": {
             "layout": "counted",
             "member_count_offset": 0,
             "identity_record_index": 9,
@@ -112,11 +110,10 @@ fn group(record_index: u32, member: u32) -> DesignConstructionOperandGroup {
             "opaque_scalar_offset": 22,
             "variant": false
         },
-        "role": 0x10_0000_0000u64,
-        "role_offset": 0,
-        "paired_class_tag": "258",
-        "paired_byte_offset": 0
-    }))
+            "paired_class_tag": "258",
+            "paired_byte_offset": 0,
+        }),
+    ))
     .expect("construction operand group")
 }
 

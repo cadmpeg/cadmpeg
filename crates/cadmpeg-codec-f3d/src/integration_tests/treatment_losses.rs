@@ -25,18 +25,23 @@ fn edge_resolve_deleted_set_assumption_reaches_decode_losses() {
             "paired_class_tag": "261", "paired_byte_offset": 200
         }))
         .unwrap();
-    let group: DesignConstructionOperandGroup = json::from_value(cadmpeg_core::json!({
-        "id": "f3d:test/Design/BulkStream.dat:group-2", "scope_record_index": 1, "scope_reference_ordinal": 0,
-        "record_index": 2, "byte_offset": 0, "class_tag": "300",
-        "members": [10, 11], "member_offsets": [0, 11],
-        "frame": { "layout": "counted", "member_count_offset": 0,
-            "identity_record_index": 9, "identity_record_offset": 0,
-            "opaque_index": 1, "opaque_index_offset": 18,
-            "opaque_scalar": 1.0, "opaque_scalar_offset": 22, "variant": false },
-        "role": 0x10_0000_0000u64, "role_offset": 0,
-        "paired_class_tag": "258", "paired_byte_offset": 0
-    }))
-    .unwrap();
+    let group: DesignConstructionOperandGroup =
+        json::from_value(crate::test_support::history::operand_group_with(
+            "f3d:test/Design/BulkStream.dat:group-2",
+            1,
+            &[10, 11],
+            &cadmpeg_core::json!({
+                "record_index": 2,
+                "class_tag": "300",
+                "frame": { "layout": "counted", "member_count_offset": 0,
+                "identity_record_index": 9, "identity_record_offset": 0,
+                "opaque_index": 1, "opaque_index_offset": 18,
+                "opaque_scalar": 1.0, "opaque_scalar_offset": 22, "variant": false },
+                "paired_class_tag": "258",
+                "paired_byte_offset": 0,
+            }),
+        ))
+        .unwrap();
     let reference_contexts = [1, 2].map(|face| {
         cadmpeg_core::json!({
             "reference_ordinal": face - 1,

@@ -894,11 +894,10 @@ fn merge_memberships(left: FormMembership, right: FormMembership) -> FormMembers
     };
     let mut conflicting = FastSet::default();
     let mut members: Vec<FormMember> = Vec::new();
+    let mut places = FastMap::default();
     for member in first.into_iter().chain(more) {
-        if let Some(existing) = members
-            .iter_mut()
-            .find(|existing| existing.observation == member.observation)
-        {
+        if let Some(&place) = places.get(&member.observation) {
+            let existing: &mut FormMember = &mut members[place];
             match (existing.ordinal, member.ordinal) {
                 (None, Some(ordinal)) => existing.ordinal = Some(ordinal),
                 (Some(a), Some(b)) if a != b => {
@@ -908,19 +907,21 @@ fn merge_memberships(left: FormMembership, right: FormMembership) -> FormMembers
                 _ => {}
             }
         } else {
+            places.insert(member.observation, members.len());
             members.push(member);
         }
     }
-    for index in 0..members.len() {
-        if members[index].ordinal.is_some_and(|ordinal| {
-            members
-                .iter()
-                .enumerate()
-                .any(|(other, member)| other != index && member.ordinal == Some(ordinal))
-        }) {
-            conflicting.insert(members[index].observation);
-        }
+    let mut holders = FastMap::<_, usize>::default();
+    for ordinal in members.iter().filter_map(|member| member.ordinal) {
+        let count = holders.entry(ordinal).or_default();
+        *count = count.saturating_add(1);
     }
+    conflicting.extend(
+        members
+            .iter()
+            .filter(|member| member.ordinal.is_some_and(|ordinal| holders[&ordinal] > 1))
+            .map(|member| member.observation),
+    );
     for member in &mut members {
         if conflicting.contains(&member.observation)
             || cardinality
@@ -962,13 +963,14 @@ fn compatible_with_complete(complete: &FormMembership, other: &FormMembership) -
         return false;
     };
     let (count, order, claims) = membership_parts(other.clone());
+    let mut positions = FastMap::default();
+    for (position, member) in members.iter().enumerate() {
+        positions.entry(*member).or_insert(position);
+    }
     let mut previous = None;
     let relative_order = order == FormOrder::Unknown
         || claims.iter().all(|claim| {
-            let Some(position) = members
-                .iter()
-                .position(|member| *member == claim.observation)
-            else {
+            let Some(&position) = positions.get(&claim.observation) else {
                 return false;
             };
             let valid = previous.is_none_or(|last| last < position);
@@ -980,14 +982,11 @@ fn compatible_with_complete(complete: &FormMembership, other: &FormMembership) -
         && count.is_none_or(|count| usize::try_from(count).ok() == Some(members.len()))
         && relative_order
         && claims.iter().all(|claim| {
-            members
-                .iter()
-                .position(|index| *index == claim.observation)
-                .is_some_and(|ordinal| {
-                    claim
-                        .ordinal
-                        .is_none_or(|claimed| usize::try_from(claimed).ok() == Some(ordinal))
-                })
+            positions.get(&claim.observation).is_some_and(|&ordinal| {
+                claim
+                    .ordinal
+                    .is_none_or(|claimed| usize::try_from(claimed).ok() == Some(ordinal))
+            })
         })
 }
 
@@ -1263,21 +1262,23 @@ impl FormFacts {
         if membership_evidence_conflicts(&self.inputs) {
             if let FormMembership::Partial { order, members, .. } = &mut membership {
                 *order = FormOrder::Unknown;
+                let mut positions = FastMap::<_, FastSet<_>>::default();
+                let mut claimants = FastMap::<_, FastSet<_>>::default();
+                for evidence in &self.inputs.position_evidence {
+                    positions
+                        .entry(evidence.observation)
+                        .or_default()
+                        .insert(evidence.ordinal);
+                    claimants
+                        .entry(evidence.ordinal)
+                        .or_default()
+                        .insert(evidence.observation);
+                }
                 for member in members.iter_mut() {
-                    let positions = self
-                        .inputs
-                        .position_evidence
-                        .iter()
-                        .filter(|e| e.observation == member.observation)
-                        .map(|e| e.ordinal)
-                        .collect::<FastSet<_>>();
-                    if positions.len() > 1
-                        || positions.iter().any(|ordinal| {
-                            self.inputs.position_evidence.iter().any(|e| {
-                                e.ordinal == *ordinal && e.observation != member.observation
-                            })
-                        })
-                    {
+                    let held = positions.get(&member.observation);
+                    if held.is_some_and(|held| {
+                        held.len() > 1 || held.iter().any(|ordinal| claimants[ordinal].len() > 1)
+                    }) {
                         member.ordinal = None;
                     }
                 }
@@ -1316,11 +1317,11 @@ impl FormFacts {
                 };
                 *order = certainty;
                 if let Some(sequence) = sequence {
-                    members.sort_by_key(|member| {
-                        sequence
-                            .iter()
-                            .position(|index| *index == member.observation)
-                    });
+                    let mut places = FastMap::default();
+                    for (place, index) in sequence.iter().enumerate() {
+                        places.entry(*index).or_insert(place);
+                    }
+                    members.sort_by_key(|member| places.get(&member.observation).copied());
                 }
             }
         }
@@ -2447,6 +2448,31 @@ fn retain_unbound_serializers(
     Ok(())
 }
 
+/// The record types and cage serializers of a Design stream, which every Form
+/// scope of the stream reads.
+struct StreamForms {
+    types: Option<FormRecordTypes>,
+    serializers: FormCageSerializers,
+}
+
+fn stream_records(
+    ctx: &DecodeContext<'_>,
+    scan: &ContainerScan,
+    source: FormSource<'_>,
+) -> Result<std::sync::Arc<StreamForms>, CodecError> {
+    let held = scan.cached_optional(source.stream, || {
+        let types = match crate::design::decode::meta::metadata_for_bulk_stream(scan, source.stream)
+        {
+            Ok(Some(meta)) => Some(FormRecordTypes::of(&meta)),
+            Ok(None) | Err(CodecError::Malformed(_)) => None,
+            Err(error) => return Err(error),
+        };
+        let serializers = form_serializers(ctx, source.bytes, source.records, types.as_ref())?;
+        Ok(Some(StreamForms { types, serializers }))
+    })?;
+    held.ok_or_else(|| CodecError::malformed("F3D Form stream records are not held"))
+}
+
 fn collect_membership(
     ctx: &DecodeContext<'_>,
     scan: &ContainerScan,
@@ -2463,14 +2489,11 @@ fn collect_membership(
         stream,
         ..
     } = source;
-    let types = match crate::design::decode::meta::metadata_for_bulk_stream(scan, stream) {
-        Ok(Some(meta)) => Some(FormRecordTypes::of(&meta)),
-        Ok(None) | Err(CodecError::Malformed(_)) => None,
-        Err(error) => return Err(error),
-    };
-    let mut serializers = form_serializers(ctx, bytes, records, types.as_ref())?;
+    let held = stream_records(ctx, scan, source)?;
+    let types = &held.types;
+    let mut serializers = held.serializers.clone();
     bind_serializers(ctx, source, &mut serializers, groups)?;
-    if let Some(types) = &types {
+    if let Some(types) = types {
         facts.tracking(ctx, source, types, losses)?;
     }
     retain_unbound_serializers(ctx, scan, source, &serializers, facts, losses)?;
@@ -2701,7 +2724,7 @@ fn collect_membership(
         ctx,
         scan,
         source,
-        (&types, &serializers, &stream_form_scopes(scope, scopes)),
+        (types, &serializers, &stream_form_scopes(scope, scopes)),
         (facts, groups),
         ordinary,
         losses,
@@ -2999,7 +3022,7 @@ fn body_membership(
             && !types.unsupported_serializers
             && serializers_have_one_frame(types, serializers, source.records)
             && declares_no_tracking_member(ctx, source, types)?
-            && no_cage_object_names_scope(ctx, source, types, form_scopes)?
+            && no_cage_object_names_scope(ctx, scan, source, types, form_scopes)?
         {
             cage_entries_of_other_owners(scan, types, serializers, &foreign_surfaces)
                 .filter(|cages| !cages.is_empty())
@@ -3090,8 +3113,35 @@ fn declares_no_tracking_member(
     Ok(tracked && result_owner)
 }
 
+/// The objects that the cage lists of one Form scope name.
+struct ScopeCageObjects(Vec<Option<u64>>);
+
+fn scope_cage_objects(
+    ctx: &DecodeContext<'_>,
+    scan: &ContainerScan,
+    source: FormSource<'_>,
+    types: &FormRecordTypes,
+    scope: &DesignParameterScope,
+) -> Result<std::sync::Arc<ScopeCageObjects>, CodecError> {
+    let key = format!("{}\0{}", source.stream, scope.record_index);
+    let held = scan.cached_optional(&key, || {
+        let references = scope.reference_members().values().copied();
+        let lists = form_cage_lists(
+            ctx,
+            source.bytes,
+            source.records,
+            references.filter(|record| !types.selection_groups.contains_key(record)),
+            scope.record_index,
+        )?;
+        let objects = lists.into_iter().flat_map(|list| list.objects).collect();
+        Ok(Some(ScopeCageObjects(objects)))
+    })?;
+    held.ok_or_else(|| CodecError::malformed("F3D Form cage lists are not held"))
+}
+
 fn no_cage_object_names_scope(
     ctx: &DecodeContext<'_>,
+    scan: &ContainerScan,
     source: FormSource<'_>,
     types: &FormRecordTypes,
     form_scopes: &[&DesignParameterScope],
@@ -3102,19 +3152,8 @@ fn no_cage_object_names_scope(
         if let Some(limit) = ctx.resource_refusal() {
             return Err(CodecError::ResourceLimit(limit));
         }
-        let lists = form_cage_lists(
-            ctx,
-            source.bytes,
-            source.records,
-            other
-                .reference_members()
-                .values()
-                .copied()
-                .filter(|record| !types.selection_groups.contains_key(record)),
-            other.record_index,
-        )?;
-        for object in lists.iter().flat_map(|list| &list.objects) {
-            let Some(object) = *object else {
+        for &object in &scope_cage_objects(ctx, scan, source, types, other)?.0 {
+            let Some(object) = object else {
                 return Ok(false);
             };
             if !objects.insert(object) {
@@ -4210,6 +4249,7 @@ fn form_cage_surface(
     Some((u64_le_offset(bytes, carrier_at, 318_usize)?, surface))
 }
 
+#[derive(Clone)]
 struct FormSerializer {
     record: u32,
     offset: usize,
@@ -4353,6 +4393,7 @@ fn bind_body_runs(
     }
     Ok(())
 }
+#[derive(Clone)]
 struct FormCageSerializers {
     ordered: Vec<u64>,
     entries: FastMap<u64, Vec<FormSerializer>>,

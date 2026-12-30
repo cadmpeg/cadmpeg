@@ -21,16 +21,25 @@ fn fixed_fillet_unassigned_groups_emit_one_scope_loss() {
         }]}))
         .unwrap(),
     );
-    let first: DesignConstructionOperandGroup = json::from_value(cadmpeg_core::json!({
-        "id": "f3d:test:group#100", "record_index": 100, "scope_record_index": 10,
-        "scope_reference_ordinal": 0, "byte_offset": 0, "class_tag": "277",
-        "members": [101], "member_offsets": [26], "role": 0x0000_0008_0000_0000_u64,
-        "role_offset": 40, "paired_class_tag": "258", "paired_byte_offset": 80,
-        "frame": {"member_count_offset": 21, "opaque_index": 1,
-            "opaque_index_offset": 58, "opaque_scalar": 0.0,
-            "opaque_scalar_offset": 62, "variant": false}
-    }))
-    .unwrap();
+    let first: DesignConstructionOperandGroup =
+        json::from_value(crate::test_support::history::operand_group_with(
+            "f3d:test:group#100",
+            10,
+            &[101],
+            &cadmpeg_core::json!({
+                "record_index": 100,
+                "class_tag": "277",
+                "member_offsets": [26],
+                "role": 0x0000_0008_0000_0000_u64,
+                "role_offset": 40,
+                "paired_class_tag": "258",
+                "paired_byte_offset": 80,
+                "frame": {"member_count_offset": 21, "opaque_index": 1,
+                "opaque_index_offset": 58, "opaque_scalar": 0.0,
+                "opaque_scalar_offset": 62, "variant": false},
+            }),
+        ))
+        .unwrap();
     assert!(super::super::fillets::fixed_fillet_assignment_losses(
         std::slice::from_ref(&scope),
         std::slice::from_ref(&first),
@@ -71,16 +80,24 @@ fn fixed_fillet_laws_pair_with_the_edge_groups_and_not_with_all_groups() {
         Some(json::from_value(cadmpeg_core::json!({"groups": [lane(202), lane(203)]})).unwrap());
     let group = |ordinal: u32, role: u64| -> DesignConstructionOperandGroup {
         let record = 100 + 2 * ordinal;
-        json::from_value(cadmpeg_core::json!({
-            "id": format!("f3d:test:group#{record}"), "record_index": record,
-            "scope_record_index": 10, "scope_reference_ordinal": ordinal,
-            "byte_offset": 0, "class_tag": "277",
-            "members": [record + 1], "member_offsets": [26], "role": role,
-            "role_offset": 40, "paired_class_tag": "258", "paired_byte_offset": 80,
-            "frame": {"member_count_offset": 21, "opaque_index": 1,
+        json::from_value(crate::test_support::history::operand_group_with(
+            &format!("f3d:test:group#{record}"),
+            10,
+            &[record + 1],
+            &cadmpeg_core::json!({
+                "record_index": record,
+                "scope_reference_ordinal": ordinal,
+                "class_tag": "277",
+                "member_offsets": [26],
+                "role": role,
+                "role_offset": 40,
+                "paired_class_tag": "258",
+                "paired_byte_offset": 80,
+                "frame": {"member_count_offset": 21, "opaque_index": 1,
                 "opaque_index_offset": 58, "opaque_scalar": 0.0,
-                "opaque_scalar_offset": 62, "variant": false}
-        }))
+                "opaque_scalar_offset": 62, "variant": false},
+            }),
+        ))
         .unwrap()
     };
     let (edge, face) = (0x0000_0008_0000_0000, 0x0000_0010_0000_0000);

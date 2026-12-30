@@ -2162,29 +2162,20 @@ pub(crate) mod tests {
                 "paired_byte_offset": 407
             }))
             .expect("legacy SplitFace scope");
-        let group: DesignConstructionOperandGroup = json::from_value(cadmpeg_core::json!({
-            "id": "f3d:test:construction-group#150",
-            "scope_record_index": 100,
-            "scope_reference_ordinal": 1,
-            "record_index": 150,
-            "byte_offset": 0,
-            "class_tag": "262",
-            "members": [200, 201, 202],
-            "member_offsets": [0, 11, 22],
-            "frame": {
-                "member_count_offset": 0,
-                "opaque_index": 1,
-                "opaque_index_offset": 18,
-                "opaque_scalar": 0.0,
-                "opaque_scalar_offset": 22,
-                "variant": false
-            },
-            "role": 0x0000_0010_0000_0000_u64,
-            "role_offset": 0,
-            "paired_class_tag": "258",
-            "paired_byte_offset": 0
-        }))
-        .expect("legacy SplitFace target group");
+        let group: DesignConstructionOperandGroup =
+            json::from_value(crate::test_support::history::operand_group_with(
+                "f3d:test:construction-group#150",
+                100,
+                &[200, 201, 202],
+                &cadmpeg_core::json!({
+                    "scope_reference_ordinal": 1,
+                    "record_index": 150,
+                    "class_tag": "262",
+                    "paired_class_tag": "258",
+                    "paired_byte_offset": 0,
+                }),
+            ))
+            .expect("legacy SplitFace target group");
         let operands = vec![
             operand(200, 0, &[10, 20]),
             operand(201, 1, &[20, 30]),
@@ -2553,29 +2544,20 @@ pub(crate) mod tests {
             "next_byte_offset": 469
         }))
         .expect("nested bounded-face operand");
-        let group: DesignConstructionOperandGroup = json::from_value(cadmpeg_core::json!({
-            "id": "f3d:test:construction-group#150",
-            "scope_record_index": 100,
-            "scope_reference_ordinal": 0,
-            "record_index": 150,
-            "byte_offset": 0,
-            "class_tag": "338",
-            "role": 0,
-            "members": [200],
-            "member_offsets": [0],
-            "frame": {
-                "member_count_offset": 0,
-                "opaque_index": 1,
-                "opaque_index_offset": 18,
-                "opaque_scalar": 0.0,
-                "opaque_scalar_offset": 22,
-                "variant": false
-            },
-            "role_offset": 0,
-            "paired_class_tag": "261",
-            "paired_byte_offset": 0
-        }))
-        .expect("FromFace group");
+        let group: DesignConstructionOperandGroup =
+            json::from_value(crate::test_support::history::operand_group_with(
+                "f3d:test:construction-group#150",
+                100,
+                &[200],
+                &cadmpeg_core::json!({
+                    "record_index": 150,
+                    "class_tag": "338",
+                    "role": 0,
+                    "paired_class_tag": "261",
+                    "paired_byte_offset": 0,
+                }),
+            ))
+            .expect("FromFace group");
         let faces = vec![Face::new(
             face(10),
             ShellId::mint("test:model:shell#shell").expect("identity grammar"),
