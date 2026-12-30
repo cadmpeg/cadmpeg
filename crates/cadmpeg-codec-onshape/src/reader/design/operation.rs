@@ -905,11 +905,8 @@ fn revolve(source: &Source<'_>, context: &Context<'_, '_>) -> Reading<FeatureOpe
     let end_bound = source.peek_tag("endBound");
     let extent = features::revolve_extent(source.record)?;
     let full = matches!(extent, features::RevolveExtent::Full);
-    if !full
-        && source
-            .quantity_value("angle", Some)
-            .is_ok_and(|angle| angle < 0.0)
-    {
+    if !full && source.revolve_angle.is_some_and(|angle| angle < 0.0) {
+        source.usage.account(&["angle"]);
         return Err(features::negative_angle());
     }
     source.usage.ignore_false(&[
@@ -937,10 +934,8 @@ fn revolve(source: &Source<'_>, context: &Context<'_, '_>) -> Reading<FeatureOpe
             source.usage.account(&["endBound"]);
         }
         source.usage.account(&["fullRevolve", "oppositeDirection"]);
-        if source
-            .quantity_value("angle", Some)
-            .is_ok_and(features::is_full_turn)
-        {
+        if source.revolve_angle.is_some_and(features::is_full_turn) {
+            source.usage.account(&["angle"]);
             Limit::ThroughAll
         } else {
             Limit::Amount(angle("angle", "AlongAngle", reverse)?)
@@ -960,11 +955,7 @@ fn revolve(source: &Source<'_>, context: &Context<'_, '_>) -> Reading<FeatureOpe
             // `angleBack` runs forward to the start, so a start behind the end
             // is one turn less against the direction.
             let back = source.quantity_value("angleBack", Some);
-            let behind = back.is_ok_and(|back| {
-                source
-                    .quantity_value("angle", Some)
-                    .is_ok_and(|end| back >= end)
-            });
+            let behind = back.is_ok_and(|back| source.revolve_angle.is_some_and(|end| back >= end));
             let start = if behind {
                 Dimension::Literal(source.quantity_value("angleBack", |back| {
                     let against = std::f64::consts::TAU - back;

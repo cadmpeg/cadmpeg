@@ -93,6 +93,7 @@ pub(super) struct Source<'a> {
     pub(super) read: Read,
     pub(super) usage: ParameterUsage<'a>,
     quantities: BTreeMap<&'static str, f64>,
+    pub(super) revolve_angle: Option<f64>,
     pub(super) legacy: Option<Legacy>,
     pub(super) parameters: Vec<Parameter>,
     owned_from_history: Vec<(&'static str, cadmpeg_ir::design::ids::ParameterId)>,
@@ -128,6 +129,9 @@ impl<'a> Source<'a> {
         usage: ParameterUsage<'a>,
         history: &History,
     ) -> Self {
+        let revolve_angle = (record.get("featureType").and_then(Value::as_str) == Some("revolve"))
+            .then(|| evaluated(record, "angle", history))
+            .flatten();
         let mut source = Self {
             id,
             name: name.to_owned(),
@@ -138,6 +142,7 @@ impl<'a> Source<'a> {
             read: Read::Refused,
             usage,
             quantities: BTreeMap::new(),
+            revolve_angle,
             legacy: None,
             parameters: Vec::new(),
             owned_from_history: Vec::new(),
@@ -512,10 +517,7 @@ impl Source<'_> {
                 matches!(
                     features::revolve_extent(self.record),
                     Ok(features::RevolveExtent::Blind)
-                ) && self
-                    .quantities
-                    .get("angle")
-                    .is_none_or(|&angle| !features::is_full_turn(angle))
+                ) && !self.revolve_angle.is_some_and(features::is_full_turn)
             }
             (Some("revolve"), "angleBack") => flag("hasStartBound"),
             (Some("fillet"), "radius") => tag("blendControlType") != Some("WIDTH"),

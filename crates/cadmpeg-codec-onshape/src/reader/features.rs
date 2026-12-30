@@ -142,6 +142,15 @@ pub(super) fn extrude_reversal_key(feature: &Value) -> &'static str {
     }
 }
 
+pub(super) fn extrude_reversal(feature: &Value, thin: bool) -> Reading<bool> {
+    let key = extrude_reversal_key(feature);
+    if thin {
+        required_boolean(feature, key)
+    } else {
+        enabled(feature, key)
+    }
+}
+
 const VERSIONED_HOLE_ROWS: [(&str, &str); 14] = [
     ("style", "styleV2"),
     ("endStyle", "endStyleV2"),
@@ -222,34 +231,7 @@ pub(super) fn quantity(parameter: &Value, angle: bool, history: &History) -> Rea
     } else {
         Dimension::Length
     };
-    let evaluated = parameter.get("expression").map(|source| {
-        let text = source
-            .as_str()
-            .ok_or("quantity expression must be a string")?;
-        super::expression::evaluate(text, dimension, history)
-            .map(|value| value.value)
-            .or_else(|reason| {
-                let Some((scalar, unit)) = text.trim().rsplit_once(char::is_whitespace) else {
-                    return Err(reason);
-                };
-                let Some((factor, actual, _)) = super::expression::unit(unit) else {
-                    return Err(reason);
-                };
-                if actual != dimension {
-                    return Err(reason);
-                }
-                let value =
-                    super::expression::evaluate(scalar, Dimension::Scalar, history)?.value * factor;
-                value.is_finite().then_some(value).ok_or(reason)
-            })
-    });
-    if let Some(Ok(value)) = evaluated {
-        return Ok(value);
-    }
-    super::expression::stored(parameter, dimension).ok_or_else(|| match evaluated {
-        Some(Err(reason)) => reason,
-        _ => "quantity has no finite value in supported units".into(),
-    })
+    super::expression::quantity(parameter, dimension, history)
 }
 
 pub(super) fn length(feature: &Value, key: &str, history: &History) -> Reading<f64> {
@@ -1482,7 +1464,7 @@ pub(super) fn map(
                     staged,
                 )?;
             }
-            enabled(feature, extrude_reversal_key(feature))?;
+            extrude_reversal(feature, thin)?;
             enabled(feature, "symmetric")?;
             operation(feature)?;
             Ok(Operation::Extrude { end })
