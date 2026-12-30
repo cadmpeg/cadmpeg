@@ -433,4 +433,20 @@ pub(crate) mod tests {
             assert_eq!(restored_joints[0].parameters().raw("Suppressed"), Some(raw));
         }
     }
+
+    #[test]
+    fn custom_enum_index_past_end_is_rejected() {
+        let property = scalar_property(
+            "App::PropertyEnumeration",
+            r#"<Property name="JointType" type="App::PropertyEnumeration"><Integer value="1" CustomEnum="true"/><CustomEnumList count="1"><Enum value="Fixed"/></CustomEnumList></Property>"#,
+        );
+        assert!(
+            matches!(
+                super::family(&property),
+                Err(cadmpeg_core::CodecError::Malformed(_))
+            ),
+            "out-of-range custom enum index must not become a joint family name: {:?}",
+            super::family(&property)
+        );
+    }
 }

@@ -409,7 +409,11 @@ pub(crate) fn transfer(
                     }
                 };
                 ProductNode::Occurrence(Box::new(LinkOccurrence {
-                    members,
+                    container: ContainerNode {
+                        members,
+                        local_transform,
+                        placement_property,
+                    },
                     prototype: prototype_link
                         .as_ref()
                         .and_then(|link| link.object())
@@ -418,8 +422,6 @@ pub(crate) fn transfer(
                         .as_ref()
                         .and_then(|link| link.document())
                         .cloned(),
-                    local_transform,
-                    placement_property,
                     array: crate::native::LinkArray::new(
                         element_count,
                         element_transforms,

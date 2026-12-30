@@ -260,51 +260,18 @@ struct JointRecordWire {
     parameters: BTreeMap<String, String>,
 }
 
-struct JointReferencesOut<'a>(&'a JointBody);
-
-impl Serialize for JointReferencesOut<'_> {
-    fn serialize<S: serde::Serializer>(&self, serializer: S) -> Result<S::Ok, S::Error> {
-        match self.0 {
-            JointBody::Grounded { reference, .. } => {
-                serializer.collect_seq(std::iter::once(reference.as_ref()))
-            }
-            JointBody::Pair { connectors, .. } => serializer.collect_seq(
-                connectors
-                    .iter()
-                    .map(|connector| connector.reference.as_ref()),
-            ),
-        }
-    }
+enum BodySeq<T> {
+    Empty,
+    One(T),
+    Two([T; 2]),
 }
 
-struct JointPlacementsOut<'a>(&'a JointBody);
-
-impl Serialize for JointPlacementsOut<'_> {
+impl<T: Serialize> Serialize for BodySeq<T> {
     fn serialize<S: serde::Serializer>(&self, serializer: S) -> Result<S::Ok, S::Error> {
-        match self.0 {
-            JointBody::Grounded { placement, .. } => {
-                serializer.collect_seq(std::iter::once(placement.rows()))
-            }
-            JointBody::Pair { connectors, .. } => serializer.collect_seq(
-                connectors
-                    .iter()
-                    .map(|connector| connector.placement.rows()),
-            ),
-        }
-    }
-}
-
-struct JointOffsetsOut<'a>(&'a JointBody);
-
-impl Serialize for JointOffsetsOut<'_> {
-    fn serialize<S: serde::Serializer>(&self, serializer: S) -> Result<S::Ok, S::Error> {
-        match self.0 {
-            JointBody::Grounded { .. } => {
-                serializer.collect_seq(std::iter::empty::<[[f64; 4]; 4]>())
-            }
-            JointBody::Pair { connectors, .. } => {
-                serializer.collect_seq(connectors.iter().map(|connector| connector.offset.rows()))
-            }
+        match self {
+            Self::Empty => serializer.collect_seq(std::iter::empty::<&T>()),
+            Self::One(item) => serializer.collect_seq(std::iter::once(item)),
+            Self::Two(items) => serializer.collect_seq(items),
         }
     }
 }
@@ -322,21 +289,42 @@ struct JointRecordOut<'a> {
     id: &'a str,
     object: &'a str,
     kind: &'a str,
-    references: JointReferencesOut<'a>,
-    placements: JointPlacementsOut<'a>,
-    offsets: JointOffsetsOut<'a>,
+    references: BodySeq<Option<&'a LinkTarget>>,
+    placements: BodySeq<[[f64; 4]; 4]>,
+    offsets: BodySeq<[[f64; 4]; 4]>,
     parameters: JointParametersOut<'a>,
 }
 
 impl Serialize for JointRecord {
     fn serialize<S: serde::Serializer>(&self, serializer: S) -> Result<S::Ok, S::Error> {
+        let (references, placements, offsets) = match &self.body {
+            JointBody::Grounded {
+                reference,
+                placement,
+            } => (
+                BodySeq::One(reference.as_ref()),
+                BodySeq::One(placement.rows()),
+                BodySeq::Empty,
+            ),
+            JointBody::Pair { connectors, .. } => (
+                BodySeq::Two([
+                    connectors[0].reference.as_ref(),
+                    connectors[1].reference.as_ref(),
+                ]),
+                BodySeq::Two([
+                    connectors[0].placement.rows(),
+                    connectors[1].placement.rows(),
+                ]),
+                BodySeq::Two([connectors[0].offset.rows(), connectors[1].offset.rows()]),
+            ),
+        };
         JointRecordOut {
             id: self.id(),
             object: self.object(),
             kind: self.kind(),
-            references: JointReferencesOut(&self.body),
-            placements: JointPlacementsOut(&self.body),
-            offsets: JointOffsetsOut(&self.body),
+            references,
+            placements,
+            offsets,
             parameters: JointParametersOut(&self.parameters),
         }
         .serialize(serializer)

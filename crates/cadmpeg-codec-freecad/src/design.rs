@@ -4545,6 +4545,95 @@ mod direct_value_tests {
         assert_eq!(read(&property), None);
         assert_eq!(crate::facts::attribute(&property, "String"), None);
     }
+
+    #[test]
+    fn property_bag_dynamic_scalar_uses_pre_parsed_values_without_reparsing_raw_xml() {
+        use crate::native::{DynamicPropertyMeta, ObjectRecord, ValueRecord};
+        use std::collections::BTreeMap;
+        let object = ObjectRecord {
+            identity: crate::native::object_identity::ObjectIdentity::from_name("Bag".to_owned()),
+            type_name: "App::FeaturePython".to_owned(),
+            persistent_id: None,
+            view_type: None,
+            attributes: BTreeMap::new(),
+            dependencies: Vec::new(),
+            dependency_allow_partial: None,
+            order: 0,
+            data: None,
+        };
+        let proxy = PropertyRecord {
+            id: "fcstd:native:property#Bag:Proxy".to_owned(),
+            owner: object.id().to_owned(),
+            name: "Proxy".to_owned(),
+            type_name: "App::PropertyPythonObject".to_owned(),
+            family: PropertyFamily::PythonObject,
+            status: None,
+            body: PropertyBody::Persisted {
+                values: vec![ValueRecord {
+                    tag: "Python".to_owned(),
+                    order: 0,
+                    attributes: BTreeMap::from([
+                        ("module".to_owned(), "Path.Base.PropertyBag".to_owned()),
+                        ("class".to_owned(), "PropertyBag".to_owned()),
+                    ]),
+                    text: None,
+                    raw_xml: String::new(),
+                }],
+                links: Vec::new(),
+                side_entries: Vec::new(),
+                dynamic: None,
+            },
+            order: 0,
+            xml: RetainedXml::from_text("<Property/>".to_owned(), 0).expect("span"),
+        };
+        let dynamic_length = PropertyRecord {
+            id: "fcstd:native:property#Bag:CustomLen".to_owned(),
+            owner: object.id().to_owned(),
+            name: "CustomLen".to_owned(),
+            type_name: "App::PropertyLength".to_owned(),
+            family: PropertyFamily::Quantity,
+            status: None,
+            body: PropertyBody::Persisted {
+                values: vec![ValueRecord {
+                    tag: "Float".to_owned(),
+                    order: 0,
+                    attributes: BTreeMap::from([("value".to_owned(), "12.5".to_owned())]),
+                    text: None,
+                    raw_xml: String::new(),
+                }],
+                links: Vec::new(),
+                side_entries: Vec::new(),
+                dynamic: Some(DynamicPropertyMeta {
+                    group: "Custom".to_owned(),
+                    documentation: None,
+                    attributes: None,
+                    read_only: None,
+                    hidden: None,
+                }),
+            },
+            order: 1,
+            xml: RetainedXml::from_text("<Property><broken".to_owned(), 0).expect("raw xml"),
+        };
+        let arena = DecodeArena::new();
+        let (ctx, _) =
+            DecodeContext::from_root_bytes(&[], &arena, &DecodePolicy::service()).expect("context");
+        let mut reads = Vec::new();
+        super::append_operation_parameters(
+            &ctx,
+            &mut reads,
+            0,
+            &object,
+            &[&proxy, &dynamic_length],
+        )
+        .expect("pre-parsed dynamic PropertyBag parameter must not re-parse raw XML");
+        assert_eq!(reads.len(), 1);
+        assert_eq!(reads[0].name, "CustomLen");
+        assert_eq!(reads[0].expression, "12.5");
+        assert!(matches!(
+            reads[0].value,
+            Some(super::StoredValue::Length(length)) if length.get() == 12.5
+        ));
+    }
 }
 
 #[cfg(test)]

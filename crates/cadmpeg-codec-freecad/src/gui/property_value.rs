@@ -592,19 +592,7 @@ fn validate_visual_layer_list(
         "VisualLayerList",
         format_args!("GUI property {property_name}"),
     )?;
-    let count = root
-        .attribute("count")
-        .ok_or_else(|| {
-            CodecError::malformed(format_args!(
-                "GUI property {property_name} VisualLayerList has no count"
-            ))
-        })?
-        .parse::<usize>()
-        .map_err(|_| {
-            CodecError::malformed(format_args!(
-                "GUI property {property_name} VisualLayerList has an invalid count"
-            ))
-        })?;
+    let count = gui_list_count(root, property_name, "VisualLayerList", "count")?;
     if root.children().filter(roxmltree::Node::is_element).count() != count
         || root
             .children()

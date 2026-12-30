@@ -873,11 +873,9 @@ pub(crate) struct ContainerNode {
 
 #[derive(Debug, Clone, PartialEq)]
 pub(crate) struct LinkOccurrence {
-    pub(crate) members: Vec<String>,
+    pub(crate) container: ContainerNode,
     pub(crate) prototype: Option<String>,
     pub(crate) external_document: Option<ExternalDocument>,
-    pub(crate) local_transform: Option<FiniteFrame>,
-    pub(crate) placement_property: Option<String>,
     pub(crate) array: LinkArray,
     pub(crate) link_transform: Option<bool>,
     pub(crate) linked_subelements: Vec<String>,
@@ -995,39 +993,27 @@ impl ProductNodeRecord {
         }
     }
 
-    pub(crate) fn members(&self) -> &[String] {
+    fn container(&self) -> &ContainerNode {
         match &self.node {
             ProductNode::Group(node)
             | ProductNode::Part(node)
             | ProductNode::LinkGroup {
                 container: node, ..
-            } => &node.members,
-            ProductNode::Occurrence(node) | ProductNode::Array(node) => &node.members,
+            } => node,
+            ProductNode::Occurrence(node) | ProductNode::Array(node) => &node.container,
         }
+    }
+
+    pub(crate) fn members(&self) -> &[String] {
+        &self.container().members
     }
 
     pub(crate) fn local_transform(&self) -> Option<FiniteFrame> {
-        match &self.node {
-            ProductNode::Group(node)
-            | ProductNode::Part(node)
-            | ProductNode::LinkGroup {
-                container: node, ..
-            } => node.local_transform,
-            ProductNode::Occurrence(node) | ProductNode::Array(node) => node.local_transform,
-        }
+        self.container().local_transform
     }
 
     pub(crate) fn placement_property(&self) -> Option<&str> {
-        match &self.node {
-            ProductNode::Group(node)
-            | ProductNode::Part(node)
-            | ProductNode::LinkGroup {
-                container: node, ..
-            } => node.placement_property.as_deref(),
-            ProductNode::Occurrence(node) | ProductNode::Array(node) => {
-                node.placement_property.as_deref()
-            }
-        }
+        self.container().placement_property.as_deref()
     }
 
     pub(crate) fn occurrence(&self) -> Option<&LinkOccurrence> {
@@ -1253,40 +1239,30 @@ impl TryFrom<ProductNodeRecordWire> for ProductNodeRecord {
         if matches!(wire.kind.as_str(), "group" | "part") && !wire.element_objects.is_empty() {
             return Err("non-link container product node carries element_objects".to_owned());
         }
+        let container = ContainerNode {
+            members: wire.members,
+            local_transform: wire
+                .local_transform
+                .map(FiniteFrame::try_from)
+                .transpose()
+                .map_err(|error| format!("local_transform: {error}"))?,
+            placement_property: wire.placement_property,
+        };
         let node = match wire.kind.as_str() {
-            "group" | "part" | "link_group" => {
-                let container = ContainerNode {
-                    members: wire.members,
-                    local_transform: wire
-                        .local_transform
-                        .map(FiniteFrame::try_from)
-                        .transpose()
-                        .map_err(|error| format!("local_transform: {error}"))?,
-                    placement_property: wire.placement_property,
-                };
-                match wire.kind.as_str() {
-                    "group" => ProductNode::Group(container),
-                    "part" => ProductNode::Part(container),
-                    _ => ProductNode::LinkGroup {
-                        container,
-                        element_objects: wire.element_objects,
-                    },
-                }
-            }
+            "group" => ProductNode::Group(container),
+            "part" => ProductNode::Part(container),
+            "link_group" => ProductNode::LinkGroup {
+                container,
+                element_objects: wire.element_objects,
+            },
             "occurrence" | "array" => {
                 let link = Box::new(LinkOccurrence {
-                    members: wire.members,
+                    container,
                     prototype: wire.prototype,
                     external_document: ExternalDocument::from_wire(
                         wire.external_document,
                         wire.external_document_attribute.as_deref(),
                     )?,
-                    local_transform: wire
-                        .local_transform
-                        .map(FiniteFrame::try_from)
-                        .transpose()
-                        .map_err(|error| format!("local_transform: {error}"))?,
-                    placement_property: wire.placement_property,
                     array: LinkArray::new(
                         wire.element_count,
                         wire.element_transforms

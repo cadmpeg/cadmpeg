@@ -128,3 +128,67 @@ impl<'l, 's, 'i> Subelements<'l, 's, 'i> {
         Ok(plan.bindings.len() - start)
     }
 }
+
+#[cfg(test)]
+mod tests {
+    use super::{Spread, Subelement, Subelements};
+    use crate::brep::ShapePayloadMeta;
+    use crate::gui::shape_index::{GuiLookups, ShapeIndex, TopologyIndex};
+    use crate::native::{PropertyBody, PropertyFamily, PropertyRecord, RetainedXml};
+    use cadmpeg_brep::topology_transfer::TopologyOccurrence;
+    use cadmpeg_ir::document::CadIr;
+    use std::collections::HashMap;
+
+    #[test]
+    fn sparse_source_index_retains_transferred_face_for_uniform_and_indexed_colors() {
+        let property = PropertyRecord {
+            id: "property".into(),
+            owner: "object".into(),
+            name: "Shape".into(),
+            type_name: "Part::PropertyPartShape".into(),
+            family: PropertyFamily::Geometry,
+            status: None,
+            body: PropertyBody::Persisted {
+                values: Vec::new(),
+                links: Vec::new(),
+                side_entries: Vec::new(),
+                dynamic: None,
+            },
+            order: 0,
+            xml: RetainedXml::from_text("<Property/>".into(), 0).unwrap(),
+        };
+        let payload = ShapePayloadMeta {
+            id: "payload".into(),
+            property: "property".into(),
+            entry: "Shape.brp".into(),
+            root_count: None,
+        };
+        let occurrences = [TopologyOccurrence {
+            property: "property".into(),
+            indexed_name: "Face",
+            source_index: 2,
+            topology_id: "second-face".into(),
+        }];
+        let ir = CadIr::empty();
+        let lookups = GuiLookups {
+            unbound: HashMap::new(),
+            shapes: ShapeIndex::new(
+                std::slice::from_ref(&property),
+                std::slice::from_ref(&payload),
+                &occurrences,
+            ),
+            topology: TopologyIndex::new(&ir),
+        };
+        let faces = Subelements::of("object", Subelement::Face, &lookups).unwrap();
+        assert_eq!(faces.spread(1), Spread::Whole);
+        assert_eq!(
+            faces.at(Spread::Whole, 0).collect::<Vec<_>>(),
+            vec!["second-face"]
+        );
+        assert!(faces.at(Spread::Each, 0).next().is_none());
+        assert_eq!(
+            faces.at(Spread::Each, 1).collect::<Vec<_>>(),
+            vec!["second-face"]
+        );
+    }
+}

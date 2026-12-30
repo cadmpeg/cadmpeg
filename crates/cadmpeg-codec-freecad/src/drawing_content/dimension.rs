@@ -532,12 +532,13 @@ fn is_false(properties: &Properties<'_>, owner: &str, name: &str) -> bool {
     let Some(property) = property(properties, owner, name) else {
         return false;
     };
-    let [value] = property.values() else {
+    if property.type_name != "App::PropertyBool" {
+        return false;
+    }
+    let Some(value) = property.sole_value("Bool") else {
         return false;
     };
-    property.type_name == "App::PropertyBool"
-        && value.tag == "Bool"
-        && value.attributes.len() == 1
+    value.attributes.len() == 1
         && value
             .attributes
             .get("value")
