@@ -44,9 +44,8 @@ fn a_solid_with_design_content_is_written_and_the_content_reported() {
 #[test]
 fn inactive_definition_is_not_double_reported_as_unwritable_deactivation() {
     use cadmpeg_ir::ids::{OccurrenceId, ProductDefinitionId};
-    use cadmpeg_ir::products::{
-        ExternalDocument, Occurrence, ProductDefinition, ProductDefinitionKind,
-    };
+    use cadmpeg_ir::products::{Occurrence, ProductDefinition, ProductDefinitionKind};
+    use cadmpeg_ir::ExternalDocument;
 
     let mut ir = tetrahedron_without_design_content();
     let body_id = ir.geometry.bodies[0].id.clone();
