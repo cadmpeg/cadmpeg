@@ -1,0 +1,95 @@
+# SPDX-License-Identifier: Apache-2.0
+# Untrusted arithmetic boundary modules, read by the `arithmetic_boundaries` and
+# `unchecked_integer_method` rules of scripts/check-source-policy.py
+# (docs/source-policy.md).
+#
+# Each crate table sets either:
+# - `modules = ["src/...", ...]`: sorted, unique crate-relative `.rs` paths that
+#   enable `clippy::arithmetic_side_effects` for production code; or
+# - `exempt = "<reason>"`: non-empty reason the crate has no enforced boundary.
+
+require_all_crates = false
+
+[cadmpeg-brep]
+modules = [
+    "src/geometry_records.rs",
+    "src/lib.rs",
+    "src/location_identity.rs",
+    "src/record_source.rs",
+    "src/selection.rs",
+    "src/topology_records.rs",
+    "src/topology_transfer.rs",
+    "src/topology_transfer/locations.rs",
+    "src/triangulation.rs",
+]
+
+[cadmpeg-codec-sldprt]
+modules = [
+    "src/swift.rs",
+]
+
+[cadmpeg-container]
+modules = [
+    "src/archive.rs",
+    "src/archive/admission.rs",
+    "src/archive/entry.rs",
+    "src/archive/evidence.rs",
+    "src/archive/index.rs",
+    "src/archive/local.rs",
+    "src/archive/locate.rs",
+    "src/archive/probe.rs",
+    "src/archive/records.rs",
+    "src/compound.rs",
+    "src/compression.rs",
+    "src/property_set/frame.rs",
+    "src/property_set/value.rs",
+    "src/scan.rs",
+]
+
+[cadmpeg-core]
+modules = [
+    "src/bytes.rs",
+    "src/decode/budget.rs",
+    "src/decode/companion.rs",
+    "src/decode/context.rs",
+    "src/decode/deflate.rs",
+    "src/decode/fork.rs",
+    "src/decode/input.rs",
+    "src/decode/policy.rs",
+    "src/decode/scan_budget.rs",
+    "src/decode/scratch.rs",
+    "src/decode/transaction.rs",
+    "src/decode/tree.rs",
+    "src/decode/tree/dtd.rs",
+    "src/decode/tree/xml_document.rs",
+    "src/decode/utf16.rs",
+    "src/decode/view.rs",
+    "src/decode/whole_input.rs",
+    "src/decode/zstd.rs",
+    "src/decode/zstd/scan.rs",
+    "src/image.rs",
+    "src/scan/inflate.rs",
+    "src/scan/mod.rs",
+    "src/text.rs",
+]
+
+[cadmpeg-jt]
+modules = [
+    "src/container.rs",
+    "src/elements.rs",
+    "src/mesh.rs",
+    "src/packets.rs",
+    "src/topology.rs",
+    "src/topology/face_slots.rs",
+    "src/version.rs",
+]
+
+[cadmpeg-protein]
+modules = [
+    "src/appearance.rs",
+    "src/catalog.rs",
+    "src/framing.rs",
+    "src/lib.rs",
+    "src/physics.rs",
+    "src/property.rs",
+]
