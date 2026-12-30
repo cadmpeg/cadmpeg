@@ -203,10 +203,10 @@ pub(crate) mod tests {
     fn scalar_property(type_name: &str, xml: &str) -> crate::native::PropertyRecord {
         let mut property = diagnostic_property("Angle", type_name, xml);
         let document = roxmltree::Document::parse(xml).expect("valid scalar property XML");
-        let values = document
-            .root_element()
-            .children()
-            .filter(roxmltree::Node::is_element)
+        let root = document.root_element();
+        let values = root
+            .descendants()
+            .filter(|node| node.is_element() && *node != root)
             .enumerate()
             .map(|(order, node)| crate::native::ValueRecord {
                 tag: node.tag_name().name().into(),
