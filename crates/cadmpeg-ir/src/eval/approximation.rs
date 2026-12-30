@@ -2084,7 +2084,7 @@ fn trims_meet_vertices(
                             curve_params[(best_idx + 1).min(curve_params.len() - 1)],
                         );
                         let phi = 0.618_033_988_749_894_9_f64;
-                        let mut probe = |t: f64, best: &mut (f64, f64)| -> Option<f64> {
+                        let probe = |t: f64, best: &mut (f64, f64)| -> Option<f64> {
                             let dist = point.distance(eval_edge(t)?);
                             if dist < best.0 {
                                 *best = (dist, t);

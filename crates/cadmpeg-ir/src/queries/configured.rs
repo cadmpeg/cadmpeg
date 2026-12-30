@@ -11,7 +11,7 @@
 //! keeps the value of the next level. With no configuration, the levels are
 //! the scope's own active arrangements.
 
-use std::collections::{BTreeMap, BTreeSet, HashMap};
+use std::collections::{BTreeMap, BTreeSet};
 
 use super::history::History;
 use super::resolve::ParameterRecords;

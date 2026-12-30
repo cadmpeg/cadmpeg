@@ -13,7 +13,6 @@ use std::collections::{BTreeMap, BTreeSet};
 
 use cadmpeg_ir::design::configuration::Arrangement;
 use cadmpeg_ir::design::container::Container;
-use cadmpeg_ir::design::dimension::Dimension;
 use cadmpeg_ir::design::feature::{Feature, FeatureDefinition, FeatureOperation};
 use cadmpeg_ir::design::ids::SheetMetalRuleId;
 use cadmpeg_ir::design::ops::body::{DeleteBodies, Retention};
