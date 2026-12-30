@@ -849,4 +849,30 @@ fn numerical_followup_plane_map_retains_finite_extrapolated_controls() {
     assert_eq!(super::map_parameter(0.5, [0., 1.], [-1e308, 1e308]), 0.);
 }
 
+#[test]
+fn scaled_sum_basepoint_reports_error_at_first_byte() {
+    let mut bytes = vec![0x10];
+    let offset = bytes.len();
+    for value in [1.0e308_f64, 0.0, 0.0] {
+        bytes.extend(value.to_le_bytes());
+    }
+    let mut reader = BoundedReader::new(&bytes, 0, bytes.len()).expect("reader");
+    let err = super::read_sum(
+        &mut reader,
+        crate::test_support::millimeter_scale(10.0),
+        0,
+        &|_, _| unreachable!(),
+    )
+    .expect_err("overflowing sum basepoint");
+    assert!(
+        matches!(
+            err,
+            crate::geometry_error::GeometryError::Malformed(
+                crate::chunks::FramingError::Structural { offset: reported, .. }
+            ) if reported == offset
+        ),
+        "expected offset {offset}, got {err:?}"
+    );
+}
+
 const EPS_PERIODIC_PERTURBATION: f64 = 1.0e-8;

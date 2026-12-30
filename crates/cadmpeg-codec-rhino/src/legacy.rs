@@ -2621,7 +2621,7 @@ pub(crate) fn decode_v1(
                 }
             }
         } else if document::is_document_record(chunk.typecode) {
-            match document::decode(data, &chunk, layer_count) {
+            match document::decode(data, &chunk, layer_count, &mut unit_losses) {
                 Ok(payload) => {
                     ctx.charge_entities(1, "Rhino V1 document record")?;
                     direct_records.push(V1DirectRecord::new(
@@ -4227,6 +4227,32 @@ mod tests {
         let report = cadmpeg_check::validate::validate_neutral(result.ir())
             .expect("validate the neutral model");
         assert!(report.is_ok(), "{report:?}");
+    }
+
+    #[test]
+    fn v1_preclass_brep_drops_only_face_without_loops() {
+        let brep_chunk = rhinoio_square_brep();
+        let parsed = chunk_at(&brep_chunk, 0, brep_chunk.len(), ArchiveVersion::V1, false)
+            .expect("preclass chunk");
+        let mut brep = v1_nurbs_brep(&brep_chunk, &parsed).expect("parse preclass brep");
+        brep.faces.push(super::V1BrepFace {
+            index: 1,
+            loop_indices: Vec::new(),
+            surface_index: 0,
+            reversed: false,
+        });
+        let validated =
+            super::preclass::brep(&brep, &parsed, MillimeterScale::IDENTITY).expect("valid brep");
+        assert_eq!(validated.raw().faces.len(), 1);
+        assert!(
+            validated
+                .raw()
+                .losses
+                .iter()
+                .any(|loss| loss.code == RhinoLossCode::TopologyBrepFallback.kind()),
+            "{:?}",
+            validated.raw().losses
+        );
     }
 
     #[test]

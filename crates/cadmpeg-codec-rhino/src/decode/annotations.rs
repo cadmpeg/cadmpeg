@@ -263,6 +263,9 @@ impl DecodeContext<'_> {
         let Some(mut dimension) = self.decoded_payload(source_order, "dimension", decoded)? else {
             return Ok(());
         };
+        for warning in std::mem::take(&mut dimension.warnings) {
+            self.scan_diagnostic(source_order, &warning);
+        }
         if matches!(
             object.class_uuid,
             dimensions::V5_LINEAR
@@ -277,6 +280,7 @@ impl DecodeContext<'_> {
                 self.report.typed_losses.extend(repeated_userdata(
                     &object.userdata,
                     class,
+                    UserdataSource::Any,
                     format_args!("{label} object at offset {}", object.range.start),
                     "first serialized record wins",
                 ));

@@ -178,6 +178,7 @@ pub(crate) struct Dimension {
     measurement: f64,
     pub(crate) style_override: Option<crate::presentation::DimStyleOverride>,
     pub(crate) override_dropped: Option<String>,
+    pub(crate) warnings: Diagnostics,
 }
 
 pub(crate) struct Annotation {
@@ -194,6 +195,7 @@ pub(crate) struct Annotation {
     pub(crate) allow_text_scaling: bool,
     style_override: Option<crate::presentation::DimStyleOverride>,
     override_dropped: Option<String>,
+    pub(crate) warnings: Diagnostics,
 }
 
 struct TextContent {
@@ -320,13 +322,18 @@ pub(crate) fn annotation(
     let annotation_type = if version >= 1 { annotation.i32()? } else { 0 };
     let mut style_override = None;
     let mut override_dropped = None;
+    let mut warnings = Diagnostics::new();
     if version >= 2 {
         let (mut overrides, override_next, _override_version) =
             anonymous(data, annotation.position(), annotation.end(), archive)?;
         if overrides.bool()? {
             let wrapper_offset = overrides.position();
-            match next_class_wrapper(data, &mut overrides, archive, &mut Diagnostics::new()) {
-                Err(error @ FramingError::Resource(_)) => return Err(error),
+            match crate::loss::admit_non_resource(next_class_wrapper(
+                data,
+                &mut overrides,
+                archive,
+                &mut warnings,
+            ))? {
                 Err(error) => {
                     override_dropped = Some(format!("override wrapper invalid: {error}"));
                 }
@@ -341,17 +348,18 @@ pub(crate) fn annotation(
                     ));
                 }
                 Ok(wrapper) => {
-                    match crate::presentation::parse_dimension_style_override(
-                        ctx,
-                        data,
-                        wrapper.class_data_range,
-                        archive,
-                        writer_version,
-                        scale,
-                        wrapper_offset,
-                    ) {
+                    match crate::loss::admit_non_resource(
+                        crate::presentation::parse_dimension_style_override(
+                            ctx,
+                            data,
+                            wrapper.class_data_range,
+                            archive,
+                            writer_version,
+                            scale,
+                            wrapper_offset,
+                        ),
+                    )? {
                         Ok(parsed) => style_override = Some(parsed),
-                        Err(error @ FramingError::Resource(_)) => return Err(error),
                         Err(error) => {
                             override_dropped = Some(format!("override style unreadable: {error}"));
                         }
@@ -395,6 +403,7 @@ pub(crate) fn annotation(
         allow_text_scaling,
         style_override,
         override_dropped,
+        warnings,
     })
 }
 
@@ -984,6 +993,7 @@ fn decode_legacy(
         measurement,
         style_override: None,
         override_dropped: None,
+        warnings: Diagnostics::new(),
     })
 }
 
@@ -1144,6 +1154,7 @@ pub(crate) fn v2_dimension(
         measurement,
         style_override: None,
         override_dropped: None,
+        warnings: Diagnostics::new(),
     })
 }
 
@@ -1215,12 +1226,7 @@ pub(crate) fn decode(
         "scaled dimension plane is invalid",
     )?;
     let user_text = utf16_retained(ctx, &mut common, "Rhino dimension user text")?;
-    if !common.f64()?.is_finite() {
-        return Err(FramingError::structural(
-            field_offset(common.position(), 8),
-            "obsolete text rotation is not finite",
-        ));
-    }
+    crate::wire::read_finite(&mut common, "obsolete text rotation")?;
     let use_default_text_point = common.bool()?;
     let text_offset = common.position();
     let user_text_point = scaled_point(point2(&mut common)?, scale, text_offset)?;
@@ -1382,6 +1388,7 @@ pub(crate) fn decode(
         measurement,
         style_override: annotation.style_override,
         override_dropped: annotation.override_dropped,
+        warnings: annotation.warnings,
     })
 }
 

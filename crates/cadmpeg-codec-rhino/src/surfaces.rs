@@ -450,23 +450,18 @@ fn read_revolution(
             "unsupported revolution-surface version",
         ));
     }
+    let from_offset = reader.position();
     let from =
         crate::settings::scaled_point(point(reader)?.0.get(), scale).map_err(|unscaled| {
-            unscaled.charge(error(
-                reader.position(),
-                "scaled revolution axis is invalid",
-            ))
+            unscaled.charge(error(from_offset, "scaled revolution axis is invalid"))
         })?;
+    let to_offset = reader.position();
     let to = crate::settings::scaled_point(point(reader)?.0.get(), scale)
-        .map_err(|unscaled| {
-            unscaled.charge(error(
-                reader.position(),
-                "scaled revolution axis is invalid",
-            ))
-        })?
+        .map_err(|unscaled| unscaled.charge(error(to_offset, "scaled revolution axis is invalid")))?
         .get();
+    let angle_offset = reader.position();
     let angular_interval =
-        increasing_interval(interval(reader)?.0, reader.position(), "revolution angle")?.get();
+        increasing_interval(interval(reader)?.0, angle_offset, "revolution angle")?.get();
     if angular_interval[1] - angular_interval[0] > TAU + EPS_SURFACE_DEGENERATE {
         return Err(error(
             reader.position(),
@@ -558,21 +553,22 @@ fn read_sum(
             "unsupported sum-surface version",
         ));
     }
+    let basepoint_offset = reader.position();
     let native = native_vector(reader)?;
     let offset = Vector3::new(
         crate::settings::scaled_coordinate(native.0[0], scale)
             .map_err(|unscaled| {
-                unscaled.charge(error(reader.position(), "scaled sum basepoint is invalid"))
+                unscaled.charge(error(basepoint_offset, "scaled sum basepoint is invalid"))
             })?
             .get(),
         crate::settings::scaled_coordinate(native.0[1], scale)
             .map_err(|unscaled| {
-                unscaled.charge(error(reader.position(), "scaled sum basepoint is invalid"))
+                unscaled.charge(error(basepoint_offset, "scaled sum basepoint is invalid"))
             })?
             .get(),
         crate::settings::scaled_coordinate(native.0[2], scale)
             .map_err(|unscaled| {
-                unscaled.charge(error(reader.position(), "scaled sum basepoint is invalid"))
+                unscaled.charge(error(basepoint_offset, "scaled sum basepoint is invalid"))
             })?
             .get(),
     );
@@ -813,26 +809,29 @@ fn read_plane_surface_with_parameterization(
             "unsupported plane-surface version",
         ));
     }
+    let plane_offset = reader.position();
     let native_plane = plane(reader)?;
-    let frame = validate_plane(native_plane, reader.position())?;
-    let domain =
-        increasing_interval(interval(reader)?.0, reader.position(), "plane U domain")?.get();
+    let frame = validate_plane(native_plane, plane_offset)?;
+    let u_domain_offset = reader.position();
+    let domain = increasing_interval(interval(reader)?.0, u_domain_offset, "plane U domain")?.get();
+    let v_domain_offset = reader.position();
     let v_domain =
-        increasing_interval(interval(reader)?.0, reader.position(), "plane V domain")?.get();
+        increasing_interval(interval(reader)?.0, v_domain_offset, "plane V domain")?.get();
     let (u_extents, v_extents) = if version & 0x0f == 1 {
-        (
-            increasing_interval(interval(reader)?.0, reader.position(), "plane U extents")?.get(),
-            increasing_interval(interval(reader)?.0, reader.position(), "plane V extents")?.get(),
-        )
+        let u_ext_offset = reader.position();
+        let u_ext =
+            increasing_interval(interval(reader)?.0, u_ext_offset, "plane U extents")?.get();
+        let v_ext_offset = reader.position();
+        let v_ext =
+            increasing_interval(interval(reader)?.0, v_ext_offset, "plane V extents")?.get();
+        (u_ext, v_ext)
     } else {
         (domain, v_domain)
     };
     let geometry = TypedSurface::Plane {
         plane: cadmpeg_ir::geometry::analytic::PlaneSurface::new(
             crate::settings::scaled_point(native_plane.origin.get(), scale).map_err(
-                |unscaled| {
-                    unscaled.charge(error(reader.position(), "scaled plane origin is invalid"))
-                },
+                |unscaled| unscaled.charge(error(plane_offset, "scaled plane origin is invalid")),
             )?,
             frame,
         ),

@@ -537,8 +537,8 @@ fn cylinder_band_seam_uses_edge_tolerance_for_off_axis_circle() {
     );
     let mut ir = band_between(
         cylinder,
-        [MAJOR + 5.0e-5, 0.0, 0.0],
-        [MAJOR, 0.0, MINOR],
+        [0.0, MAJOR + 5.0e-5, 0.0],
+        [MINOR, MAJOR, 0.0],
         false,
     );
     for edge in &mut ir.geometry.edges {
@@ -548,7 +548,7 @@ fn cylinder_band_seam_uses_edge_tolerance_for_off_axis_circle() {
     assert!(
         losses
             .iter()
-            .any(|loss| loss.contains(RhinoLossCode::WriterSeamEdgeAdded.kind())),
+            .any(|loss| loss.contains(RhinoLossCode::WriterSeamEdgeAdded.kind().as_str())),
         "expected cylinder band seam edge to be added using edge tolerance: {losses:#?}"
     );
 }

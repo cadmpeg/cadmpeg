@@ -455,6 +455,15 @@ impl From<CodecError> for PatternTransferError {
     }
 }
 
+fn pattern_unless_limit(error: PatternTransferError) -> Result<PatternTransferError, CodecError> {
+    match error {
+        PatternTransferError::Framing(FramingError::Resource(limit)) => {
+            Err(CodecError::ResourceLimit(limit))
+        }
+        other => Ok(other),
+    }
+}
+
 impl PatternTransferError {
     const fn cause(&self) -> Cause {
         match self {
@@ -1691,8 +1700,9 @@ fn class_data(
     record: &Record,
     archive: ArchiveVersion,
     expected: Uuid,
+    warnings: &mut Diagnostics,
 ) -> Result<Range<usize>, FramingError> {
-    class_data_with_userdata(data, record, archive, expected).map(|(range, _)| range)
+    class_data_with_userdata(data, record, archive, expected, warnings).map(|(range, _)| range)
 }
 
 fn class_data_prefix(
@@ -1700,13 +1710,14 @@ fn class_data_prefix(
     record: &Record,
     archive: ArchiveVersion,
     expected: Uuid,
+    warnings: &mut Diagnostics,
 ) -> Result<Range<usize>, FramingError> {
     let wrapper = chunk_at(data, record.body().start, record.body().end, archive, false)?;
     let class = parse_class_wrapper(
         data,
         wrapper.header_start..wrapper.next_offset(),
         archive,
-        &mut Diagnostics::new(),
+        warnings,
     )?;
     expect_class(class, record, expected)
 }
@@ -1735,7 +1746,7 @@ fn parse_light_record_attributes(
 ) -> Result<Option<LightAttributesRecord>, FramingError> {
     let mut warnings = Diagnostics::new();
     // discarded-value: the class prefix is checked and skipped; ? states the refusal and its range has no reader
-    let _ = class_data_prefix(data, record, archive, LIGHT)?;
+    let _ = class_data_prefix(data, record, archive, LIGHT, &mut warnings)?;
     let wrapper = chunk_at(data, record.body().start, record.body().end, archive, false)?;
     let crate::objects::RecordTrailer {
         attributes_chunk,
@@ -1801,8 +1812,9 @@ fn parse_light_record_attributes(
                         break;
                     }
                 }
-                Err(error @ FramingError::Resource(_)) => return Err(error),
-                Err(_) => {
+                Err(error) => {
+                    // discarded-value: non-limit userdata error marks the record opaque below
+                    let _ = error.unless_limit()?;
                     userdata_requires_opaque = true;
                     break;
                 }
@@ -1877,9 +1889,10 @@ fn class_data_with_userdata(
     record: &Record,
     archive: ArchiveVersion,
     expected: Uuid,
+    warnings: &mut Diagnostics,
 ) -> Result<(Range<usize>, Vec<UserdataDescriptor>), FramingError> {
     let (class, userdata) =
-        parse_class_wrapper_with_userdata(data, record.body(), archive, &mut Diagnostics::new())?;
+        parse_class_wrapper_with_userdata(data, record.body(), archive, warnings)?;
     Ok((expect_class(class, record, expected)?, userdata))
 }
 
@@ -4635,9 +4648,10 @@ pub(crate) fn material_diffuse_colors(
             continue;
         }
         for record in &table.records {
-            // The material transfer reports a record that does not read.
+            // Material table records are read and reported in `install`.
+            let mut wrapper_warnings = Diagnostics::new();
             let Some((range, _userdata)) = kept(
-                class_data_with_userdata(data, record, archive, MATERIAL),
+                class_data_with_userdata(data, record, archive, MATERIAL, &mut wrapper_warnings),
                 |_| Ok(()),
             )?
             else {
@@ -4721,10 +4735,17 @@ pub(crate) fn install(
             );
             let mut parsed = false;
             let mut failure = (Cause::Unreadable, String::new());
+            let mut wrapper_warnings = Diagnostics::new();
             let record_losses = losses.len();
             if table_type == GROUP_TABLE {
                 if let Some(range) = kept(
-                    class_data(scan.data, record, scan.archive, GROUP),
+                    class_data(
+                        scan.data,
+                        record,
+                        scan.archive,
+                        GROUP,
+                        &mut wrapper_warnings,
+                    ),
                     state_in(&mut failure),
                 )? {
                     if let Some(group) = kept(
@@ -4737,7 +4758,13 @@ pub(crate) fn install(
                 }
             } else if table_type == MATERIAL_TABLE {
                 if let Some((range, userdata)) = kept(
-                    class_data_with_userdata(scan.data, record, scan.archive, MATERIAL),
+                    class_data_with_userdata(
+                        scan.data,
+                        record,
+                        scan.archive,
+                        MATERIAL,
+                        &mut wrapper_warnings,
+                    ),
                     state_in(&mut failure),
                 )? {
                     let mut material_requires_opaque = false;
@@ -4749,6 +4776,15 @@ pub(crate) fn install(
                             "RDK material userdata at offset {} could not be transferred: callback-owned or unsupported payload",
                             record.range.start
                         ));
+                    }
+                    if let Some(value) = crate::class_wrapper::repeated_userdata(
+                        &userdata,
+                        PHYSICALLY_BASED_MATERIAL_USERDATA,
+                        UserdataSource::StatedOrNone(OPENNURBS6_APPLICATION),
+                        format_args!("material record at offset {}", record.range.start),
+                        "first serialized record wins",
+                    ) {
+                        losses.push(value);
                     }
                     let physically_based = if let Some(value) = userdata_records(
                         &userdata,
@@ -4834,7 +4870,13 @@ pub(crate) fn install(
                     continue;
                 };
                 if let Some(range) = kept(
-                    class_data_prefix(scan.data, record, scan.archive, LIGHT),
+                    class_data_prefix(
+                        scan.data,
+                        record,
+                        scan.archive,
+                        LIGHT,
+                        &mut wrapper_warnings,
+                    ),
                     state_in(&mut failure),
                 )? {
                     if let Some(mut light) = kept(
@@ -4875,7 +4917,13 @@ pub(crate) fn install(
                 }
             } else if table_type == LINETYPE_TABLE {
                 if let Some(range) = kept(
-                    class_data(scan.data, record, scan.archive, LINETYPE),
+                    class_data(
+                        scan.data,
+                        record,
+                        scan.archive,
+                        LINETYPE,
+                        &mut wrapper_warnings,
+                    ),
                     state_in(&mut failure),
                 )? {
                     let mut warnings = Diagnostics::new();
@@ -4899,10 +4947,8 @@ pub(crate) fn install(
                             }
                             linetypes.push(value);
                         }
-                        Err(PatternTransferError::Framing(FramingError::Resource(limit))) => {
-                            return Err(CodecError::ResourceLimit(limit));
-                        }
                         Err(error) => {
+                            let error = pattern_unless_limit(error)?;
                             given_up.push(give_up_part(
                                 ctx,
                                 scan.data,
@@ -4922,7 +4968,13 @@ pub(crate) fn install(
                 }
             } else if table_type == HATCH_PATTERN_TABLE {
                 if let Some(range) = kept(
-                    class_data(scan.data, record, scan.archive, HATCH_PATTERN),
+                    class_data(
+                        scan.data,
+                        record,
+                        scan.archive,
+                        HATCH_PATTERN,
+                        &mut wrapper_warnings,
+                    ),
                     state_in(&mut failure),
                 )? {
                     let mut warnings = Diagnostics::new();
@@ -4946,10 +4998,8 @@ pub(crate) fn install(
                             }
                             hatch_patterns.push(value);
                         }
-                        Err(PatternTransferError::Framing(FramingError::Resource(limit))) => {
-                            return Err(CodecError::ResourceLimit(limit));
-                        }
                         Err(error) => {
+                            let error = pattern_unless_limit(error)?;
                             given_up.push(give_up_part(
                                 ctx,
                                 scan.data,
@@ -4983,9 +5033,24 @@ pub(crate) fn install(
                 if scan.archive.value() < 60 {
                     let mut extra_requires_opaque = false;
                     if let Some((range, userdata)) = kept(
-                        class_data_with_userdata(scan.data, record, scan.archive, V5_DIMSTYLE),
+                        class_data_with_userdata(
+                            scan.data,
+                            record,
+                            scan.archive,
+                            V5_DIMSTYLE,
+                            &mut wrapper_warnings,
+                        ),
                         state_in(&mut failure),
                     )? {
+                        if let Some(value) = crate::class_wrapper::repeated_userdata(
+                            &userdata,
+                            DIMSTYLE_EXTRA,
+                            UserdataSource::Any,
+                            format_args!("dimension style record at offset {}", record.range.start),
+                            "first serialized record wins",
+                        ) {
+                            losses.push(value);
+                        }
                         let extra = userdata_records(
                             &userdata,
                             DIMSTYLE_EXTRA,
@@ -5046,7 +5111,13 @@ pub(crate) fn install(
                         }
                     }
                 } else if let Some(range) = kept(
-                    class_data(scan.data, record, scan.archive, DIMSTYLE),
+                    class_data(
+                        scan.data,
+                        record,
+                        scan.archive,
+                        DIMSTYLE,
+                        &mut wrapper_warnings,
+                    ),
                     state_in(&mut failure),
                 )? {
                     let mut warnings = Diagnostics::new();
@@ -5079,7 +5150,13 @@ pub(crate) fn install(
                 }
             } else if table_type == BITMAP_TABLE {
                 if let Some(range) = kept(
-                    class_data(scan.data, record, scan.archive, EMBEDDED_BITMAP),
+                    class_data(
+                        scan.data,
+                        record,
+                        scan.archive,
+                        EMBEDDED_BITMAP,
+                        &mut wrapper_warnings,
+                    ),
                     state_in(&mut failure),
                 )? {
                     if let Some(value) = kept(
@@ -5100,7 +5177,7 @@ pub(crate) fn install(
                         scan.data,
                         record.body(),
                         scan.archive,
-                        &mut Diagnostics::new(),
+                        &mut wrapper_warnings,
                     ),
                     state_in(&mut failure),
                 )? {
@@ -5139,7 +5216,13 @@ pub(crate) fn install(
                 }
             } else if table_type == TEXTURE_MAPPING_TABLE {
                 if let Some(range) = kept(
-                    class_data(scan.data, record, scan.archive, TEXTURE_MAPPING),
+                    class_data(
+                        scan.data,
+                        record,
+                        scan.archive,
+                        TEXTURE_MAPPING,
+                        &mut wrapper_warnings,
+                    ),
                     state_in(&mut failure),
                 )? {
                     let mut warnings = Diagnostics::new();
@@ -5180,7 +5263,13 @@ pub(crate) fn install(
                 }
             } else if table_type == FONT_TABLE {
                 if let Some(range) = kept(
-                    class_data(scan.data, record, scan.archive, TEXT_STYLE),
+                    class_data(
+                        scan.data,
+                        record,
+                        scan.archive,
+                        TEXT_STYLE,
+                        &mut wrapper_warnings,
+                    ),
                     state_in(&mut failure),
                 )? {
                     if let Some(value) = kept(
@@ -5222,6 +5311,12 @@ pub(crate) fn install(
             }
             if recognized && !parsed {
                 losses.truncate(record_losses);
+                push_integrity_warnings(
+                    &mut losses,
+                    wrapper_warnings,
+                    "table record wrapper",
+                    record.range.start,
+                );
                 let (cause, reason) = failure;
                 given_up.push(give_up_part(
                     ctx,
@@ -5236,6 +5331,13 @@ pub(crate) fn install(
                     ),
                 )?);
                 push_opaque_record(&mut opaque_records, table.typecode, record);
+            } else {
+                push_integrity_warnings(
+                    &mut losses,
+                    wrapper_warnings,
+                    "table record wrapper",
+                    record.range.start,
+                );
             }
         }
     }

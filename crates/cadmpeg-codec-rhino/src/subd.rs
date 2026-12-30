@@ -232,6 +232,12 @@ impl fmt::Display for SubdError {
 
 impl std::error::Error for SubdError {}
 
+impl crate::loss::PartError for SubdError {
+    fn is_limit(&self) -> bool {
+        matches!(self, Self::Resource(_))
+    }
+}
+
 impl crate::wire::DecoderBound for SubdError {
     fn decoder_bound(self) -> Self {
         match self {
@@ -654,7 +660,7 @@ fn read_subdimple(
         let texture_type = reader.u8()?;
         let start = reader.position();
         let mapping = read_mapping_tag(reader, archive, warnings)?;
-        if texture_type != 0 || mapping != [0; 16] {
+        if texture_type != 0 || mapping.is_none_or(|id| id != [0; 16]) {
             unmapped.insert(UnmappedSubdContent::TextureMapping);
         }
 
@@ -1643,7 +1649,7 @@ fn read_mapping_tag(
     parent: &mut BoundedReader<'_>,
     archive: ArchiveVersion,
     warnings: &mut Diagnostics,
-) -> Result<[u8; 16], SubdError> {
+) -> Result<Option<[u8; 16]>, SubdError> {
     let (id, _) = read_versioned_chunk(
         parent,
         archive,
@@ -1654,11 +1660,17 @@ fn read_mapping_tag(
         |reader, minor| {
             let id = reader.array()?;
             reader.i32()?;
-            read_finite_values(reader, 16, "SubD mapping transform")?;
+            let transform = read_finite_values(reader, 16, "SubD mapping transform");
+            if warnings
+                .optional(transform, None, "SubD texture mapping tag dropped")?
+                .is_none()
+            {
+                return Ok(None);
+            }
             if minor >= 1 {
                 reader.u32()?;
             }
-            Ok(id)
+            Ok(Some(id))
         },
     )?;
     Ok(id)

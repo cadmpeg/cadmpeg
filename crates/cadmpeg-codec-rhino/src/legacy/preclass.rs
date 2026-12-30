@@ -174,9 +174,33 @@ pub(super) fn brep(
             source_range: chunk.range(),
         });
     }
-    for face in &source.faces {
+    let mut face_map = vec![None; source.faces.len()];
+    for (slot, face) in source.faces.iter().enumerate() {
+        if face.loop_indices.is_empty() {
+            brep.losses.push(
+                crate::loss::RhinoLossCode::TopologyBrepFallback.note(format_args!(
+                    "pre-class Brep face {} has no boundary loops and was given up",
+                    face.index
+                )),
+            );
+            continue;
+        }
+        let Ok(next_index) = i32::try_from(brep.faces.len()) else {
+            return Err(crate::geometry_error::error(
+                offset,
+                "pre-class Brep face index overflow",
+            ));
+        };
+        if let Some(entry) = usize::try_from(face.index)
+            .ok()
+            .and_then(|idx| face_map.get_mut(idx))
+        {
+            *entry = Some(next_index);
+        } else if let Some(entry) = face_map.get_mut(slot) {
+            *entry = Some(next_index);
+        }
         brep.faces.push(RawBrepFace {
-            index: face.index,
+            index: next_index,
             loops: face.loop_indices.clone(),
             surface: face.surface_index,
             reversed_surface: face.reversed,
@@ -185,6 +209,22 @@ pub(super) fn brep(
             color: None,
             source_range: chunk.range(),
         });
+    }
+    if brep.faces.is_empty() && !source.faces.is_empty() {
+        return Err(crate::geometry_error::error(
+            offset,
+            "no face of the pre-class Brep has boundary loops",
+        ));
+    }
+    if brep.faces.len() != source.faces.len() {
+        for boundary in &mut brep.loops {
+            if let Some(Some(mapped)) = usize::try_from(boundary.face)
+                .ok()
+                .and_then(|idx| face_map.get(idx))
+            {
+                boundary.face = *mapped;
+            }
+        }
     }
     ValidatedRawBrep::try_new(brep)
 }

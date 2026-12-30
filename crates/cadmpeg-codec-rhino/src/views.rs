@@ -963,9 +963,14 @@ fn scan_viewport_userdata(
         |child| {
             match child.typecode {
                 CLASS_USERDATA => {
-                    require_long(child, CLASS_USERDATA)?;
                     let mut warnings = Diagnostics::new();
-                    let parsed = parse_userdata(data, child, archive, &mut warnings);
+                    let parsed = require_long(child, CLASS_USERDATA)
+                        .and_then(|()| parse_userdata(data, child, archive, &mut warnings));
+                    let kept = warnings.optional(
+                        parsed,
+                        crate::loss::RhinoLossCode::ViewportUserdataDropped,
+                        format_args!("viewport userdata at offset {} dropped", child.header_start),
+                    )?;
                     for warning in warnings {
                         let code = warning
                             .code
@@ -981,8 +986,9 @@ fn scan_viewport_userdata(
                             ),
                         );
                     }
-                    parsed?;
-                    has_untyped_content = true;
+                    if kept.is_some() {
+                        has_untyped_content = true;
+                    }
                 }
                 0 => {
                     return Err(FramingError::structural(
@@ -1224,19 +1230,19 @@ fn parse_view_children(
                                     );
                                 }
                             }
-                            Err(FramingError::Resource(limit)) => {
-                                return Err(FramingError::Resource(limit));
+                            Err(error) => {
+                                let error = error.unless_limit()?;
+                                push_view_loss(
+                                    losses,
+                                    crate::loss::RhinoLossCode::ViewportUserdataDropped,
+                                    child.header_start,
+                                    "VIEW/VIEWPORT_USERDATA",
+                                    format_args!(
+                                        "viewport userdata at offset {} could not be framed: {error}",
+                                        child.header_start
+                                    ),
+                                );
                             }
-                            Err(error) => push_view_loss(
-                                losses,
-                                crate::loss::RhinoLossCode::ViewportUserdataDropped,
-                                child.header_start,
-                                "VIEW/VIEWPORT_USERDATA",
-                                format_args!(
-                                    "viewport userdata at offset {} could not be framed: {error}",
-                                    child.header_start
-                                ),
-                            ),
                         }
                     }
                 }
@@ -1245,7 +1251,7 @@ fn parse_view_children(
             Ok(())
         })();
         let meta = view_child_meta(child.typecode);
-        match parsed {
+        match crate::loss::admit_non_resource(parsed)? {
             Ok(()) => {
                 if meta.kind != "extension"
                     && child.typecode != VIEW_VIEWPORT_USERDATA
@@ -1263,7 +1269,6 @@ fn parse_view_children(
                     );
                 }
             }
-            Err(error @ FramingError::Resource(_)) => return Err(error),
             Err(error) => {
                 losses.truncate(losses_before);
                 let message = format!("{} dropped: {error}", meta.kind);
@@ -1521,14 +1526,14 @@ fn parse_named_cplanes(
                 format_args!("{warning}"),
             );
         }
-        match parse_cplane(ctx, data, chunk.body().clone(), scale) {
+        match crate::loss::admit_non_resource(parse_cplane(ctx, data, chunk.body().clone(), scale))?
+        {
             Ok(value) => values.push(NamedConstructionPlane {
                 id: format!("rhino:document:construction_plane#{index:04}"),
                 source_offset: cadmpeg_core::decode::u64_from_index(chunk.header_start),
                 list_index: index,
                 value,
             }),
-            Err(error @ FramingError::Resource(_)) => return Err(error),
             Err(error) => push_view_loss(
                 &mut losses,
                 crate::loss::RhinoLossCode::PresentationRecordDropped,

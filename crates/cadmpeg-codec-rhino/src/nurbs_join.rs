@@ -109,13 +109,18 @@ pub(crate) fn remap_nurbs_domain(
             .ok_or_else(|| error(offset, "curve knot vector is invalid"))?,
         curve.knots()[end_index],
     ];
-    if source[0] >= source[1] {
-        return Err(error(offset, "curve domain is invalid"));
-    }
-    if target[0] >= target[1] {
-        return Err(error(offset, "curve target domain is invalid"));
-    }
-    let target = target.map(FiniteReal::get);
+    let source = crate::wire::increasing_interval(
+        cadmpeg_ir::scalar::FiniteVector::from(source),
+        offset,
+        "curve domain is invalid",
+    )?
+    .finite_components();
+    let target = crate::wire::increasing_interval(
+        cadmpeg_ir::scalar::FiniteVector::from(target),
+        offset,
+        "curve target domain is invalid",
+    )?
+    .get();
     let mut remapped = Vec::new();
     for knot in curve.knots().iter().copied() {
         let fraction = cadmpeg_ir::scalar::parameter_fraction(knot, source[0], source[1])

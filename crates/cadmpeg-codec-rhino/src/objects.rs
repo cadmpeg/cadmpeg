@@ -980,6 +980,18 @@ fn parse_obsolete_custom_mesh_userdata(
     archive: ArchiveVersion,
     warnings: &mut Diagnostics,
 ) -> Result<Option<settings::MeshParameters>, FramingError> {
+    if let Some(note) = crate::class_wrapper::repeated_userdata(
+        descriptors,
+        OBSOLETE_CUSTOM_MESH_USERDATA,
+        UserdataSource::Any,
+        "object attributes",
+        "first serialized record wins",
+    ) {
+        warnings.push_coded(
+            crate::loss::RhinoLossCode::DuplicateRecordResolved,
+            note.message,
+        );
+    }
     let Some(descriptor) = userdata_records(
         descriptors,
         OBSOLETE_CUSTOM_MESH_USERDATA,
@@ -1026,6 +1038,18 @@ fn parse_per_object_mesh_userdata(
     archive: ArchiveVersion,
     warnings: &mut Diagnostics,
 ) -> Result<Option<settings::MeshParameters>, FramingError> {
+    if let Some(note) = crate::class_wrapper::repeated_userdata(
+        descriptors,
+        PER_OBJECT_MESH_PARAMETERS_USERDATA,
+        UserdataSource::Any,
+        "object attributes",
+        "first serialized record wins",
+    ) {
+        warnings.push_coded(
+            crate::loss::RhinoLossCode::DuplicateRecordResolved,
+            note.message,
+        );
+    }
     let Some(descriptor) = userdata_records(
         descriptors,
         PER_OBJECT_MESH_PARAMETERS_USERDATA,
@@ -1048,8 +1072,8 @@ fn parse_per_object_mesh_userdata(
         require_long(&outer, ANONYMOUS)?;
         let mut outer_reader = BoundedReader::new(bytes, outer.body().start, outer.body().end)?;
         let major = outer_reader.i32()?;
-        let _minor = outer_reader.i32()?;
-        if major != 1 {
+        let minor = outer_reader.i32()?;
+        if major != 1 || minor < 0 {
             return Err(FramingError::unsupported(
                 outer.body().start,
                 "per-object mesh userdata version is unsupported",
@@ -1171,7 +1195,10 @@ fn resolve_identity(
         }
     };
     if !object_id.is_nil() && seen_ids.contains(&object_id) {
-        warnings.push(format_args!("duplicate object UUID {object_id}"));
+        warnings.push_coded(
+            crate::loss::RhinoLossCode::DuplicateRecordResolved,
+            format_args!("object {record_id}: duplicate object UUID {object_id}"),
+        );
     }
     let place = format_args!("record-{source_order:06}-offset-{}", descriptor.range.start);
     let key = crate::wire::record_key(seen_ids, object_id, place);

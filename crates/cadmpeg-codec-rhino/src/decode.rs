@@ -874,6 +874,15 @@ impl<'a> DecodeContext<'a> {
                     &mut self.mesh_budget,
                 );
                 if let Some(mesh) = self.decoded_payload(source_order, "mesh", decoded)? {
+                    self.report
+                        .typed_losses
+                        .extend(crate::class_wrapper::repeated_userdata(
+                            &object.userdata,
+                            crate::subd::SUBD_MESH_PROXY_USERDATA,
+                            UserdataSource::Any,
+                            format_args!("mesh object at offset {}", object.range.start),
+                            "first serialized record wins",
+                        ));
                     let proxy = userdata_records(
                         &object.userdata,
                         crate::subd::SUBD_MESH_PROXY_USERDATA,
@@ -992,6 +1001,7 @@ impl<'a> DecodeContext<'a> {
             .extend(crate::class_wrapper::repeated_userdata(
                 &object.userdata,
                 crate::hatch::V5_HATCH_EXTRA,
+                UserdataSource::Any,
                 format_args!("hatch object at offset {}", object.range.start),
                 "last valid serialized record wins",
             ));
@@ -1000,6 +1010,7 @@ impl<'a> DecodeContext<'a> {
             .extend(crate::class_wrapper::repeated_userdata(
                 &object.userdata,
                 crate::hatch::GRADIENT_COLOR_DATA,
+                UserdataSource::Any,
                 format_args!("hatch object at offset {}", object.range.start),
                 "first serialized record wins",
             ));
@@ -1011,12 +1022,7 @@ impl<'a> DecodeContext<'a> {
             &mut hatch,
         ) {
             for error in errors {
-                if let crate::geometry_error::GeometryError::Codec(
-                    error @ CodecError::ResourceLimit(_),
-                ) = error
-                {
-                    return Err(error);
-                }
+                let error = error.unless_limit()?;
                 self.scan_coded_warning(
                     source_order,
                     Some(RhinoLossCode::ObjectDecodeDiagnostic),

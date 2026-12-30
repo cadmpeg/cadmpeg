@@ -865,6 +865,7 @@ fn extract_member_ids(
     range: Range<usize>,
     archive: ArchiveVersion,
     v5_layout: bool,
+    warnings: &mut Diagnostics,
 ) -> Result<Vec<Uuid>, FramingError> {
     let mut outer = BoundedReader::new(data, range.start, range.end)?;
     if v5_layout {
@@ -884,7 +885,7 @@ fn extract_member_ids(
         archive,
         "instance definition",
         false,
-        &mut Diagnostics::new(),
+        warnings,
     )?;
     if version.0 != 1 || version.1 < 0 {
         return Err(FramingError::unsupported(
@@ -1107,10 +1108,14 @@ pub(crate) fn parse_definitions(
                 Ok((definition, userdata_degraded))
             });
             if definition.is_err() {
-                match extract_member_ids(data, class_data_range, archive, v5_layout) {
-                    Ok(member_ids) => result.scan.member_object_ids.extend(member_ids),
-                    Err(error @ FramingError::Resource(_)) => return Err(error),
-                    Err(_) => {}
+                if let Ok(member_ids) = crate::loss::admit_non_resource(extract_member_ids(
+                    data,
+                    class_data_range,
+                    archive,
+                    v5_layout,
+                    &mut warnings,
+                ))? {
+                    result.scan.member_object_ids.extend(member_ids);
                 }
             }
             definition

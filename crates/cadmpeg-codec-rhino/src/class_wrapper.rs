@@ -173,13 +173,14 @@ pub(crate) fn userdata_records<D: Userdata>(
 
 /// The loss of an object that holds more than one user-data record of a class,
 /// of which the reader uses the one that `winner` names.
-pub(crate) fn repeated_userdata(
-    descriptors: &[UserdataDescriptor],
+pub(crate) fn repeated_userdata<D: Userdata>(
+    descriptors: &[D],
     class_uuid: Uuid,
+    source: UserdataSource,
     object: impl std::fmt::Display,
     winner: &str,
 ) -> Option<LossNote> {
-    let count = userdata_records(descriptors, class_uuid, class_uuid, UserdataSource::Any).count();
+    let count = userdata_records(descriptors, class_uuid, class_uuid, source).count();
     (count > 1).then(|| {
         RhinoLossCode::DuplicateRecordResolved.note(format_args!(
             "{object} has {count} matching userdata records; {winner}"

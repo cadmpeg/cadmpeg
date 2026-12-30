@@ -382,6 +382,15 @@ pub(crate) fn decode(
         }
     }
     if ngon_count == 0 {
+        if let Some(note) = crate::class_wrapper::repeated_userdata(
+            userdata,
+            V4V5_MESH_NGON_USERDATA,
+            UserdataSource::StatedOrNone(OPENNURBS4),
+            "mesh object",
+            "first serialized record wins",
+        ) {
+            decoded.losses.push(note);
+        }
         if let Some(extra) = userdata_records(
             userdata,
             V4V5_MESH_NGON_USERDATA,
@@ -420,6 +429,15 @@ pub(crate) fn decode(
             .push(format_args!("ON_Mesh skipped {skipped} trailing bytes"));
     }
     if double_vertices.is_none() {
+        if let Some(note) = crate::class_wrapper::repeated_userdata(
+            userdata,
+            V5_MESH_DOUBLE_VERTICES,
+            UserdataSource::Any,
+            "mesh object",
+            "first serialized record wins",
+        ) {
+            decoded.losses.push(note);
+        }
         if let Some(extra) = userdata_records(
             userdata,
             V5_MESH_DOUBLE_VERTICES,
@@ -1310,8 +1328,8 @@ fn read_v5_double_vertices(
     )?;
     let version_offset = reader.position();
     let major = reader.i32()?;
-    let _minor = reader.i32()?;
-    if major != 1 {
+    let minor = reader.i32()?;
+    if major != 1 || minor < 0 {
         return Err(GeometryError::undecoded(
             version_offset,
             "unsupported V5 mesh double-precision userdata version",
@@ -2688,7 +2706,12 @@ mod tests {
         let err = super::read_v5_double_vertices(&bytes, &descriptor, ArchiveVersion::V5, &[])
             .expect_err("negative minor version must be rejected");
         assert!(
-            matches!(err, crate::geometry_error::GeometryError::Undecoded { .. }),
+            matches!(
+                err,
+                crate::geometry_error::GeometryError::Malformed(
+                    crate::chunks::FramingError::Unsupported { .. }
+                )
+            ),
             "{err:?}"
         );
     }

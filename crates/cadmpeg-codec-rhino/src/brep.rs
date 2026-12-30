@@ -896,6 +896,15 @@ pub(crate) fn parse(
         (Vec::new(), Vec::new(), None, false)
     };
     if !inline_region_loaded {
+        if let Some(note) = crate::class_wrapper::repeated_userdata(
+            userdata,
+            V5_BREP_REGION_TOPOLOGY_USERDATA,
+            UserdataSource::StatedOrNone(OPENNURBS4),
+            "Brep object",
+            "first serialized record wins",
+        ) {
+            losses.push(note);
+        }
         if let Some(extra) = userdata_records(
             userdata,
             V5_BREP_REGION_TOPOLOGY_USERDATA,

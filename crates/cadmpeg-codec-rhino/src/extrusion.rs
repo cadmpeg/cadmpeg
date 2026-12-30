@@ -142,19 +142,22 @@ pub(crate) fn decode(
     )?;
     scale_decoded_curve(expand.ctx(), &mut profile, scale, profile_start)?;
     let profile_range = profile_start..reader.position();
+    let path_from_offset = reader.position();
     let path_from = crate::settings::scaled_point(point(&mut reader)?.0.get(), scale)
         .map_err(|unscaled| {
-            unscaled.charge(error(reader.position(), "scaled extrusion path is invalid"))
+            unscaled.charge(error(path_from_offset, "scaled extrusion path is invalid"))
         })?
         .get();
+    let path_to_offset = reader.position();
     let path_to = crate::settings::scaled_point(point(&mut reader)?.0.get(), scale)
         .map_err(|unscaled| {
-            unscaled.charge(error(reader.position(), "scaled extrusion path is invalid"))
+            unscaled.charge(error(path_to_offset, "scaled extrusion path is invalid"))
         })?
         .get();
+    let trim_offset = reader.position();
     let trim = increasing_interval(
         interval(&mut reader)?.0,
-        reader.position(),
+        trim_offset,
         "extrusion path trim is invalid",
     )?;
     if trim[0] < 0.0 || trim[1] > 1.0 {
@@ -216,7 +219,11 @@ pub(crate) fn decode(
             mesh_budget,
             &mut warnings,
         );
-        let meshes = warnings.optional(parsed, None, "extrusion mesh cache dropped")?;
+        let meshes = warnings.optional(
+            parsed,
+            crate::loss::RhinoLossCode::BrepMeshCacheDegraded,
+            "extrusion mesh cache dropped",
+        )?;
         if meshes.is_none() {
             reader.skip(reader.remaining())?;
         }
@@ -234,7 +241,11 @@ pub(crate) fn decode(
             mesh_budget,
             &mut warnings,
         );
-        warnings.optional(parsed, None, "V5 extrusion mesh cache dropped")?
+        warnings.optional(
+            parsed,
+            crate::loss::RhinoLossCode::BrepMeshCacheDegraded,
+            "V5 extrusion mesh cache dropped",
+        )?
     }
     .unwrap_or_default();
     for mesh in &meshes {
@@ -750,44 +761,54 @@ fn read_mesh_cache(
     let mut cache_children = Vec::new();
     let mut index = 0_usize;
     loop {
-        let marker_offset = cache_reader.position();
-        match cache_reader.u8()? {
-            0 => break,
-            1 => {}
-            _ => {
-                return Err(error(marker_offset, "invalid mesh-cache item marker"));
+        let parsed_item =
+            (|| -> Result<Option<(usize, Option<crate::mesh::DecodedMesh>)>, GeometryError> {
+                let marker_offset = cache_reader.position();
+                match cache_reader.u8()? {
+                    0 => return Ok(None),
+                    1 => {}
+                    _ => {
+                        return Err(error(marker_offset, "invalid mesh-cache item marker"));
+                    }
+                }
+                let item = anonymous_chunk(&mut cache_reader, archive, "mesh-cache item")?;
+                cache_children.push(item.range());
+                let mut item_reader = BoundedReader::new(data, item.body().start, item.body().end)?;
+                require_anonymous_version(&mut item_reader, 1, 0, "mesh-cache item")?;
+                item_reader.skip(16)?;
+                let wrapper_start = item_reader.position();
+                let wrapper = chunk_at(data, wrapper_start, item_reader.end(), archive, false)?;
+                item_reader.advance_past(&wrapper)?;
+                let id = crate::mesh::MeshId::ExtrusionCache(index);
+                let mesh = cached_mesh(expand, data, &wrapper, format, id, mesh_budget, warnings)?;
+                finish_anonymous_direct_chunk(
+                    &mut cache_reader,
+                    &item,
+                    &item_reader,
+                    std::slice::from_ref(&wrapper.range()),
+                    "mesh-cache item",
+                    warnings,
+                )?;
+                let next_index = index
+                    .checked_add(1)
+                    .ok_or_else(|| error(wrapper_start, "mesh-cache item count overflow"))?;
+                Ok(Some((next_index, mesh)))
+            })();
+        match warnings.optional(
+            parsed_item,
+            crate::loss::RhinoLossCode::BrepMeshCacheDegraded,
+            "extrusion mesh cache item dropped",
+        )? {
+            Some(Some((next_index, mesh))) => {
+                meshes.extend(mesh);
+                index = next_index;
+            }
+            Some(None) => break,
+            None => {
+                reader.advance_past(&cache)?;
+                return Ok(meshes);
             }
         }
-        let item = anonymous_chunk(&mut cache_reader, archive, "mesh-cache item")?;
-
-        cache_children.push(item.range());
-        let mut item_reader = BoundedReader::new(data, item.body().start, item.body().end)?;
-        require_anonymous_version(&mut item_reader, 1, 0, "mesh-cache item")?;
-        item_reader.skip(16)?;
-        let wrapper_start = item_reader.position();
-        let wrapper = chunk_at(data, wrapper_start, item_reader.end(), archive, false)?;
-        item_reader.advance_past(&wrapper)?;
-        let id = crate::mesh::MeshId::ExtrusionCache(index);
-        meshes.extend(cached_mesh(
-            expand,
-            data,
-            &wrapper,
-            format,
-            id,
-            mesh_budget,
-            warnings,
-        )?);
-        finish_anonymous_direct_chunk(
-            &mut cache_reader,
-            &item,
-            &item_reader,
-            std::slice::from_ref(&wrapper.range()),
-            "mesh-cache item",
-            warnings,
-        )?;
-        index = index
-            .checked_add(1)
-            .ok_or_else(|| error(wrapper_start, "mesh-cache item count overflow"))?;
     }
     finish_anonymous_direct_chunk(
         reader,
@@ -845,6 +866,18 @@ fn read_v5_mesh_cache(
     mesh_budget: &mut crate::mesh::MeshBudget,
     warnings: &mut Diagnostics,
 ) -> Result<Vec<crate::mesh::DecodedMesh>, GeometryError> {
+    if let Some(note) = crate::class_wrapper::repeated_userdata(
+        userdata,
+        ON_V5_EXTRUSION_DISPLAY_MESH_CACHE,
+        UserdataSource::Any,
+        "extrusion object",
+        "first serialized record wins",
+    ) {
+        warnings.push_coded(
+            crate::loss::RhinoLossCode::DuplicateRecordResolved,
+            note.message,
+        );
+    }
     let Some(cache) = userdata_records(
         userdata,
         ON_V5_EXTRUSION_DISPLAY_MESH_CACHE,
@@ -858,7 +891,15 @@ fn read_v5_mesh_cache(
     let mut offset = cache.payload_range.start;
     let mut meshes = Vec::new();
     for index in 0..3_usize {
-        let wrapper = chunk_at(data, offset, cache.payload_range.end, format.archive, false)?;
+        let parsed_wrapper = chunk_at(data, offset, cache.payload_range.end, format.archive, false);
+        let Some(wrapper) = warnings.optional(
+            parsed_wrapper,
+            crate::loss::RhinoLossCode::BrepMeshCacheDegraded,
+            "V5 extrusion mesh cache slot dropped",
+        )?
+        else {
+            break;
+        };
         if index < 2 {
             let id = crate::mesh::MeshId::V5ExtrusionCache(index);
             meshes.extend(cached_mesh(

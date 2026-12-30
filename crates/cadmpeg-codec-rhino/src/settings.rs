@@ -2443,13 +2443,7 @@ pub(crate) fn parse_direct_section_style<'a>(
         item = payload.u8()?;
     }
     if item == 5 {
-        let value = payload.f64()?;
-        if !value.is_finite() {
-            return Err(FramingError::structural(
-                payload.position(),
-                "section-style value is not finite",
-            ));
-        }
+        read_finite(&mut payload, "section-style value")?;
         item = payload.u8()?;
     }
     if item == 6 {
@@ -2461,23 +2455,11 @@ pub(crate) fn parse_direct_section_style<'a>(
         item = payload.u8()?;
     }
     if item == 8 {
-        let value = payload.f64()?;
-        if !value.is_finite() {
-            return Err(FramingError::structural(
-                payload.position(),
-                "section-style value is not finite",
-            ));
-        }
+        read_finite(&mut payload, "section-style value")?;
         item = payload.u8()?;
     }
     if item == 9 {
-        let value = payload.f64()?;
-        if !value.is_finite() {
-            return Err(FramingError::structural(
-                payload.position(),
-                "section-style value is not finite",
-            ));
-        }
+        read_finite(&mut payload, "section-style value")?;
         item = payload.u8()?;
     }
     if item == 10 {
@@ -2646,6 +2628,15 @@ fn parse_layer(
         per_viewport_settings: Vec::new(),
     };
     let mut source_requires_opaque = serialized_id.is_some_and(super::wire::Uuid::is_nil);
+    if let Some(note) = crate::class_wrapper::repeated_userdata(
+        &userdata,
+        LAYER_EXTENSIONS,
+        UserdataSource::Any,
+        format_args!("layer record at offset {}", record.range.start),
+        "first serialized record wins",
+    ) {
+        losses.push(note);
+    }
     if let Some(descriptor) = userdata_records(
         &userdata,
         LAYER_EXTENSIONS,

@@ -645,8 +645,15 @@ fn render_userdata(
         |chunk| {
             match chunk.typecode {
                 CLASS_USERDATA => {
-                    require_long(chunk, CLASS_USERDATA)?;
-                    items.push(parse_userdata(data, chunk, archive, checksum_warnings)?);
+                    let parsed = require_long(chunk, CLASS_USERDATA)
+                        .and_then(|()| parse_userdata(data, chunk, archive, checksum_warnings));
+                    if let Some(item) = checksum_warnings.optional(
+                        parsed,
+                        None,
+                        format_args!("render userdata item at {} dropped", chunk.header_start),
+                    )? {
+                        items.push(item);
+                    }
                 }
                 0 => {
                     return Err(FramingError::structural(
@@ -848,14 +855,16 @@ pub(crate) fn install(
                 }
             } else if record.typecode == RENDER_USERDATA {
                 let mut checksum_warnings = Diagnostics::new();
-                match render_userdata(scan.data, record, scan.archive, &mut checksum_warnings) {
+                let parsed =
+                    render_userdata(scan.data, record, scan.archive, &mut checksum_warnings);
+                for warning in checksum_warnings {
+                    let code = warning
+                        .code
+                        .unwrap_or(crate::loss::RhinoLossCode::IntegrityFailure);
+                    losses.push(code.note(warning.message));
+                }
+                match parsed {
                     Ok(_) => {
-                        for warning in checksum_warnings {
-                            let code = warning
-                                .code
-                                .unwrap_or(crate::loss::RhinoLossCode::IntegrityFailure);
-                            losses.push(code.note(warning.message));
-                        }
                         opaque_records.push(OpaqueRecord {
                             table_typecode: table.typecode,
                             record: record.clone(),

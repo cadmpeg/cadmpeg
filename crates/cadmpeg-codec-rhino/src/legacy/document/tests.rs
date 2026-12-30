@@ -464,9 +464,16 @@ fn a_view_states_each_child() {
 }
 
 #[test]
-fn a_view_without_an_end_marker_or_with_a_non_finite_value_is_given_up() {
+fn a_view_without_an_end_marker_is_given_up_and_bad_snap_size_is_dropped() {
     assert_given_up(chunk(VIEWPORT, &short(SHOW_GRID, 1)));
-    assert_given_up(parent(VIEWPORT, &[chunk(SNAP_SIZE, &f64s(&[f64::NAN]))]));
+    let result = decoded(&[parent(VIEWPORT, &[chunk(SNAP_SIZE, &f64s(&[f64::NAN]))])]);
+    let [fields] = payloads(&result).try_into().expect("one view record");
+    assert!(fields["snap_size"].is_null());
+    assert!(result
+        .report()
+        .losses
+        .iter()
+        .any(|loss| loss.code == crate::loss::RhinoLossCode::PresentationRecordDropped.kind()));
 }
 
 #[test]

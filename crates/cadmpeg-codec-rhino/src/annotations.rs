@@ -438,6 +438,7 @@ fn v2_record(
         legacy_user_positioned_text: Some(base.user_positioned_text),
         v2_default_text: Some(base.default_text),
         v2_text: text,
+        leader_points,
         ..annotation_fields(
             id,
             source_offset,
@@ -445,9 +446,6 @@ fn v2_record(
             kind,
             rich_text,
             base.plane,
-            None,
-            leader_points,
-            Vec::new(),
         )
     }
 }
@@ -623,7 +621,6 @@ fn decode_v2_annotation_arrow(
     Ok((tail, head))
 }
 
-#[expect(clippy::too_many_arguments)]
 fn annotation_fields(
     id: String,
     source_offset: u64,
@@ -631,9 +628,6 @@ fn annotation_fields(
     kind: AnnotationKind,
     rich_text: String,
     plane: Plane,
-    v5_text_extra: Option<V5TextExtraRecord>,
-    leader_points: Vec<[FiniteReal; 2]>,
-    links: Vec<String>,
 ) -> AnnotationRecord {
     AnnotationRecord {
         id,
@@ -663,9 +657,9 @@ fn annotation_fields(
         legacy_justification: None,
         v2_default_text: None,
         v2_text: None,
-        v5_text_extra,
-        leader_points,
-        links,
+        v5_text_extra: None,
+        leader_points: Vec::new(),
+        links: Vec::new(),
     }
 }
 
@@ -679,17 +673,19 @@ fn base_annotation(
     leader_points: Vec<[FiniteReal; 2]>,
 ) -> AnnotationRecord {
     let (links, key, source_uuid) = record_identity(identity);
-    annotation_fields(
-        format!("rhino:document:annotation#{key}"),
-        source_offset,
-        source_uuid,
-        kind,
-        rich_text,
-        plane,
+    AnnotationRecord {
         v5_text_extra,
         leader_points,
         links,
-    )
+        ..annotation_fields(
+            format!("rhino:document:annotation#{key}"),
+            source_offset,
+            source_uuid,
+            kind,
+            rich_text,
+            plane,
+        )
+    }
 }
 
 fn record_identity(identity: &crate::objects::SourceIdentity) -> (Vec<String>, &str, String) {
@@ -789,6 +785,7 @@ pub(crate) fn install(
             losses.extend(repeated_userdata(
                 &object.userdata,
                 V5_TEXT_EXTRA,
+                UserdataSource::Any,
                 format_args!("text object at offset {}", object.range.start),
                 "first serialized record wins",
             ));
@@ -836,6 +833,13 @@ pub(crate) fn install(
                 else {
                     continue;
                 };
+                for warning in value.warnings {
+                    let code = warning.code.unwrap_or(RhinoLossCode::IntegrityFailure);
+                    losses.push(code.note(format_args!(
+                        "annotation object at offset {}: {}",
+                        object.range.start, warning.message
+                    )));
+                }
                 let record = AnnotationRecord {
                     dimstyle_uuid: (!value.dimstyle_id.is_nil())
                         .then(|| format!("{}", value.dimstyle_id)),
