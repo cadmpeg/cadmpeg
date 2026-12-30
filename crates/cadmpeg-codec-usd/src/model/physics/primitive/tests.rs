@@ -17,7 +17,13 @@ fn scaled(scales: [f64; 3]) -> Transform {
 #[test]
 fn a_sphere_with_an_uneven_scale_or_a_mirrored_box_is_not_a_primitive() {
     let stretched = scaled([2.0, 1.0, 1.0]);
-    assert!(placed(Primitive::Sphere { radius: 1.0 }, stretched, 1.0).is_none());
+    assert_eq!(
+        placed(Primitive::Sphere { radius: 1.0 }, stretched, 1.0),
+        Err(None)
+    );
     let mirrored = scaled([1.0, 1.0, -1.0]);
-    assert!(placed(Primitive::Cube { size: 1.0 }, mirrored, 1.0).is_none());
+    assert_eq!(
+        placed(Primitive::Cube { size: 1.0 }, mirrored, 1.0),
+        Err(None)
+    );
 }

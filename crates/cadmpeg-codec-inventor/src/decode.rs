@@ -1937,10 +1937,10 @@ fn decode_container<'a>(
             unresolved.sketch_rounded_lines,
         ));
         losses.extend(InventorLossCode::AssemblySketchFaceNative.counted(unresolved.assembly_face_sketches, |count| format!(
-                "Retained {} Inventor assembly sketch record(s) with {} sketch entity record(s) and {} sketch constraint record(s) as native records: a face-placement record names each sketch's transform, so the sketch sits on a face of a body, and the join from that face to a transferred occurrence is not established.",
-                count,
-                unresolved.assembly_face_entities,
-                unresolved.assembly_face_constraints
+                "{count} Inventor assembly sketch(es) sit on a face of a component. Each is stated at its own stored frame, which was not checked against the face. The face and its component are not stated: the face-placement record stays native."
+            )));
+        losses.extend(InventorLossCode::AssemblySketchFaceUnresolved.counted(unresolved.assembly_face_unresolved, |count| format!(
+                "{count} Inventor face-placement record(s) name no transform of a sketch record of their segment. Each stays native, and the sketch that it places is not known."
             )));
         losses.extend(crate::sketch::point_tail::paired_association_loss(
             unresolved.paired_associations,
@@ -2793,11 +2793,11 @@ struct UnresolvedDesign {
     sketch_carrier_conflicts: usize,
     sketch_degenerate_lines: usize,
     sketch_rounded_lines: usize,
-    /// Assembly sketches a face-placement record names, with their entities
-    /// and constraints; they stay native (AS-05).
+    /// Assembly sketches a face-placement record names. The face stays native
+    /// (AS-05).
     assembly_face_sketches: usize,
-    assembly_face_entities: usize,
-    assembly_face_constraints: usize,
+    /// Face-placement records that name no transform of a sketch record.
+    assembly_face_unresolved: usize,
     paired_associations: usize,
     native_spline_points: usize,
     native_midpoints: usize,
@@ -2868,8 +2868,9 @@ fn project_design(
         &mut admitted_entities,
     )?;
     let mut sketches = crate::sketch::project(ctx, sketch, &parameters.reads)?;
-    crate::sketch::exclude_face_placed(&mut sketches, sketch, &designs.assembly.face_placements)?;
     crate::sketch::block::attach_folders(&mut sketches, sketch, &feature.labels);
+    let face_placed =
+        crate::sketch::face_placed(&sketches.reads, sketch, &designs.assembly.face_placements);
     let profile_bodies = crate::feature::profile::decode_profile_bodies(ctx, rse)?;
     let features = crate::feature::project(
         ctx,
@@ -2927,9 +2928,8 @@ fn project_design(
             sketch_carrier_conflicts: sketches.native_carrier_conflicts,
             sketch_degenerate_lines: sketches.native_degenerate_lines,
             sketch_rounded_lines: sketches.native_rounded_lines,
-            assembly_face_sketches: sketches.assembly_face_sketches,
-            assembly_face_entities: sketches.assembly_face_entities,
-            assembly_face_constraints: sketches.assembly_face_constraints,
+            assembly_face_sketches: face_placed.sketches,
+            assembly_face_unresolved: face_placed.unresolved,
             paired_associations: sketches.unprojected_paired,
             native_spline_points: sketches.native_spline_points,
             native_midpoints: sketches.native_midpoints,

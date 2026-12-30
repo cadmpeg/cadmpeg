@@ -241,7 +241,7 @@ fn unsupported_midpoint_on_open_or_face_placed_sketch_emits_no_loss() {
     wire["kind"]["value"] = cadmpeg_core::json!(1);
     let constraint: super::super::PmDcSketchConstraint =
         json::from_value(wire).expect("synthetic constraint");
-    let (mut inventory, sketch) = crate::sketch::tests::closed_square_inventory();
+    let (mut inventory, _) = crate::sketch::tests::closed_square_inventory();
     let line_ord = inventory
         .entities
         .iter()
@@ -296,15 +296,12 @@ fn unsupported_midpoint_on_open_or_face_placed_sketch_emits_no_loss() {
     assert_eq!(projected_open.native_midpoints, 0);
     assert!(midpoint_loss(projected_open.native_midpoints).is_none());
 
-    // Closed sketch counts the unsupported midpoint, then face exclusion drops it.
+    // Closed sketch counts the unsupported midpoint. Face-placed sketches are
+    // now stated at their own frame (#6214), so only open sketches skip it.
     let mut closed_refs = base_refs;
     closed_refs.push(PmDcReference::from_packed(31));
     set_refs(&mut inventory.sketches[0], closed_refs);
-    let mut projected = crate::sketch::project(&ctx, &inventory, &[]).expect("closed projection");
+    let projected = crate::sketch::project(&ctx, &inventory, &[]).expect("closed projection");
     assert_eq!(projected.native_midpoints, 1);
-    let face = crate::sketch::tests::face_placement(&sketch.header, 1, 40);
-    crate::sketch::exclude_face_placed(&mut projected, &inventory, &[face])
-        .expect("face exclusion");
-    assert_eq!(projected.native_midpoints, 0);
-    assert!(midpoint_loss(projected.native_midpoints).is_none());
+    assert!(midpoint_loss(projected.native_midpoints).is_some());
 }
