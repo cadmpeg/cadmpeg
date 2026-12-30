@@ -115,13 +115,17 @@ fn a_retained_path_is_checked_against_its_record() {
             },
         ],
         transform: Some(ComponentPathTransform::try_from(translation(0.5)).unwrap()),
-        closing_chain: None,
+        closing_chain: crate::xref::component_path_closing_chain(&bytes)
+            .and_then(|chain| chain.to_design_closing_chain()),
         frame_bytes: bytes.into(),
     };
     assert!(crate::xref::component_path_matches(&path));
     let mut changed = path.clone();
     changed.elements[1].discriminator = 2;
     assert!(!crate::xref::component_path_matches(&changed));
+    let mut altered = path.clone();
+    altered.closing_chain = None;
+    assert!(!crate::xref::component_path_matches(&altered));
     let mut moved = path;
     moved.transform = Some(ComponentPathTransform::try_from(translation(0.7)).unwrap());
     assert!(!crate::xref::component_path_matches(&moved));
