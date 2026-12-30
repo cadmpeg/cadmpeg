@@ -2595,7 +2595,6 @@ pub(crate) fn project_marker_backed_sketches_with_cache(
         (&mut plane_bindings, losses),
     );
     let node_positions = NodePositions::new(nodes);
-    let flat_sketches = crate::history::flat_sketches::sketch_ids(histories);
     for lane in lanes {
         let classes = cached_context
             .exact
@@ -2733,7 +2732,7 @@ pub(crate) fn project_marker_backed_sketches_with_cache(
         {
             let Some((start, feature)) = (|| {
                 let start = names
-                    .of_flat_sketch(feature, &flat_sketches)
+                    .of_sketch(feature)
                     .map(|name| name.offset)
                     .or_else(|| {
                         markers_by_feature
