@@ -153,9 +153,8 @@ fn fixed_record_reads_surface_roughness_for_prism_metal_schema() {
         .collect(),
         ..Appearance::new(id)
     };
-    let paged = crate::materials::encode_protein(&appearance).expect("encode metal protein");
-    let frames = cadmpeg_protein::framing::record_frames(&paged).expect("frame protein");
-    let decoded = crate::materials::decode_fixed_record(frames[0].bytes())
+    let logical = crate::materials::encode_protein(&appearance).expect("encode metal protein");
+    let decoded = crate::materials::decode_fixed_record(&logical)
         .expect("decode fixed record")
         .expect("metal record decoded");
     assert_eq!(
@@ -165,46 +164,55 @@ fn fixed_record_reads_surface_roughness_for_prism_metal_schema() {
 }
 
 #[test]
-fn decode_body_appearance_overrides_preserves_decode_order_for_same_body() {
+fn decode_body_appearance_overrides_dedups_and_orders_deterministically() {
     use crate::design::decode::body::BodyBinding;
     use crate::materials::{
         decode_body_appearance_overrides, BodyAppearances, ScannedDesignBulkStream,
     };
-    use cadmpeg_f3d_native::records::bodies::DesignBodyBinding;
+    use cadmpeg_f3d_native::records::bodies::{DesignBodyBinding, DesignBodyBindingWire};
     use cadmpeg_f3d_native::records::references::DesignVisualToken;
 
     let first_body = body("1");
-    let visual_late =
-        DesignVisualToken::try_from("zzzzzzzz-0000-0000-0000-000000000001".to_owned()).unwrap();
-    let visual_early =
+    let visual_b =
+        DesignVisualToken::try_from("bbbbbbbb-0000-0000-0000-000000000001".to_owned()).unwrap();
+    let visual_a =
         DesignVisualToken::try_from("aaaaaaaa-0000-0000-0000-000000000001".to_owned()).unwrap();
-    let stream_name = "f3d:Asset%2FDesign%2FBulkStream.dat".to_owned();
+    let stream_name = "Design/BulkStream.dat".to_owned();
     let map_entry = BodyBinding {
         asm_key: 10,
-        asm_key_offset: 0,
+        asm_key_offset: 10,
         entity_suffix: 7,
-        entity_suffix_offset: 0,
+        entity_suffix_offset: 18,
     };
-    let design_binding: DesignBodyBinding =
-        cadmpeg_core::serde_erase::json::from_value(cadmpeg_core::json!({
-            "id": format!("{stream_name}:body-binding#0"),
-            "asm_body_key": 10,
-            "asm_body_key_offset": 0,
-            "entity_suffix": 7,
-            "entity_suffix_offset": 0,
-            "body": first_body.as_str(),
-        }))
-        .expect("design body binding");
-    let stream = ScannedDesignBulkStream {
+    let design_binding = DesignBodyBinding::try_from(DesignBodyBindingWire {
+        id: "f3d:Design/BulkStream.dat:design-body-binding#10".to_owned(),
         stream: stream_name.clone(),
+        pair_count: 1,
+        pair_ordinal: 0,
+        asm_body_key: 10,
+        asm_body_key_offset: 10,
+        entity_suffix: 7,
+        entity_suffix_offset: 18,
+        blob_name: "BREP.body".to_owned(),
+        blob_name_offset: 30,
+        body: Some(first_body),
+        component_owner: None,
+        component_owner_unresolved: false,
+        history_only: false,
+        selector_ordinal: false,
+        consumers: Vec::new(),
+    })
+    .expect("design body binding");
+    let stream = ScannedDesignBulkStream {
+        stream: stream_name,
         body_map: vec![map_entry],
         presentations: Vec::new(),
         names_without_material: Vec::new(),
         body_appearances: BodyAppearances {
             set: vec![
-                (7, visual_late.clone()),
-                (7, visual_early.clone()),
-                (7, visual_late.clone()),
+                (7, visual_b.clone()),
+                (7, visual_a.clone()),
+                (7, visual_b.clone()),
             ],
             ..BodyAppearances::default()
         },
@@ -217,7 +225,7 @@ fn decode_body_appearance_overrides_preserves_decode_order_for_same_body() {
     let overrides =
         decode_body_appearance_overrides(&[stream], &body_maps, &body_index).expect("overrides");
     let tokens: Vec<&str> = overrides.iter().map(|o| &*o.visual_guid).collect();
-    assert_eq!(tokens, [&*visual_late, &*visual_early]);
+    assert_eq!(tokens, [&*visual_a, &*visual_b]);
 }
 
 #[test]
@@ -230,29 +238,38 @@ fn resolve_body_physical_materials_reports_conflicting_body_assignments() {
         index_body_bindings, index_body_map, resolve_body_physical_materials,
         ScannedDesignBulkStream,
     };
-    use cadmpeg_f3d_native::records::bodies::DesignBodyBinding;
+    use cadmpeg_f3d_native::records::bodies::{DesignBodyBinding, DesignBodyBindingWire};
     use cadmpeg_f3d_native::records::references::DesignVisualToken;
     use cadmpeg_protein::physics::DecodedPhysicalMaterial;
     use std::collections::BTreeMap;
 
     let first_body = body("1");
-    let stream_name = "f3d:Asset%2FDesign%2FBulkStream.dat".to_owned();
+    let stream_name = "Design/BulkStream.dat".to_owned();
     let map_entry = BodyBinding {
         asm_key: 10,
-        asm_key_offset: 0,
+        asm_key_offset: 10,
         entity_suffix: 7,
-        entity_suffix_offset: 0,
+        entity_suffix_offset: 18,
     };
-    let design_binding: DesignBodyBinding =
-        cadmpeg_core::serde_erase::json::from_value(cadmpeg_core::json!({
-            "id": format!("{stream_name}:body-binding#0"),
-            "asm_body_key": 10,
-            "asm_body_key_offset": 0,
-            "entity_suffix": 7,
-            "entity_suffix_offset": 0,
-            "body": first_body.as_str(),
-        }))
-        .expect("design body binding");
+    let design_binding = DesignBodyBinding::try_from(DesignBodyBindingWire {
+        id: "f3d:Design/BulkStream.dat:design-body-binding#10".to_owned(),
+        stream: stream_name.clone(),
+        pair_count: 1,
+        pair_ordinal: 0,
+        asm_body_key: 10,
+        asm_body_key_offset: 10,
+        entity_suffix: 7,
+        entity_suffix_offset: 18,
+        blob_name: "BREP.body".to_owned(),
+        blob_name_offset: 30,
+        body: Some(first_body),
+        component_owner: None,
+        component_owner_unresolved: false,
+        history_only: false,
+        selector_ordinal: false,
+        consumers: Vec::new(),
+    })
+    .expect("design body binding");
     let make_pres = |offset: u64, guid: &str, token: &str| BodyPresentation {
         entity_suffix: 7,
         byte_offset: offset,
@@ -332,18 +349,6 @@ fn resolve_body_physical_materials_reports_conflicting_body_assignments() {
 
 #[test]
 fn named_act_channels_reports_ambiguity_instead_of_overwriting() {
-    use cadmpeg_f3d_native::records::act::ActEntity;
-    let first: ActEntity = cadmpeg_core::serde_erase::json::from_value(cadmpeg_core::json!({
-        "id": "f3d:Asset%2FACT1%2FBulkStream.dat:act-entity#1",
-        "record_index": 1,
-        "entity_id": "0_7",
-        "channel_record_index_offset": 0,
-        "channel_entity_id_offset": 0,
-        "channel_class_tag": "100",
-        "channels": {"Appearance": "aaaaaaaa-1111-2222-3333-bbbbbbbbbbbb"},
-        "channel_class_tail": "00"
-    }))
-    .expect("first act entity");
     let mut losses = Vec::new();
     let channels = crate::materials::named_act_channels(
         format_args!("f3d:test:binding#7"),
@@ -357,7 +362,6 @@ fn named_act_channels_reports_ambiguity_instead_of_overwriting() {
         losses[0].code,
         crate::loss::F3dLossCode::ActEntityAmbiguous.kind()
     );
-    let _ = first;
 }
 
 #[test]
@@ -468,7 +472,7 @@ fn decode_protein_without_schema_catalog_gives_up_unknown_record() {
         let assets = crate::materials::decode_assets(&ctx, scan).expect("decode assets");
         assert!(
             assets.given_up.iter().any(|part| {
-                part.id().as_str().contains("protein-record")
+                part.kind == "protein-record"
                     && part.loss().code == cadmpeg_ir::unknown::part::record_undecoded_kind()
             }),
             "expected protein-record GivenUpPart, got {:?}",

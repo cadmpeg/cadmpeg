@@ -87,6 +87,7 @@ fn asset_scope(id: &str) -> Option<String> {
         .or_else(|| entry.rsplit_once('/').map(|(asset, _)| asset.to_owned()))
 }
 
+#[derive(Clone, Copy)]
 enum ActLookup<'a> {
     Absent,
     Ambiguous,
@@ -94,7 +95,7 @@ enum ActLookup<'a> {
 }
 
 impl<'a> ActLookup<'a> {
-    fn from_entry(entry: Option<&Option<&'a ActEntity>>) -> Self {
+    fn from_entry(entry: Option<Option<&'a ActEntity>>) -> Self {
         match entry {
             Some(Some(entity)) => Self::One(entity),
             Some(None) => Self::Ambiguous,
@@ -1392,7 +1393,11 @@ pub(crate) fn bind_with_body_bindings(
                     "f3d:appearance:body#{}:{}",
                     over.entity_suffix, over.visual_guid
                 ),
-                ActLookup::from_entry(act_map.get(&(over.asset_scope.clone(), over.entity_suffix))),
+                ActLookup::from_entry(
+                    act_map
+                        .get(&(over.asset_scope.clone(), over.entity_suffix))
+                        .copied(),
+                ),
                 &mut losses,
             )?,
             ..AppearanceBinding::new(
@@ -1674,8 +1679,9 @@ struct BodyAppearance {
 /// Design `BulkStream` and join them through the exact BREP body-map pair
 /// ([spec §3.1](https://github.com/cadmpeg/cadmpeg/blob/main/docs/formats/f3d.md#31-design-metadata)).
 ///
-/// Deduplicates in a single pass preserving decode order for competing
-/// overrides of the same body, so the first override in decode order wins.
+/// Deduplicates in a single pass and sorts by `(body, entity_suffix,
+/// visual_guid)` so the earliest override in that order wins deterministically
+/// (`DR-4065P`).
 fn decode_body_appearance_overrides(
     bulkstreams: &[ScannedDesignBulkStream],
     body_maps: &[FastMap<u64, Option<&BodyBinding>>],
@@ -1721,6 +1727,7 @@ fn decode_body_appearance_overrides(
         left.body
             .cmp(&right.body)
             .then_with(|| left.entity_suffix.cmp(&right.entity_suffix))
+            .then_with(|| left.visual_guid.cmp(&right.visual_guid))
     });
     Ok(out)
 }
@@ -2594,7 +2601,9 @@ fn bind_bodies(
                     assignment.visual_guid
                 ),
                 ActLookup::from_entry(
-                    act_map.get(&(asset_scope(&assignment.id), assignment.entity_id.suffix())),
+                    act_map
+                        .get(&(asset_scope(&assignment.id), assignment.entity_id.suffix()))
+                        .copied(),
                 ),
                 losses,
             )?,
@@ -3102,7 +3111,7 @@ fn bind_body_overrides(
         }
         if !overridden.insert(entity.clone()) {
             losses.push(F3dLossCode::BodyOverrideSuperseded.note(format!(
-                "A body-override appearance {} was not bound because the body has an earlier body-override appearance; the first override is assumed to count.",
+                "A body-override appearance {} was not bound because another override for the body precedes it in (body, entity_suffix, visual_guid) order; that override is assumed to count.",
                 binding.appearance
             )));
             continue;
