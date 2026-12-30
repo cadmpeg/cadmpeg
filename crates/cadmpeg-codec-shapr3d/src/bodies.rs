@@ -874,8 +874,10 @@ fn decode_one_body(
     let stripped = stripped.map(|stripped| {
         if stripped.any_nonzero {
             losses.push(Shapr3dLossCode::BodyPartial.note(format!(
-                "{label}: Parasolid user-field trailer ({} word(s) per node) contains nonzero bytes not yet transferred",
-                stripped.user_field_words
+                "{label}: {}",
+                cadmpeg_parasolid::records::PrimaryReadLosses::user_field_clause(
+                    stripped.user_field_words
+                )
             )));
         }
         stripped.bytes
@@ -889,19 +891,17 @@ fn decode_one_body(
     else {
         return Ok(());
     };
-    let Some(records) =
-        records.filter(|records| !records.records().is_empty() || records.is_terminated())
-    else {
+    let Some(records) = records.filter(PrimaryRecords::has_records_or_terminated) else {
         losses.push(Shapr3dLossCode::BodyUnreadable.note(format!(
             "{label}: Parasolid node sequence does not frame to its terminator"
         )));
         return Ok(());
     };
-    if !records.is_terminated() {
-        losses.push(
-            Shapr3dLossCode::BodyPartial
-                .note(format!("{label}: {}", records.partial_stop_clause())),
-        );
+    let unread = records.unread_losses();
+    let reported_stop = unread.stop_offset.is_some();
+    if reported_stop {
+        losses
+            .push(Shapr3dLossCode::BodyPartial.note(format!("{label}: {}", unread.stop_clause())));
     }
     if holds_no_node(payload) || has_only_metadata_nodes(&records) {
         return Ok(());
@@ -993,6 +993,13 @@ fn decode_one_body(
     for fact in facts
         .primary
         .iter()
+        .filter(|fact| {
+            !(reported_stop
+                && matches!(
+                    fact,
+                    cadmpeg_parasolid::xt::issue::XtLoss::PrimaryFramingStopped { .. }
+                ))
+        })
         .chain(&facts.native)
         .chain(&facts.transfer)
     {

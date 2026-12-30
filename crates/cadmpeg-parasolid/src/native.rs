@@ -37,24 +37,5 @@ pub fn read(bytes: &[u8]) -> Result<NativeStream, CodecError> {
     })
 }
 
-/// Rewrites a native binary transmit as the neutral-binary encoding of §1.
-///
-/// # Errors
-///
-/// Returns [`CodecError::Malformed`] when the transmit header, a first-use
-/// declaration, or a node does not follow the native grammar, when the
-/// header states user fields, or when a node index exceeds the neutral
-/// pointer range.
-pub fn to_neutral(bytes: &[u8]) -> Result<Vec<u8>, CodecError> {
-    let stream = read(bytes)?;
-    if let Some(stop) = stream.stop {
-        return Err(CodecError::malformed(format_args!(
-            "Parasolid native transmit at byte {}: {}",
-            stop.offset, stop.reason
-        )));
-    }
-    Ok(stream.binary)
-}
-
 #[cfg(test)]
 mod tests;

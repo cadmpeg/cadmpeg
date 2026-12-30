@@ -299,16 +299,20 @@ pub(crate) fn decode_xt_stream(
             body_ids: Vec::new(),
         });
     };
+    let mut reported_user_fields = false;
+    let mut reported_stop = false;
     match PrimaryRecords::read(neutral)? {
         Some(records) => {
-            if records.nonzero_user_fields() {
+            let unread = records.unread_losses();
+            if let Some(words) = unread.nonzero_user_fields {
+                reported_user_fields = true;
                 losses.push(VwxLossCode::SolidBodyPartial.note(format!(
-                    "{label}: Parasolid user-field trailer ({} word(s) per node) contains nonzero bytes not transferred",
-                    records.user_field_words()
+                    "{label}: {}",
+                    cadmpeg_parasolid::records::PrimaryReadLosses::user_field_clause(words)
                 )));
             }
-            if !records.is_terminated() {
-                if records.records().is_empty() {
+            if unread.stop_offset.is_some() {
+                if unread.framed_nodes == 0 {
                     losses.push(VwxLossCode::SolidBodyUnreadable.note(format!(
                         "{label}: Parasolid transmit node sequence does not frame to its terminator"
                     )));
@@ -316,9 +320,10 @@ pub(crate) fn decode_xt_stream(
                         body_ids: Vec::new(),
                     });
                 }
+                reported_stop = true;
                 losses.push(
                     VwxLossCode::SolidBodyPartial
-                        .note(format!("{label}: {}", records.partial_stop_clause())),
+                        .note(format!("{label}: {}", unread.stop_clause())),
                 );
             }
         }
@@ -416,6 +421,17 @@ pub(crate) fn decode_xt_stream(
     for fact in facts
         .primary
         .iter()
+        .filter(|fact| {
+            !matches!(
+                fact,
+                cadmpeg_parasolid::xt::issue::XtLoss::PrimaryUserFieldsUnread { .. }
+                    if reported_user_fields
+            ) && !matches!(
+                fact,
+                cadmpeg_parasolid::xt::issue::XtLoss::PrimaryFramingStopped { .. }
+                    if reported_stop
+            )
+        })
         .chain(&facts.native)
         .chain(&facts.transfer)
     {

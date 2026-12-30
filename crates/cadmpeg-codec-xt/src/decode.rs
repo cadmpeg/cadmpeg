@@ -20,7 +20,7 @@ use cadmpeg_parasolid::records::normalize::{needs_pre11004_normalization, normal
 use cadmpeg_parasolid::records::primary::bare;
 use cadmpeg_parasolid::records::text::{self, TextStream};
 use cadmpeg_parasolid::records::transcode::TransmitStopReason;
-use cadmpeg_parasolid::records::PrimaryRecords;
+use cadmpeg_parasolid::records::{PrimaryReadLosses, PrimaryRecords};
 use cadmpeg_parasolid::xt::attribute::attribute_facts_with_primary;
 use cadmpeg_parasolid::xt::driver::{XtHost, XtHostHooks};
 use cadmpeg_parasolid::xt::file::TransmitFileGuise;
@@ -82,6 +82,19 @@ pub(crate) fn decode(ctx: &DecodeContext<'_>, root: View<'_>) -> Result<Decoded,
     );
     if ctx.container_only() {
         losses.extend(layer_losses);
+        if normalized_stream {
+            if let Some(unread) = neutral_unread.take() {
+                if let Some(words) = unread.nonzero_user_fields {
+                    losses.push(
+                        XtLossCode::SourceUserFieldsNotTransferred
+                            .note(PrimaryReadLosses::user_field_clause(words)),
+                    );
+                }
+                if unread.stop_offset.is_some() {
+                    losses.push(XtLossCode::TopologyNotTransferred.note(unread.stop_clause()));
+                }
+            }
+        }
         return Ok(decoded(
             ctx,
             CadIr::decoded(source_meta),
@@ -100,6 +113,19 @@ pub(crate) fn decode(ctx: &DecodeContext<'_>, root: View<'_>) -> Result<Decoded,
     };
     if let Some((guise, from_preamble)) = non_transmit_guise {
         losses.extend(layer_losses);
+        if normalized_stream {
+            if let Some(unread) = neutral_unread.take() {
+                if let Some(words) = unread.nonzero_user_fields {
+                    losses.push(
+                        XtLossCode::SourceUserFieldsNotTransferred
+                            .note(PrimaryReadLosses::user_field_clause(words)),
+                    );
+                }
+                if unread.stop_offset.is_some() {
+                    losses.push(XtLossCode::TopologyNotTransferred.note(unread.stop_clause()));
+                }
+            }
+        }
         let message = if from_preamble {
             format!(
                 "the Parasolid file declares GUISE={guise}; it is not a transmit model and \
@@ -137,10 +163,9 @@ pub(crate) fn decode(ctx: &DecodeContext<'_>, root: View<'_>) -> Result<Decoded,
             "retain the neutral-binary form of a bare-binary XT stream",
         )?;
         if bare_stream.nonzero_user_fields {
-            losses.push(XtLossCode::SourceBareStreamUnframed.note(format!(
-                "the bare-binary stream user-field trailer ({} word(s) per node) contains nonzero bytes not transferred",
-                bare_stream.user_field_words
-            )));
+            losses.push(XtLossCode::SourceUserFieldsNotTransferred.note(
+                PrimaryReadLosses::user_field_clause(bare_stream.user_field_words),
+            ));
         }
         if let Some(stop) = bare_stream.stop {
             stopped = true;
@@ -159,13 +184,18 @@ pub(crate) fn decode(ctx: &DecodeContext<'_>, root: View<'_>) -> Result<Decoded,
         (stored, stored)
     };
     let normalized_pre11004;
+    let mut neutral_unread = None;
+    let mut normalized_stream = false;
     let stream = match PrimaryRecords::read(stream)? {
         Some(ref primary) => {
-            if primary.nonzero_user_fields() {
-                losses.push(XtLossCode::SourceBareStreamUnframed.note(format!(
-                    "the Parasolid stream user-field trailer ({} word(s) per node) contains nonzero bytes not transferred",
-                    primary.user_field_words()
-                )));
+            if !opened.bare && opened.form != StreamForm::Text {
+                let unread = primary.unread_losses();
+                if unread.stop_offset.is_some() {
+                    stopped = true;
+                }
+                if unread.any() {
+                    neutral_unread = Some(unread);
+                }
             }
             if primary
                 .assumed_schema()
@@ -192,6 +222,7 @@ pub(crate) fn decode(ctx: &DecodeContext<'_>, root: View<'_>) -> Result<Decoded,
                         "retain the base-11004 normalized form of a pre-11004 XT stream",
                     )?;
                     normalized_pre11004 = normalized.binary;
+                    normalized_stream = true;
                     &normalized_pre11004[..]
                 } else {
                     stream
@@ -203,6 +234,19 @@ pub(crate) fn decode(ctx: &DecodeContext<'_>, root: View<'_>) -> Result<Decoded,
         _ => stream,
     };
     losses.extend(layer_losses);
+    if normalized_stream {
+        if let Some(unread) = neutral_unread.take() {
+            if let Some(words) = unread.nonzero_user_fields {
+                losses.push(
+                    XtLossCode::SourceUserFieldsNotTransferred
+                        .note(PrimaryReadLosses::user_field_clause(words)),
+                );
+            }
+            if unread.stop_offset.is_some() {
+                losses.push(XtLossCode::TopologyNotTransferred.note(unread.stop_clause()));
+            }
+        }
+    }
     let streams = [XtStream {
         bytes: stream,
         origin: XtOrigin {
@@ -238,6 +282,17 @@ pub(crate) fn decode(ctx: &DecodeContext<'_>, root: View<'_>) -> Result<Decoded,
     let mut decoded = match decoded {
         Ok(decoded) => decoded,
         Err(refused) => {
+            if let Some(unread) = neutral_unread {
+                if let Some(words) = unread.nonzero_user_fields {
+                    losses.push(
+                        XtLossCode::SourceUserFieldsNotTransferred
+                            .note(PrimaryReadLosses::user_field_clause(words)),
+                    );
+                }
+                if unread.stop_offset.is_some() {
+                    losses.push(XtLossCode::TopologyNotTransferred.note(unread.stop_clause()));
+                }
+            }
             let mut ir = CadIr::decoded(source_meta);
             let mut admitted = 0;
             let issues = attach_assembly(
@@ -525,10 +580,9 @@ fn text_losses(stream: &TextStream<'_>) -> Vec<LossNote> {
         )
     });
     if stream.nonzero_user_fields {
-        losses.push(XtLossCode::SourceTextStreamStopped.note(format!(
-            "the text stream user-field trailer ({} word(s) per node) contains nonzero bytes not transferred",
-            stream.user_field_words
-        )));
+        losses.push(XtLossCode::SourceUserFieldsNotTransferred.note(
+            PrimaryReadLosses::user_field_clause(stream.user_field_words),
+        ));
     }
     let assumed = stream.assumed;
     if assumed.any() {

@@ -47,6 +47,14 @@ pub enum XtLoss {
         /// First byte of the unread suffix.
         offset: usize,
     },
+    /// A framed stream declared nonzero user-field trailer words that are not
+    /// transferred.
+    PrimaryUserFieldsUnread {
+        /// Ordinal of the stream in the caller's stream list.
+        stream: usize,
+        /// Declared 4-byte user-field words skipped after each node.
+        words: u32,
+    },
     /// A framed primary node family that states model content has no
     /// consumer.
     PrimaryFamilyUnread {
@@ -1024,6 +1032,7 @@ impl XtLoss {
             Self::PrimaryEdgeUnresolved { stream, .. }
             | Self::PrimaryNodeUnresolved { stream, .. }
             | Self::PrimaryFramingStopped { stream, .. }
+            | Self::PrimaryUserFieldsUnread { stream, .. }
             | Self::PrimaryFamilyUnread { stream, .. }
             | Self::SchemaBaseUnestablished { stream, .. }
             | Self::SchemaFieldListsAssumed { stream, .. }
@@ -1086,6 +1095,11 @@ impl std::fmt::Display for XtLoss {
             Self::PrimaryFramingStopped { offset, .. } => write!(
                 f,
                 "node framing stops at stream byte {offset}; later nodes are not transferred"
+            ),
+            Self::PrimaryUserFieldsUnread { words, .. } => write!(
+                f,
+                "{}",
+                crate::records::PrimaryReadLosses::user_field_clause(*words)
             ),
             Self::PrimaryFamilyUnread { kind, count, .. } => write!(
                 f,

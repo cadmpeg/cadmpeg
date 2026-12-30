@@ -119,6 +119,49 @@ impl<'a> PrimaryRead<'a> {
     }
 }
 
+/// What a framed [`PrimaryRecords`] read did not carry over.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct PrimaryReadLosses {
+    /// Declared 4-byte user-field words skipped after each node, when at least
+    /// one skipped byte was nonzero.
+    pub nonzero_user_fields: Option<u32>,
+    /// Byte offset where framing stopped before the terminator.
+    pub stop_offset: Option<usize>,
+    /// Count of complete framed nodes retained before a stop.
+    pub framed_nodes: usize,
+}
+
+impl PrimaryReadLosses {
+    /// Whether any user-field words were nonzero or framing stopped early.
+    #[must_use]
+    pub const fn any(&self) -> bool {
+        self.nonzero_user_fields.is_some() || self.stop_offset.is_some()
+    }
+
+    /// Formats the nonzero user-field trailer warning clause.
+    #[must_use]
+    pub fn user_field_clause(words: u32) -> String {
+        format!(
+            "Parasolid user-field trailer ({words} word(s) per node) contains nonzero bytes not transferred"
+        )
+    }
+
+    /// Formats the partial-stop warning clause without `Option::Debug`.
+    #[must_use]
+    pub fn stop_clause(&self) -> String {
+        match self.stop_offset {
+            Some(offset) => format!(
+                "Parasolid transmit stopped at byte {offset} before its terminator; keeping {} complete node(s)",
+                self.framed_nodes
+            ),
+            None => format!(
+                "Parasolid transmit stopped before its terminator; keeping {} complete node(s)",
+                self.framed_nodes
+            ),
+        }
+    }
+}
+
 /// A neutral-binary primary stream rewritten without its per-node user-field
 /// trailer words.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -135,8 +178,8 @@ pub struct StrippedUserFields {
 /// stream so downstream readers that require zero user fields can decode it.
 ///
 /// Returns `Ok(None)` when the stream already declares zero user fields, lacks
-/// an established primary header, or does not frame cleanly to its terminator
-/// with `user_fields * 4` trailer bytes after each node.
+/// an established primary header, or stops before any complete node frames.
+/// Complete nodes before an early stop are kept in the returned stream.
 pub fn strip_user_fields(stream: &[u8]) -> Result<Option<StrippedUserFields>, CodecError> {
     use crate::stream::{read, DescriptionKind, TransmitForm};
     let Some(parsed) = read(stream, TransmitForm::Transmit) else {
@@ -506,19 +549,21 @@ impl<'a> PrimaryRecords<'a> {
         !self.records.is_empty() || self.is_terminated()
     }
 
+    /// What this primary read did not carry over (nonzero user-field words
+    /// and/or an early stop before the terminator).
+    #[must_use]
+    pub fn unread_losses(&self) -> PrimaryReadLosses {
+        PrimaryReadLosses {
+            nonzero_user_fields: self.nonzero_user_fields.then_some(self.user_fields),
+            stop_offset: self.stop_offset(),
+            framed_nodes: self.records.len(),
+        }
+    }
+
     /// Formats a partial-stop warning clause without `Option::Debug`.
     #[must_use]
     pub fn partial_stop_clause(&self) -> String {
-        match self.stop_offset() {
-            Some(offset) => format!(
-                "Parasolid transmit stopped at byte {offset} before its terminator; keeping {} complete node(s)",
-                self.records.len()
-            ),
-            None => format!(
-                "Parasolid transmit stopped before its terminator; keeping {} complete node(s)",
-                self.records.len()
-            ),
-        }
+        self.unread_losses().stop_clause()
     }
 
     /// Frame the node sequence of `stream`.

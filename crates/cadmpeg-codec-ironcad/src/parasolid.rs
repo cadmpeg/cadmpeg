@@ -84,10 +84,11 @@ pub(crate) fn decode(
         "IronCAD neutral Parasolid transmit",
     )?;
     let mut user_field_loss = native.nonzero_user_fields.then(|| {
-        IronCadLossCode::ParasolidBodyPartial.note(format!(
-            "Parasolid user-field trailer ({} word(s) per node) contains nonzero bytes not transferred",
-            native.user_field_words
-        ))
+        IronCadLossCode::ParasolidBodyPartial.note(
+            cadmpeg_parasolid::records::PrimaryReadLosses::user_field_clause(
+                native.user_field_words,
+            ),
+        )
     });
     let name = cadmpeg_ir::stream_name!("ironcad:").with_suffix(stream);
     let mut geometry = transmit(ctx, &native.binary, &name, native.stop)?;
@@ -123,7 +124,7 @@ fn transmit(
         if let Some(stop) = stop {
             if !has_framed_nodes {
                 return Err(CodecError::malformed(format_args!(
-                    "Parasolid native transmit at byte {}: {}",
+                    "Parasolid native transmit stopped at byte {} before any complete node was read: {}",
                     stop.offset, stop.reason
                 )));
             }
@@ -217,7 +218,19 @@ fn transmit(
         .map(|loss| loss.message)
         .collect();
     let facts = &decoded.losses;
-    losses.extend(facts.primary.iter().map(ToString::to_string));
+    losses.extend(
+        facts
+            .primary
+            .iter()
+            .filter(|fact| {
+                !(stop_loss.is_some()
+                    && matches!(
+                        fact,
+                        cadmpeg_parasolid::xt::issue::XtLoss::PrimaryFramingStopped { .. }
+                    ))
+            })
+            .map(ToString::to_string),
+    );
     losses.extend(decoded.projection_issues.iter().map(ToString::to_string));
     losses.extend(
         facts

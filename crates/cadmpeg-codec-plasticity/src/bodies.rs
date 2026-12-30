@@ -364,18 +364,22 @@ fn decode_one_item(
     if let Some(ref s) = stripped {
         if s.any_nonzero {
             losses.push(PlasticityLossCode::BodyPartial.note(format!(
-                "item {item_idx}: Parasolid user-field trailer ({} word(s) per node) contains nonzero bytes not transferred",
-                s.user_field_words
+                "item {item_idx}: {}",
+                cadmpeg_parasolid::records::PrimaryReadLosses::user_field_clause(
+                    s.user_field_words
+                )
             )));
         }
     }
     let payload = stripped.as_ref().map_or(payload, |s| s.bytes.as_slice());
+    let mut reported_stop = false;
     match PrimaryRecords::read(payload) {
         Ok(Some(records)) if records.is_terminated() => {}
         Ok(Some(records)) if !records.records().is_empty() => {
+            reported_stop = true;
             losses.push(PlasticityLossCode::BodyPartial.note(format!(
                 "item {item_idx}: {}",
-                records.partial_stop_clause()
+                records.unread_losses().stop_clause()
             )));
         }
         Ok(Some(_) | None) => {
@@ -477,6 +481,13 @@ fn decode_one_item(
     for fact in facts
         .primary
         .iter()
+        .filter(|fact| {
+            !(reported_stop
+                && matches!(
+                    fact,
+                    cadmpeg_parasolid::xt::issue::XtLoss::PrimaryFramingStopped { .. }
+                ))
+        })
         .chain(&facts.native)
         .chain(&facts.transfer)
     {
