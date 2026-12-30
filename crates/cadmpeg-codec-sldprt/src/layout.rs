@@ -6408,3 +6408,17 @@ pub(crate) mod held_point_old {
     /// Offset of `point` (`f64[3]`, little-endian). Spec §Structural members.
     pub(crate) const POINT: usize = 24;
 }
+
+/// Byte offsets for the `modeled_thread_method_block` record.
+///
+/// Spec §Extrusion feature objects. Record length 74 B.
+pub(crate) mod modeled_thread_method_block {
+    /// Record length in bytes. Spec §Extrusion feature objects.
+    pub(crate) const LEN: usize = 74;
+    /// Offset of `zero_lead` (`bytes[28]`). Spec §Extrusion feature objects.
+    pub(crate) const ZERO_LEAD: usize = 0;
+    /// Offset of `method` (`u32`, little-endian). Spec §Extrusion feature objects.
+    pub(crate) const METHOD: usize = 28;
+    /// Offset of `zero_tail` (`bytes[42]`). Spec §Extrusion feature objects.
+    pub(crate) const ZERO_TAIL: usize = 32;
+}
