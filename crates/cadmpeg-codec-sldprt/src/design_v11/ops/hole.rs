@@ -14,7 +14,7 @@ use cadmpeg_ir::design::ops::shared::Limit;
 use cadmpeg_ir::design::ops::sketch::PlanarCurve;
 use cadmpeg_ir::design::options::Targets;
 use cadmpeg_ir::design::selection::{Anchor, MemberOrder, Members, PickTarget, Picked, Picks};
-use cadmpeg_ir::design::units::{Quantity, UnitSymbol, ValueKind};
+use cadmpeg_ir::design::units::ValueKind;
 use cadmpeg_ir::geometry::SolvedSurfaceGeometry;
 use cadmpeg_ir::math::Point3;
 use cadmpeg_ir::scalar::UnitVector3;
@@ -31,8 +31,7 @@ use crate::classification::FeatureClass;
 use crate::design_v11::sketch::{model_point, off_plane};
 use crate::frame::Frame;
 use crate::history::literals::{
-    dimension_display, parse_point3_mm, parse_positive_length_mm, parse_vector3, valid_direction,
-    DimensionText, DisplayNumber,
+    dimension_display, parse_point3_mm, parse_vector3, valid_direction,
 };
 use crate::history::parameters::EndConditionToken as Token;
 use crate::records;

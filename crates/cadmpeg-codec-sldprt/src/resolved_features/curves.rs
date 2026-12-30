@@ -1441,6 +1441,7 @@ fn sketch_plane_frame_table(
     by_source
 }
 
+#[cfg(test)]
 pub(super) fn sketch_plane_frames(
     nodes: &[Node],
     histories: &[crate::records::FeatureHistory],
