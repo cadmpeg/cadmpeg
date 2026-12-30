@@ -303,6 +303,25 @@ fn saved_entities_keep_positional_rows_when_named_prototype_fails() {
 }
 
 #[test]
+fn positional_saved_line_ending_in_entity_close_is_not_skipped() {
+    // Positional line row (no named `end1`/`end2` prototype) ending in `f1 f7 <ref> e3`.
+    let line_payload = b"\xe0\x00entity(line)\0\xf7\x80\xb2\x05\xe2\
+        \x18\xe5\x2a\xf0\x00\x18\xe4\xf1\xf7\x80\xd0\xe3";
+    let lines = super::saved_line_entities(
+        line_payload,
+        0,
+        line_payload.len(),
+        &scalar::ScalarCache::default(),
+    );
+    assert!(
+        lines
+            .iter()
+            .any(|entity| matches!(entity, FeatureSavedEntity::Line(line) if line.entity_id == 5)),
+        "positional saved line row must not be skipped as a failed named prototype: {lines:?}"
+    );
+}
+
+#[test]
 fn definitions_keep_local_sys_with_e0_in_scalar_tail() {
     let mut payload = b"\x00\x00\x00\x00\x00\x00\xe0\x02local_sys\0\xf9\x04\x03".to_vec();
     // 1.0, 0.0, 0.0, 0.0, 1.0, 0.0, 0.0, 0.0, 1.0, origin.x (0x46 with 0xe0 in tail), 0.0, 0.0

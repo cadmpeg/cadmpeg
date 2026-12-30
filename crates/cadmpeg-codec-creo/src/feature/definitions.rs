@@ -5380,10 +5380,19 @@ fn saved_line_entities(
         } else {
             let named_end =
                 find_bytes(payload, b"\xe0\x00entity(", body_start, body_end).unwrap_or(body_end);
-            if let Some((_, _, after_close)) =
-                named_saved_entity_close(payload, body_start, named_end)
-            {
-                replay_start = after_close;
+            // Only skip to the prototype close when a named line prototype is
+            // actually present; positional `saved_line_block` rows also end with
+            // `f1 f7 <ref> e3` and must not be swallowed.
+            let has_named_prototype = find_bytes(payload, b"\xe0\x02end1\0", body_start, named_end)
+                .is_some()
+                || find_bytes(payload, b"\xe0\x02end2\0", body_start, named_end).is_some()
+                || find_bytes(payload, b"\xe0\x01id\0", body_start, named_end).is_some();
+            if has_named_prototype {
+                if let Some((_, _, after_close)) =
+                    named_saved_entity_close(payload, body_start, named_end)
+                {
+                    replay_start = after_close;
+                }
             }
         }
         let block = saved_line_block(payload, replay_start, body_end, cache);
