@@ -822,14 +822,16 @@ fn parabola_distance_scales_when_discriminant_overflows() {
     let (ctx, _) = DecodeContext::from_root_bytes(&[], &arena, &DecodePolicy::default()).unwrap();
 
     // Discriminant (q/2)^2 overflows in unscaled form when py = 1e160.
-    let d1 = parabola_distance(&ctx, &curve, &parabola, Point3::new(0.0, 1e160, 0.0))
+    let p1 = Point3::new(0.0, 1e160, 0.0);
+    let d1 = parabola_distance(&ctx, &curve, &parabola, p1, p1)
         .unwrap()
         .expect("scaled cubic handles py = 1e160");
     assert!(d1.is_finite() && d1 <= 1e160, "got {d1}");
 
     // At (1e160, 1e160, 0), t = 1e80 gives distance ~1e160, strictly below
     // vertex distance sqrt(2) * 1e160.
-    let d2 = parabola_distance(&ctx, &curve, &parabola, Point3::new(1e160, 1e160, 0.0))
+    let p2 = Point3::new(1e160, 1e160, 0.0);
+    let d2 = parabola_distance(&ctx, &curve, &parabola, p2, p2)
         .unwrap()
         .expect("scaled cubic handles px = py = 1e160");
     let vertex_dist = 2.0_f64.sqrt() * 1e160;

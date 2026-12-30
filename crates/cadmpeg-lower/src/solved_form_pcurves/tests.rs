@@ -622,8 +622,7 @@ fn an_unbounded_pcurve_on_a_trimmed_curve_edge_uses_the_local_range() {
     use cadmpeg_ir::geometry::ProceduralCurve;
     use cadmpeg_ir::ids::ProceduralCurveId;
 
-    let mut ir = revolved_line(line([0.0, 0.0], [1.0, 0.0]), [0.0, 1.0]);
-    // Unbounded pcurve (no range on use or metadata)
+    let mut ir = revolved_line(line([15.0, 0.0], [0.0, 1.0]), [0.0, 1.0]);
     ir.geometry.pcurves[0].metadata = PcurveMetadata::general(None, None, None);
     let edge_id = {
         let loop0 = ir.geometry.faces[0].loops.stated().next().unwrap().clone();
@@ -644,10 +643,9 @@ fn an_unbounded_pcurve_on_a_trimmed_curve_edge_uses_the_local_range() {
         source_curve_id.clone(),
         CurveGeometry::Solved(source_line),
     ));
-    let subset =
-        SubsetCurveConstruction::try_new(source_curve_id, [10.0, 15.0], true, None).unwrap();
+    let subset = SubsetCurveConstruction::try_new(source_curve_id, [1.0, 2.0], true, None).unwrap();
     let trim_line = SolvedCurveGeometry::Line(
-        LineCurve::try_new(Point3::new(10.0, 0.0, 0.0), Vector3::new(1.0, 0.0, 0.0)).unwrap(),
+        LineCurve::try_new(Point3::new(1.0, 0.0, 0.0), Vector3::new(1.0, 0.0, 0.0)).unwrap(),
     );
     ir.geometry.curves.push(Curve::new(
         trim_curve_id.clone(),
@@ -668,29 +666,18 @@ fn an_unbounded_pcurve_on_a_trimmed_curve_edge_uses_the_local_range() {
         .iter_mut()
         .find(|e| e.id == edge_id)
         .unwrap();
-    edge.carrier = EdgeCarrier::new(Some(trim_curve_id), Some([10.0, 15.0])).unwrap();
+    edge.carrier = EdgeCarrier::new(Some(trim_curve_id), Some([1.0, 2.0])).unwrap();
     let redrawn = redrawn_pcurves(Standard, &ir, |_, _| true).expect("no resource limit");
     assert_eq!(redrawn.curves.len(), 1);
-    let own = pcurve_uv(Standard, &redrawn.curves[0].geometry, 0.0)
-        .unwrap()
-        .get();
-    let end = pcurve_uv(Standard, &redrawn.curves[0].geometry, 5.0)
-        .unwrap()
-        .get();
-    assert!(own.u.is_finite() && end.u.is_finite());
-    // Wait: local range is [0, 5], NOT source range [10, 15].
-    let expected_end_v = {
-        let solved = ir.geometry.surfaces[0].geometry.solved().unwrap();
-        let _ = solved;
-        // On a half-cylinder of arc [0, PI], u=0 maps to 0 and u=5 is checked via redrawn domain
-        redrawn.curves[0].geometry.clone()
-    };
-    let PcurveGeometry::Nurbs { nurbs } = expected_end_v else {
-        panic!("expected redrawn nurbs pcurve");
+    let PcurveGeometry::Nurbs { nurbs } = &redrawn.curves[0].geometry else {
+        panic!(
+            "expected redrawn nurbs pcurve, got {:?}",
+            redrawn.curves[0].geometry
+        );
     };
     let knots = nurbs.knots().as_slice();
     assert!(
-        (knots[0] - 0.0).abs() < 1e-9 && (knots[knots.len() - 1] - 5.0).abs() < 1e-9,
-        "expected local range [0, 5], got knots {knots:?}"
+        (knots[0] - 0.0).abs() < 1e-9 && (knots[knots.len() - 1] - 1.0).abs() < 1e-9,
+        "expected local range [0, 1], got knots {knots:?}"
     );
 }

@@ -1001,15 +1001,20 @@ fn fit_surface(
         evaluation.settle(1);
         point.map(crate::scalar::FinitePoint3::get)
     };
-    if !trims_meet_vertices(
-        ir,
-        index,
-        faces.get(owner),
-        ranges,
-        tolerance,
-        evaluation,
-        &mut evaluate,
-    ) {
+    let owner_faces = faces.get(owner);
+    if !owner_faces.is_empty()
+        && !owner_faces.iter().any(|face| {
+            trims_meet_vertices(
+                ir,
+                index,
+                &[*face],
+                ranges,
+                tolerance,
+                evaluation,
+                &mut evaluate,
+            )
+        })
+    {
         return None;
     }
     let breaks = keep_refusal(
@@ -1965,14 +1970,87 @@ fn trims_meet_vertices(
                         inside(uv).then(|| evaluate(uv.u, uv.v)).flatten()
                     };
                     let [first, second] = range.endpoints();
-                    let (Some(first), Some(second)) = (place(first), place(second)) else {
+                    let (Some(first_pt), Some(second_pt)) = (place(first), place(second)) else {
                         return false;
                     };
-                    if EndMisses::new([first, second], [start, end])
-                        .within(allowance)
-                        .is_none()
-                    {
+                    let Some(misses) =
+                        EndMisses::new([first_pt, second_pt], [start, end]).within(allowance)
+                    else {
                         return false;
+                    };
+                    let (edge_start, edge_end) = if misses.along <= misses.against {
+                        (start, end)
+                    } else {
+                        (end, start)
+                    };
+                    let mut curve_samples = Vec::new();
+                    if let (Some(curve), Some(edge_range)) = (
+                        edge.curve(),
+                        edge.param_range().map(crate::scalar::FiniteVector::get),
+                    ) {
+                        for step in 0..=EDGE_DOMAIN_SAMPLES {
+                            let fraction = real(step) / real(EDGE_DOMAIN_SAMPLES);
+                            let Some(sample) = keep_refusal(
+                                &evaluation.refusal,
+                                evaluation.admission().within_work_slice(
+                                    &evaluation.work,
+                                    |admission| {
+                                        model_curve_point_by_id(
+                                            admission,
+                                            index,
+                                            curve,
+                                            parameter(edge_range, fraction),
+                                        )
+                                    },
+                                ),
+                            ) else {
+                                curve_samples.clear();
+                                break;
+                            };
+                            curve_samples.push(sample.get());
+                        }
+                        if misses.along > misses.against {
+                            curve_samples.reverse();
+                        }
+                    }
+                    if curve_samples.len() < 2 {
+                        curve_samples = vec![edge_start, edge_end];
+                    }
+                    let mut arc = Vec::with_capacity(curve_samples.len());
+                    arc.push(0.0_f64);
+                    for pair in curve_samples.windows(2) {
+                        arc.push(arc.last().copied().unwrap_or(0.0) + pair[0].distance(pair[1]));
+                    }
+                    let mut furthest = 0.0_f64;
+                    for step in 1..EDGE_DOMAIN_SAMPLES {
+                        let fraction = real(step) / real(EDGE_DOMAIN_SAMPLES);
+                        let Some(point) = place(parameter([first, second], fraction)) else {
+                            return false;
+                        };
+                        let mut best_distance = f64::INFINITY;
+                        let mut best_arc = 0.0_f64;
+                        for (seg, pair) in curve_samples.windows(2).enumerate() {
+                            let ab = pair[1].vector_from(pair[0]);
+                            let len_sq = ab.dot(ab);
+                            let u = if len_sq > 0.0 {
+                                (point.vector_from(pair[0]).dot(ab) / len_sq).clamp(0.0, 1.0)
+                            } else {
+                                0.0
+                            };
+                            let nearest = pair[0].translated(ab, u);
+                            let distance = point.distance(nearest);
+                            if distance < best_distance {
+                                best_distance = distance;
+                                best_arc = arc[seg] + u * (arc[seg + 1] - arc[seg]);
+                            }
+                        }
+                        if !best_distance.is_finite()
+                            || best_distance > allowance
+                            || best_arc + allowance < furthest
+                        {
+                            return false;
+                        }
+                        furthest = furthest.max(best_arc);
                     }
                 }
             }
@@ -2323,9 +2401,13 @@ fn curve_domain(
     if let Some(range) = carrier.parameter_range {
         return Some(range.endpoints());
     }
-    if let Some(SolvedCurveGeometry::Nurbs(nurbs)) = carrier.geometry.solved() {
-        return nurbs_curve_parameter_domain(nurbs)
-            .map(crate::scalar::IncreasingParameterInterval::endpoints);
+    if let Some(domain) = carrier
+        .geometry
+        .solved()
+        .filter(|solved| matches!(solved, SolvedCurveGeometry::Nurbs(_)))
+        .and_then(SolvedCurveGeometry::closed_traversal_range)
+    {
+        return Some(domain.endpoints());
     }
     if let Some(ProceduralCurveDefinition::SurfaceCurve {
         family: crate::geometry::surface_curves::SurfaceCurveFamily::Parametric { context, .. },
@@ -2476,6 +2558,8 @@ fn exact_projection_or_offset(
 
 mod certified;
 mod linear_sweep;
+
+pub use certified::{certified_polyline, CertifiedBound, CertifiedPolylineOutcome};
 
 use linear_sweep::LinearSweep;
 

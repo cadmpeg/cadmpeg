@@ -21,16 +21,39 @@ use cadmpeg_ir::eval::admission::EvaluationAdmission;
 use cadmpeg_ir::eval::arc_chart::ArcChart;
 use cadmpeg_ir::eval::model_surface_point::subset_intervals;
 use cadmpeg_ir::geometry::pcurve::{Pcurve, PcurveGeometry};
+use cadmpeg_ir::geometry::procedural_curves::ProceduralCurveDefinition;
 use cadmpeg_ir::geometry::procedural_surfaces::ProceduralSurfaceDefinition;
 use cadmpeg_ir::geometry::surface_payloads::SubsetSurfaceConstruction;
 use cadmpeg_ir::geometry::{
     ProceduralSurface, SolvedSurfaceGeometry, Surface, SurfaceGeometry, MAX_GEOMETRY_NESTING,
 };
-use cadmpeg_ir::ids::{PcurveId, ProceduralSurfaceId, SurfaceId};
+use cadmpeg_ir::ids::{CoedgeId, LoopId, PcurveId, ProceduralSurfaceId, SurfaceId};
 use cadmpeg_ir::index::records::TopologyRecords;
 use cadmpeg_ir::math::Point2;
 use cadmpeg_ir::scalar::DirectedParameterRange;
 use cadmpeg_ir::scalar::FiniteVector;
+
+/// A coedge or vertex pcurve use rebound to a cloned pcurve for a second chart.
+#[derive(Debug, Clone)]
+pub struct ReboundPcurveUse {
+    /// The pcurve id that was replaced.
+    pub from: PcurveId,
+    /// The replacement pcurve id for this use's surface chart.
+    pub to: PcurveId,
+    /// The owning coedge or loop carrying the use.
+    pub owner: ReboundOwner,
+    /// Zero-based index among the owner's pcurve uses.
+    pub index: usize,
+}
+
+/// Owner of a [`ReboundPcurveUse`].
+#[derive(Debug, Clone)]
+pub enum ReboundOwner {
+    /// A coedge pcurve list.
+    Coedge(CoedgeId),
+    /// A loop's vertex pcurve list.
+    Loop(LoopId),
+}
 
 /// The parameter-space curves on a model in the parameters of the records that
 /// a writer writes for their surfaces.
@@ -39,6 +62,12 @@ pub struct RedrawnPcurves {
     /// The curves that have other parameters on the solved form. Each keeps its
     /// record and its own parameter.
     pub curves: Vec<Pcurve>,
+    /// Uses rebound to a cloned pcurve when one pcurve is shared by surfaces
+    /// with different charts.
+    pub rebound: Vec<ReboundPcurveUse>,
+    /// Uses removed when one chart of a shared pcurve has no image on its
+    /// surface's solved form while another chart succeeds.
+    pub removed_uses: Vec<(ReboundOwner, usize, PcurveId)>,
     /// The curves that have no image on the solved form: one with a point that
     /// is not finite, and one that is unbounded and has no stated range.
     pub undrawn: Vec<PcurveId>,
@@ -51,7 +80,11 @@ impl RedrawnPcurves {
     /// Whether every curve and subset is the same on the records.
     #[must_use]
     pub fn is_empty(&self) -> bool {
-        self.curves.is_empty() && self.undrawn.is_empty() && self.subsets.is_empty()
+        self.curves.is_empty()
+            && self.rebound.is_empty()
+            && self.removed_uses.is_empty()
+            && self.undrawn.is_empty()
+            && self.subsets.is_empty()
     }
 
     /// States the redrawn curves and the subsets in `ir` and removes the
@@ -60,11 +93,42 @@ impl RedrawnPcurves {
         let mut redrawn: HashMap<_, _> = self
             .curves
             .into_iter()
-            .map(|pcurve| (pcurve.id, pcurve.geometry))
+            .map(|pcurve| (pcurve.id, pcurve))
             .collect();
         for pcurve in &mut ir.geometry.pcurves {
-            if let Some(geometry) = redrawn.remove(&pcurve.id) {
-                pcurve.geometry = geometry;
+            if let Some(updated) = redrawn.remove(&pcurve.id) {
+                pcurve.geometry = updated.geometry;
+            }
+        }
+        if !redrawn.is_empty() {
+            let mut extra: Vec<_> = redrawn.into_values().collect();
+            extra.sort_by(|left, right| left.id.cmp(&right.id));
+            ir.geometry.pcurves.extend(extra);
+        }
+        for rebind in self.rebound {
+            match rebind.owner {
+                ReboundOwner::Coedge(id) => {
+                    if let Some(coedge) = ir.geometry.coedges.iter_mut().find(|c| c.id == id) {
+                        if let Some(use_) = coedge.pcurves.get_mut(rebind.index) {
+                            if use_.pcurve == rebind.from {
+                                use_.pcurve = rebind.to;
+                            }
+                        }
+                    }
+                }
+                ReboundOwner::Loop(id) => {
+                    if let Some(boundary) = ir.geometry.loops.iter_mut().find(|l| l.id == id) {
+                        let mut at = 0_usize;
+                        boundary.visit_vertex_pcurves_mut(|use_| {
+                            if at == rebind.index && use_.pcurve == rebind.from {
+                                use_.pcurve = rebind.to.clone();
+                            }
+                            if let Some(next) = at.checked_add(1) {
+                                at = next;
+                            }
+                        });
+                    }
+                }
             }
         }
         let mut subsets: HashMap<_, _> = self.subsets.into_iter().collect();
@@ -74,6 +138,31 @@ impl RedrawnPcurves {
                     construction.edit_definition(|definition| {
                         *definition = ProceduralSurfaceDefinition::Subset(subset);
                     });
+                }
+            }
+        }
+        let mut removed_uses = self.removed_uses;
+        removed_uses.sort_by(|a, b| b.1.cmp(&a.1));
+        for (owner, index, from) in removed_uses {
+            match owner {
+                ReboundOwner::Coedge(id) => {
+                    if let Some(coedge) = ir.geometry.coedges.iter_mut().find(|c| c.id == id) {
+                        if coedge.pcurves.get(index).is_some_and(|u| u.pcurve == from) {
+                            coedge.pcurves.remove(index);
+                        }
+                    }
+                }
+                ReboundOwner::Loop(id) => {
+                    if let Some(boundary) = ir.geometry.loops.iter_mut().find(|l| l.id == id) {
+                        let mut at = 0_usize;
+                        boundary.retain_vertex_pcurves(|use_| {
+                            let drop_this = at == index && use_.pcurve == from;
+                            if let Some(next) = at.checked_add(1) {
+                                at = next;
+                            }
+                            !drop_this
+                        });
+                    }
                 }
             }
         }
@@ -108,6 +197,7 @@ pub fn undrawn_message(format: &str, undrawn: &[PcurveId]) -> Option<String> {
     )
 }
 
+#[derive(PartialEq)]
 struct RecordChart {
     form: ArcChart,
     record: ArcChart,
@@ -307,65 +397,176 @@ pub fn redrawn_pcurves(
         }
     }
     let records = &written.records;
+    let subsets_by_construction: HashMap<&str, _> = model
+        .procedural_curves
+        .iter()
+        .filter_map(|p| match p.definition() {
+            ProceduralCurveDefinition::Subset(subset) => Some((p.id.as_str(), subset)),
+            _ => None,
+        })
+        .collect();
+    let edge_local_range = |edge: &cadmpeg_ir::topology::Edge| -> Option<FiniteVector<2>> {
+        let range = edge.param_range()?;
+        let subset = edge
+            .curve()
+            .and_then(|id| records.curves(id.as_str()))
+            .and_then(|curve| curve.geometry.procedural_construction())
+            .and_then(|id| subsets_by_construction.get(id.as_str()).copied());
+        match subset {
+            Some(subset) => {
+                let [start, end] = subset.parameter_range().endpoints();
+                let [r0, r1] = range.get();
+                let local = if *subset.sense() {
+                    [r0 - start, r1 - start]
+                } else {
+                    [end - r1, end - r0]
+                };
+                FiniteVector::new(local)
+            }
+            None => Some(range),
+        }
+    };
     let on_edges = model.coedges.iter().filter_map(|coedge| {
         let chart = *loops.get(&coedge.owner_loop)?;
         let edge_range = records
             .edges(coedge.edge.as_str())
-            .and_then(cadmpeg_ir::topology::Edge::param_range);
-        Some(
-            coedge
-                .pcurves
-                .iter()
-                .map(move |use_| (use_, chart, edge_range)),
-        )
+            .and_then(edge_local_range);
+        Some(coedge.pcurves.iter().enumerate().map(move |(index, use_)| {
+            (
+                use_,
+                chart,
+                edge_range,
+                ReboundOwner::Coedge(coedge.id.clone()),
+                index,
+            )
+        }))
     });
     let at_vertices = model.loops.iter().filter_map(|boundary| {
         let chart = *loops.get(&boundary.id)?;
         Some(
             boundary
                 .vertex_pcurves()
-                .map(move |use_| (use_, chart, None)),
+                .enumerate()
+                .map(move |(index, use_)| {
+                    (
+                        use_,
+                        chart,
+                        None,
+                        ReboundOwner::Loop(boundary.id.clone()),
+                        index,
+                    )
+                }),
         )
     });
-    let mut uses = HashMap::new();
-    for (use_, chart, edge_range) in on_edges.flatten().chain(at_vertices.flatten()) {
-        let stated = use_.parameter_range.map(DirectedParameterRange::endpoints);
-        uses.entry(&use_.pcurve)
-            .or_insert_with(|| (chart, Vec::new(), edge_range))
-            .1
-            .extend(stated);
+    struct ChartGroup<'a> {
+        chart: &'a RecordChart,
+        stated: Vec<[f64; 2]>,
+        edge_range: Option<FiniteVector<2>>,
+        sites: Vec<(ReboundOwner, usize)>,
     }
+    let mut uses: HashMap<&PcurveId, Vec<ChartGroup<'_>>> = HashMap::new();
+    for (use_, chart, edge_range, owner, index) in on_edges.flatten().chain(at_vertices.flatten()) {
+        let stated = use_.parameter_range.map(DirectedParameterRange::endpoints);
+        let groups = uses.entry(&use_.pcurve).or_default();
+        if let Some(group) = groups.iter_mut().find(|group| group.chart == chart) {
+            group.stated.extend(stated);
+            if group.edge_range.is_none() {
+                group.edge_range = edge_range;
+            }
+            group.sites.push((owner, index));
+        } else {
+            groups.push(ChartGroup {
+                chart,
+                stated: stated.into_iter().collect(),
+                edge_range,
+                sites: vec![(owner, index)],
+            });
+        }
+    }
+    let mut taken_ids: HashSet<String> = model
+        .pcurves
+        .iter()
+        .map(|pcurve| pcurve.id.as_str().to_owned())
+        .collect();
     let mut redrawn = RedrawnPcurves {
         subsets: written.subsets(&model.surfaces),
         ..RedrawnPcurves::default()
     };
     for pcurve in &model.pcurves {
-        let Some((chart, stated, edge_range)) = uses.get(&pcurve.id) else {
+        let Some(groups) = uses.get(&pcurve.id) else {
             continue;
         };
-        let range = stated
-            .iter()
-            .copied()
-            .reduce(|[start, end], [first, last]| {
-                [
-                    start.min(end).min(first.min(last)),
-                    start.max(end).max(first.max(last)),
-                ]
-            })
-            .or_else(|| {
-                pcurve
-                    .parameter_range()
-                    .or(*edge_range)
-                    .map(FiniteVector::get)
-            })
-            .map(|[start, end]| [start.min(end), start.max(end)]);
-        match chart.redraw(admission, &pcurve.geometry, range)? {
-            Some(geometry) => redrawn.curves.push(Pcurve {
-                id: pcurve.id.clone(),
-                geometry,
-                metadata: pcurve.metadata.clone(),
-            }),
-            None => redrawn.undrawn.push(pcurve.id.clone()),
+        for (group_index, group) in groups.iter().enumerate() {
+            let range = group
+                .stated
+                .iter()
+                .copied()
+                .reduce(|[start, end], [first, last]| {
+                    [
+                        start.min(end).min(first.min(last)),
+                        start.max(end).max(first.max(last)),
+                    ]
+                })
+                .or_else(|| {
+                    pcurve
+                        .parameter_range()
+                        .or(group.edge_range)
+                        .map(FiniteVector::get)
+                })
+                .map(|[start, end]| [start.min(end), start.max(end)]);
+            let target_id = if group_index == 0 {
+                pcurve.id.clone()
+            } else {
+                let mut suffix = group_index;
+                loop {
+                    let candidate = format!("{}.chart{suffix}", pcurve.id);
+                    if !taken_ids.contains(&candidate) {
+                        if let Ok(id) = PcurveId::mint(candidate.clone()) {
+                            taken_ids.insert(candidate);
+                            break id;
+                        }
+                    }
+                    let Some(next) = suffix.checked_add(1) else {
+                        return Err(cadmpeg_core::decode::ResourceLimit {
+                            scope: cadmpeg_core::decode::LimitScope::Session,
+                            dimension: cadmpeg_core::decode::ResourceDimension::Entities,
+                            reason: cadmpeg_core::decode::ResourceFailure::BudgetExceeded,
+                            limit: 0,
+                            used: 0,
+                            additional: 1,
+                            operation: "mint chart-specific pcurve id",
+                        });
+                    };
+                    suffix = next;
+                }
+            };
+            match group.chart.redraw(admission, &pcurve.geometry, range)? {
+                Some(geometry) => {
+                    if group_index > 0 {
+                        for (owner, index) in &group.sites {
+                            redrawn.rebound.push(ReboundPcurveUse {
+                                from: pcurve.id.clone(),
+                                to: target_id.clone(),
+                                owner: owner.clone(),
+                                index: *index,
+                            });
+                        }
+                    }
+                    redrawn.curves.push(Pcurve {
+                        id: target_id,
+                        geometry,
+                        metadata: pcurve.metadata.clone(),
+                    });
+                }
+                None if group_index == 0 => redrawn.undrawn.push(pcurve.id.clone()),
+                None => {
+                    for (owner, index) in &group.sites {
+                        redrawn
+                            .removed_uses
+                            .push((owner.clone(), *index, pcurve.id.clone()));
+                    }
+                }
+            }
         }
     }
     Ok(redrawn)

@@ -1214,23 +1214,37 @@ fn curve_distance(
     let range = curve
         .parameter_range
         .map(IncreasingParameterInterval::endpoints);
-    let solved = curve.geometry.solved();
+    let mut solved = curve.geometry.solved();
+    let mut local_point = point;
+    let mut transformed = false;
+    while let Some(SolvedCurveGeometry::Transformed(placed)) = solved {
+        let Some((inverse_point, _)) =
+            crate::eval::inverse_affine_point(*placed.transform(), local_point)
+        else {
+            return Ok(None);
+        };
+        local_point = inverse_point;
+        transformed = true;
+        solved = Some(placed.basis());
+    }
     match (solved, range) {
         (Some(SolvedCurveGeometry::Line(_)), _) => return line_distance(ctx, curve, range, point),
         (Some(SolvedCurveGeometry::Parabola(parabola)), None) => {
-            return parabola_distance(ctx, curve, parabola, point);
+            return parabola_distance(ctx, curve, parabola, local_point, point);
         }
         (Some(SolvedCurveGeometry::Hyperbola(hyperbola)), None) => {
-            return hyperbola_distance(ctx, curve, hyperbola, point);
+            return hyperbola_distance(ctx, curve, hyperbola, local_point, point);
         }
-        (Some(SolvedCurveGeometry::Nurbs(nurbs)), _) => match nurbs_distance(nurbs, range, point) {
-            Some(NurbsDistance::Exact(distance)) => return Ok(Some(distance)),
-            Some(NurbsDistance::UpperBound(upper)) => {
-                let sampled = sampled_curve_distance(ctx, curve, solved, range, point)?;
-                return Ok(Some(sampled.map_or(upper, |distance| distance.min(upper))));
+        (Some(SolvedCurveGeometry::Nurbs(nurbs)), _) if !transformed => {
+            match nurbs_distance(nurbs, range, point) {
+                Some(NurbsDistance::Exact(distance)) => return Ok(Some(distance)),
+                Some(NurbsDistance::UpperBound(upper)) => {
+                    let sampled = sampled_curve_distance(ctx, curve, solved, range, point)?;
+                    return Ok(Some(sampled.map_or(upper, |distance| distance.min(upper))));
+                }
+                None => {}
             }
-            None => {}
-        },
+        }
         _ => {}
     }
     sampled_curve_distance(ctx, curve, solved, range, point)
@@ -1243,15 +1257,10 @@ fn sampled_curve_distance(
     range: Option<[f64; 2]>,
     point: Point3,
 ) -> Result<Option<f64>, ResourceLimit> {
-    let domain = range.or_else(|| match solved {
-        Some(SolvedCurveGeometry::Circle(_) | SolvedCurveGeometry::Ellipse(_)) => {
-            Some([0.0, std::f64::consts::TAU])
-        }
-        Some(SolvedCurveGeometry::Nurbs(nurbs)) => {
-            crate::geometry::nurbs::nurbs_curve_parameter_domain(nurbs)
-                .map(IncreasingParameterInterval::endpoints)
-        }
-        _ => None,
+    let domain = range.or_else(|| {
+        solved?
+            .closed_traversal_range()
+            .map(IncreasingParameterInterval::endpoints)
     });
     let Some([low, high]) = domain else {
         return Ok(None);
@@ -1318,12 +1327,13 @@ fn parabola_distance(
     ctx: &DecodeContext<'_>,
     curve: &Curve,
     parabola: &crate::geometry::analytic::ParabolaCurve,
+    local_point: Point3,
     point: Point3,
 ) -> Result<Option<f64>, ResourceLimit> {
     use crate::math::portable::Portable;
 
     let f = parabola.focal_distance().get();
-    let (px, py) = frame_plane_coords(parabola.vertex().get(), parabola.frame(), point);
+    let (px, py) = frame_plane_coords(parabola.vertex().get(), parabola.frame(), local_point);
     let p = 2.0 - px / f;
     let q = -py / f;
     if !(p.is_finite() && q.is_finite()) {
@@ -1381,13 +1391,14 @@ fn hyperbola_distance(
     ctx: &DecodeContext<'_>,
     curve: &Curve,
     hyperbola: &crate::geometry::analytic::HyperbolaCurve,
+    local_point: Point3,
     point: Point3,
 ) -> Result<Option<f64>, ResourceLimit> {
     use crate::math::portable::Portable;
 
     let a = hyperbola.major_radius().get();
     let b = hyperbola.minor_radius().get();
-    let (px, py) = frame_plane_coords(hyperbola.center().get(), hyperbola.frame(), point);
+    let (px, py) = frame_plane_coords(hyperbola.center().get(), hyperbola.frame(), local_point);
     let d0 = (px - a).portable_hypot(py);
     let s_max = (py.abs() + d0) / b;
     let scale = a.max(b);
