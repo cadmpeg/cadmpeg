@@ -227,12 +227,16 @@ pub(super) fn picks<O: MemberOrder>(
         return None;
     }
     let mut picks = Vec::new();
+    let mut has_entity = false;
     for (name, point) in names.iter().zip(points) {
         let name = name.as_str()?;
-        let target = parse(name, catalog).map_or(
-            cadmpeg_ir::design::selection::PickTarget::Native { within: None },
-            cadmpeg_ir::design::selection::PickTarget::Entity,
-        );
+        let target = match parse(name, catalog) {
+            Some(entity) => {
+                has_entity = true;
+                cadmpeg_ir::design::selection::PickTarget::Entity(entity)
+            }
+            None => cadmpeg_ir::design::selection::PickTarget::Native { within: None },
+        };
         let mut pick = Picked::new(target);
         pick.native = make::native_name(name);
         if let Some(point) = sketch::numbers3(Some(point)).and_then(make::point3) {
@@ -243,7 +247,7 @@ pub(super) fn picks<O: MemberOrder>(
         }
         picks.push(pick);
     }
-    make::selection(picks)
+    has_entity.then(|| make::selection(picks)).flatten()
 }
 
 fn face_record(plane: &Value) -> Option<&Value> {

@@ -227,7 +227,7 @@ pub(super) fn output(record: &Value, bodies: &super::bind::BodyNames) -> SolidOu
 pub(super) fn body_targets(record: &Value, bodies: &super::bind::BodyNames) -> Targets {
     let listed = record
         .get("targets")
-        .filter(|names| names.as_array().is_some_and(|names| !names.is_empty()))
+        .filter(|names| !names.is_null() && names.as_array().is_none_or(|names| !names.is_empty()))
         .or_else(|| record.get("participants"));
     let Some(listed) = listed.filter(|value| !value.is_null()) else {
         return Targets::unread(Anchor::Input);

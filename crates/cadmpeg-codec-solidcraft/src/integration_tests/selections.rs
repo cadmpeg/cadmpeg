@@ -242,7 +242,7 @@ fn fillet_keeps_valid_edges_when_one_edge_name_is_unreadable() {
     assert_eq!(members.len(), 2, "{members:?}");
     assert_eq!(members[0]["target"]["kind"], "entity");
     assert_eq!(members[1]["target"]["kind"], "native");
-    assert_eq!(members[1]["native"]["value"], "bad_edge");
+    assert_eq!(members[1]["native"]["value"]["value"], "bad_edge");
     assert_eq!(unread_selections(&codes), 1, "{codes:?}");
 }
 
@@ -275,7 +275,7 @@ fn loft_keeps_unread_slot_for_unreadable_section() {
     assert_eq!(op["kind"], "loft", "{op}");
     let sections = op["value"]["sections"].as_array().unwrap();
     assert_eq!(sections.len(), 3, "{sections:?}");
-    assert_eq!(sections[1]["form"]["value"]["picks"]["kind"], "unread");
+    assert_eq!(sections[1]["form"]["picks"]["kind"], "unread");
 }
 
 #[test]
