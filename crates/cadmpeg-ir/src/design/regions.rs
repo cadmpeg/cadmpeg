@@ -85,11 +85,7 @@ impl<'a> From<&'a SketchEntity<Planar>> for ArrangedEntity<'a> {
             id: &entity.id,
             sketch: &entity.sketch,
             construction: entity.construction == Some(true),
-            curve: match &entity.definition {
-                EntityDefinition::Free(curve) => Some(curve),
-                EntityDefinition::Defined { solved, .. } => solved.as_ref(),
-            }
-            .map(Cow::Borrowed),
+            curve: entity.definition.solved_curve().map(Cow::Borrowed),
         }
     }
 }

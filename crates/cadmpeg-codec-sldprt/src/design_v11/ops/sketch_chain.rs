@@ -15,10 +15,7 @@ pub(super) fn order(curves: &[&PlanarCurve]) -> Option<(Vec<usize>, bool)> {
 }
 
 pub(super) fn curve(definition: &EntityDefinition<Planar>) -> Option<&PlanarCurve> {
-    match definition {
-        EntityDefinition::Free(curve) => Some(curve),
-        EntityDefinition::Defined { solved, .. } => solved.as_ref(),
-    }
+    definition.solved_curve()
 }
 
 #[cfg(test)]

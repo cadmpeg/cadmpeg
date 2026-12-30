@@ -277,10 +277,7 @@ fn is_single_closed_non_analytic_sketch(
                 && entity.construction != Some(true)
                 && entity.centerline != Some(true)
         })
-        .map(|entity| match &entity.definition {
-            EntityDefinition::Free(curve) => Some(curve),
-            EntityDefinition::Defined { solved, .. } => solved.as_ref(),
-        })
+        .map(|entity| entity.definition.solved_curve())
         .filter(|curve| !matches!(curve, Some(PlanarCurve::Point(_))));
     let Some(Some(only)) = drawn.next() else {
         return false;
@@ -424,14 +421,15 @@ fn profile_selection(
         }
         Err(error) => return Err(refuse(error)),
     };
-    let faces = arrangement.faces().map_err(refuse)?;
     if whole.is_some_and(|pick| {
         pick.native.is_none() || is_single_closed_non_analytic_sketch(ir, &sketch.id)
-    }) && !faces.faces().is_empty()
-        && taken.iter().flatten().count() == faces.faces().len()
+    }) && arrangement
+        .takes_whole(&taken, LoopNesting::EveryLevel)
+        .map_err(refuse)?
     {
         return Ok(json!({"type": "all"}));
     }
+    let faces = arrangement.faces().map_err(refuse)?;
     let mut loops = Vec::new();
     let entities: std::collections::BTreeMap<_, _> = ir
         .design
@@ -459,10 +457,7 @@ fn profile_selection(
                 .get(&usage.entity)
                 .copied()
                 .ok_or_else(|| refuse("region entity is missing"))?;
-            let geometry = match &entity.definition {
-                EntityDefinition::Free(curve) => Some(curve),
-                EntityDefinition::Defined { solved, .. } => solved.as_ref(),
-            };
+            let geometry = entity.definition.solved_curve();
             let side = crate::history::curve_side(geometry, usage.reversed)
                 .ok_or_else(|| refuse("has an unsupported region curve"))?;
             sides

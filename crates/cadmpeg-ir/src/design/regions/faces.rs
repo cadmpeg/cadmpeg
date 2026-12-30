@@ -1132,6 +1132,29 @@ impl Arrangement {
         }
     }
 
+    /// Whether `taken` holds the faces that a name of the whole sketch holds
+    /// under the loop rule `named`, so that a target which names only a whole
+    /// sketch can state it: every face at every level, else the faces of the
+    /// regions that alternate from the outer loops.
+    ///
+    /// # Errors
+    ///
+    /// The faces are not established, or a curve that is not read can bound a
+    /// face.
+    pub fn takes_whole(&self, taken: &[BTreeSet<usize>], named: LoopNesting) -> Projected<bool> {
+        let faces = self.faces()?;
+        let whole: BTreeSet<usize> = if named == LoopNesting::EveryLevel {
+            (0..faces.faces().len()).collect()
+        } else {
+            if !self.every_curve_is_read() {
+                return Err(UNREAD_CURVE);
+            }
+            let curves = (0..self.curves.len()).collect();
+            faces.nested(&curves)?.0.into_iter().flatten().collect()
+        };
+        Ok(!whole.is_empty() && taken.iter().flatten().copied().collect::<BTreeSet<_>>() == whole)
+    }
+
     fn taken_with_inventory(
         &self,
         profile: &ProfileRef,

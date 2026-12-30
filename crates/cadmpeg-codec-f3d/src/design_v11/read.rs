@@ -2436,10 +2436,7 @@ impl<'a> Read<'a> {
         axis: &AxisValue,
     ) -> Option<SketchEntityId> {
         let mut lines = self.planar_entities.iter().filter(|entity| {
-            let curve = match &entity.definition {
-                EntityDefinition::Free(curve) => Some(curve),
-                EntityDefinition::Defined { solved, .. } => solved.as_ref(),
-            };
+            let curve = entity.definition.solved_curve();
             entity.sketch == *sketch
                 && curve
                     .filter(|curve| matches!(curve, PlanarCurve::Line { .. }))
@@ -2708,10 +2705,7 @@ impl<'a> Read<'a> {
                     .planar_entities
                     .iter()
                     .find(|entity| &entity.id == entity_id)?;
-                let curve = match &entity.definition {
-                    EntityDefinition::Free(curve) => Some(curve),
-                    EntityDefinition::Defined { solved, .. } => solved.as_ref(),
-                }?;
+                let curve = entity.definition.solved_curve()?;
                 let PlanarCurve::Point(pt2) = curve else {
                     return None;
                 };
@@ -2720,10 +2714,7 @@ impl<'a> Read<'a> {
             }
             PickTarget::SpatialSketchEntity(entity_id) => {
                 let entity = self.spatial_entities_by_id.get(entity_id)?;
-                let curve = match &entity.definition {
-                    EntityDefinition::Free(curve) => Some(curve),
-                    EntityDefinition::Defined { solved, .. } => solved.as_ref(),
-                }?;
+                let curve = entity.definition.solved_curve()?;
                 let SpatialCurve::Point(pt3) = curve else {
                     return None;
                 };
@@ -2753,10 +2744,7 @@ impl<'a> Read<'a> {
                     .planar_entities
                     .iter()
                     .find(|entity| &entity.id == id)?;
-                let curve = match &entity.definition {
-                    EntityDefinition::Free(curve) => Some(curve),
-                    EntityDefinition::Defined { solved, .. } => solved.as_ref(),
-                }?;
+                let curve = entity.definition.solved_curve()?;
                 let PlanarCurve::Line { start, end } = curve else {
                     return None;
                 };

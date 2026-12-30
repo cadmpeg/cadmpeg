@@ -651,14 +651,8 @@ fn whole_sketch<'s, 'a>(
     let closed = written.closed.as_ref().ok_or_else(|| {
         format!("the curves of sketch {sketch} are not closed chains that touch nothing")
     })?;
-    let mut picked =
-        closed.taken_as_alternate(&extrude.profile, written.definition, extrude.loops)?;
-    let mut whole =
-        profile_check::taken(closed, std::iter::once(PickTarget::Sketch(sketch.clone())))
-            .ok_or("its sketch has no regions")?;
-    picked.sort_unstable();
-    whole.sort_unstable();
-    if picked != whole {
+    let picked = closed.taken_as_alternate(&extrude.profile, written.definition, extrude.loops)?;
+    if !closed.takes_whole(&picked, LoopNesting::Alternate)? {
         return Err("it extrudes a part of its sketch's regions".into());
     }
     Ok(written)

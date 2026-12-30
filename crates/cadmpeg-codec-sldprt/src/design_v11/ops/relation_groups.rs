@@ -201,10 +201,7 @@ fn bound(
 
 pub(super) fn curve<'a>(context: &'a Context<'_>, id: &SketchEntityId) -> Option<&'a PlanarCurve> {
     let entity = context.entities.iter().find(|entity| &entity.id == id)?;
-    match &entity.definition {
-        EntityDefinition::Free(curve) => Some(curve),
-        EntityDefinition::Defined { solved, .. } => solved.as_ref(),
-    }
+    entity.definition.solved_curve()
 }
 
 /// A point that a copy of `curve` has at the same place on it.

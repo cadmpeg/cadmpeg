@@ -1729,10 +1729,7 @@ const DUPLICATE_LINE_TOLERANCE: f64 = 1.0e-9;
 fn line_endpoints(
     entity: &SketchEntity<Planar>,
 ) -> Option<(cadmpeg_ir::math::Point2, cadmpeg_ir::math::Point2)> {
-    let geometry = match &entity.definition {
-        EntityDefinition::Free(curve) => Some(curve),
-        EntityDefinition::Defined { solved, .. } => solved.as_ref(),
-    }?;
+    let geometry = entity.definition.solved_curve()?;
     match geometry {
         PlanarCurve::Line { start, end } => Some((start.get(), end.get())),
         _ => None,
@@ -1817,10 +1814,7 @@ pub(super) fn decode_profile(
                     valid = false;
                     break;
                 };
-                let geometry = match &entity.definition {
-                    EntityDefinition::Free(curve) => Some(curve),
-                    EntityDefinition::Defined { solved, .. } => solved.as_ref(),
-                };
+                let geometry = entity.definition.solved_curve();
                 let Some(side) = curve_side(geometry, usage.reversed) else {
                     valid = false;
                     break;

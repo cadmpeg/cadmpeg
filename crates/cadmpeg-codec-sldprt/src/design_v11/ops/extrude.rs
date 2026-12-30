@@ -1467,10 +1467,7 @@ fn face_offset(side: usize) -> CodecName {
 }
 
 fn curve(entity: &SketchEntity<Planar>) -> Option<Curve> {
-    let curve = match &entity.definition {
-        EntityDefinition::Free(curve) => curve,
-        EntityDefinition::Defined { solved, .. } => solved.as_ref()?,
-    };
+    let curve = entity.definition.solved_curve()?;
     Some(match curve {
         PlanarCurve::Point(point) => Curve::Point(point.get()),
         PlanarCurve::Line { start, end } => Curve::Line(start.get(), end.get()),

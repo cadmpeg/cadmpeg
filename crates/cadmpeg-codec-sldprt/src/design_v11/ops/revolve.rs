@@ -615,10 +615,7 @@ fn on_axis<'a>(
         .iter()
         .filter(|entity| &entity.sketch == sketch)
         .filter_map(|entity| {
-            let curve = match &entity.definition {
-                EntityDefinition::Free(curve) => curve,
-                EntityDefinition::Defined { solved, .. } => solved.as_ref()?,
-            };
+            let curve = entity.definition.solved_curve()?;
             let ends = line_on_axis(&frame, curve, line)?;
             let along = sub_vec(ends[1], ends[0]).dot(direction) > 0.0;
             Some(OnAxis {
@@ -798,10 +795,7 @@ fn profile_curves<'a>(sketch: &SketchId, context: &'a Context<'_>) -> Option<Vec
         .entities
         .iter()
         .filter(|entity| &entity.sketch == sketch && entity.construction != Some(true))
-        .map(|entity| match &entity.definition {
-            EntityDefinition::Free(curve) => Some(curve),
-            EntityDefinition::Defined { solved, .. } => solved.as_ref(),
-        })
+        .map(|entity| entity.definition.solved_curve())
         .collect()
 }
 

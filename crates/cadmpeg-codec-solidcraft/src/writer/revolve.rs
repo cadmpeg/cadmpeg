@@ -76,10 +76,7 @@ fn turns_from_normal(
                 .get(&usage.entity)
                 .copied()
                 .ok_or_else(|| refuse("profile entity is missing"))?;
-            let geometry = match &entity.definition {
-                EntityDefinition::Free(curve) => Some(curve),
-                EntityDefinition::Defined { solved, .. } => solved.as_ref(),
-            };
+            let geometry = entity.definition.solved_curve();
             ranges.extend(geometry.and_then(|curve| toward_normal.range(curve)));
         }
     }
@@ -178,10 +175,7 @@ pub(super) fn record(
                     .and_then(|map| map.0.get(entity))
                     .and_then(|entry| entry.curve_id.as_ref())
                     .ok_or_else(|| refuse("axis curve has not been written"))?;
-                let geometry = match &entity_data.definition {
-                    EntityDefinition::Free(curve) => Some(curve),
-                    EntityDefinition::Defined { solved, .. } => solved.as_ref(),
-                };
+                let geometry = entity_data.definition.solved_curve();
                 let Some([a, b]) = geometry.and_then(super::sketch::line_points) else {
                     return Err(refuse("axis curve is not a line"));
                 };
