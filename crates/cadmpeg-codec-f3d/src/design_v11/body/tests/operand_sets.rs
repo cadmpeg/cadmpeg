@@ -1,7 +1,9 @@
 // SPDX-License-Identifier: Apache-2.0
 //! Operand groups that select more than their members name.
 
-use super::super::super::read::{group_picks, held_entity, named, Read, Together};
+use super::super::super::read::{
+    group_picks, held_entity, named, unheld_face_edges, unheld_loop_edges, Read, Together,
+};
 use super::*;
 use cadmpeg_f3d_native::records::topology::construction::DesignGroupSelection;
 use cadmpeg_ir::design::selection::{Anchor, Members, Selection, Unordered};
@@ -67,4 +69,36 @@ fn a_tangent_chain_does_not_read_the_seeds_of_an_unheld_set_as_its_result() {
     };
     let chained = expanded(selection, true, &mut BTreeMap::default());
     assert!(matches!(chained.picks, Picks::Rule { resolved: None, .. }));
+}
+
+#[test]
+fn the_edges_of_an_unheld_set_do_not_read_as_the_edges_of_its_seeds_alone() {
+    let edges = SelectionRule::Of {
+        kind: NameKind::Edge,
+    };
+    let seeds = Members::<_, Unordered>::new(vec![named(PickTarget::Native { within: None }, 101)])
+        .unwrap();
+    for (rule, unheld) in [
+        (edges, unheld_face_edges()),
+        (SelectionRule::LoopEdges, unheld_loop_edges()),
+    ] {
+        for (picks, expected) in [
+            (group_picks(seeds.clone(), None), &unheld),
+            (group_picks(seeds.clone(), Some(seeds.clone())), &rule),
+            (Picks::Named(seeds.clone()), &rule),
+        ] {
+            let selection = Selection {
+                at: Anchor::Input,
+                picks,
+                native: None,
+            };
+            let ruled = ruled(selection, &rule);
+            let Picks::Rule { terms, .. } = &ruled.picks else {
+                panic!("expected a rule")
+            };
+            assert_eq!(terms.len(), 1);
+            assert_eq!(&terms[0].rule, expected);
+            assert_eq!(terms[0].seeds, seeds);
+        }
+    }
 }

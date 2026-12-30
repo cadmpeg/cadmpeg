@@ -45,7 +45,9 @@ use super::captured_positions::Captured;
 use super::exactness::{self, Mark, MarkOwner};
 use super::extrude::absent_limit::AbsentLimit;
 use super::parameters::OwnerPlace;
-use super::read::{self, group_picks, group_rule, unheld_face_edges, Read, Together};
+use super::read::{
+    self, group_picks, group_rule, unheld_face_edges, unheld_loop_edges, Read, Together,
+};
 use super::{bodies, pattern, selections, sheet_metal, stored, surfaces};
 use crate::design::feature_project::delete_face::known_delete_face_frame;
 use crate::loss::F3dLossCode;
@@ -1374,15 +1376,14 @@ pub(super) fn ruled<O: MemberOrder>(selection: Selection<O>, rule: &SelectionRul
             (seeds, resolved, unheld)
         }
     };
-    // The faces of a set that is not held stay apart from a complete list of
-    // faces.
-    let edges = SelectionRule::Of {
-        kind: NameKind::Edge,
-    };
-    let rule = if unheld && *rule == edges {
-        unheld_face_edges()
-    } else {
-        rule.clone()
+    // The faces or loops of a set that is not held stay apart from a complete
+    // list.
+    let rule = match rule {
+        SelectionRule::Of {
+            kind: NameKind::Edge,
+        } if unheld => unheld_face_edges(),
+        SelectionRule::LoopEdges if unheld => unheld_loop_edges(),
+        _ => rule.clone(),
     };
     Selection {
         picks: Picks::Rule {
@@ -1458,7 +1459,10 @@ pub(super) fn expanded<O: MemberOrder + Clone>(
         } => match (terms.as_slice(), resolved) {
             ([term], Some(set)) => Some((&term.seeds, set)),
             // The group selects more than its seeds, and that set is not held.
-            ([term], None) if term.rule != group_rule() && term.rule != unheld_face_edges() => {
+            ([term], None)
+                if ![group_rule(), unheld_face_edges(), unheld_loop_edges()]
+                    .contains(&term.rule) =>
+            {
                 Some((&term.seeds, &term.seeds))
             }
             _ => None,

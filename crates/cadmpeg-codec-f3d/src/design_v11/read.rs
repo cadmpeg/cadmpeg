@@ -135,6 +135,12 @@ pub(super) fn unheld_face_edges() -> SelectionRule {
     SelectionRule::Native(cadmpeg_ir::codec_name!("f3d:unheld_group_face_edges"))
 }
 
+/// The rule of the edges of loops that an operand group selects, where the
+/// stored input state does not hold every one of those loops.
+pub(super) fn unheld_loop_edges() -> SelectionRule {
+    SelectionRule::Native(cadmpeg_ir::codec_name!("f3d:unheld_group_loop_edges"))
+}
+
 /// The picks of an operand group that selects `resolved` from `seeds`.
 pub(super) fn group_picks<O: MemberOrder>(
     seeds: Members<Picked, O>,
