@@ -5,14 +5,14 @@
 //! construct raw bytes only; no native record type crosses in here.
 
 use super::test_bytes::zlib_compress;
-use super::test_bytes::NULL_REAL_BYTES;
+use super::test_bytes::MAGIC;
 use super::test_om::composed_feature_history_inputs;
 use super::test_om::composed_feature_history_payload;
 use super::test_om::indexed_om_section;
 use super::test_om::size_framed_om_section;
 use super::test_streams::partition_stream;
 use cadmpeg_core::bytes::find;
-use cadmpeg_parasolid::records::fields::{NULL_REAL, NULL_REAL_BYTES};
+use cadmpeg_parasolid::records::fields::NULL_REAL;
 use cadmpeg_parasolid::test_support::fixed_record::{put_f64, put_ref, put_vec3, record};
 use cadmpeg_parasolid::test_support::fixed_streams::topology_partition_stream;
 
@@ -74,7 +74,7 @@ pub(crate) fn ug_part_container(payload: Vec<u8>) -> crate::container::Container
 
 pub(crate) fn prt_with_named_payloads(entries: &[(&str, Vec<u8>)]) -> Vec<u8> {
     let mut file = Vec::new();
-    file.extend_from_slice(NULL_REAL_BYTES);
+    file.extend_from_slice(MAGIC);
     file.push(0x06);
     file.extend_from_slice(&[0; 8 + 8]);
     file.extend_from_slice(b"HEADER");

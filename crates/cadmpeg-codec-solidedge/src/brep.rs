@@ -2620,7 +2620,7 @@ mod tests {
     use super::{
         curve_id, edge_id, point_id, swept_surface, trim_edges, vertex_id, CarrierSource, Emitted,
     };
-    use crate::carrier::{definition_key, ptr, Nodes};
+    use crate::carrier::Nodes;
     use crate::loss::SolidEdgeLossCode;
     use cadmpeg_core::decode::{DecodeArena, DecodeContext, DecodePolicy};
     use cadmpeg_ir::geometry::analytic::LineCurve;
