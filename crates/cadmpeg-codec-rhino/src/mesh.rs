@@ -104,6 +104,10 @@ const MAX_BUFFER_OUTPUT: usize = 256 * 1024 * 1024;
 // resource-cap: MAX_DOCUMENT_BUFFER_OUTPUT = 4
 const MAX_DOCUMENT_BUFFER_OUTPUT: usize = 256 * 1024 * 1024;
 
+pub(crate) fn admit_within(used: usize, amount: usize, limit: usize) -> Option<usize> {
+    used.checked_add(amount).filter(|total| *total <= limit)
+}
+
 #[derive(Debug, Clone)]
 pub(crate) struct MeshBudget {
     used: usize,
@@ -129,9 +133,7 @@ impl MeshBudget {
     }
 
     fn admit(&self, bytes: usize) -> Option<usize> {
-        self.used
-            .checked_add(bytes)
-            .filter(|total| *total <= self.limit)
+        admit_within(self.used, bytes, self.limit)
     }
 }
 
