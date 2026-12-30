@@ -114,7 +114,7 @@ fn reference<'a>(
 }
 
 fn selection(holder: &str, value: &OrderedSelection, findings: &mut Vec<Finding>) {
-    if !picks::named(value).is_some_and(|items| !items.is_empty()) {
+    if picks::named(value).is_none_or(<[_]>::is_empty) {
         super::error(
             findings,
             holder,

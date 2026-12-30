@@ -845,9 +845,7 @@ fn principal_restatement(datum: &Datum) -> Option<(PrincipalEntity, Option<&str>
     let Some(InputReference::Picks(selection)) = &input.reference else {
         return None;
     };
-    let Some(picks) = picks::named(selection) else {
-        return None;
-    };
+    let picks = picks::named(selection)?;
     match picks {
         [Picked {
             target: PickTarget::Principal { entity, container },
