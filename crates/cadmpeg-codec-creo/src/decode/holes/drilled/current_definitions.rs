@@ -21,13 +21,12 @@ const NEXT_ARRAY: &[u8] = b"\xe0\x00feat_defs_";
 const ENTRY_END: &[u8] = b"\xe3\x00\x00\xe2\x00\x18\xe5\xe2\x18\x18\x18";
 
 fn first_entry(data: &[u8], at: usize) -> Option<(usize, u32, usize)> {
-    let count_at = at.checked_add(3_usize)?;
-    (data.get(at..count_at) == Some(&[0xf4, 0x06, 0xf8])).then_some(())?;
-    let (_, after_count) = psb::compact_int(data, count_at)?;
-    (data.get(after_count) == Some(&0xf7)).then_some(())?;
-    let (_, after_class) = psb::reference_id(data, after_count.checked_add(1_usize)?).ok()?;
-    let key_at = after_class.checked_add(4_usize)?;
-    (data.get(after_class..key_at) == Some(&[0xfb, 0xe3, 0xf7, 0x03])).then_some(())?;
+    let mut view = View::over_retained(data);
+    view.seek(at)?;
+    psb::expect(&mut view, &[0xf4, 0x06])?;
+    psb::raw_array_header(&mut view, psb::complete_compact, psb::reference)?;
+    psb::expect(&mut view, &[0xe3, 0xf7, 0x03])?;
+    let key_at = view.read_len();
     let (key, end) = psb::compact_int(data, key_at)?;
     let after_marker = end.checked_add(2_usize)?;
     (data.get(end..after_marker) == Some(&[0xf6, 0x02])).then_some((key_at, key, after_marker))

@@ -2,7 +2,7 @@
 //! Bounded identities from datum-tag and datum-definition array rows.
 
 use super::pmi_framing::unique_field;
-use crate::psb::{annotation_array, compact, expect, ArrayHeader};
+use crate::psb::{annotation_array, compact, expect, skip_class_ref, ArrayHeader};
 use cadmpeg_core::bytes::find_iter;
 use cadmpeg_core::decode::{BoundedCount, DecodeContext, View};
 use cadmpeg_core::CodecError;
@@ -341,7 +341,7 @@ fn additional_text_value(mut view: View<'_>) -> Option<String> {
         view.skip(1)?;
     }
     expect(&mut view, &[0xe3])?;
-    class_reference(&mut view)?;
+    skip_class_ref(&mut view, compact)?;
     expect(&mut view, b"\x3e\x12")?;
     let length = view.unread().iter().position(|byte| *byte == 0)?;
     let text = std::str::from_utf8(view.take(length)?).ok()?;
@@ -390,7 +390,7 @@ fn leader_attachment(
     expect(&mut row, LEADER_FIELD)?;
     expect(&mut row, &[0xe3])?;
     if row.unread().first() == Some(&0xf7) {
-        class_reference(&mut row)?;
+        skip_class_ref(&mut row, compact)?;
         compact(&mut row)?;
         return positional_attachment(&mut row);
     }
@@ -416,10 +416,7 @@ fn positional_attachment(row: &mut View<'_>) -> Option<DatumAttachment> {
     if row.unread().first() == Some(&0xf0) {
         row.skip(1)?;
     }
-    if row.unread().first() == Some(&0xf7) {
-        row.skip(1)?;
-        compact(row)?;
-    }
+    skip_class_ref(row, compact)?;
     Some(DatumAttachment {
         reference_type: compact(row)?,
         id: compact(row)?,
@@ -445,7 +442,7 @@ fn later_definition_attachments(
         };
         let row_prefix = (|| {
             expect(&mut row, &[0xe3])?;
-            class_reference(&mut row)?;
+            skip_class_ref(&mut row, compact)?;
             (compact(&mut row)? == 1).then_some(())?;
             for _ in 0..3 {
                 matches!(nullable_compact(&mut row)?, NullableCompact::Null).then_some(())?;
@@ -549,7 +546,7 @@ fn positional_tag(array: View<'_>, leader: usize) -> Option<PositionalTag> {
             let opener = leader.checked_sub(length)?;
             let mut view = array.child(opener, leader)?;
             expect(&mut view, &[0xe3])?;
-            class_reference(&mut view)?;
+            skip_class_ref(&mut view, compact)?;
             compact(&mut view)?;
             let definition_id = compact(&mut view)?;
             view.is_empty().then_some(PositionalTag {
@@ -629,14 +626,6 @@ pub(super) fn empty_slots_before(view: View<'_>, end: usize) -> usize {
         cursor = previous;
     }
     slots
-}
-
-fn class_reference(view: &mut View<'_>) -> Option<()> {
-    if view.unread().first() == Some(&0xf7) {
-        view.skip(1)?;
-        compact(view)?;
-    }
-    Some(())
 }
 
 fn positional_text(row: &mut View<'_>) -> Option<(String, usize)> {

@@ -342,14 +342,8 @@ fn positional_texts(row: &mut View<'_>) -> Option<u32> {
 
 fn named_text(row: &mut View<'_>) -> Option<()> {
     expect(row, b"\xe0\x00tol_text\0")?;
-    expect(row, &[ARRAY_OPEN])?;
-    let count = compact(row)?;
-    let text_array_count = row.counted(u64::from(count), 1)?.get();
-    if text_array_count != 1 {
-        return None;
-    }
-    class_reference(row)?;
-    expect(row, &[ARRAY_CLOSE, COMPOUND_OPEN])?;
+    (array_header(row, compact).ok()?.count.get() == 1).then_some(())?;
+    expect(row, &[COMPOUND_OPEN])?;
     expect(row, b"\xe0\x01db_type\0")?;
     compact(row)?;
     expect(row, b"\xe0\x01text_type\0")?;
@@ -466,9 +460,7 @@ fn dimension_leader(mut view: View<'_>, id: u32) -> Option<AttachmentPrefix> {
         expect(&mut view, TYPE_FIELD)?;
     }
     consume_if(&mut view, VALUE_PREFIX)?;
-    if view.unread().first() == Some(&CLASS_REFERENCE) {
-        class_reference(&mut view)?;
-    }
+    skip_class_ref(&mut view, compact)?;
     (compact(&mut view)? == 5).then_some(())?;
     if named {
         expect(&mut view, ATTACH_ID_FIELD)?;

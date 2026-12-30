@@ -87,12 +87,7 @@ fn run<const N: usize>(view: &mut View<'_>) -> Option<[f64; N]> {
 }
 
 fn skip_reference(body: &[u8], view: &mut View<'_>) -> Option<()> {
-    let at = view.read_len();
-    if body.get(at) == Some(&ENTITY_REF) {
-        let (_, end) = psb::reference_id(body, at.checked_add(1)?).ok()?;
-        view.seek(end)?;
-    }
-    Some(())
+    view.seek(psb::skip_entity_ref(body, view.read_len())?)
 }
 
 #[derive(Clone, Copy)]
@@ -131,7 +126,7 @@ impl Envelope {
     fn agrees(&self, frame: PositionalCylinderFrame) -> bool {
         let [lower, upper] = self.angular;
         let span = upper - lower;
-        if span <= 0.0 || span > std::f64::consts::TAU + EPS_ANGULAR_LIMITS {
+        if !super::super::angular_interval_valid(self.angular) {
             return false;
         }
         let [first, second] = self.corners;

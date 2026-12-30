@@ -35,12 +35,7 @@ impl Envelope {
         scalar::fill_scalar_runs(&mut values, &mut slot, &mut cursor, 10, &run)?;
         let [lower, axial_lower, _, axial_upper, x0, y0, z0, x1, y1, z1] = values;
         (axial_lower != axial_upper).then_some(())?;
-        view.seek(cursor)?;
-        if view.u8() == Some(psb::token::ENTITY_REF) {
-            cursor = psb::reference_id(body, cursor.checked_add(1_usize)?)
-                .ok()?
-                .1;
-        }
+        let cursor = psb::skip_entity_ref(body, cursor)?;
         Some(Self {
             angular: [lower, upper],
             axial: [axial_lower, axial_upper],

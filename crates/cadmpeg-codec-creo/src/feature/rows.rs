@@ -1001,11 +1001,11 @@ fn geometry_table_at(
     {
         cursor = cursor.checked_add(1)?;
     }
-    if body.get(cursor) != Some(&psb::token::ARRAY_OPEN) {
+    let (count, Some((entity_class, _)), mut after_class) =
+        psb::array_count_and_entity_ref(body, cursor)?
+    else {
         return None;
-    }
-    let (count, after_count) = psb::compact_int(body, cursor.checked_add(1)?)?;
-    let (entity_class, mut after_class) = psb::entity_ref(body, after_count)?;
+    };
     if body.get(after_class) == Some(&0xfb) {
         after_class = after_class.checked_add(1)?;
     }

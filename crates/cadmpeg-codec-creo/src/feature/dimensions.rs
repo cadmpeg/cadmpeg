@@ -4,7 +4,7 @@
 
 #![cfg_attr(not(test), deny(clippy::arithmetic_side_effects))]
 
-use crate::psb::{array_header, complete_compact, consume_if, expect, framing};
+use crate::psb::{array_header, complete_compact, consume_if, expect, framing, skip_class_ref};
 use cadmpeg_core::bytes::{find_from, find_iter};
 use cadmpeg_core::decode::View;
 use cadmpeg_ir::scalar::PositiveReal;
@@ -190,8 +190,7 @@ fn slots_with_error(
     let mut layout = None;
     for slot in 0..count {
         while view.unread().first() == Some(&CLASS_REFERENCE) {
-            view.skip(1).ok_or(slot)?;
-            complete_compact(&mut view).ok_or(slot)?;
+            skip_class_ref(&mut view, complete_compact).ok_or(slot)?;
         }
         let start = view.position();
         match *view.unread().first().ok_or(slot)? {
@@ -326,10 +325,7 @@ fn later_symbol(payload: &[u8], from: usize, slot: usize, last: bool) -> Option<
 
 fn positional_fields(view: &mut View<'_>, layout: Layout) -> Option<ModelDimension> {
     expect(view, &[COMPOUND_OPEN])?;
-    if view.unread().first() == Some(&CLASS_REFERENCE) {
-        view.skip(1)?;
-        complete_compact(view)?;
-    }
+    skip_class_ref(view, complete_compact)?;
     let offset = view.position();
     if layout.form == ElementForm::NamedItem {
         expect(view, NAMED_ITEM_FIELDS)?;
