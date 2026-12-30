@@ -2093,6 +2093,21 @@ The `tab_cyl` surface `v` parameter runs over `[0, |sweep|]` in document
 length units along the unit sweep direction, matching the stored pcurve `v`
 coordinates on adjacent edges.
 
+When a `tab_cyl` prototype carries `type = 19`, `degree = 3`, a contiguous
+four-entry `c_pnts` range starting at `id0`, the cubic Bezier knot vector
+`f8 08 18 e6 0f e6`, a right-handed orthonormal `local_sys` transform, and a
+`dum_array` field, `dum_array` stores the four local-space directrix control
+points in the exact form
+`f8 03 <P0> f1 f7 <id0_ci> e2 <P1> e2 <P2> e2 <P3>`. Each point consists of
+three consecutive member-frame scalars (§9.1), `id0_ci` matches the first
+entry of `c_pnts`, and the record must consume the entire `dum_array` body.
+Transforming the four control points through the row-major `local_sys` matrix
+and origin yields the model-space cubic Bezier directrix; the third column of
+`local_sys` is the unit sweep axis. The sweep length is the positive extent
+along that axis from the owning row's six-scalar `00 0c 9a` frame, or from
+incident ruling pcurves spanning `[0, length]` when the frame span is zero;
+when both are present they must agree.
+
 The direction/directrix form of a `geom_type = 2c` positional body begins with
 a three-scalar model-space sweep-direction frame followed by the bytes
 `00 0c 9a`. The directrix construction begins after this marker. Replay-bound
@@ -7374,7 +7389,10 @@ parallel to a model coordinate plane. A one-point outline supplies no extent
 and need not lie in the stored frame plane of a hidden construction plane
 (`NovisGeom`). The complete right-handed orthonormal frame supplies the plane
 equation and parameter axes. An active datum plane (`ActDatums`) still requires
-the outline point to lie in the stored frame plane.
+the outline point to lie in the stored frame plane. When a positional active
+datum construction plane (`Code01`, `next_surface = 0`) passes the complete
+frame and outline agreement check with a non-axis-aligned normal, its stored
+right-handed orthonormal frame supplies the reference plane carrier.
 
 A stored construction frame requires a complete counted row.
 Each materialized plane row in an incomplete counted array reports

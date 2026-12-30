@@ -774,6 +774,11 @@ fn is_neutral_face_reference(
     let construction_plane = scan.planes.datums.iter().any(|plane| plane.id == face_id)
         || scan
             .planes
+            .datum_frames
+            .iter()
+            .any(|plane| plane.row.id == face_id)
+        || scan
+            .planes
             .datum_boundary_planes
             .iter()
             .any(|plane| plane.row.id == face_id && !plane.admitted)
