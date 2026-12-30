@@ -662,11 +662,11 @@ fn count_v1_omission(omitted: &mut BTreeMap<u32, usize>, typecode: u32) -> Resul
     Ok(())
 }
 
-fn children_with_type(
+fn child_with_type(
     data: &[u8],
     range: std::ops::Range<usize>,
     typecode: u32,
-) -> Result<(Option<crate::chunks::Chunk>, usize), CodecError> {
+) -> Result<Option<crate::chunks::Chunk>, CodecError> {
     let mut offset = range.start;
     let available = data
         .len()
@@ -685,28 +685,15 @@ fn children_with_type(
     } else {
         data.len()
     };
-    let mut last = None;
-    let mut count = 0_usize;
     while offset < range.end {
         let chunk = chunk_at(data, offset, end, ArchiveVersion::V1, false)
             .map_err(|error| malformed(&error))?;
         if chunk.typecode == typecode {
-            last = Some(chunk.clone());
-            count = count
-                .checked_add(1)
-                .ok_or_else(|| CodecError::malformed("V1 child count overflow"))?;
+            return Ok(Some(chunk));
         }
         offset = chunk.next_offset();
     }
-    Ok((last, count))
-}
-
-fn child_with_type(
-    data: &[u8],
-    range: std::ops::Range<usize>,
-    typecode: u32,
-) -> Result<Option<crate::chunks::Chunk>, CodecError> {
-    Ok(children_with_type(data, range, typecode)?.0)
+    Ok(None)
 }
 
 fn legacy_spline(
@@ -4272,14 +4259,51 @@ mod tests {
         let parsed = chunk_at(&brep_chunk, 0, brep_chunk.len(), ArchiveVersion::V1, false)
             .expect("preclass chunk");
 
-        // Face 0 without loops is dropped; face 1 keeps its own loops and surface,
-        // and its loop's positional face reference is remapped from 1 -> 0.
+        // Face 0 without loops is dropped while a stale loop WITH a trim (inserted
+        // at index 0, NOT as the last loop) still names face 0. Face 1 keeps its own
+        // loop, trims, edges, and surface; clean sequential indices must produce no
+        // RedundantFieldRepaired warning after dropping face 0.
         let mut brep = super::v1_nurbs_brep(&brep_chunk, &parsed).expect("parse preclass brep");
         let mut kept = brep.faces.pop().expect("square face");
         kept.index = 1;
+        kept.loop_indices = kept.loop_indices.into_iter().map(|i| i + 1).collect();
         for boundary in &mut brep.loops {
+            boundary.index += 1;
             boundary.face_index = 1;
+            boundary.trim_indices = boundary.trim_indices.iter().map(|i| i + 1).collect();
         }
+        for trim in &mut brep.trims {
+            trim.index += 1;
+            trim.loop_index += 1;
+            if trim.edge_index >= 0 {
+                trim.edge_index += 1;
+            }
+        }
+        for edge in &mut brep.edges {
+            edge.index += 1;
+            edge.trim_indices = edge.trim_indices.iter().map(|i| i + 1).collect();
+        }
+        for vertex in &mut brep.vertices {
+            vertex.edge_indices = vertex.edge_indices.iter().map(|i| i + 1).collect();
+        }
+        let mut stale_edge = brep.edges[0].clone();
+        stale_edge.index = 0;
+        stale_edge.trim_indices = vec![0];
+        brep.edges.insert(0, stale_edge);
+        let mut stale_trim = brep.trims[0].clone();
+        stale_trim.index = 0;
+        stale_trim.loop_index = 0;
+        stale_trim.edge_index = 0;
+        brep.trims.insert(0, stale_trim);
+        brep.loops.insert(
+            0,
+            super::V1BrepLoop {
+                index: 0,
+                trim_indices: vec![0],
+                loop_type: 1,
+                face_index: 0,
+            },
+        );
         brep.faces.push(super::V1BrepFace {
             index: 0,
             loop_indices: Vec::new(),
@@ -4290,8 +4314,18 @@ mod tests {
         let validated = super::preclass::brep(&brep, &parsed, super::MillimeterScale::IDENTITY)
             .expect("valid brep");
         assert_eq!(validated.raw().faces.len(), 1);
+        assert_eq!(validated.raw().faces[0].index, 0);
         assert_eq!(validated.raw().loops.len(), 1);
+        assert_eq!(validated.raw().loops[0].index, 0);
         assert_eq!(validated.raw().loops[0].face, 0);
+        assert!(
+            !validated
+                .warnings()
+                .iter()
+                .any(|warning| warning.code == Some(RhinoLossCode::RedundantFieldRepaired)),
+            "clean sequential indices after dropping face 0 must not warn RedundantFieldRepaired: {:?}",
+            validated.warnings()
+        );
 
         let arena = cadmpeg_core::decode::DecodeArena::new();
         let policy = cadmpeg_core::decode::DecodePolicy::desktop();

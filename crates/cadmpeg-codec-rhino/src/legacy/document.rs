@@ -270,14 +270,53 @@ pub(super) fn layer_reference(
             "V1 point record is shorter than its coordinates",
         ));
     }
-    let (child, count) = super::children_with_type(data, start..range.end, LAYER_REFERENCE)?;
+    let mut offset = start;
+    let available = data
+        .len()
+        .checked_sub(range.end)
+        .ok_or_else(|| CodecError::malformed("V1 layer-reference range out of bounds"))?;
+    let end = if available >= super::SHARED_CRC16_LEN {
+        range
+            .end
+            .checked_add(super::SHARED_CRC16_LEN)
+            .ok_or_else(|| CodecError::malformed("V1 child chunk end offset overflow"))?
+    } else {
+        data.len()
+    };
+    let mut last = None;
+    let mut count = 0_usize;
+    while offset < range.end {
+        let child = match crate::chunks::chunk_at(
+            data,
+            offset,
+            end,
+            crate::chunks::ArchiveVersion::V1,
+            false,
+        ) {
+            Ok(child) => child,
+            Err(error) if last.is_some() => {
+                losses.push(RhinoLossCode::PresentationRecordDropped.note(format_args!(
+                    "V1 child after layer reference at offset {offset} ignored: {error}"
+                )));
+                break;
+            }
+            Err(error) => return Err(super::malformed(&error)),
+        };
+        if child.typecode == LAYER_REFERENCE {
+            last = Some(child.clone());
+            count = count
+                .checked_add(1)
+                .ok_or_else(|| CodecError::malformed("V1 child count overflow"))?;
+        }
+        offset = child.next_offset();
+    }
     if count > 1 {
         losses.push(RhinoLossCode::DuplicateRecordResolved.note(format_args!(
             "V1 object at offset {} has {count} layer-reference children; last wins",
             chunk.header_start
         )));
     }
-    child.map(|child| value(&child)).transpose()
+    last.map(|child| value(&child)).transpose()
 }
 
 /// One presentation layer for each layer of `records`, with the items that

@@ -19,7 +19,8 @@ use cadmpeg_ir::scalar::{FiniteReal, NonZeroReal};
 use cadmpeg_ir::scalar::{OrthonormalFrame3, UnitVector3};
 
 use crate::chunks::{
-    open_long_chunk, open_versioned_anonymous, warn_checksum, ArchiveVersion, BoundedReader,
+    finish_anonymous_direct_chunk, open_long_chunk, open_versioned_anonymous, warn_checksum,
+    ArchiveVersion, BoundedReader,
 };
 use crate::decoded_curve::DecodedCurve;
 use crate::geometry_error::error;
@@ -309,8 +310,14 @@ fn read_clipping_plane_surface(
     )?;
     let geometry = read_plane_surface_with_parameterization(&mut plane_reader, scale)?;
     plane_reader.skip_remaining()?;
-    warn_checksum(data, &plane_chunk, &[], "clipping-plane carrier", warnings)?;
-    payload.advance_past(&plane_chunk)?;
+    finish_anonymous_direct_chunk(
+        &mut payload,
+        &plane_chunk,
+        &plane_reader,
+        &[],
+        "clipping-plane carrier",
+        warnings,
+    )?;
     let clipping_plane_range = read_clipping_plane(data, &mut payload, archive, warnings)?;
     payload.skip_remaining()?;
     warn_checksum(

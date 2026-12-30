@@ -1136,18 +1136,24 @@ fn read_sidecar_chunk<T>(
     warnings: &mut Diagnostics,
     read: impl FnOnce(&mut BoundedReader<'_>, i32) -> Result<T, GeometryError>,
 ) -> Result<Option<T>, GeometryError> {
-    let (chunk, mut child, (major, minor)) = crate::chunks::open_versioned_chunk(
+    let chunk = chunk_at(
         reader.backing_bytes(),
         reader.position(),
         reader.end(),
         archive,
+        false,
     )?;
     crate::chunks::warn_checksum(reader.backing_bytes(), &chunk, &[], label, warnings)?;
     reader.advance_past(&chunk)?;
     let parsed = (|| {
+        let mut child =
+            BoundedReader::new(reader.backing_bytes(), chunk.body().start, chunk.body().end)?;
+        let version_offset = child.position();
+        let major = child.i32()?;
+        let minor = child.i32()?;
         if major != 1 || minor < 0 {
             return Err(GeometryError::unsupported(
-                chunk.body().start,
+                version_offset,
                 "unsupported version",
             ));
         }
@@ -1223,17 +1229,23 @@ fn read_double_chunk<'a>(
     vertex_count: usize,
     document_budget: &mut MeshBudget,
 ) -> Result<DoubleVertexChunk<'a>, GeometryError> {
-    let (chunk, mut child, (major, minor)) = crate::chunks::open_versioned_chunk(
+    let chunk = chunk_at(
         reader.backing_bytes(),
         reader.position(),
         reader.end(),
         archive,
+        false,
     )?;
     let mut nested_buffer = None;
     let parsed = (|| {
+        let mut child =
+            BoundedReader::new(reader.backing_bytes(), chunk.body().start, chunk.body().end)?;
+        let version_offset = child.position();
+        let major = child.i32()?;
+        let minor = child.i32()?;
         if major != 1 || minor < 0 {
             return Err(GeometryError::unsupported(
-                chunk.body().start,
+                version_offset,
                 "unsupported double-vertex version",
             ));
         }
@@ -2684,6 +2696,42 @@ mod tests {
                 )
             ),
             "{err:?}"
+        );
+    }
+
+    #[test]
+    fn sidecar_chunk_shorter_than_version_pair_is_dropped_with_warning() {
+        let bytes = chunk(&[1_u8, 2, 3, 4]);
+        let mut reader = BoundedReader::new(&bytes, 0, bytes.len()).expect("reader");
+        let mut warnings = Diagnostics::new();
+        let parsed = super::read_mapping_tag(&mut reader, ArchiveVersion::V5, &mut warnings)
+            .expect("short sidecar chunk must be dropped, not fail");
+        assert!(parsed.is_none());
+        assert!(!warnings.is_empty(), "expected warning for short sidecar");
+    }
+
+    #[test]
+    fn double_vertex_chunk_shorter_than_version_pair_falls_back_with_warning() {
+        let bytes = chunk(&[1_u8, 2, 3, 4]);
+        let mut reader = BoundedReader::new(&bytes, 0, bytes.len()).expect("reader");
+        let mut warnings = Diagnostics::new();
+        let mut budget = MeshBudget::new();
+        let (count, values) = with_expand_policy(&bytes, DecodePolicy::service(), |expand| {
+            super::read_double_chunk(
+                expand,
+                &mut reader,
+                ArchiveVersion::V5,
+                &mut warnings,
+                0,
+                &mut budget,
+            )
+        })
+        .expect("short double-vertex chunk must fall back, not fail");
+        assert_eq!(count, 0);
+        assert!(values.is_none());
+        assert!(
+            !warnings.is_empty(),
+            "expected warning for short double-vertex chunk"
         );
     }
 }

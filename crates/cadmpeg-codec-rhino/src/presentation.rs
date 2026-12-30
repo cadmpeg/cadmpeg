@@ -1381,8 +1381,8 @@ fn component(
         ));
     }
     require_long(&chunk, chunk.typecode)?;
-    let (chunk, mut value, version) =
-        crate::chunks::open_versioned_chunk(data, reader.position(), reader.end(), archive)?;
+    let mut value = BoundedReader::new(data, chunk.body().start, chunk.body().end)?;
+    let version = (value.i32()?, value.i32()?);
     if version.0 != 1 || version.1 < 0 {
         return Err(FramingError::unsupported(
             value.position(),

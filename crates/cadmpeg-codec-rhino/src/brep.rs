@@ -1257,7 +1257,7 @@ fn polycurve_carrier(range: Range<usize>) -> RawBrepCarrier {
 }
 
 /// Keeps the entries that `keep` admits and answers the new position of each.
-fn compact<T>(
+pub(crate) fn compact<T>(
     values: &mut Vec<T>,
     keep: &[bool],
     offset: usize,
@@ -2309,18 +2309,13 @@ fn read_regions(
     face_count: usize,
     warnings: &mut Diagnostics,
 ) -> Result<RegionRead, GeometryError> {
-    let (chunk, mut outer, (wrapper_major, wrapper_minor)) =
-        crate::chunks::open_versioned_anonymous(
-            bytes,
-            reader.position(),
-            reader.end(),
-            archive,
-            "invalid Brep region wrapper chunk",
-        )?;
+    let chunk = anonymous_chunk(reader, archive)?;
+    let mut outer = body_reader(bytes, &chunk)?;
     let parsed = (|| {
-        if wrapper_major != 1 || wrapper_minor < 0 {
+        let wrapper_version_offset = outer.position();
+        if outer.i32()? != 1 || outer.i32()? < 0 {
             return Err(GeometryError::unsupported(
-                chunk.body().start,
+                wrapper_version_offset,
                 "unsupported Brep region wrapper",
             ));
         }
@@ -3709,6 +3704,24 @@ mod tests {
             "expected BrepMeshCacheDegraded warning: {warnings:?}"
         );
         assert_eq!(reader.remaining(), 0);
+    }
+
+    #[test]
+    fn region_wrapper_shorter_than_version_pair_is_discarded_with_warning() {
+        let bytes = anonymous(&[1_u8, 2, 3, 4]);
+        let mut reader = BoundedReader::new(&bytes, 0, bytes.len()).expect("reader");
+        let mut warnings = Diagnostics::new();
+        let (sides, regions, nested, loaded) =
+            read_regions(&bytes, &mut reader, ArchiveVersion::V5, 1, &mut warnings)
+                .expect("short region wrapper must be discarded, not fail");
+        assert!(sides.is_empty());
+        assert!(regions.is_empty());
+        assert!(nested.is_some());
+        assert!(!loaded);
+        assert!(
+            !warnings.is_empty(),
+            "expected warning for short region wrapper"
+        );
     }
 
     #[test]

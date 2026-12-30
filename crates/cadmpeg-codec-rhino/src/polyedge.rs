@@ -77,12 +77,6 @@ fn req_i32(view: &mut View<'_>) -> Result<i32, FramingError> {
         .map_err(|_| FramingError::structural(offset, "polyedge record truncated"))
 }
 
-fn req_f64(view: &mut View<'_>) -> Result<f64, FramingError> {
-    let offset = view.position();
-    view.req_f64_le()
-        .map_err(|_| FramingError::structural(offset, "polyedge record truncated"))
-}
-
 fn req_uuid(view: &mut View<'_>) -> Result<Uuid, FramingError> {
     let offset = view.position();
     let bytes = view
@@ -121,11 +115,9 @@ fn counted(
 }
 
 fn interval(view: &mut View<'_>) -> Result<FiniteVector<2>, FramingError> {
-    let offset = view.position();
-    let first = crate::wire::finite(offset, req_f64(view)?, "polyedge interval")?;
-    let second = crate::wire::finite(offset, req_f64(view)?, "polyedge interval")?;
-    FiniteVector::new([first.get(), second.get()])
-        .ok_or_else(|| FramingError::structural(offset, "polyedge interval is not finite"))
+    let first = crate::wire::read_finite_view(view, "polyedge interval")?;
+    let second = crate::wire::read_finite_view(view, "polyedge interval")?;
+    Ok(FiniteVector::from([first, second]))
 }
 
 fn segment(

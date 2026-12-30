@@ -2057,12 +2057,12 @@ fn rendering_checksum(note: Option<String>, warnings: &mut Diagnostics) {
     }
 }
 
-pub(crate) fn read_rendering_channel(
+fn read_rendering_channel_with_offset(
     data: &[u8],
     reader: &mut BoundedReader<'_>,
     archive: ArchiveVersion,
     warnings: &mut Diagnostics,
-) -> Result<(Range<usize>, RenderingChannel), FramingError> {
+) -> Result<(Range<usize>, RenderingChannel, Option<usize>), FramingError> {
     let (chunk, mut payload, (major, minor)) =
         rendering_chunk(data, reader, archive, "rendering mapping channel")?;
     rendering_checksum(checksum_note(data, &chunk, &[])?, warnings);
@@ -2074,15 +2074,15 @@ pub(crate) fn read_rendering_channel(
     }
     let mapping_channel_id = payload.i32()?;
     let mapping = uuid(&mut payload)?;
-    let object_transform = if minor >= 1 {
-        let flat = crate::wire::read_finite_array::<16, FiniteReal>(&mut payload, "transform")?;
+    let (object_transform, transform_offset) = if minor >= 1 {
+        let offset = payload.position();
         let mut rows = [[0.0; 4]; 4];
-        for (slot, value) in rows.iter_mut().flatten().zip(flat) {
-            *slot = value.get();
+        for value in rows.iter_mut().flatten() {
+            *value = payload.f64()?;
         }
-        Some(rows)
+        (Some(rows), Some(offset))
     } else {
-        None
+        (None, None)
     };
     payload.skip_remaining()?;
     reader.advance_past(&chunk)?;
@@ -2093,7 +2093,18 @@ pub(crate) fn read_rendering_channel(
             mapping,
             object_transform,
         },
+        transform_offset,
     ))
+}
+
+pub(crate) fn read_rendering_channel(
+    data: &[u8],
+    reader: &mut BoundedReader<'_>,
+    archive: ArchiveVersion,
+    warnings: &mut Diagnostics,
+) -> Result<(Range<usize>, RenderingChannel), FramingError> {
+    let (range, channel, _) = read_rendering_channel_with_offset(data, reader, archive, warnings)?;
+    Ok((range, channel))
 }
 
 pub(crate) fn parse_rendering_attributes(
@@ -2129,8 +2140,18 @@ pub(crate) fn parse_rendering_attributes(
         let front = uuid(&mut material_payload)?;
         let mut obsolete_mappings = Vec::new();
         for _ in 0..rendering_count(&mut material_payload)? {
-            let (range, _channel) =
-                read_rendering_channel(data, &mut material_payload, archive, warnings)?;
+            let offset = material_payload.position();
+            let (range, channel, transform_offset) =
+                read_rendering_channel_with_offset(data, &mut material_payload, archive, warnings)?;
+            if channel
+                .object_transform
+                .is_some_and(|rows| !rows.as_flattened().iter().all(|value| value.is_finite()))
+            {
+                return Err(FramingError::structural(
+                    transform_offset.unwrap_or(offset),
+                    "transform contains a nonfinite value",
+                ));
+            }
             obsolete_mappings.push(range);
         }
         let back_face = if material_minor >= 1 {
@@ -2169,13 +2190,17 @@ pub(crate) fn parse_rendering_attributes(
             let mut channel_ranges = Vec::new();
             for _ in 0..rendering_count(&mut mapping_payload)? {
                 let offset = mapping_payload.position();
-                let (range, channel) =
-                    read_rendering_channel(data, &mut mapping_payload, archive, warnings)?;
+                let (range, channel, transform_offset) = read_rendering_channel_with_offset(
+                    data,
+                    &mut mapping_payload,
+                    archive,
+                    warnings,
+                )?;
                 if channel
                     .object_transform
                     .is_some_and(|rows| !rows.as_flattened().iter().all(|value| value.is_finite()))
                 {
-                    non_finite.get_or_insert(offset);
+                    non_finite.get_or_insert(transform_offset.unwrap_or(offset));
                 }
                 channel_ranges.push(range);
                 channels.push(channel);
