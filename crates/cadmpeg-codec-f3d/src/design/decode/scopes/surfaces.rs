@@ -13,7 +13,7 @@ use cadmpeg_f3d_native::records::identity::located_references_at;
 use super::shared_frames::exact_fixed_scalar;
 use super::shared_frames::marked_record_reference;
 use super::shared_frames::zero_run_end;
-use crate::design::decode::operands::construction_groups::parse_construction_operand_group;
+use crate::design::decode::operands::construction_groups::parse_construction_operand_group_with_offsets;
 use crate::design::decode::operands::construction_groups::ConstructionOperandGroupParse;
 use crate::design::decode::operands::construction_groups::RecordFrame;
 use crate::design::decode::parameters::parse_parameter_owner;
@@ -562,7 +562,13 @@ fn exact_construction_operand_group(
             class_tag: crate::design::decode::text::class_tag_from_view(class_tag).ok()?,
             byte_offset: u64::try_from(start).ok()?,
         };
-        match parse_construction_operand_group(bytes, scope, scope_reference_ordinal, &header) {
+        match parse_construction_operand_group_with_offsets(
+            bytes,
+            scope,
+            scope_reference_ordinal,
+            &header,
+            records,
+        ) {
             ConstructionOperandGroupParse::Complete(group) => {
                 if candidate.replace(*group).is_some() {
                     return None;

@@ -153,8 +153,19 @@ fn fixed_record_reads_surface_roughness_for_prism_metal_schema() {
         .collect(),
         ..Appearance::new(id)
     };
-    let logical = crate::materials::encode_protein(&appearance).expect("encode metal protein");
-    let decoded = crate::materials::decode_fixed_record(&logical)
+    let protein_zip = crate::materials::encode_protein(&appearance).expect("encode metal protein");
+    let mut archive =
+        zip::ZipArchive::new(std::io::Cursor::new(&protein_zip)).expect("open encoded protein zip");
+    let mut instance = Vec::new();
+    std::io::Read::read_to_end(
+        &mut archive
+            .by_name("AssetData/InstanceProperties.bin")
+            .expect("instance properties"),
+        &mut instance,
+    )
+    .expect("read instance properties");
+    let frames = cadmpeg_protein::framing::record_frames(&instance).expect("frame protein");
+    let decoded = crate::materials::decode_fixed_record(frames[0].bytes())
         .expect("decode fixed record")
         .expect("metal record decoded");
     assert_eq!(

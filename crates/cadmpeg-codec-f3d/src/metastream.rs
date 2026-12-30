@@ -1075,22 +1075,6 @@ pub(crate) fn indexed_record_offsets(
         .filter_map(|at| indexed_record_header_at(bytes, at))
 }
 
-pub(crate) fn next_indexed_record_offset_with_index(
-    bytes: &[u8],
-    mut position: usize,
-    record_index: u32,
-) -> Option<usize> {
-    loop {
-        let offset = next_indexed_record_offset(bytes, position)?;
-        if indexed_record_header_at(bytes, offset)
-            .is_some_and(|header| header.record_index == record_index)
-        {
-            return Some(offset);
-        }
-        position = offset.checked_add(1)?;
-    }
-}
-
 #[cfg(test)]
 mod tests {
     use super::{MetaStream, RecordIndex, RecordIndexEntry};
