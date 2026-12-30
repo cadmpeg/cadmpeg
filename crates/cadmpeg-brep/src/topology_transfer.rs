@@ -3031,7 +3031,7 @@ pub fn normalize_occt_curve_range(
     geometry: &SolvedCurveGeometry,
     range: Option<[FiniteReal; 2]>,
 ) -> Option<[FiniteReal; 2]> {
-    match geometry {
+    match geometry.unplaced() {
         SolvedCurveGeometry::Circle(_) | SolvedCurveGeometry::Ellipse(_) => {
             let range = range?;
             let seam = EPS_TOPOLOGY_TRANSFER_EXACT_GEOMETRY;
@@ -3047,9 +3047,6 @@ pub fn normalize_occt_curve_range(
                 cadmpeg_ir::scalar::multiply_divide(start, FiniteReal::HALF, focal_distance)?,
                 cadmpeg_ir::scalar::multiply_divide(end, FiniteReal::HALF, focal_distance)?,
             ])
-        }
-        SolvedCurveGeometry::Transformed(placed) => {
-            normalize_occt_curve_range(placed.basis(), range)
         }
         SolvedCurveGeometry::Nurbs(nurbs) if !nurbs.periodic() => {
             let Some(domain) = cadmpeg_ir::geometry::nurbs::nurbs_curve_parameter_domain(nurbs)
