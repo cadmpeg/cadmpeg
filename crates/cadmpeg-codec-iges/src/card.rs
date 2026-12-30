@@ -250,7 +250,7 @@ impl fmt::Display for TrimmedLossyField<'_> {
         let mut used = 0_usize;
         let mut remaining = self.0;
         let mut append = |bytes: &[u8]| -> fmt::Result {
-            cadmpeg_core::bytes::overwrite(output, used, bytes).map_err(|_| fmt::Error)?;
+            cadmpeg_core::bytes::overwrite(&mut output, used, bytes).map_err(|_| fmt::Error)?;
             used = used.checked_add(bytes.len()).ok_or(fmt::Error)?;
             Ok(())
         };
