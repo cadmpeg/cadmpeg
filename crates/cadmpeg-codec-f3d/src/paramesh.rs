@@ -833,29 +833,24 @@ fn message_pack_name_table(bytes: &[u8]) -> Result<UniqueStreamNames, CodecError
         *at = at
             .checked_add(1)
             .ok_or_else(|| CodecError::malformed("paramesh name table offset overflows"))?;
-        let (width, value) = match tag {
+        let truncated = || CodecError::malformed("paramesh name table is truncated");
+        let mut view = View::over_retained(bytes);
+        view.seek(*at).ok_or_else(truncated)?;
+        let value = match tag {
             0x00..=0x7f => return Ok(u64::from(tag)),
-            0xcc => (1, 0),
-            0xcd => (2, 0),
-            0xce => (4, 0),
-            0xcf => (8, 0),
+            0xcc => view.u8().map(u64::from),
+            0xcd => view.u16_be().map(u64::from),
+            0xce => view.u32_be().map(u64::from),
+            0xcf => view.u64_be(),
             _ => {
                 return Err(CodecError::malformed(
                     "paramesh name table holds a non-integer stream id",
                 ))
             }
-        };
-        let end = at
-            .checked_add(width)
-            .ok_or_else(|| CodecError::malformed("paramesh name table is truncated"))?;
-        let raw = bytes
-            .get(*at..end)
-            .ok_or_else(|| CodecError::malformed("paramesh name table is truncated"))?;
-        *at = end;
-        // MessagePack integers are big-endian.
-        Ok(raw
-            .iter()
-            .fold(value, |total, byte| (total << 8) | u64::from(*byte)))
+        }
+        .ok_or_else(truncated)?;
+        *at = view.position();
+        Ok(value)
     }
 
     fn take_string(bytes: &[u8], at: &mut usize) -> Result<String, CodecError> {
