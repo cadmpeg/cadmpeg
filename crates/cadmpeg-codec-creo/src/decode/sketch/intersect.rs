@@ -55,7 +55,7 @@ pub(in crate::decode) fn resolved_trim_vertex_coordinates(
             .filter(|table| table.has_complete_bucket_frame())
             .flat_map(|table| &table.rows)
     };
-    let duplicate_vertex_ids =
+    let mut duplicate_vertex_ids =
         cadmpeg_core::decode::repeated_keys(vertices().map(|vertex| vertex.vertex_id));
     let mut coordinate_candidates = Vec::new();
     for trim in definition
@@ -209,7 +209,32 @@ pub(in crate::decode) fn resolved_trim_vertex_coordinates(
         }
         if let Some(point_id) = common_point.filter(|_| !multiple_common_points) {
             if let Some(coordinate) = points.get(&point_id) {
-                coordinate_candidates.push((vertex, *coordinate));
+                let contradicted = entities.iter().any(|id| {
+                    let Some(segment) = segments.unique_segment(*id) else {
+                        return false;
+                    };
+                    if !matches!(
+                        segment.kind,
+                        crate::feature::definitions::FeatureSegmentKind::Arc(_)
+                    ) {
+                        return false;
+                    }
+                    let Some(center) = segment.center_id.and_then(|id| points.get(&id)) else {
+                        return false;
+                    };
+                    let Some(radius) = segment.radius_ref.and_then(|key| radii.get(&key).copied())
+                    else {
+                        return false;
+                    };
+                    let distance = (coordinate[0] - center[0]).hypot(coordinate[1] - center[1]);
+                    let scale = radius.abs().max(distance).max(1.0);
+                    (radius - distance).abs() > EPS_SKETCH_INTERSECTION_GEOMETRY * scale
+                });
+                if contradicted {
+                    duplicate_vertex_ids.insert(vertex);
+                } else {
+                    coordinate_candidates.push((vertex, *coordinate));
+                }
             }
         }
         let mut carriers = Vec::new();
@@ -657,9 +682,9 @@ mod tests {
     #[test]
     fn resolved_trim_vertex_coordinates_covers_migrated_corner_cases() {
         use crate::feature::definitions::{
-            FeatureOrderRow, FeatureSectionPoint, FeatureSegment, FeatureSegmentKind,
-            FeatureTrimEntity, FeatureTrimEntityTable, FeatureTrimVertex, FeatureTrimVertexTable,
-            FeatureVariableRow, FeatureVariableTable, ScalarLane, TrimEntityKind, VariableType,
+            FeatureSectionPoint, FeatureSegment, FeatureSegmentKind, FeatureTrimEntity,
+            FeatureTrimEntityTable, FeatureTrimVertex, FeatureTrimVertexTable, FeatureVariableRow,
+            FeatureVariableTable, ScalarLane, TrimEntityKind, VariableType,
         };
         let segment = |kind, center_id, radius_ref, external_id| FeatureSegment {
             kind,
@@ -870,7 +895,7 @@ mod tests {
             );
         }
 
-        // B:D01/creo-trim-vertex-corner-recovery#1: vertex.entities mapped via trim_entities + order_table.
+        // B:D01/creo-trim-vertex-corner-recovery#1: vertex.entities mapped via trim_entities + trim_segment_id.
         let mapped_segs = vec![
             segment(FeatureSegmentKind::Line([1, 2]), None, None, 42),
             segment(FeatureSegmentKind::Line([2, 3]), None, None, 43),
@@ -882,7 +907,7 @@ mod tests {
             buckets: Vec::new(),
             rows: vec![
                 FeatureTrimEntity {
-                    external_id: 201,
+                    external_id: 42,
                     mode: None,
                     vertices: [100, 101],
                     kind: TrimEntityKind::Line,
@@ -896,23 +921,9 @@ mod tests {
                     offset: 0,
                 },
             ],
-            solved_external_ids: vec![201, 202],
+            solved_external_ids: vec![42, 202],
             offset: 0,
         };
-        let mapped_order = crate::test_support::order_table(vec![
-            FeatureOrderRow {
-                external_id: 42,
-                internal_id: 201,
-                bitmask: 0,
-                offset: 0,
-            },
-            FeatureOrderRow {
-                external_id: 43,
-                internal_id: 202,
-                bitmask: 0,
-                offset: 0,
-            },
-        ]);
         let mapped_pts = BTreeMap::from([(1, [0.0, 0.0]), (2, [3.0, 4.0]), (3, [3.0, 8.0])]);
         let _ = FeatureSectionPoint {
             point_id: 0,
@@ -924,9 +935,9 @@ mod tests {
                 mapped_segs,
                 mapped_pts,
                 vec![],
-                vec![201, 202],
+                vec![42, 202],
                 Some(mapped_trim),
-                Some(mapped_order),
+                None,
             ),
             Some([3.0, 4.0])
         );
