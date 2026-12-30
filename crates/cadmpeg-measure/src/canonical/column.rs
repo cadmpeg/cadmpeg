@@ -616,25 +616,18 @@ fn contract_columns<P: GridPole>(
     if let (Some(twice_across), Some(curvatures)) = (twice_across, curvatures) {
         for (idx, (dst_c, dst_a)) in ctrl_out.iter_mut().zip(across_out.iter_mut()).enumerate() {
             let j = j_lo + idx;
-            let mut control = if P::RATIONAL {
-                [0.0; 4]
-            } else {
-                [0.0, 0.0, 0.0, 1.0]
-            };
+            let mut control = [0.0; 4];
             let mut partial = [0.0; 4];
             let mut second = [0.0; 4];
             for (r, row) in active_rows.iter().enumerate() {
                 let h = row[j].homogeneous();
                 let (val, slp, crv) = (values[r], slopes[r], curvatures[r]);
-                for lane in 0..3 {
+                for lane in 0..4 {
                     control[lane] += val * h[lane];
                     partial[lane] += slp * h[lane];
                     second[lane] += crv * h[lane];
                 }
                 if P::RATIONAL {
-                    control[3] += val * h[3];
-                    partial[3] += slp * h[3];
-                    second[3] += crv * h[3];
                     largest_weight = largest_weight.max(h[3].abs());
                 }
             }
@@ -2483,9 +2476,7 @@ impl DyadicBezier {
         // Restrict closed-form Bernstein to power-of-two widths so every basis
         // and derivative bit matches Cox-de Boor (`basis_order`).
         if width.is_normal() && width.to_bits().trailing_zeros() >= 52 {
-            let Some(inv) = SpanHeader::span_scale(low, high) else {
-                return None;
-            };
+            let inv = SpanHeader::span_scale(low, high)?;
             if degree != 4 || (1.0e-60..=1.0e60).contains(&width) {
                 return Some(Self {
                     low,
@@ -6182,9 +6173,7 @@ impl CurveSpanPower {
             if pw[i] < 0.5 * self.min_weight {
                 return None;
             }
-            let Some(iw) = rational_inverse(pw[i]) else {
-                return None;
-            };
+            let iw = rational_inverse(pw[i])?;
             inv_w[i] = iw;
         }
         let px = horner_lane(0);
