@@ -91,11 +91,11 @@ pub(in crate::decode) fn section_equation_function_six_distance_rows(
                 return None;
             };
             let (Some(first_u), Some(first_v), Some(second_u), Some(second_v), Some(radius)) = (
-                variable_row_at(variables, *first_u),
-                variable_row_at(variables, *first_v),
-                variable_row_at(variables, *second_u),
-                variable_row_at(variables, *second_v),
-                variable_row_at(variables, *radius),
+                variable_row_at(&variables.rows, *first_u),
+                variable_row_at(&variables.rows, *first_v),
+                variable_row_at(&variables.rows, *second_u),
+                variable_row_at(&variables.rows, *second_v),
+                variable_row_at(&variables.rows, *radius),
             ) else {
                 return None;
             };
@@ -237,9 +237,9 @@ pub(in crate::decode) fn section_equation_unsigned_coordinate_distance_rows(
             let [first, second, dimension] = equation.arguments.as_slice() else {
                 return None;
             };
-            let first = variable_row_at(variables, *first)?;
-            let second = variable_row_at(variables, *second)?;
-            let dimension = variable_row_at(variables, *dimension)?;
+            let first = variable_row_at(&variables.rows, *first)?;
+            let second = variable_row_at(&variables.rows, *second)?;
+            let dimension = variable_row_at(&variables.rows, *dimension)?;
             if first.variable_type != second.variable_type
                 || !matches!(first.variable_type, VariableType::U | VariableType::V)
                 || dimension.variable_type != VariableType::Dimension
@@ -295,8 +295,8 @@ pub(in crate::decode) fn section_equation_radius_dimensions(
             let [first, second] = equation.arguments.as_slice() else {
                 return None;
             };
-            let first = variable_row_at(variables, *first)?;
-            let second = variable_row_at(variables, *second)?;
+            let first = variable_row_at(&variables.rows, *first)?;
+            let second = variable_row_at(&variables.rows, *second)?;
             let (radius, scalar) = match (first.variable_type, second.variable_type) {
                 (VariableType::Radius, VariableType::Dimension) => (first, second),
                 (VariableType::Dimension, VariableType::Radius) => (second, first),
@@ -385,17 +385,15 @@ pub(in crate::decode) fn section_equation_point_on_line_constraint_rows(
             else {
                 return None;
             };
-            let target_u = variables.rows.get(usize::try_from(*target_u).ok()?)?;
-            let target_v = variables.rows.get(usize::try_from(*target_v).ok()?)?;
-            let first_u = variables.rows.get(usize::try_from(*first_u).ok()?)?;
-            let first_v = variables.rows.get(usize::try_from(*first_v).ok()?)?;
-            let second_u = variables.rows.get(usize::try_from(*second_u).ok()?)?;
-            let second_v = variables.rows.get(usize::try_from(*second_v).ok()?)?;
-            let line_parameter = variables
-                .rows
-                .get(usize::try_from(*line_parameter).ok()?)?;
-            let first_zero = variables.rows.get(usize::try_from(*first_zero).ok()?)?;
-            let second_zero = variables.rows.get(usize::try_from(*second_zero).ok()?)?;
+            let target_u = variable_row_at(&variables.rows, Some(*target_u))?;
+            let target_v = variable_row_at(&variables.rows, Some(*target_v))?;
+            let first_u = variable_row_at(&variables.rows, Some(*first_u))?;
+            let first_v = variable_row_at(&variables.rows, Some(*first_v))?;
+            let second_u = variable_row_at(&variables.rows, Some(*second_u))?;
+            let second_v = variable_row_at(&variables.rows, Some(*second_v))?;
+            let line_parameter = variable_row_at(&variables.rows, Some(*line_parameter))?;
+            let first_zero = variable_row_at(&variables.rows, Some(*first_zero))?;
+            let second_zero = variable_row_at(&variables.rows, Some(*second_zero))?;
             if target_u.variable_type != VariableType::U
                 || target_v.variable_type != VariableType::V
                 || first_u.variable_type != VariableType::U
@@ -469,7 +467,7 @@ pub(in crate::decode) fn section_equation_equal_length_constraint_rows(
         .filter(|equation| equation.function_id == 33 && equation.arguments.len() == 9)
         .filter_map(|equation| {
             let rows: [Option<&crate::feature::definitions::FeatureVariableRow>; 9] =
-                std::array::from_fn(|index| variable_row_at(variables, equation.arguments[index]));
+                std::array::from_fn(|index| variable_row_at(&variables.rows, equation.arguments[index]));
             let [
                 Some(first_u),
                 Some(first_v),

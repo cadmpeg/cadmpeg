@@ -118,11 +118,7 @@ fn section_equation_function_ten_axis_alignment(
     else {
         return None;
     };
-    let row = |ordinal: u32| {
-        usize::try_from(ordinal)
-            .ok()
-            .and_then(|ordinal| variables.rows.get(ordinal))
-    };
+    let row = |ordinal: u32| variable_row_at(&variables.rows, Some(ordinal));
     let (
         Some(first_axis),
         Some(second_axis),
@@ -263,10 +259,10 @@ pub(in crate::decode) fn section_equation_coordinate_equality_rows(
                 }
                 _ => return None,
             };
-            let first = variables.rows.get(usize::try_from(first).ok()?)?;
-            let second = variables.rows.get(usize::try_from(second).ok()?)?;
+            let first = variable_row_at(&variables.rows, Some(first))?;
+            let second = variable_row_at(&variables.rows, Some(second))?;
             if let Some(auxiliary) = auxiliary {
-                let auxiliary = variables.rows.get(usize::try_from(auxiliary).ok()?)?;
+                let auxiliary = variable_row_at(&variables.rows, Some(auxiliary))?;
                 if auxiliary.variable_type != VariableType::Auxiliary
                     || equation_scalar_value(&scalar_equality_values, auxiliary).ok()? != Some(0.0)
                 {
@@ -328,12 +324,12 @@ pub(super) fn equation_scalar_value(
 }
 
 pub(super) fn variable_row_at(
-    variables: &crate::feature::definitions::FeatureVariableTable,
+    rows: &[crate::feature::definitions::FeatureVariableRow],
     ordinal: Option<u32>,
 ) -> Option<&crate::feature::definitions::FeatureVariableRow> {
     usize::try_from(ordinal?)
         .ok()
-        .and_then(|ordinal| variables.rows.get(ordinal))
+        .and_then(|ordinal| rows.get(ordinal))
 }
 
 fn midpoint_rows<'a>(
@@ -353,9 +349,9 @@ fn midpoint_rows<'a>(
         return None;
     };
     let (first, second, result) = (
-        variable_row_at(variables, Some(*first))?,
-        variable_row_at(variables, Some(*second))?,
-        variable_row_at(variables, Some(*result))?,
+        variable_row_at(&variables.rows, Some(*first))?,
+        variable_row_at(&variables.rows, Some(*second))?,
+        variable_row_at(&variables.rows, Some(*result))?,
     );
     if first.variable_type != second.variable_type
         || !matches!(first.variable_type, VariableType::U | VariableType::V)
@@ -391,10 +387,10 @@ fn point_binding_rows<'a>(
         return None;
     };
     let (first_u, first_v, second_u, second_v) = (
-        variable_row_at(variables, Some(*first_u))?,
-        variable_row_at(variables, Some(*first_v))?,
-        variable_row_at(variables, Some(*second_u))?,
-        variable_row_at(variables, Some(*second_v))?,
+        variable_row_at(&variables.rows, Some(*first_u))?,
+        variable_row_at(&variables.rows, Some(*first_v))?,
+        variable_row_at(&variables.rows, Some(*second_u))?,
+        variable_row_at(&variables.rows, Some(*second_v))?,
     );
     if first_u.variable_type != VariableType::U
         || first_v.variable_type != VariableType::V
@@ -937,11 +933,7 @@ fn direct_function_five_scalar_rows<'a>(
     let [Some(first), Some(second), Some(selector)] = arguments else {
         return None;
     };
-    let row = |ordinal: u32| {
-        usize::try_from(ordinal)
-            .ok()
-            .and_then(|ordinal| variables.get(ordinal))
-    };
+    let row = |ordinal: u32| variable_row_at(variables, Some(ordinal));
     let (Some(first), Some(second), Some(selector)) = (row(*first), row(*second), row(*selector))
     else {
         return None;
@@ -986,10 +978,10 @@ pub(super) fn section_equation_scalar_equality_components(
         let (2, [first, second]) = (equation.function_id, equation.arguments.as_slice()) else {
             continue;
         };
-        let Some(first) = variable_row_at(variables, *first) else {
+        let Some(first) = variable_row_at(&variables.rows, *first) else {
             continue;
         };
-        let Some(second) = variable_row_at(variables, *second) else {
+        let Some(second) = variable_row_at(&variables.rows, *second) else {
             continue;
         };
         if first.variable_type != second.variable_type
@@ -1182,12 +1174,12 @@ fn section_equation_radial_constraint_rows_with_scalar_values(
             else {
                 return None;
             };
-            let first_u = variable_row_at(variables, *first_u)?;
-            let first_v = variable_row_at(variables, *first_v)?;
-            let second_u = variable_row_at(variables, *second_u)?;
-            let second_v = variable_row_at(variables, *second_v)?;
-            let radius = variable_row_at(variables, *radius)?;
-            let angle = variable_row_at(variables, *angle)?;
+            let first_u = variable_row_at(&variables.rows, *first_u)?;
+            let first_v = variable_row_at(&variables.rows, *first_v)?;
+            let second_u = variable_row_at(&variables.rows, *second_u)?;
+            let second_v = variable_row_at(&variables.rows, *second_v)?;
+            let radius = variable_row_at(&variables.rows, *radius)?;
+            let angle = variable_row_at(&variables.rows, *angle)?;
             if first_u.variable_type != VariableType::U
                 || first_v.variable_type != VariableType::V
                 || second_u.variable_type != VariableType::U
@@ -1441,10 +1433,10 @@ pub(in crate::decode) fn section_equation_function_sixteen_angle_difference_rows
                 return None;
             };
             let (Some(first), Some(second), Some(difference), Some(selector)) = (
-                variable_row_at(variables, *first),
-                variable_row_at(variables, *second),
-                variable_row_at(variables, *difference),
-                variable_row_at(variables, *selector),
+                variable_row_at(&variables.rows, *first),
+                variable_row_at(&variables.rows, *second),
+                variable_row_at(&variables.rows, *difference),
+                variable_row_at(&variables.rows, *selector),
             ) else {
                 return None;
             };
@@ -1549,19 +1541,19 @@ pub(in crate::decode) fn section_equation_function_forty_three_axis_distance_row
                 return None;
             };
             let (Some(first_u), Some(first_v), Some(second_u), Some(second_v)) = (
-                variable_row_at(variables, *first_u),
-                variable_row_at(variables, *first_v),
-                variable_row_at(variables, *second_u),
-                variable_row_at(variables, *second_v),
+                variable_row_at(&variables.rows, *first_u),
+                variable_row_at(&variables.rows, *first_v),
+                variable_row_at(&variables.rows, *second_u),
+                variable_row_at(&variables.rows, *second_v),
             ) else {
                 return None;
             };
             let (Some(first_auxiliary), Some(second_auxiliary), Some(distance), Some(final_auxiliary)) =
                 (
-                    variable_row_at(variables, *first_auxiliary),
-                    variable_row_at(variables, *second_auxiliary),
-                    variable_row_at(variables, *distance),
-                    variable_row_at(variables, *final_auxiliary),
+                    variable_row_at(&variables.rows, *first_auxiliary),
+                    variable_row_at(&variables.rows, *second_auxiliary),
+                    variable_row_at(&variables.rows, *distance),
+                    variable_row_at(&variables.rows, *final_auxiliary),
                 )
             else {
                 return None;
