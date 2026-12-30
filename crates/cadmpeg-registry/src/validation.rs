@@ -15,6 +15,9 @@ use cadmpeg_ir::{
 };
 use cadmpeg_measure::{MeasureOptions, WorkProfile};
 
+const TWO_PHASE_GEOMETRY_RECORDS: usize = 500_000;
+const TWO_PHASE_EVALUATION_RECORDS: usize = 250_000;
+
 /// The geometry measurement findings a check adds to its report.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum GeometryFindings {
@@ -50,6 +53,35 @@ impl GeometryFindings {
             }
         }
     }
+}
+
+fn topology_record_count(geometry: &cadmpeg_ir::brep::Topology) -> usize {
+    geometry.bodies.len()
+        + geometry.regions.len()
+        + geometry.shells.len()
+        + geometry.faces.len()
+        + geometry.loops.len()
+        + geometry.coedges.len()
+        + geometry.edges.len()
+        + geometry.vertices.len()
+        + geometry.points.len()
+        + geometry.surfaces.len()
+        + geometry.curves.len()
+        + geometry.subds.len()
+        + geometry.pcurves.len()
+        + geometry.procedural_surfaces.len()
+        + geometry.procedural_curves.len()
+}
+
+fn validation_record_count(document: &CadIr) -> usize {
+    let evaluation_records: usize = document
+        .design
+        .evaluations
+        .iter()
+        .filter_map(|evaluation| evaluation.content.as_ref())
+        .map(|content| topology_record_count(&content.delta.records))
+        .sum();
+    topology_record_count(&document.geometry) + evaluation_records
 }
 
 fn run_validation_phases<E>(
@@ -151,6 +183,13 @@ pub fn check_with_context(
     } else {
         1
     };
+    let two_phase_threshold = if document.design.evaluations.is_empty() {
+        TWO_PHASE_GEOMETRY_RECORDS
+    } else {
+        TWO_PHASE_EVALUATION_RECORDS
+    };
+    let two_phase =
+        workers > 1 && measures && validation_record_count(document) >= two_phase_threshold;
     let shared_index = ModelIndex::build(document);
     if workers > 1 {
         shared_index.warm_geometry();
@@ -168,12 +207,8 @@ pub fn check_with_context(
     let measured = |ctx: &DecodeContext<'_>| {
         geometry.run_with_index(ctx, document, &shared_index, options.clone())
     };
-    // Run neutral, native, and measured concurrently and commit in deterministic
-    // neutral -> native -> measured order; WorkerPool::global() leaves the
-    // remaining workers (workers.checked_sub(2).unwrap_or(1).max(1)) available
-    // to measured.
     let (mut report, native_findings, measured_findings) =
-        run_validation_phases(ctx, workers, false, neutral, native, measured)?;
+        run_validation_phases(ctx, workers, two_phase, neutral, native, measured)?;
     report.coverage.skipped_native = skipped_native;
     report.findings.extend(native_findings);
     report.findings.extend(measured_findings);

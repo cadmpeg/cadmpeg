@@ -3519,10 +3519,7 @@ pub(crate) fn decode_archive_member<'a>(
         Some(&decoded.scope_histories),
     );
     decoded.tail_nodes = tail_nodes;
-    decoded.finalize_and_retain_image(
-        ctx,
-        Some((scan.source_image, scan.source_image_arc.as_ref())),
-    )?;
+    decoded.retain_image_with_ctx(ctx, scan.source_image, scan.source_image_arc.as_ref())?;
     decoded.operation_poses = crate::xref_compose::operation_pose::collect(
         ctx,
         token,
@@ -6050,7 +6047,14 @@ impl SelectedBreps {
             Vec<Result<ModelStream, CodecError>>,
         ) -> Result<(), CodecError>,
     ) -> Result<Option<PendingBeside>, CodecError> {
-        let (wave_bytes, inflight_bytes): (u64, u64) = (256 << 20, 128 << 20);
+        let wants_history = ctx.wants(Product::ModelingHistory)
+            || ctx.wants(Product::StoredStates)
+            || ctx.wants_native("f3d");
+        let (wave_bytes, inflight_bytes): (u64, u64) = if wants_history {
+            (128 << 20, 64 << 20)
+        } else {
+            (256 << 20, 128 << 20)
+        };
         let waves: Vec<_> =
             cadmpeg_core::decode::wave_ranges(breps, usize::MAX, wave_bytes, |brep| {
                 brep.uncompressed_len

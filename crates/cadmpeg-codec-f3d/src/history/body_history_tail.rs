@@ -589,7 +589,7 @@ fn collect_with_work(
             let mut results = Vec::with_capacity(groups.len());
             let mut ok = true;
             let any_impossible = AtomicBool::new(false);
-            for &(history_index, ref group_jobs) in solo_groups {
+            for (idx, &(history_index, ref group_jobs)) in solo_groups.iter().enumerate() {
                 let mut impossible = false;
                 let Some(group_tails) = eval_group_with_precompute(
                     changes,
@@ -597,7 +597,7 @@ fn collect_with_work(
                     &unique_histories,
                     (history_index, group_jobs),
                     (&pool, limit, workers),
-                    Some((&mut impossible, true)),
+                    Some((&mut impossible, idx == 0)),
                 ) else {
                     ok = false;
                     if impossible {
@@ -853,11 +853,6 @@ struct SharedRevisionLog {
     max_first_rank: usize,
 }
 
-struct Pass1Bounds {
-    min_work: Option<usize>,
-    max_attr_before_rank: Option<usize>,
-}
-
 fn is_attribute_delta(
     delta: &cadmpeg_f3d_native::history_records::AsmHistoricalTopologyDelta,
 ) -> bool {
@@ -901,16 +896,13 @@ fn compute_rev_prefix(history: &AsmHistory, order: &[usize]) -> Vec<usize> {
     prefix
 }
 
-fn compute_pass1_bounds(
+fn compute_pass1_min_work(
     history: &AsmHistory,
     order: &[usize],
     transitions: &[(usize, usize, usize)],
-) -> Pass1Bounds {
+) -> Option<usize> {
     let Some(&(last_pos, _, _)) = transitions.last() else {
-        return Pass1Bounds {
-            min_work: Some(0),
-            max_attr_before_rank: None,
-        };
+        return Some(0);
     };
     let state_slice = history.states();
     let limit_len = last_pos + 1;
@@ -1030,10 +1022,7 @@ fn compute_pass1_bounds(
             min_work = min_work.and_then(|acc| acc.checked_add(rev_cost));
         }
     }
-    Pass1Bounds {
-        min_work,
-        max_attr_before_rank,
-    }
+    min_work
 }
 
 fn precompute_touch_cache<'h>(
@@ -1124,8 +1113,8 @@ fn precompute_touch_cache<'h>(
     if transitions.len() < 2 {
         return Some(FastMap::default());
     }
-    let bounds = compute_pass1_bounds(history, &order, &transitions);
-    if bounds.min_work.is_none_or(|min_work| min_work > limit) {
+    let min_work = compute_pass1_min_work(history, &order, &transitions);
+    if min_work.is_none_or(|min_work| min_work > limit) {
         if let Some((impossible, _)) = impossible_on_limit {
             *impossible = true;
         }
@@ -1184,17 +1173,14 @@ fn precompute_touch_cache<'h>(
             prefix_rev_prefix.push(0);
             let mut base_versions = FastMap::default();
             let mut ok = true;
-            let mut failed_rank = 0_usize;
-            for (rank_i, &ord) in order[..=first_rank].iter().enumerate() {
+            for &ord in &order[..=first_rank] {
                 let Some(delta) = state_slice[ord].transition.as_ref() else {
                     ok = false;
-                    failed_rank = rank_i;
                     break;
                 };
                 let debit = work_units(delta.records.deleted.len() + delta.record_revisions.len());
                 if !prefix_budget.charge_by(debit) {
                     ok = false;
-                    failed_rank = rank_i;
                     break;
                 }
                 prefix_revs_charge = prefix_revs_charge.checked_add(debit)?;
@@ -1215,18 +1201,15 @@ fn precompute_touch_cache<'h>(
                 chunk_bounds.push((first_rank, 0));
                 let mut cur_rank = first_rank;
                 for &target_rank in &chunk_before_ranks[1..] {
-                    for (offset, &ord) in order[(cur_rank + 1)..=target_rank].iter().enumerate() {
-                        let rank_i = cur_rank + 1 + offset;
+                    for &ord in &order[(cur_rank + 1)..=target_rank] {
                         let Some(delta) = state_slice[ord].transition.as_ref() else {
                             ok = false;
-                            failed_rank = rank_i;
                             break;
                         };
                         let debit =
                             work_units(delta.records.deleted.len() + delta.record_revisions.len());
                         if !prefix_budget.charge_by(debit) {
                             ok = false;
-                            failed_rank = rank_i;
                             break;
                         }
                         prefix_revs_charge = prefix_revs_charge.checked_add(debit)?;
@@ -1246,14 +1229,6 @@ fn precompute_touch_cache<'h>(
                 }
             }
             if !ok {
-                if let Some((impossible, _)) = impossible_on_limit {
-                    if bounds
-                        .max_attr_before_rank
-                        .is_some_and(|attr_rank| attr_rank >= failed_rank)
-                    {
-                        *impossible = true;
-                    }
-                }
                 return None;
             }
             shared_revs = Some(SharedRevisionLog {
@@ -1579,6 +1554,7 @@ struct SpecState<'h> {
     order: Vec<usize>,
     ranks: FastMap<*const AsmDeltaState, usize>,
     rev_prefix: Vec<usize>,
+    rev_base: Option<(usize, std::sync::Arc<FastMap<i64, i64>>)>,
     cache: FastMap<usize, SpecTransition>,
     workers: usize,
 }
@@ -1606,6 +1582,7 @@ impl<'h> SpecState<'h> {
             order,
             ranks,
             rev_prefix,
+            rev_base: None,
             cache: FastMap::default(),
             workers,
         })
@@ -1626,6 +1603,55 @@ impl<'h> SpecState<'h> {
         self.rev_prefix[before_rank + 1].checked_sub(self.rev_prefix[start])
     }
 
+    fn build_rev_snapshot(&mut self, min_rank: usize, max_rank: usize) -> Option<SpecRevSnapshot> {
+        if self.history.tail_records().is_none() || max_rank + 1 >= self.rev_prefix.len() {
+            return None;
+        }
+        let state_slice = self.history.states();
+        let apply_range = |base: &mut FastMap<i64, i64>, range: std::ops::RangeInclusive<usize>| {
+            for &ord in &self.order[range] {
+                let delta = state_slice[ord].transition.as_ref()?;
+                for slot in &delta.records.deleted {
+                    base.remove(slot);
+                }
+                base.extend(
+                    delta
+                        .record_revisions
+                        .iter()
+                        .map(|row| (row.entity_ref, row.record_ref)),
+                );
+            }
+            Some(())
+        };
+        let base_arc = match self.rev_base.take() {
+            Some((applied, arc)) if applied == min_rank => arc,
+            Some((applied, arc)) if applied < min_rank => {
+                let mut base = std::sync::Arc::try_unwrap(arc).unwrap_or_else(|a| (*a).clone());
+                apply_range(&mut base, (applied + 1)..=min_rank)?;
+                std::sync::Arc::new(base)
+            }
+            _ => {
+                let mut base = FastMap::default();
+                apply_range(&mut base, 0..=min_rank)?;
+                std::sync::Arc::new(base)
+            }
+        };
+        let mut diff_log = Vec::new();
+        if max_rank > min_rank {
+            for &ord in &self.order[(min_rank + 1)..=max_rank] {
+                let delta = state_slice[ord].transition.as_ref()?;
+                for &slot in &delta.records.deleted {
+                    diff_log.push((slot, None));
+                }
+                for row in &delta.record_revisions {
+                    diff_log.push((row.entity_ref, Some(row.record_ref)));
+                }
+            }
+        }
+        self.rev_base = Some((min_rank, std::sync::Arc::clone(&base_arc)));
+        Some((base_arc, diff_log))
+    }
+
     fn prefetch(
         &mut self,
         touch_cache: &TouchCache,
@@ -1635,7 +1661,8 @@ impl<'h> SpecState<'h> {
         if probe_limit == 0 || self.workers <= 1 {
             return;
         }
-        let window_cap = self.workers.checked_mul(2).unwrap_or(32).min(32);
+        let spec_workers = self.workers.min(4);
+        let window_cap = spec_workers.checked_mul(2).unwrap_or(8).min(8);
         let mut seen: FastSet<usize> = FastSet::default();
         let mut items: Vec<(usize, usize, &'h AsmDeltaState, &'h AsmDeltaState)> = Vec::new();
         for &(before, state) in candidates {
@@ -1672,53 +1699,19 @@ impl<'h> SpecState<'h> {
         items.sort_unstable_by_key(|&(before_rank, _, _, _)| before_rank);
         let min_rank = items[0].0;
         let max_rank = items[items.len() - 1].0;
+        let rev_snapshot = self.build_rev_snapshot(min_rank, max_rank);
         let state_slice = self.history.states();
-        let rev_snapshot: Option<SpecRevSnapshot> =
-            if self.history.tail_records().is_some() && max_rank + 1 < self.rev_prefix.len() {
-                let mut base = FastMap::default();
-                let mut ok = true;
-                for &ord in &self.order[..=min_rank] {
-                    let Some(delta) = state_slice[ord].transition.as_ref() else {
-                        ok = false;
-                        break;
-                    };
-                    for slot in &delta.records.deleted {
-                        base.remove(slot);
-                    }
-                    base.extend(
-                        delta
-                            .record_revisions
-                            .iter()
-                            .map(|row| (row.entity_ref, row.record_ref)),
-                    );
-                }
-                let mut diff_log = Vec::new();
-                if ok && max_rank > min_rank {
-                    for &ord in &self.order[(min_rank + 1)..=max_rank] {
-                        let Some(delta) = state_slice[ord].transition.as_ref() else {
-                            ok = false;
-                            break;
-                        };
-                        for &slot in &delta.records.deleted {
-                            diff_log.push((slot, None));
-                        }
-                        for row in &delta.record_revisions {
-                            diff_log.push((row.entity_ref, Some(row.record_ref)));
-                        }
-                    }
-                }
-                ok.then(|| (std::sync::Arc::new(base), diff_log))
-            } else {
-                None
-            };
-        let chunk_count = self.workers.min(items.len()).max(1);
+        let chunk_count = spec_workers.min(items.len()).max(1);
         let chunk_len = items.len().div_ceil(chunk_count);
-        let diff_ends: Option<Vec<usize>> = rev_snapshot.as_ref().map(|_| {
-            let mut ends = Vec::with_capacity(items.len());
+        let chunks: Vec<&[(usize, usize, &'h AsmDeltaState, &'h AsmDeltaState)]> =
+            items.chunks(chunk_len).collect();
+        let chunk_diff_ends: Option<Vec<usize>> = rev_snapshot.as_ref().map(|_| {
+            let mut ends = Vec::with_capacity(chunks.len());
             let mut cur = min_rank;
             let mut pos = 0_usize;
-            for &(before_rank, _, _, _) in &items {
-                while cur < before_rank {
+            for chunk in &chunks {
+                let first_before = chunk[0].0;
+                while cur < first_before {
                     cur += 1;
                     if let Some(delta) = state_slice[self.order[cur]].transition.as_ref() {
                         pos += delta.records.deleted.len() + delta.record_revisions.len();
@@ -1728,52 +1721,61 @@ impl<'h> SpecState<'h> {
             }
             ends
         });
+        let spec_pool = std::sync::Arc::new(cadmpeg_core::decode::AtomicWorkPool::new(
+            probe_limit,
+            spec_workers,
+        ));
         let history = self.history;
         let order = &self.order;
         let results: Vec<Vec<(usize, SpecTransition)>> =
-            Schedule::at_once(self.workers).map(items.chunks(chunk_len).len(), |chunk_idx| {
-                let start = chunk_idx * chunk_len;
-                let end = (start + chunk_len).min(items.len());
-                let chunk = &items[start..end];
+            Schedule::at_once(spec_workers).map(chunks.len(), |chunk_idx| {
+                let chunk = chunks[chunk_idx];
                 let mut out = Vec::with_capacity(chunk.len());
+                let chunk_probe = WorkBudget::drawing_from(&spec_pool, probe_limit);
+                let need_revs = history.tail_records().is_some();
+                if need_revs && rev_snapshot.is_none() {
+                    return out;
+                }
+                let mut chunk_revs: Option<Revisions<'h>> = rev_snapshot
+                    .as_ref()
+                    .zip(chunk_diff_ends.as_ref())
+                    .map(|((base, diff_log), ends)| {
+                        let first_before = chunk[0].0;
+                        Revisions::from_shared(
+                            history,
+                            std::sync::Arc::clone(base),
+                            &diff_log[..ends[chunk_idx]],
+                            first_before + 1,
+                            usize::MAX,
+                        )
+                    });
                 let mut prev_topo: Option<(usize, AsmHistoricalTopology)> = None;
-                for (local_i, &(before_rank, after_rank, before, state)) in chunk.iter().enumerate()
-                {
+                for &(before_rank, after_rank, before, state) in chunk {
+                    if chunk_probe.exhausted() {
+                        break;
+                    }
                     let Some(transition) = state.transition.as_ref() else {
                         continue;
                     };
-                    let global_i = start + local_i;
-                    let make_probe_revs = || -> Option<Revisions<'h>> {
-                        let (base, diff_log) = rev_snapshot.as_ref()?;
-                        let diff_end = diff_ends.as_ref()?[global_i];
-                        Some(Revisions::from_shared(
-                            history,
-                            std::sync::Arc::clone(base),
-                            &diff_log[..diff_end],
-                            before_rank + 1,
-                            usize::MAX,
-                        ))
-                    };
-                    let need_revs = history.tail_records().is_some();
-                    if need_revs && rev_snapshot.is_none() {
-                        continue;
+                    if let Some(revs) = chunk_revs.as_mut() {
+                        revs.touched = false;
                     }
-                    let attr_probe = WorkBudget::new(probe_limit);
-                    let mut attr_revs = make_probe_revs();
+                    let before_attr = chunk_probe.consumed();
                     let attr_is_only = {
-                        let revs = attr_revs.get_or_insert_with(|| Revisions::new(history));
-                        attribute_only(before, state, &attr_probe, revs, None)
+                        let revs = chunk_revs.get_or_insert_with(|| Revisions::new(history));
+                        attribute_only(before, state, &chunk_probe, revs, None)
                     };
-                    if attr_probe.exhausted() {
-                        continue;
+                    if chunk_probe.exhausted() {
+                        break;
                     }
-                    let attr_touched_revs = attr_revs.as_ref().is_some_and(|r| r.touched);
+                    let attr_work = chunk_probe.consumed() - before_attr;
+                    let attr_touched_revs = chunk_revs.as_ref().is_some_and(|r| r.touched);
                     if attr_is_only {
                         out.push((
                             std::ptr::from_ref(state).addr(),
                             SpecTransition {
                                 before_rank,
-                                attr_only: Some(attr_probe.consumed()),
+                                attr_only: Some(attr_work),
                                 attr_fail_work: 0,
                                 attr_touched_revs,
                                 sides: [None, None],
@@ -1820,25 +1822,31 @@ impl<'h> SpecState<'h> {
                     }
                     let mut sides: [Option<SpecSide>; 2] = [None, None];
                     for deleted in [false, true] {
-                        let side_probe = WorkBudget::new(probe_limit);
-                        let mut side_revs = make_probe_revs();
+                        if chunk_probe.exhausted() {
+                            break;
+                        }
+                        if let Some(revs) = chunk_revs.as_mut() {
+                            revs.touched = false;
+                        }
+                        let before_side = chunk_probe.consumed();
                         let touch = step_touch_with_pair(
                             history,
                             (before, state, transition),
                             (Some(&left_topo), Some(&right_topo)),
                             deleted,
-                            &side_probe,
+                            &chunk_probe,
                             None,
-                            &mut side_revs,
+                            &mut chunk_revs,
                         );
-                        if !side_probe.exhausted() {
-                            if let Some(touch) = touch {
-                                sides[usize::from(deleted)] = Some(SpecSide {
-                                    touch,
-                                    work_no_rev: side_probe.consumed(),
-                                    touched_revs: side_revs.as_ref().is_some_and(|r| r.touched),
-                                });
-                            }
+                        if chunk_probe.exhausted() {
+                            break;
+                        }
+                        if let Some(touch) = touch {
+                            sides[usize::from(deleted)] = Some(SpecSide {
+                                touch,
+                                work_no_rev: chunk_probe.consumed() - before_side,
+                                touched_revs: chunk_revs.as_ref().is_some_and(|r| r.touched),
+                            });
                         }
                     }
                     prev_topo = Some((after_rank, right_topo));
@@ -1847,7 +1855,7 @@ impl<'h> SpecState<'h> {
                         SpecTransition {
                             before_rank,
                             attr_only: None,
-                            attr_fail_work: attr_probe.consumed(),
+                            attr_fail_work: attr_work,
                             attr_touched_revs,
                             sides,
                         },
@@ -2048,26 +2056,34 @@ fn interior_gap<'h>(
         .collect::<BTreeMap<_, _>>();
     let order = history.states_oldest_first()?;
     if let Some(spec) = spec_state.as_deref_mut() {
+        let last_placed_rank = order.iter().rposition(|&index| {
+            history
+                .states()
+                .get(index)
+                .is_some_and(|state| placed.contains_key(&state.state_id))
+        });
         let mut upcoming: Vec<(&'h AsmDeltaState, &'h AsmDeltaState)> = Vec::new();
         let mut in_gap = false;
         let mut prev_state: Option<&'h AsmDeltaState> = None;
-        for &index in &order {
-            let Some(state) = history.states().get(index) else {
-                break;
-            };
-            if placed.contains_key(&state.state_id) {
-                in_gap = true;
-                prev_state = Some(state);
-                continue;
-            }
-            if in_gap {
-                if let (Some(before), Some(tr)) = (prev_state, state.transition.as_ref()) {
-                    if tr.previous_state_id == Some(before.state_id) {
-                        upcoming.push((before, state));
+        if let Some(last_rank) = last_placed_rank {
+            for &index in &order[..=last_rank] {
+                let Some(state) = history.states().get(index) else {
+                    break;
+                };
+                if placed.contains_key(&state.state_id) {
+                    in_gap = true;
+                    prev_state = Some(state);
+                    continue;
+                }
+                if in_gap {
+                    if let (Some(before), Some(tr)) = (prev_state, state.transition.as_ref()) {
+                        if tr.previous_state_id == Some(before.state_id) {
+                            upcoming.push((before, state));
+                        }
                     }
                 }
+                prev_state = Some(state);
             }
-            prev_state = Some(state);
         }
         if !upcoming.is_empty() {
             let cache_ref: &TouchCache = match touch_store {
@@ -2191,7 +2207,7 @@ fn changed_after_with_store_spec<'h>(
                 work,
                 touch_store,
                 revisions,
-                spec_state.as_deref(),
+                spec_state.as_deref_mut(),
             )
             .unwrap_or(true)
             {
@@ -2210,7 +2226,7 @@ fn changed_after_with_store_spec<'h>(
             work,
             touch_store,
             revisions,
-            spec_state.as_deref(),
+            spec_state.as_deref_mut(),
         )
         .unwrap_or(true)
         {
@@ -2227,54 +2243,66 @@ fn touches<'h>(
     work: &WorkBudget,
     touch_store: &mut TouchStore<'_, 'h>,
     revisions: &mut Option<Revisions<'h>>,
-    spec_state: Option<&SpecState<'h>>,
+    mut spec_state: Option<&mut SpecState<'h>>,
 ) -> Option<bool> {
     let transition = state.transition.as_ref()?;
     if transition.geometry_unchanged {
         return Some(false);
     }
     let state_ptr = std::ptr::from_ref(state).addr();
-    let spec_entry = spec_state.and_then(|s| s.cache.get(&state_ptr).map(|e| (s, e)));
+    let mut evict_spec = false;
     if touch_store.get_cached(state, false).is_none() {
         let mut handled_attr = false;
-        if let Some((spec_ctx, spec)) = spec_entry {
-            let cur_applied = revisions.as_ref().map_or(0, |r| r.applied);
-            let rev_cost_opt = if spec.attr_touched_revs {
-                spec_ctx.rev_cost_to(cur_applied, spec.before_rank)
-            } else {
-                Some(0)
-            };
-            if let Some(rev_cost) = rev_cost_opt {
-                if let Some(attr_work) = spec.attr_only {
-                    if rev_cost
-                        .checked_add(attr_work)
+        if let Some(spec_ctx) = spec_state.as_deref() {
+            if let Some(spec) = spec_ctx.cache.get(&state_ptr) {
+                let cur_applied = revisions.as_ref().map_or(0, |r| r.applied);
+                let rev_cost_opt = if spec.attr_touched_revs {
+                    spec_ctx.rev_cost_to(cur_applied, spec.before_rank)
+                } else {
+                    Some(0)
+                };
+                if let Some(rev_cost) = rev_cost_opt {
+                    if let Some(attr_work) = spec.attr_only {
+                        if rev_cost
+                            .checked_add(attr_work)
+                            .is_some_and(|total| total <= work.remaining())
+                        {
+                            if spec.attr_touched_revs {
+                                let revs = revisions.get_or_insert_with(|| Revisions::new(history));
+                                revs.ensure_at(before, work, None)?;
+                            }
+                            if !work.charge_by(attr_work) {
+                                return None;
+                            }
+                            for deleted in [false, true] {
+                                touch_store.insert_cached(
+                                    state,
+                                    deleted,
+                                    CachedStateTouch::NoChange,
+                                );
+                            }
+                            handled_attr = true;
+                            evict_spec = true;
+                        }
+                    } else if rev_cost
+                        .checked_add(spec.attr_fail_work)
                         .is_some_and(|total| total <= work.remaining())
                     {
                         if spec.attr_touched_revs {
                             let revs = revisions.get_or_insert_with(|| Revisions::new(history));
                             revs.ensure_at(before, work, None)?;
                         }
-                        if !work.charge_by(attr_work) {
+                        if !work.charge_by(spec.attr_fail_work) {
                             return None;
-                        }
-                        for deleted in [false, true] {
-                            touch_store.insert_cached(state, deleted, CachedStateTouch::NoChange);
                         }
                         handled_attr = true;
                     }
-                } else if rev_cost
-                    .checked_add(spec.attr_fail_work)
-                    .is_some_and(|total| total <= work.remaining())
-                {
-                    if spec.attr_touched_revs {
-                        let revs = revisions.get_or_insert_with(|| Revisions::new(history));
-                        revs.ensure_at(before, work, None)?;
-                    }
-                    if !work.charge_by(spec.attr_fail_work) {
-                        return None;
-                    }
-                    handled_attr = true;
                 }
+            }
+        }
+        if evict_spec {
+            if let Some(spec_ctx) = spec_state.as_deref_mut() {
+                spec_ctx.cache.remove(&state_ptr);
             }
         }
         if !handled_attr {
@@ -2282,6 +2310,9 @@ fn touches<'h>(
             if attribute_only(before, state, work, revisions, None) {
                 for deleted in [false, true] {
                     touch_store.insert_cached(state, deleted, CachedStateTouch::NoChange);
+                }
+                if let Some(spec_ctx) = spec_state.as_deref_mut() {
+                    spec_ctx.cache.remove(&state_ptr);
                 }
             }
         }
@@ -2292,31 +2323,49 @@ fn touches<'h>(
         }
         if touch_store.get_cached(state, deleted).is_none() {
             let mut hit = false;
-            if let Some((spec_ctx, spec)) = spec_entry {
-                if let Some(side) = &spec.sides[usize::from(deleted)] {
+            let mut taken_side: Option<(SpecSide, bool)> = None;
+            if let Some(spec_ctx) = spec_state.as_deref_mut() {
+                let before_info = spec_ctx.cache.get(&state_ptr).and_then(|spec| {
+                    let side = spec.sides[usize::from(deleted)].as_ref()?;
+                    Some((spec.before_rank, side.touched_revs, side.work_no_rev))
+                });
+                if let Some((before_rank, touched_revs, work_no_rev)) = before_info {
                     let cur_applied = revisions.as_ref().map_or(0, |r| r.applied);
-                    let rev_cost_opt = if side.touched_revs {
-                        spec_ctx.rev_cost_to(cur_applied, spec.before_rank)
+                    let rev_cost_opt = if touched_revs {
+                        spec_ctx.rev_cost_to(cur_applied, before_rank)
                     } else {
                         Some(0)
                     };
                     if let Some(rev_cost) = rev_cost_opt {
                         if rev_cost
-                            .checked_add(side.work_no_rev)
+                            .checked_add(work_no_rev)
                             .is_some_and(|total| total <= work.remaining())
                         {
-                            if side.touched_revs {
-                                let revs = revisions.get_or_insert_with(|| Revisions::new(history));
-                                revs.ensure_at(before, work, None)?;
+                            if let Some(spec) = spec_ctx.cache.get_mut(&state_ptr) {
+                                if let Some(side) = spec.sides[usize::from(deleted)].take() {
+                                    let empty = spec.sides[0].is_none() && spec.sides[1].is_none();
+                                    taken_side = Some((side, empty));
+                                }
                             }
-                            if !work.charge_by(side.work_no_rev) {
-                                return None;
-                            }
-                            touch_store.insert_cached(state, deleted, side.touch.clone());
-                            hit = true;
                         }
                     }
                 }
+            }
+            if let Some((side, empty)) = taken_side {
+                if empty {
+                    if let Some(spec_ctx) = spec_state.as_deref_mut() {
+                        spec_ctx.cache.remove(&state_ptr);
+                    }
+                }
+                if side.touched_revs {
+                    let revs = revisions.get_or_insert_with(|| Revisions::new(history));
+                    revs.ensure_at(before, work, None)?;
+                }
+                if !work.charge_by(side.work_no_rev) {
+                    return None;
+                }
+                touch_store.insert_cached(state, deleted, side.touch);
+                hit = true;
             }
             if !hit {
                 let touch = step_touch(
@@ -2328,6 +2377,13 @@ fn touches<'h>(
                     revisions,
                 )?;
                 touch_store.insert_cached(state, deleted, touch);
+            }
+        }
+        if touch_store.get_cached(state, false).is_some()
+            && touch_store.get_cached(state, true).is_some()
+        {
+            if let Some(spec_ctx) = spec_state.as_deref_mut() {
+                spec_ctx.cache.remove(&state_ptr);
             }
         }
         if let CachedStateTouch::Touched(bodies) = touch_store.get_cached(state, deleted)? {

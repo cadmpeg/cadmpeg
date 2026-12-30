@@ -176,14 +176,22 @@ impl Annotations {
         if dropped.is_empty() {
             return;
         }
-        self.provenance.retain(|key, _| match key.target() {
-            AnnotationTarget::Entity(id) => !dropped.contains(id),
-            AnnotationTarget::Delta { .. } => true,
-        });
-        self.exactness.retain(|key, _| match key.target() {
-            AnnotationTarget::Entity(id) => !dropped.contains(id),
-            AnnotationTarget::Delta { .. } => true,
-        });
+        let max_len = self.provenance.len().max(self.exactness.len());
+        if dropped.len() <= 32
+            || dropped
+                .len()
+                .checked_mul(32)
+                .is_some_and(|scaled| scaled < max_len)
+        {
+            for &id in dropped {
+                self.remove_record(id);
+            }
+            return;
+        }
+        self.provenance
+            .retain(|key, _| !dropped.contains(key.as_str()));
+        self.exactness
+            .retain(|key, _| !dropped.contains(key.as_str()));
     }
 
     /// Retains each key whose [`AnnotationKey::owner`] is a record of `ir`

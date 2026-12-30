@@ -554,8 +554,8 @@ fn decode_histories(
         }
     }
     const PARALLEL_WINDOW: u64 = 128 * 1024 * 1024;
-    const NORMAL_INFLIGHT: u64 = 64 * 1024 * 1024;
-    const WAVE_LIMIT: usize = 64;
+    const NORMAL_INFLIGHT: u64 = 32 * 1024 * 1024;
+    const WAVE_LIMIT: usize = 32;
     let snapshots = bindings
         .iter()
         .filter(|binding| binding.history_only && binding.pair_count() == 1)
@@ -647,7 +647,6 @@ fn decode_histories(
             committed += 1;
             continue;
         }
-        batch.sort_by_key(|&idx| (std::cmp::Reverse(breps[idx].uncompressed_len), idx));
         let wave: Vec<&container::BrepFacts> = batch.iter().map(|&idx| breps[idx]).collect();
         let active_heavy = heavy_concurrent.min(wave_heavy_count).max(1);
         let work_pool = Arc::new(AtomicWorkPool::new(budget.work, workers.min(wave.len())));
@@ -727,6 +726,7 @@ fn decode_histories(
             committed += 1;
         }
         if !batch_complete {
+            held.clear();
             break;
         }
     }
