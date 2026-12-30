@@ -8,7 +8,7 @@ use cadmpeg_core::decode::View;
 
 use super::pmi_datums::empty_slots_before;
 use super::pmi_framing::{class_reference, nul_terminated, point, unique_field};
-use crate::psb::{annotation_array, compact, consume_if, expect};
+use crate::psb::{annotation_array, compact, consume_if, expect, skip_class_ref};
 
 const NOTES: &[u8] = b"\xe0\x00notes\0";
 
@@ -93,7 +93,7 @@ pub(crate) fn note_rows(section: View<'_>) -> Option<NoteTable> {
 
 fn row_fields(mut view: View<'_>) -> Option<(View<'_>, u32)> {
     expect(&mut view, &[0xe3])?;
-    class(&mut view)?;
+    skip_class_ref(&mut view, compact)?;
     label(&mut view)?;
     expect(&mut view, &[0xe2])?;
     label(&mut view)?;
@@ -141,7 +141,7 @@ fn note_row(row: View<'_>) -> Option<NoteRow> {
             text.push('\n');
             if matches!(view.unread().first(), Some(0xf1..=0xf3)) {
                 view.skip(1)?;
-                class(&mut view)?;
+                skip_class_ref(&mut view, compact)?;
             }
         }
         expect(&mut view, &[0xe2])?;
@@ -149,7 +149,7 @@ fn note_row(row: View<'_>) -> Option<NoteRow> {
         for index in 0..array(&mut view)? {
             if index > 0 {
                 consume_if(&mut view, 0xf1)?;
-                class(&mut view)?;
+                skip_class_ref(&mut view, compact)?;
             }
             let element = text_element(&mut view)?;
             text.push_str(&element.text);
@@ -175,10 +175,10 @@ struct TextElement {
 
 fn text_element(view: &mut View<'_>) -> Option<TextElement> {
     expect(view, &[0xe2])?;
-    class(view)?;
+    skip_class_ref(view, compact)?;
     label(view)?;
     let kind = compact(view)?;
-    class(view)?;
+    skip_class_ref(view, compact)?;
     let text = match kind {
         0x86 => String::new(),
         0x12 | 0x10 | 0x2e | 0x81 | 0x823 | 0x845 => {
@@ -190,7 +190,7 @@ fn text_element(view: &mut View<'_>) -> Option<TextElement> {
             } else {
                 text.to_owned()
             };
-            class(view)?;
+            skip_class_ref(view, compact)?;
             text
         }
         _ => return None,
@@ -224,7 +224,7 @@ fn text_element(view: &mut View<'_>) -> Option<TextElement> {
             }
             compact(&mut probe)?;
             label(&mut probe)?;
-            class(&mut probe)?;
+            skip_class_ref(&mut probe, compact)?;
             after = height(probe);
         }
         *view = after?;
@@ -265,7 +265,7 @@ fn leader(mut view: View<'_>) -> Option<NoteLeader> {
         [0xf1..=0xf3, ..] => view.skip(1)?,
         _ => {}
     }
-    class(&mut view)?;
+    skip_class_ref(&mut view, compact)?;
     expect(&mut view, &[0xe3])?;
     label(&mut view)?;
     compact(&mut view)?;
@@ -313,7 +313,7 @@ fn attachment(view: &mut View<'_>) -> Option<(u32, u32)> {
 }
 
 fn array(view: &mut View<'_>) -> Option<usize> {
-    class(view)?;
+    skip_class_ref(view, compact)?;
     expect(view, &[0xf8])?;
     let count = compact(view)?;
     let count = view.counted(u64::from(count), 1)?.get();
@@ -321,13 +321,6 @@ fn array(view: &mut View<'_>) -> Option<usize> {
     class_reference(view)?;
     expect(view, &[0xfb])?;
     Some(count)
-}
-
-fn class(view: &mut View<'_>) -> Option<()> {
-    if view.unread().first() == Some(&0xf7) {
-        class_reference(view)?;
-    }
-    Some(())
 }
 
 fn label(view: &mut View<'_>) -> Option<()> {
@@ -344,7 +337,7 @@ fn framing(view: &mut View<'_>) -> Option<()> {
         match view.unread().first()? {
             0xe0 => label(view)?,
             0xf0 | 0xf1 => view.skip(1)?,
-            0xf7 => class(view)?,
+            0xf7 => skip_class_ref(view, compact)?,
             _ => return Some(()),
         }
     }
