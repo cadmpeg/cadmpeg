@@ -433,7 +433,7 @@ fn every_target_writes_a_point_edge_as_the_vertex_loop_it_states() {
             assert_eq!(read.faces, expected.faces, "{version:?}");
             assert_eq!(read.loops, expected.loops, "{version:?}");
             assert_eq!(read.bodies, expected.bodies, "{version:?}");
-            assert!(read.curves.is_empty(), "{version:?}");
+            assert_eq!(read.curves, expected.curves, "{version:?}");
         }
     }
 }

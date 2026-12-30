@@ -10,9 +10,11 @@ use std::borrow::Cow;
 use std::collections::{BTreeMap, BTreeSet};
 
 use cadmpeg_core::decode::{DecodeContext, ResourceLimit};
+use cadmpeg_core::CodecError;
 use cadmpeg_ir::eval::admission::EvaluationAdmission;
 use cadmpeg_ir::geometry::CurveGeometry;
 use cadmpeg_ir::ids::{CoedgeId, CurveId, EdgeId, VertexId};
+use cadmpeg_ir::queries::carrier_display::{CarrierRef, LooseCarriers, UsedCarriers, WireCarriers};
 use cadmpeg_ir::report::loss::LossNote;
 use cadmpeg_ir::scalar::PositiveLength;
 use cadmpeg_ir::topology::{
@@ -22,7 +24,6 @@ use cadmpeg_ir::CadIr;
 use cadmpeg_lower::point_uses::uses_stay_at_point;
 
 use super::records::{use_allowance, TopologyIndex};
-use super::wire_bodies::listed;
 use crate::loss::IgesLossCode;
 
 fn single_vertex(edge: &Edge) -> Option<&VertexId> {
@@ -48,14 +49,22 @@ fn with_vertex_uses(
             .map(|id| poles.get(id))
             .collect::<Option<Vec<_>>>()?;
         let (vertex, _) = uses.first()?;
-        if uses.iter().any(|(other, _)| other != vertex) {
+        let anchored = loop_.anchored_vertex_uses();
+        if uses.iter().any(|(other, _)| other != vertex)
+            || anchored.iter().any(|use_| use_.vertex != **vertex)
+        {
             return None;
+        }
+        let mut pcurves = Vec::new();
+        for (id, (_, own)) in ring.iter().zip(&uses) {
+            pcurves.extend(own.iter().cloned());
+            for use_ in anchored.iter().filter(|use_| use_.after == *id) {
+                pcurves.extend(use_.pcurves.iter().cloned());
+            }
         }
         return Some(LoopBoundary::Vertex {
             vertex: (*vertex).clone(),
-            pcurves: (uses.iter())
-                .flat_map(|(_, pcurves)| pcurves.iter().cloned())
-                .collect(),
+            pcurves,
         });
     };
     let mut stated = loop_.anchored_vertex_uses().iter().collect::<Vec<_>>();
@@ -185,7 +194,8 @@ pub(super) fn pole_edges_as_vertex_uses<'ir>(
 }
 
 /// The edges of coedges that start and end at one vertex on a curve that is one
-/// point, without those that a wire shell names.
+/// point, without those that a wire shell names or that a coedge states on a
+/// curve of its own.
 fn point_edges(ir: &CadIr) -> BTreeMap<&EdgeId, &VertexId> {
     let geometry = &ir.geometry;
     let points = (geometry.curves.iter())
@@ -207,8 +217,13 @@ fn point_edges(ir: &CadIr) -> BTreeMap<&EdgeId, &VertexId> {
     let used = (geometry.coedges.iter())
         .map(|coedge| &coedge.edge)
         .collect::<BTreeSet<_>>();
+    let restated = (geometry.coedges.iter())
+        .filter(|coedge| coedge.use_curve.is_some())
+        .map(|coedge| &coedge.edge)
+        .collect::<BTreeSet<_>>();
     (geometry.edges.iter())
-        .filter(|edge| used.contains(&edge.id) && !wires.contains(&edge.id))
+        .filter(|edge| used.contains(&edge.id))
+        .filter(|edge| !wires.contains(&edge.id) && !restated.contains(&edge.id))
         .filter(|edge| edge.curve().is_some_and(|curve| points.contains(curve)))
         .filter_map(|edge| {
             let ends = edge.ends.as_ref()?;
@@ -218,32 +233,38 @@ fn point_edges(ir: &CadIr) -> BTreeMap<&EdgeId, &VertexId> {
 }
 
 /// `ir` with each edge on a curve that is one point as a use of its vertex, and
-/// without the point curves that nothing else names. Such an edge bounds no
-/// area, so it does not open a solid.
-pub(super) fn point_edges_as_vertex_uses(ir: Cow<'_, CadIr>) -> (Cow<'_, CadIr>, Vec<LossNote>) {
+/// without the point curves that nothing else names and that the source does not
+/// state as geometry of their own. Such an edge bounds no area, so it does not
+/// open a solid.
+///
+/// # Errors
+///
+/// Propagates the nesting refusal of the walk over the constructions.
+pub(super) fn point_edges_as_vertex_uses<'ir>(
+    ctx: &DecodeContext<'_>,
+    ir: Cow<'ir, CadIr>,
+) -> Result<(Cow<'ir, CadIr>, Vec<LossNote>), CodecError> {
     let vertices = point_edges(&ir);
     if vertices.is_empty() {
-        return (ir, Vec::new());
+        return Ok((ir, Vec::new()));
     }
     let (mut result, losses) = with_poles(&TopologyIndex::new(&ir), &vertices);
-    let geometry = &result.geometry;
-    let named = (geometry.edges.iter())
-        .filter_map(|edge| edge.curve().cloned())
-        .chain(
-            (geometry.coedges.iter())
-                .filter_map(|coedge| Some(coedge.use_curve.as_ref()?.curve.clone())),
-        )
-        .chain(geometry.curves.iter().flat_map(listed))
-        .collect::<BTreeSet<CurveId>>();
     let points = (ir.geometry.edges.iter())
         .filter(|edge| vertices.contains_key(&edge.id))
         .filter_map(Edge::curve)
         .collect::<BTreeSet<_>>();
-    result
-        .geometry
-        .curves
-        .retain(|curve| !points.contains(&curve.id) || named.contains(&curve.id));
-    (Cow::Owned(result), losses)
+    let geometry = &result.geometry;
+    let used = UsedCarriers::of(geometry, WireCarriers::OfTheBody);
+    let loose = LooseCarriers::of(ctx, geometry, &used)?;
+    let unnamed = (geometry.curves.iter())
+        .filter(|curve| points.contains(&curve.id) && loose.contains(CarrierRef::Curve(&curve.id)))
+        .filter(|curve| {
+            (curve.source_object.as_ref()).is_none_or(|source| source.geometry_role.is_none())
+        })
+        .map(|curve| curve.id.clone())
+        .collect::<BTreeSet<CurveId>>();
+    (result.geometry.curves).retain(|curve| !unnamed.contains(&curve.id));
+    Ok((Cow::Owned(result), losses))
 }
 
 /// The document of `index` with the edges `vertices` as uses of their vertices.
@@ -298,3 +319,6 @@ fn with_poles(
         .retain(|edge| !vertices.contains_key(&edge.id) || used.contains(&edge.id));
     (result, losses)
 }
+
+#[cfg(test)]
+mod tests;

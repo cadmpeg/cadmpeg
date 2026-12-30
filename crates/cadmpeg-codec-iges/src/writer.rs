@@ -711,7 +711,7 @@ fn complete_topology<'ir>(
         Some((complete, losses)) => (Cow::Owned(complete), losses),
         None => (cageless, Vec::new()),
     };
-    let (complete, omitted) = pole_edges::point_edges_as_vertex_uses(complete);
+    let (complete, omitted) = pole_edges::point_edges_as_vertex_uses(ctx, complete)?;
     losses.extend(omitted);
     if !version.defines_solids() {
         return Ok((complete, losses));
