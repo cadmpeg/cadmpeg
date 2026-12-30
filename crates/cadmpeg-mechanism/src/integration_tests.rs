@@ -5,7 +5,8 @@ use cadmpeg_ir::design::feature::FeatureOperation;
 use cadmpeg_ir::design::ids::ContainerId;
 use cadmpeg_ir::design::ops::assembly::RigidGroup;
 use cadmpeg_ir::design::ops::shared::{
-    Coupling, Joint, JointConnector, JointKind, JointMotion, JointOffset,
+    Cam, CamFollower, Coupling, DriveAxis, Joint, JointConnector, JointKind, JointMotion,
+    JointOffset,
 };
 use cadmpeg_ir::design::selection::{Anchor, OrderedSelection, PickTarget, Picked, Selection};
 use cadmpeg_ir::ids::{
@@ -334,6 +335,18 @@ fn grounded_parts_that_joints_connect_have_one_base() {
 
 #[test]
 fn a_coupling_puts_the_joints_that_it_couples_in_one_articulation() {
+    let gear = Coupling::Gear {
+        ratio: FiniteReal::new(-2.0).map(Dimension::Literal),
+        radii: [None, None],
+    };
+    let about = DriveAxis::Rotation { axis: FrameAxis::Z };
+    let cam = Coupling::Cam(Box::new(Cam::new(CamFollower::Unread, about, false)));
+    for coupling in [gear, cam] {
+        couple_two_mechanisms(coupling);
+    }
+}
+
+fn couple_two_mechanisms(coupling: Coupling) {
     let mut ir = assembly(&[
         ("", "a", "cube", translation(1.0, 2.0, 3.0)),
         ("", "b", "spare", translation(31.0, 2.0, 3.0)),
@@ -349,10 +362,7 @@ fn a_coupling_puts_the_joints_that_it_couples_in_one_articulation() {
         [(); 2]
             .map(|()| JointConnector::on_component(None, Anchor::Current, Transform::identity())),
         JointKind::Coupling {
-            coupling: Coupling::Gear {
-                ratio: FiniteReal::new(-2.0).map(Dimension::Literal),
-                radii: [None, None],
-            },
+            coupling,
             joints: OrderedSelection::named(
                 Anchor::Current,
                 ["first", "second"]
