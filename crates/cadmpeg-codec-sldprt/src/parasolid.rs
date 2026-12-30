@@ -287,7 +287,7 @@ fn single_wrapped_stream(
         return Ok(Wrapped::None);
     };
     let Some(frame) = ZlibFrame::at(payload, frame_at).filter(|frame| !frame.is_empty()) else {
-        return Ok(Wrapped::None);
+        return Ok(Wrapped::Unread(magic_at..payload.len()));
     };
     if frame.member.end > payload.len() {
         return Ok(Wrapped::Unread(magic_at..payload.len()));
@@ -326,7 +326,7 @@ fn chained_wrapped_stream(
         return Ok(Wrapped::None);
     };
     if section_end > payload.len() {
-        return Ok(Wrapped::None);
+        return Ok(Wrapped::Unread(chain_len_at..payload.len()));
     }
 
     let Some(mut frame_at) = magic_at.checked_add(WRAPPED_PAYLOAD_MAGIC.len()) else {

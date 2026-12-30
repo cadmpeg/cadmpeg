@@ -458,17 +458,19 @@ pub(crate) fn skdimhandle(r: &mut Reader<'_>) -> Res<V> {
             // A list of entity handles, each after a u16, then u16 `0`, `1` or `2`, three
             // u16 and zero bytes before the strings.
             r.skip(SK_DIM_UNIT_LEAD);
-            r.st.sk.set_handle_units(true);
-            let mut read = || -> Res<()> {
-                while r.p.checked_add(2).is_some_and(|at| objat(r, at)) {
-                    let word = r.u16()?;
-                    units.push(V::List(vec![V::from(word), V::from(r.ptr(None)?)]));
-                }
-                Ok(())
-            };
-            let read = read();
-            r.st.sk.set_handle_units(false);
-            read?;
+            super::super::with_flag(
+                r,
+                |st| st.sk.handle_units(),
+                |st, v| st.sk.set_handle_units(v),
+                true,
+                |r| {
+                    while r.p.checked_add(2).is_some_and(|at| objat(r, at)) {
+                        let word = r.u16()?;
+                        units.push(V::List(vec![V::from(word), V::from(r.ptr(None)?)]));
+                    }
+                    Ok(())
+                },
+            )?;
             let flag_at = r.p;
             if r.u16()? > SK_DIM_UNIT_END_MAX {
                 return Err(bad(format!("dimension handle unit end at +{flag_at}")));

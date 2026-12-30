@@ -67,7 +67,7 @@ fn report_unkeyed_property(losses: &mut Vec<LossNote>, record: &str, duplicate: 
 }
 
 fn names_history(name: Option<&str>) -> bool {
-    let Some(leaf) = name.and_then(|name| name.rsplit('/').next()) else {
+    let Some(leaf) = name.and_then(|name| name.rsplit(['/', '\\']).next()) else {
         return false;
     };
     let leaf = leaf.to_ascii_lowercase();
@@ -951,3 +951,10 @@ impl WalkedClasses {
 
 #[cfg(test)]
 pub(crate) mod tests;
+
+#[cfg(test)]
+#[test]
+fn names_history_accepts_windows_backslash_separator() {
+    assert!(names_history(Some(r"Contents\Keywords")));
+    assert!(names_history(Some(r"Contents\Keywords__ZLB")));
+}

@@ -120,10 +120,7 @@ pub(crate) fn part(r: &mut Reader<'_>) -> Res<V> {
     let part_version = r.u32()?;
     let head = named(r)?;
     if r.u32()? != 0 {
-        let folders = r.u16()?;
-        for _ in 0..folders {
-            r.ptr(None)?;
-        }
+        super::feature::skip_counted_ptrs(r, u16::MAX, "part folder count")?;
         if !isclass(r, r.p, &["moVisualProperties_c"])? {
             if let Some(at) = (0..FOLDER_TAIL_REACH)
                 .filter_map(|k| r.p.checked_add(k))
@@ -631,10 +628,13 @@ fn appearance(r: &mut Reader<'_>, unpadded: bool) -> Res<()> {
     if r.u32()? != 0 {
         visual_body(r)?;
     }
-    r.st.reference.unpadded_face = unpadded;
-    let face = r.ptr(None);
-    r.st.reference.unpadded_face = false;
-    face?;
+    super::with_flag(
+        r,
+        |st| st.reference.unpadded_face,
+        |st, v| st.reference.unpadded_face = v,
+        unpadded,
+        |r| r.ptr(None),
+    )?;
     r.u32()?;
     r.ptr(None)?;
     r.skip(12);

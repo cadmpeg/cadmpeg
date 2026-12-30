@@ -140,11 +140,13 @@ fn surface_target_end(r: &Reader<'_>) -> Option<usize> {
 pub(crate) fn uptoface(reader: &mut Reader<'_>) -> Res<()> {
     let lead = uptoface_lead(reader).unwrap_or(UPTOFACE_LEAD.len());
     reader.skip(lead);
-    let outer = reader.st.sk.uptoface_target();
-    reader.st.sk.set_uptoface_target(true);
-    let target = reader.ptr(None);
-    reader.st.sk.set_uptoface_target(outer);
-    let target = target?;
+    let target = super::with_flag(
+        reader,
+        |st| st.sk.uptoface_target(),
+        |st, v| st.sk.set_uptoface_target(v),
+        true,
+        |r| r.ptr(None),
+    )?;
     if target.obj_class() == Some("moPlaneRef_w") && reader.zeros(reader.p, 4) {
         // A plane target: its handle block and box stand in the plane, and
         // u32 `0` comes before the tail.
@@ -560,10 +562,13 @@ fn directed_header(r: &Reader<'_>, at: usize) -> Option<usize> {
 
 fn direction(r: &mut Reader<'_>) -> Res<()> {
     r.end_direction = None;
-    r.st.sk.set_end_direction(true);
-    let direction = r.ptr(Some(&["moDirectionSpec_c"]));
-    r.st.sk.set_end_direction(false);
-    direction?;
+    super::with_flag(
+        r,
+        |st| st.sk.end_direction(),
+        |st, v| st.sk.set_end_direction(v),
+        true,
+        |r| r.ptr(Some(&["moDirectionSpec_c"])),
+    )?;
     if handle_only_at(r) {
         handle_only(r)?;
         let plane = sketch::box_plane(r)?;

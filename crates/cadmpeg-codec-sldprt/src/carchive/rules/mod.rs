@@ -26,6 +26,22 @@ pub(crate) use dispatch::rule;
 
 pub(crate) type RuleFn = fn(&mut Reader<'_>) -> Res<V>;
 
+/// Runs `read` with a boolean `State` flag temporarily set to `value`,
+/// restoring the flag's exact prior value on both `Ok` and `Err` exits.
+pub(crate) fn with_flag<T>(
+    r: &mut Reader<'_>,
+    get: impl FnOnce(&State) -> bool,
+    set: impl Fn(&mut State, bool),
+    value: bool,
+    read: impl FnOnce(&mut Reader<'_>) -> T,
+) -> T {
+    let saved = get(&r.st);
+    set(&mut r.st, value);
+    let result = read(r);
+    set(&mut r.st, saved);
+    result
+}
+
 #[derive(Debug, Clone, Default)]
 pub(crate) struct State {
     pub(crate) core: feature::CoreState,

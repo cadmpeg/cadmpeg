@@ -84,15 +84,18 @@ impl NativeAssembly {
             if !streams.insert(tree.stream.as_str()) {
                 continue;
             }
-            let part = Part::at("sldprt", TREE_PART, 0, tree.stored, [ArenaClass::Model])
-                .named(tree.stream.as_str())
-                .in_stream(tree.stream.clone())
-                .digest_only();
-            assembly.given_up.push(ctx.give_up_part(
-                part,
+            crate::container::give_up_stream_digest_part(
+                ctx,
+                crate::container::DigestPart {
+                    stream: &tree.stream,
+                    stored: tree.stored,
+                    kind: TREE_PART,
+                    arena: ArenaClass::Model,
+                },
                 cause,
                 CodecError::Malformed(message.to_owned()),
-            )?);
+                &mut assembly.given_up,
+            )?;
         }
         Ok(assembly)
     }

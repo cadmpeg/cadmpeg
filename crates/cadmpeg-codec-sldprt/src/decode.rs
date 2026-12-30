@@ -1420,15 +1420,24 @@ fn assumed_face_target_message(assumed: &crate::appearance::AssumedFaceTarget) -
     )
 }
 
+fn annotation_target<'a>(
+    wants_native: bool,
+    annotations: &'a mut Annotations,
+    referenced: &'a mut Annotations,
+) -> &'a mut Annotations {
+    if wants_native {
+        annotations
+    } else {
+        referenced
+    }
+}
+
 fn active_body_streams<'a>(scan: &'a ContainerScan<'_>) -> Vec<ActiveParasolidSite<'a>> {
     let mut streams = Vec::new();
     for section in scan.sections() {
         let name = section.name().unwrap_or("");
-        if contains_ascii_case_insensitive(name, "ghost")
-            || contains_ascii_case_insensitive(name, "resolvedfeatures")
-            || container::is_stock_bodies_section(name)
+        if !container::is_admissible_body_section_for(name, true)
             || crate::container::is_embedded_document(name)
-            || crate::container::virtual_component_key(name).is_some()
         {
             continue;
         }
@@ -3096,11 +3105,8 @@ fn build_ir(
     let mut pmi_losses = Vec::new();
     let mut referenced_annotations = Annotations::default();
     let wants_native = ctx.wants_native("sldprt");
-    let native_annotations = if wants_native {
-        &mut annotations
-    } else {
-        &mut referenced_annotations
-    };
+    let native_annotations =
+        annotation_target(wants_native, &mut annotations, &mut referenced_annotations);
     let (
         display_sections,
         mut histories,
@@ -3181,11 +3187,8 @@ fn build_ir(
     let rollback = (part && modeling)
         .then(|| crate::rollback::read(scan, &mark_owners, &stored_marks, &mut pmi_losses));
     let mut supplemental_config_lanes = {
-        let native_annotations = if wants_native {
-            &mut annotations
-        } else {
-            &mut referenced_annotations
-        };
+        let native_annotations =
+            annotation_target(wants_native, &mut annotations, &mut referenced_annotations);
         if overlapped_active {
             if let Some(stage2) = overlapped
                 .stage2
@@ -3225,7 +3228,7 @@ fn build_ir(
     }
     let assumed = crate::resolved_features::classes::bind_history_classes(&mut histories, &lanes);
     crate::resolved_features::split::enrich(&mut histories, &lanes, &mut pmi_losses);
-    let mut design_classes = if modeling || ctx.wants_native("sldprt") {
+    let mut design_classes = if modeling || wants_native {
         crate::history::DesignClasses {
             scene: crate::tessellation::scene_feature_classes(scan),
             walked: crate::resolved_features::classes::walked_object_classes(
@@ -3242,7 +3245,7 @@ fn build_ir(
         design_classes.configured =
             crate::resolved_features::assembly::configuration_object_classes(ctx, scan)?;
     }
-    if modeling || ctx.wants_native("sldprt") {
+    if modeling || wants_native {
         let active = stream_votes::active_slot(scan, &histories);
         crate::resolved_features::construction_order::assign(
             &mut histories,
@@ -3300,11 +3303,8 @@ fn build_ir(
         &exact_profiles,
         linear,
     )?;
-    let native_annotations = if wants_native {
-        &mut annotations
-    } else {
-        &mut referenced_annotations
-    };
+    let native_annotations =
+        annotation_target(wants_native, &mut annotations, &mut referenced_annotations);
     let pmi_dimensions = if overlapped_active {
         if let Some(stage3) = overlapped
             .stage3
@@ -3770,7 +3770,7 @@ fn build_ir(
         admitted_entities,
         "admit SLDPRT entities",
     )?;
-    if ctx.wants_native("sldprt") {
+    if wants_native {
         native.store(ctx, ir.native.own_mut(token))?;
     }
     let mut appearance_ids: HashSet<AppearanceId, FastBuildHasher> = ir
@@ -4140,7 +4140,7 @@ fn build_ir(
         let owners = owners(scan, &native.feature_histories)?;
         bind(&mut ir.model.attributes, &owners);
     }
-    if !ctx.wants_native("sldprt") {
+    if !wants_native {
         store_referenced(ctx, token, &mut ir, &native, &mut referenced_annotations)?;
         annotations
             .append(referenced_annotations)

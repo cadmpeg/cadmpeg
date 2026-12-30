@@ -174,6 +174,92 @@ fn pntpntdist_dimlast_does_not_skip_32_on_undeclared_high_bit_word() {
 }
 
 #[test]
+fn pntpntdist_dimlast_recognizes_empty_groups_before_inline_relation_at_34() {
+    let mut bytes = Vec::new();
+    push_fields(
+        &mut bytes,
+        "00*4 01 80 00*4 01 00 01 00 01 00 00*28 00*4 u16:4 00*8 ff*4 00*8",
+    );
+    let classes = HashMap::from([(1, "sgPGMLoopOffsetEdgeData_c".into())]);
+    read_with_classes(&bytes, classes, 2, Some(14_000), |reader| {
+        reader.st.sk.set_dimlast(true);
+        reader.trace.push(crate::carchive::reader::Trace {
+            class: "sgPntPntDist".into(),
+            body: 0,
+            at: 0,
+        });
+        pntpntdist(reader).expect("dimlast empty groups before inline relation");
+        assert_eq!(reader.p, 44);
+        assert!(reader.layout_assumptions.is_empty());
+    });
+}
+
+#[test]
+fn pntpntdist_dimlast_recognizes_empty_groups_before_class_declaration_at_34() {
+    let mut bytes = Vec::new();
+    push_fields(
+        &mut bytes,
+        "00*4 01 80 00*4 01 00 01 00 01 00 00*28 00*2 u16:2 ff ff 01 00",
+    );
+    let classes = HashMap::from([(1, "sgPGMLoopOffsetEdgeData_c".into())]);
+    read_with_classes(&bytes, classes, 2, Some(11_000), |reader| {
+        reader.st.sk.set_dimlast(true);
+        reader.trace.push(crate::carchive::reader::Trace {
+            class: "sgPntPntDist".into(),
+            body: 0,
+            at: 0,
+        });
+        pntpntdist(reader).expect("dimlast empty groups before class declaration");
+        assert_eq!(reader.p, 44);
+        assert!(reader.layout_assumptions.is_empty());
+    });
+}
+
+#[test]
+fn pntpntdist_dimlast_recognizes_empty_groups_before_suoblist_at_34() {
+    let mut bytes = Vec::new();
+    push_fields(
+        &mut bytes,
+        "00*4 01 80 00*4 01 00 01 00 01 00 00*28 00*20 08 80 00*2",
+    );
+    let classes = HashMap::from([
+        (1, "sgPGMLoopOffsetEdgeData_c".into()),
+        (8, "suObList".into()),
+    ]);
+    read_with_classes(&bytes, classes, 9, Some(9_000), |reader| {
+        reader.st.sk.set_dimlast(true);
+        reader.trace.push(crate::carchive::reader::Trace {
+            class: "sgPntPntDist".into(),
+            body: 0,
+            at: 0,
+        });
+        pntpntdist(reader).expect("dimlast empty groups before suObList");
+        assert_eq!(reader.p, 44);
+        assert!(reader.layout_assumptions.is_empty());
+    });
+}
+
+#[test]
+fn pntpntdist_recognizes_undeclared_class_tag_before_dim_zero_at_34() {
+    let mut bytes = Vec::new();
+    push_fields(
+        &mut bytes,
+        "00*4 01 80 00*4 01 00 01 00 01 00 00*28 75 84 00*4 01 80",
+    );
+    let classes = HashMap::from([(1, "sgPGMLoopOffsetEdgeData_c".into())]);
+    read_with_classes(&bytes, classes, 2, Some(13_000), |reader| {
+        reader.trace.push(crate::carchive::reader::Trace {
+            class: "sgPntPntDist".into(),
+            body: 0,
+            at: 0,
+        });
+        pntpntdist(reader).expect("undeclared dim class tag before zero u32");
+        assert_eq!(reader.p, 44);
+        assert!(reader.layout_assumptions.is_empty());
+    });
+}
+
+#[test]
 fn contourchooser_u32_count_form_skips_zero_before_second_ob_array() {
     use super::super::contourchooser;
 
@@ -185,7 +271,21 @@ fn contourchooser_u32_count_form_skips_zero_before_second_ob_array() {
     let classes = HashMap::from([(1, "moRefPlane_c".into())]);
     read_with_classes(&bytes, classes, 6, Some(12_000), |reader| {
         reader.objs.insert(5, "suObArray".into());
-        let _ = contourchooser(reader).expect("chooser u32-count form");
+        let parsed = contourchooser(reader).expect("chooser u32-count form");
+        assert_eq!(reader.p, bytes.len() - 2);
+        assert_eq!(
+            parsed,
+            crate::carchive::reader::V::List(vec![
+                crate::carchive::reader::V::Int(0),
+                crate::carchive::reader::V::Int(1),
+                crate::carchive::reader::V::List(vec![crate::carchive::reader::V::List(vec![
+                    crate::carchive::reader::V::Int(42),
+                    crate::carchive::reader::V::Int(0),
+                    crate::carchive::reader::V::Int(0),
+                ])]),
+                crate::carchive::reader::V::Int(1),
+            ])
+        );
     });
 }
 

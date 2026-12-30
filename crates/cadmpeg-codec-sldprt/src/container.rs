@@ -248,13 +248,18 @@ impl<'a> Section<'a> {
         error: CodecError,
         given_up: &mut Vec<GivenUpPart>,
     ) -> Result<(), CodecError> {
-        let stream = self.source_stream();
-        let part = Part::at("sldprt", kind, 0, self.stored_payload(), [arena])
-            .named(stream.as_str())
-            .in_stream(stream.clone())
-            .digest_only();
-        given_up.push(ctx.give_up_part(part, cause, error)?);
-        Ok(())
+        give_up_stream_digest_part(
+            ctx,
+            DigestPart {
+                stream: self.source_stream(),
+                stored: self.stored_payload(),
+                kind,
+                arena,
+            },
+            cause,
+            error,
+            given_up,
+        )
     }
 
     pub(crate) fn ordinal(self) -> usize {
@@ -363,7 +368,7 @@ pub(crate) fn compound_paths_are_sldprt(
     let mut model_version = false;
     let mut drawing_marker = false;
     let information = visit(&mut |path| {
-        let (parent, name) = path.rsplit_once('/').unwrap_or(("", path));
+        let (parent, name) = path.rsplit_once(['/', '\\']).unwrap_or(("", path));
         if name.eq_ignore_ascii_case("ISolidWorksInformation") {
             return true;
         }
@@ -1021,9 +1026,9 @@ fn open_compound_stream_payload(
     })
 }
 
-type SplitStreamPayload = Result<(Option<Vec<u8>>, Option<u32>), Range<usize>>;
-
-fn split_stream_payload(content: StreamPayload) -> SplitStreamPayload {
+fn split_stream_payload(
+    content: StreamPayload,
+) -> Result<(Option<Vec<u8>>, Option<u32>), Range<usize>> {
     match content {
         StreamPayload::Stored => Ok((None, None)),
         StreamPayload::Decoded {
@@ -1348,7 +1353,17 @@ fn decode_wrapped_payload(
     }
     let mut frames: Vec<Vec<u8>> = Vec::new();
     let mut frame_at = WRAPPED_PAYLOAD_MAGIC.len();
-    while let Some(frame) = ZlibFrame::at(payload, frame_at).filter(|frame| !frame.is_empty()) {
+    while frame_at < payload.len() {
+        let Some(frame) = ZlibFrame::at(payload, frame_at).filter(|frame| !frame.is_empty()) else {
+            if payload
+                .get(frame_at..)
+                .is_some_and(|rest| !rest.iter().all(|&byte| byte == 0))
+                || (frames.is_empty() && frame_at < payload.len())
+            {
+                return Ok(StreamPayload::Unreadable(0..payload.len()));
+            }
+            break;
+        };
         let Some(decoded) = frame.expand(ctx, payload)? else {
             return Ok(StreamPayload::Unreadable(0..frame.end().min(payload.len())));
         };
@@ -1360,15 +1375,7 @@ fn decode_wrapped_payload(
     } else {
         match frames.pop() {
             Some(only) => only,
-            None => {
-                if payload
-                    .get(frame_at..)
-                    .is_some_and(|rest| !rest.iter().all(|&byte| byte == 0))
-                {
-                    return Ok(StreamPayload::Unreadable(0..payload.len()));
-                }
-                return Ok(StreamPayload::Stored);
-            }
+            None => return Ok(StreamPayload::Stored),
         }
     };
     Ok(StreamPayload::Decoded {
@@ -1859,11 +1866,37 @@ pub(crate) fn select_active_parasolid_site<'a>(
 }
 
 fn is_admissible_body_section(name: &str) -> bool {
+    is_admissible_body_section_for(name, false)
+}
+
+pub(crate) fn is_admissible_body_section_for(name: &str, allow_deltas: bool) -> bool {
     !contains_ascii_case_insensitive(name, "ghost")
-        && !contains_ascii_case_insensitive(name, "deltas")
+        && (allow_deltas || !contains_ascii_case_insensitive(name, "deltas"))
         && !contains_ascii_case_insensitive(name, "resolvedfeatures")
         && !is_stock_bodies_section(name)
         && virtual_component_key(name).is_none()
+}
+
+pub(crate) struct DigestPart<'a> {
+    pub(crate) stream: &'a cadmpeg_ir::StreamName,
+    pub(crate) stored: usize,
+    pub(crate) kind: &'static str,
+    pub(crate) arena: ArenaClass,
+}
+
+pub(crate) fn give_up_stream_digest_part(
+    ctx: &DecodeContext<'_>,
+    meta: DigestPart<'_>,
+    cause: Cause,
+    error: CodecError,
+    given_up: &mut Vec<GivenUpPart>,
+) -> Result<(), CodecError> {
+    let part = Part::at("sldprt", meta.kind, 0, meta.stored, [meta.arena])
+        .named(meta.stream.as_str())
+        .in_stream(meta.stream.clone())
+        .digest_only();
+    given_up.push(ctx.give_up_part(part, cause, error)?);
+    Ok(())
 }
 
 pub(crate) fn is_partition_section(name: &str) -> bool {
@@ -1971,7 +2004,7 @@ fn manifest_active_configuration(scan: &ContainerScan<'_>) -> Option<(usize, Opt
 }
 
 fn is_features_manifest_name(name: Option<&str>) -> bool {
-    name.and_then(|name| name.rsplit('/').next())
+    name.and_then(|name| name.rsplit(['/', '\\']).next())
         .is_some_and(|name| {
             name.eq_ignore_ascii_case("Features") || name.eq_ignore_ascii_case("Features__ZLB")
         })

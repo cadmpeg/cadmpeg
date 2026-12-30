@@ -1320,3 +1320,29 @@ fn a_truncated_wrapped_compound_header_is_given_up() {
     assert_eq!(given_up.kind(), super::WRAPPED_MEMBER_PART);
     assert_eq!(given_up.stream(), Some(&stream.path));
 }
+
+#[test]
+fn backslash_paths_match_sldprt_and_features_manifest_classifiers() {
+    assert!(super::is_features_manifest_name(Some(r"Contents\Features")));
+    assert!(super::is_features_manifest_name(Some(
+        r"Contents\Features__ZLB"
+    )));
+    assert!(compound_paths_are_sldprt(|test| {
+        ["Header2", r"Contents\Config-0-ResolvedFeatures"]
+            .into_iter()
+            .any(test)
+    }));
+}
+
+#[test]
+fn decode_wrapped_payload_rejects_truncated_zero_and_trailing_bytes() {
+    let arena = DecodeArena::new();
+    let (ctx, _) = DecodeContext::from_root_bytes(&[], &arena, &DecodePolicy::service()).unwrap();
+    let mut truncated_zero = crate::parasolid::WRAPPED_PAYLOAD_MAGIC.to_vec();
+    truncated_zero.extend_from_slice(&[0; 4]);
+    let view = cadmpeg_core::decode::View::new(&truncated_zero, 0..truncated_zero.len()).unwrap();
+    assert!(matches!(
+        super::decode_wrapped_payload(&ctx, view).unwrap(),
+        super::StreamPayload::Unreadable(range) if range == (0..truncated_zero.len())
+    ));
+}

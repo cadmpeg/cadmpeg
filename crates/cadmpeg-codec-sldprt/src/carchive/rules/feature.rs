@@ -2395,10 +2395,7 @@ pub(crate) fn bodyhead(reader: &mut Reader<'_>, class: &str) -> Res<V> {
         return Err(bad(format!("{class} head f")));
     }
     if flag != 0 {
-        let found = reader.u16()?;
-        for _ in 0..found {
-            reader.ptr(None)?;
-        }
+        skip_counted_ptrs(reader, u16::MAX, "geometry count")?;
     }
     if head_ != 0 {
         reader.expect_bytes(&[0, 0], "")?;
@@ -2658,11 +2655,13 @@ const PER_BODY_CHOOSERS: &[&str] = &[
 ];
 
 pub(crate) fn units(r: &mut Reader<'_>) -> Res<()> {
-    let sketch_box = r.st.core.skbox;
-    r.st.core.skbox = false;
-    let read = units_body(r);
-    r.st.core.skbox = sketch_box;
-    read
+    super::with_flag(
+        r,
+        |st| st.core.skbox,
+        |st, v| st.core.skbox = v,
+        false,
+        units_body,
+    )
 }
 
 fn units_body(r: &mut Reader<'_>) -> Res<()> {
@@ -2764,20 +2763,14 @@ pub(crate) fn geo_frame(r: &mut Reader<'_>, limit: usize) -> Res<()> {
             r.u32()?;
             return Ok(());
         }
-        let k = r.u16()?;
-        for _ in 0..k {
-            r.ptr(None)?;
-        }
+        skip_counted_ptrs(r, u16::MAX, "geometry chooser count")?;
         chooser_end(r, "geometry chooser zero")?;
         return Ok(());
     }
     let w = r.pu16(add_or(r.p, 2, "geo frame offset")?)?;
     if r.pu16(r.p)? != 0 && tagword(w) {
         for _ in 0..2 {
-            let k = r.u16()?;
-            for _ in 0..k {
-                r.ptr(None)?;
-            }
+            skip_counted_ptrs(r, u16::MAX, "geometry trailer count")?;
         }
         r.expect_bytes(&[0, 0], "geometry trailer 2 zero")?;
     } else {
@@ -2785,10 +2778,7 @@ pub(crate) fn geo_frame(r: &mut Reader<'_>, limit: usize) -> Res<()> {
         let w = r.pu16(add_or(r.p, 2, "geo frame offset")?)?;
         if r.pu16(r.p)? != 0 && tagword(w) {
             for _ in 0..2 {
-                let k = r.u16()?;
-                for _ in 0..k {
-                    r.ptr(None)?;
-                }
+                skip_counted_ptrs(r, u16::MAX, "geometry trailer count")?;
             }
             if !objat(r, r.p) {
                 r.expect_bytes(&[0, 0, 0, 0], "geometry trailer 4 zero")?;
@@ -3310,10 +3300,13 @@ pub(crate) fn histitem(r: &mut Reader<'_>) -> Res<V> {
 
 pub(crate) fn mate(r: &mut Reader<'_>) -> Res<V> {
     let c = r.last_class().map_or_else(String::new, |c| c.to_string());
-    let outer = std::mem::replace(&mut r.st.mate, true);
-    let result = mate_body(r, &c);
-    r.st.mate = outer;
-    result
+    super::with_flag(
+        r,
+        |st| st.mate,
+        |st, v| st.mate = v,
+        true,
+        |r| mate_body(r, &c),
+    )
 }
 
 fn mate_body(r: &mut Reader<'_>, c: &str) -> Res<V> {
@@ -5354,11 +5347,10 @@ fn pmark_range(r: &mut Reader<'_>, big_x: u32, f: u32, b: u32) -> Res<V> {
                 r.cstring()?;
             }
         }
-        let k = r.u16()?;
-        for _ in 0..k {
-            r.ptr(None)?;
-            refs = refs.checked_add(1).ok_or_else(|| bad("pmark ref count"))?;
-        }
+        let k = skip_counted_ptrs(r, u16::MAX, "pmark ref count")?;
+        refs = refs
+            .checked_add(usize::from(k))
+            .ok_or_else(|| bad("pmark ref count"))?;
     }
     let second = (0..=PMARK_GROUP_REACH).find(|&z| {
         r.zeros(r.p, z)
@@ -5377,11 +5369,10 @@ fn pmark_range(r: &mut Reader<'_>, big_x: u32, f: u32, b: u32) -> Res<V> {
             r.ptr(None)?;
             hops = hops.checked_add(1).ok_or_else(|| bad("pmark hop count"))?;
         }
-        let k = r.u16()?;
-        for _ in 0..k {
-            r.ptr(None)?;
-            refs = refs.checked_add(1).ok_or_else(|| bad("pmark ref count"))?;
-        }
+        let k = skip_counted_ptrs(r, u16::MAX, "pmark ref count")?;
+        refs = refs
+            .checked_add(usize::from(k))
+            .ok_or_else(|| bad("pmark ref count"))?;
     }
     let mut items = Vec::new();
     if r.zeros(r.p, 2) && r.p.checked_add(2).is_some_and(|at| pmark_items_at(r, at)) {
@@ -6238,10 +6229,7 @@ pub(crate) fn fillet(r: &mut Reader<'_>) -> Res<V> {
         for _ in 0..n {
             r.ptr(None)?;
         }
-        let m = r.u16()?;
-        for _ in 0..m {
-            r.ptr(None)?;
-        }
+        skip_counted_ptrs(r, u16::MAX, "fillet list count")?;
         let z = r.zero_run(r.p, FILLET_LIST_GAP);
         if z < FILLET_LIST_GAP && at_class(r, r.p, z, SUOBLIST)? {
             r.skip(z);
@@ -6955,46 +6943,49 @@ pub(crate) fn patternparam(reader: &mut Reader<'_>) -> Res<V> {
     if reader.zeros(reader.p, 2) && at_obj(reader, reader.p, 2) {
         reader.skip(2);
     }
-    let outer = std::mem::replace(&mut reader.st.mate, true);
-    let result = (|| {
-        let direction = reader.ptr(None).and_then(|first| {
-            let gap = (0..PATTERN_DIRECTION_GAP).find(|&k| {
-                k.checked_add(1)
-                    .is_some_and(|len| !reader.zeros(reader.p, len))
-            });
-            match gap.filter(|&k| at_obj(reader, reader.p, k)) {
-                Some(k) => {
-                    reader.skip(k);
-                    Ok((first, reader.ptr(None)?))
-                }
-                None => Ok((first, Ptr::Null)),
-            }
-        })?;
-        let mut more = Vec::new();
-        if !direction.1.is_null() {
-            while more.len() < PATTERN_MORE_REFERENCES {
-                let Some(k) = (0..PATTERN_DIRECTION_GAP).find(|&k| {
+    let ((direction, second), more) = super::with_flag(
+        reader,
+        |st| st.mate,
+        |st, v| st.mate = v,
+        true,
+        |reader| {
+            let direction = reader.ptr(None).and_then(|first| {
+                let gap = (0..PATTERN_DIRECTION_GAP).find(|&k| {
                     k.checked_add(1)
                         .is_some_and(|len| !reader.zeros(reader.p, len))
-                }) else {
-                    break;
-                };
-                let reference = reader
-                    .p
-                    .checked_add(k)
-                    .and_then(|p| reader.tagged_class_at(p))
-                    .is_some_and(|class| class.ends_with("Ref_w"));
-                if !reference {
-                    break;
+                });
+                match gap.filter(|&k| at_obj(reader, reader.p, k)) {
+                    Some(k) => {
+                        reader.skip(k);
+                        Ok((first, reader.ptr(None)?))
+                    }
+                    None => Ok((first, Ptr::Null)),
                 }
-                reader.skip(k);
-                more.push(V::from(reader.ptr(None)?));
+            })?;
+            let mut more = Vec::new();
+            if !direction.1.is_null() {
+                while more.len() < PATTERN_MORE_REFERENCES {
+                    let Some(k) = (0..PATTERN_DIRECTION_GAP).find(|&k| {
+                        k.checked_add(1)
+                            .is_some_and(|len| !reader.zeros(reader.p, len))
+                    }) else {
+                        break;
+                    };
+                    let reference = reader
+                        .p
+                        .checked_add(k)
+                        .and_then(|p| reader.tagged_class_at(p))
+                        .is_some_and(|class| class.ends_with("Ref_w"));
+                    if !reference {
+                        break;
+                    }
+                    reader.skip(k);
+                    more.push(V::from(reader.ptr(None)?));
+                }
             }
-        }
-        Ok((direction, more))
-    })();
-    reader.st.mate = outer;
-    let ((direction, second), more) = result?;
+            Ok((direction, more))
+        },
+    )?;
     Ok(V::map([
         ("count", V::from(count)),
         ("spacing", V::from(spacing)),
@@ -7177,10 +7168,7 @@ pub(crate) fn compositebody(reader: &mut Reader<'_>) -> Res<()> {
         if at < blob_at {
             // The curve's edge hops before its compressed body.
             pass_curve_bytes(reader, at)?;
-            let n = reader.u16()?;
-            for _ in 0..n {
-                reader.ptr(None)?;
-            }
+            skip_counted_ptrs(reader, u16::MAX, "composite curve edge hop count")?;
         }
     }
     let Some(body_at) = reader.p.checked_add(COMPOSITE_CURVE_GAP).and_then(|limit| {
@@ -7244,10 +7232,13 @@ pub(crate) fn cutlist(r: &mut Reader<'_>) -> Res<V> {
         zeros = 0;
     }
     r.expect_zeros(zeros, "cut list zero bytes")?;
-    r.st.sk.set_body_list(true);
-    let bodies = r.ptr(Some(SUOBLIST));
-    r.st.sk.set_body_list(false);
-    let bodies = bodies?;
+    let bodies = super::with_flag(
+        r,
+        |st| st.sk.body_list(),
+        |st, v| st.sk.set_body_list(v),
+        true,
+        |r| r.ptr(Some(SUOBLIST)),
+    )?;
     let mut items = Vec::new();
     while !at_cut_list_tail(r) {
         let at = r.p;
@@ -7541,11 +7532,9 @@ pub(crate) fn framedfeature(r: &mut Reader<'_>) -> Res<V> {
     if r.last_class()
         .is_some_and(|class| &*class == "moSketchPattern_c")
     {
-        let snapshot = r.snapshot();
-        if let Ok(value) = framedfeature_body(r, true) {
+        if let Ok(value) = r.attempt(|r| framedfeature_body(r, true))? {
             return Ok(value);
         }
-        r.restore(snapshot);
     }
     framedfeature_body(r, false)
 }
@@ -8104,11 +8093,14 @@ pub(crate) fn mirrorsolid(r: &mut Reader<'_>) -> Res<V> {
     if r.u32()? > 1 {
         return Err(bad("mirror body flag"));
     }
-    r.st.sk.set_mirror(true);
     let plane_at = r.p;
-    let plane = r.ptr(None);
-    r.st.sk.set_mirror(false);
-    let plane = plane?;
+    let plane = super::with_flag(
+        r,
+        |st| st.sk.mirror(),
+        |st, v| st.sk.set_mirror(v),
+        true,
+        |r| r.ptr(None),
+    )?;
     let mirror_index = if let (V::Str(name), Some(plane)) = (n.get("name"), r.entity_from(plane_at))
     {
         let idx = r.mirrors.len();
@@ -9711,18 +9703,21 @@ pub(crate) fn posgroupfolder(r: &mut Reader<'_>) -> Res<V> {
     r.skip(r.zero_run(r.p, r.len()));
     let count = r.u16()?;
     let mut items = Vec::new();
-    let outer = std::mem::replace(&mut r.st.reference.mate_reference, true);
-    for _ in 0..count {
-        if !objat(r, r.p) {
-            break;
-        }
-        let item = r.ptr(None);
-        if item.is_err() {
-            r.st.reference.mate_reference = outer;
-        }
-        items.push(item?);
-    }
-    r.st.reference.mate_reference = outer;
+    super::with_flag(
+        r,
+        |st| st.reference.mate_reference,
+        |st, v| st.reference.mate_reference = v,
+        true,
+        |r| {
+            for _ in 0..count {
+                if !objat(r, r.p) {
+                    break;
+                }
+                items.push(r.ptr(None)?);
+            }
+            Ok(())
+        },
+    )?;
     n.set("configuration", V::Str(configuration));
     n.set("items", V::from(items));
     Ok(n)
