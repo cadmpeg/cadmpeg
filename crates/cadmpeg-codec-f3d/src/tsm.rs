@@ -27,7 +27,7 @@ use crate::loss::F3dLossCode;
 pub(crate) mod user_knots;
 
 pub(crate) const ENTRY_MARKER: &str = "/TSplines.BlobParts/";
-use crate::design::parameters::DESIGN_LENGTH_TO_MILLIMETRE as CAGE_COORDINATE_SCALE;
+use cadmpeg_f3d_native::records::DESIGN_LENGTH_TO_MILLIMETRE as CAGE_COORDINATE_SCALE;
 const SYMMETRY_FRAME_EPS: f64 = 1.0e-9;
 const UNIT_GRIP_WEIGHT_EPS: f64 = 1.0e-12;
 
