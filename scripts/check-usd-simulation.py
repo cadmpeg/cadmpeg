@@ -5,17 +5,17 @@
 Each scene in ``crates/cadmpeg-codec-usd/tests/simulation`` states a physical
 relation, such as a gear ratio. The check simulates the scene as authored and
 as cadmpeg writes it, verifies the relation in both runs, and verifies that
-the two runs agree. Each CAD assembly in ``CAD_CASES`` is converted with
-``--simulation``, and the check verifies the motion that the joints leave. Newton
-simulates it with the MuJoCo solver, which holds the joints of an articulation
-exactly. It is a manual check: it needs a simulator, not CI.
+the two runs agree. ``COUPLED`` puts other couplings into one of the scenes. Each
+CAD assembly in ``CAD_CASES`` is converted with ``--simulation``, and the check
+verifies the motion that the joints leave. Newton simulates it with the MuJoCo
+solver, which holds the joints of an articulation exactly. It is a manual check: it needs a simulator, not CI.
 
 Run it with an interpreter that has the engine installed, on the CPU. The
 PhysX engine runs with these versions; ovphysx 0.8 and ovstage 0.4 changed the
 stage population API that the script calls:
 
     pip install ovphysx==0.7.0.74035321 ovstage==0.3.0.1791986420 \
-        physx-usd-schemas==25.11.2.72696984   # --engine physx
+        physx-usd-schemas==25.11.2.72696984 newton-usd-schemas==0.9.0   # --engine physx
     pip install "newton[sim,importers]"     # --engine newton
 
     python scripts/check-usd-simulation.py --engine physx
@@ -23,6 +23,7 @@ stage population API that the script calls:
 """
 
 import argparse
+import json
 import math
 import pathlib
 import re
@@ -79,7 +80,13 @@ CASES = [
 ]
 
 
-FREELY = 9.81 * STEP * STEP * round(1.0 / STEP) * (round(1.0 / STEP) + 1) / 2.0
+def linked(result, turning, sliding, ratio):
+    travel = result[sliding]["position"][2] - result[sliding]["start"][2]
+    turned = result[turning]["turned"]
+    failures = [] if travel < -RUN_TOLERANCE else [f"{sliding} moved by {travel} m, not down"]
+    return failures + (
+        [] if close(turned, ratio * travel) else [f"{turning} turned by {turned:.3f} degrees at {travel:.5f} m"]
+    )
 
 
 def held(result, falls, placed=True):
@@ -101,38 +108,110 @@ def held(result, falls, placed=True):
 
 # The axis of each joint is vertical. Gravity turns no hinge, and a slider falls
 # to its limit, which is 11 mm below the place where its file saves it.
+# (source, bodies, relation, seconds).
 CAD_CASES = [
     (
         "f3d/joint_revolute_angle_offset_limits.f3d",
         ["/Occurrence", "/Occurrence_1"],
         lambda result: held(result, {}),
+        1.0,
     ),
     (
         "f3d/joint_slider_offset_limits.f3d",
         ["/Occurrence", "/Occurrence_1"],
         lambda result: held(result, {"/Occurrence_1": 0.011}),
+        1.0,
     ),
     (
         "f3d/joint_revolute_limits.f3d",
         ["/World/Occurrence"],
         lambda result: held(result, {}),
+        1.0,
     ),
     (
         "f3d/component_insert_moved_by_joint.f3z",
         ["/Occurrence", "/Occurrence_1", "/Occurrence_2", "/Occurrence_3"],
         lambda result: held(result, {}),
+        1.0,
     ),
+    # The slider turns the hinge as it falls. PhysX limits the speed of a body to
+    # 100 radians per second, which this hinge has after 0.12 seconds.
     (
         "f3d/motion_link_revolute_slider.f3d",
         ["/Occurrence", "/Occurrence_1", "/Occurrence_2"],
-        lambda result: held(result, {"/Occurrence_2": FREELY}),
+        lambda result: linked(result, "/Occurrence_1", "/Occurrence_2", 30.0 / 0.005),
+        0.1,
     ),
     (
         "f3d/occurrence_ground_pin_nested.f3d",
         ["/Occurrence", "/Occurrence_1/Occurrence", "/Occurrence_1/Occurrence_1"],
         lambda result: held(result, {}, placed=False),
+        1.0,
     ),
 ]
+
+
+def literal(value):
+    return {"kind": "literal", "value": value}
+
+
+def linear(second, ratio, offset):
+    axes = [{"kind": kind, "axis": "z"} for kind in ("rotation", second)]
+    return {"kind": "linear", "value": {"axes": axes, "ratio": ratio, "offset": offset}}
+
+
+# In ``coupled.usda`` a motor turns the leader. The second hinge starts at 30
+# degrees and the slide at 50 mm. Each row states a coupling to each of them, as
+# CADIR records it, with its rate in degrees or metres per degree. The first row
+# is what the scene states.
+COUPLED = [
+    ("gear, rack", None, -2.0, 0.1 / 90.0),
+    (
+        "belt, screw",
+        [
+            {"kind": "belt", "value": {"radii": [literal(20.0), literal(10.0)]}},
+            {"kind": "screw", "value": {"pitch": literal(-400.0)}},
+        ],
+        2.0,
+        -0.4 / 360.0,
+    ),
+    (
+        "linear",
+        [linear("rotation", -0.5, math.radians(30.0)), linear("translation", 200.0 / math.pi, 50.0)],
+        -0.5,
+        0.1 / 90.0,
+    ),
+]
+
+
+def couple(document, couplings):
+    """Replaces the couplings of a CADIR document, the one to the hinge first."""
+    joints = [value for value in objects(document) if "coupling" in value]
+    joints.sort(key=lambda joint: joint["coupling"]["kind"])
+    for joint, coupling in zip(joints, couplings, strict=True):
+        joint["coupling"] = coupling
+
+
+def objects(value):
+    if isinstance(value, dict):
+        yield value
+    children = value.values() if isinstance(value, dict) else value if isinstance(value, list) else ()
+    for child in children:
+        yield from objects(child)
+
+
+def coupled(result, turn, travel):
+    leader = result["/World/Leader"]["turned"]
+    follower = result["/World/Follower"]["heading"] + result["/World/Follower"]["turned"]
+    slid = result["/World/Slide"]["position"][2]
+    failures = [] if leader > 45.0 else [f"the leader turned by {leader:.3f} degrees"]
+    for name, found, expected in [
+        ("follower", follower, 30.0 + turn * leader),
+        ("slide", slid, 0.05 + travel * leader),
+    ]:
+        if not close(found, expected):
+            failures.append(f"the {name} is at {found:.5f}, not at {expected:.5f}")
+    return failures
 
 
 def close(found, expected):
@@ -144,21 +223,24 @@ def meters_per_unit(path):
     return float(match.group(1)) if match else 0.01
 
 
-def z_angle(qz, qw):
-    return math.degrees(2.0 * math.atan2(qz, qw))
+def heading(qx, qy, qz, qw):
+    """The angle about z of the x axis of a body."""
+    return math.degrees(math.atan2(2.0 * (qx * qy + qw * qz), 1.0 - 2.0 * (qy * qy + qz * qz)))
 
 
 class Tracker:
-    """Accumulates the rotation about z of each body across steps."""
+    """Accumulates the rotation about z of each body from its start pose."""
 
-    def __init__(self, count):
-        self.previous = [None] * count
-        self.turned = [0.0] * count
+    def __init__(self, start):
+        self.start = [heading(*pose[3:7]) for pose in start]
+        self.previous = list(self.start)
+        self.turned = [0.0] * len(self.previous)
 
-    def update(self, index, angle):
-        if self.previous[index] is not None:
+    def update(self, poses):
+        for index, pose in enumerate(poses):
+            angle = heading(*pose[3:7])
             self.turned[index] += (angle - self.previous[index] + 180.0) % 360.0 - 180.0
-        self.previous[index] = angle
+            self.previous[index] = angle
 
 
 def simulate_physx(path, seconds, bodies):
@@ -166,12 +248,14 @@ def simulate_physx(path, seconds, bodies):
 
     import numpy as np
     import ovstage
-    from ovphysx import PhysX
+    from ovphysx import PhysX, newton_schema_root
     from ovphysx.samples.python_samples.schema_support import physx_schema_paths
     from ovphysx.types import TensorType
 
     if not getattr(simulate_physx, "registered", False):
-        ovstage.population.register_usd_schemas([str(p) for p in physx_schema_paths()])
+        # Without its schema, the stage has no mimic joint of Newton.
+        schemas = [*physx_schema_paths(), newton_schema_root()]
+        ovstage.population.register_usd_schemas([str(path) for path in schemas])
         PhysX.set_cpu_mode(True)
         simulate_physx.registered = True
     physx = PhysX()
@@ -186,20 +270,20 @@ def simulate_physx(path, seconds, bodies):
         poses = np.zeros(binding.shape, dtype=np.float32)
         binding.read(poses)
         start, first = poses.copy(), None
-        tracker = Tracker(len(bodies))
+        tracker = Tracker(start)
         for _ in range(round(seconds / STEP)):
             physx.step_sync(STEP)
             binding.read(poses)
             # A joint that starts elsewhere moves its parts in the first step.
             first = poses.copy() if first is None else first
-            for index, pose in enumerate(poses):
-                tracker.update(index, z_angle(pose[5], pose[6]))
+            tracker.update(poses)
         order = list(binding.prim_paths)
         result = {
             name: {
                 "position": [float(v) for v in poses[order.index(name)][:3]],
                 "start": [float(v) for v in start[order.index(name)][:3]],
                 "displaced": displacement(start[order.index(name)], first[order.index(name)]),
+                "heading": tracker.start[order.index(name)],
                 "turned": tracker.turned[order.index(name)],
             }
             for name in bodies
@@ -226,7 +310,9 @@ def simulate_newton(path, seconds, bodies, solver="SolverXPBD"):
     import newton
 
     builder = newton.ModelBuilder()
-    # Newton reads the start of a joint only through its PhysX resolver.
+    # Newton reads a tendon only with the attributes of MuJoCo, and the start of
+    # a joint only through its PhysX resolver.
+    newton.solvers.SolverMuJoCo.register_custom_attributes(builder)
     builder.add_usd(
         str(path),
         schema_resolvers=[newton.usd.SchemaResolverNewton(), newton.usd.SchemaResolverPhysx()],
@@ -235,22 +321,22 @@ def simulate_newton(path, seconds, bodies, solver="SolverXPBD"):
     solver = getattr(newton.solvers, solver)(model)
     state, next_state, control = model.state(), model.state(), model.control()
     labels = list(model.body_label)
-    tracker = Tracker(len(labels))
     authored = model.body_q.numpy().copy()
     newton.eval_fk(model, model.joint_q, model.joint_qd, state)
     start = state.body_q.numpy().copy()
+    tracker = Tracker(start)
     for _ in range(round(seconds / STEP)):
         state.clear_forces()
         solver.step(state, next_state, control, None, STEP)
         state, next_state = next_state, state
-        for index, pose in enumerate(state.body_q.numpy()):
-            tracker.update(index, z_angle(pose[5], pose[6]))
+        tracker.update(state.body_q.numpy())
     poses = state.body_q.numpy()
     return {
         name: {
             "position": [float(v) for v in poses[labels.index(name)][:3]],
             "start": [float(v) for v in start[labels.index(name)][:3]],
             "displaced": displacement(authored[labels.index(name)], start[labels.index(name)]),
+            "heading": tracker.start[labels.index(name)],
             "turned": tracker.turned[labels.index(name)],
         }
         for name in bodies
@@ -286,6 +372,7 @@ def main():
     parser.add_argument("--cadmpeg", default=str(ROOT / "target/release/cadmpeg"))
     args = parser.parse_args()
     simulate = simulate_physx if args.engine == "physx" else simulate_newton
+    solver = ["SolverMuJoCo"] if args.engine == "newton" else []
     failures = 0
     with tempfile.TemporaryDirectory() as scratch:
         for scene, seconds, bodies, relation, engines in CASES:
@@ -307,12 +394,24 @@ def main():
                     if max(deltas) > RUN_TOLERANCE:
                         problems.append(f"{name}: the round trip differs from the source by {max(deltas):.2e}")
             failures += report(args.engine, f"{scene} ({', '.join(sorted(runs))})", problems)
-        for source, bodies, relation in CAD_CASES:
+        for name, couplings, turn, travel in COUPLED:
+            # USD keeps a layer that it opened, by its path.
+            document, written = (
+                pathlib.Path(scratch) / f"{name.replace(', ', '_')}.{end}" for end in ("cadir.json", "usda")
+            )
+            convert(args.cadmpeg, SCENES / "coupled.usda", document)
+            if couplings:
+                stated = json.loads(document.read_text())
+                couple(stated, couplings)
+                document.write_text(json.dumps(stated))
+            convert(args.cadmpeg, document, written)
+            result = simulate(written, 1.0, ["/World/Leader", "/World/Follower", "/World/Slide"], *solver)
+            failures += report(args.engine, f"coupled.usda ({name})", coupled(result, turn, travel))
+        for source, bodies, relation, seconds in CAD_CASES:
             written = (pathlib.Path(scratch) / source).with_suffix(".usda")
             written.parent.mkdir(exist_ok=True)
             convert(args.cadmpeg, ROOT / "corpus" / source, written, "--simulation")
-            solver = ["SolverMuJoCo"] if args.engine == "newton" else []
-            result = simulate(written, 1.0, bodies, *solver)
+            result = simulate(written, seconds, bodies, *solver)
             failures += report(args.engine, source, relation(result))
     sys.exit(1 if failures else 0)
 

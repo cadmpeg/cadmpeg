@@ -1221,6 +1221,18 @@ CADIR decision: in a document with an articulation, `physics:body0` of a joint i
 
 CADIR decision: the prims stand where the document places them, and the limits of a joint count from the place where its frames coincide. A joint that is not at zero in the document states its coordinate there: `PhysicsJointStateAPI:<instance>` with `state:<instance>:physics:position`, with the instance `angular` for a revolute joint, `linear` for a prismatic joint, and the name of the axis for another joint (§16.8). A joint that leaves more than one rotation states no angle. A joint whose source states a position keeps that one. Newton reads the position through its PhysX resolver only (`schema_resolvers=[SchemaResolverNewton(), SchemaResolverPhysx()]`); without it, each joint starts at zero.
 
+CADIR decision: a coupling is written once for each engine, because no form works in both. PhysX reads the gear prim or the rack-and-pinion prim. Newton ignores these prims.
+
+| Coupling | PhysX | Newton |
+| --- | --- | --- |
+| two rotations: a gear, a belt, a linear relation | `PhysxPhysicsGearJoint` | `NewtonMimicAPI` on the joint that follows (§16.9) |
+| a rotation and a translation: a rack and pinion, a screw, a linear relation | `PhysxPhysicsRackAndPinionJoint` | a prim `MjcTendon` (§16.9) |
+| two translations: a linear relation | `NewtonMimicAPI` on the joint that follows | the same |
+
+Each joint that follows names a leader that follows no other joint, because Newton refuses a chain. Couplings that connect joints in a row thus name one leader: a joint with a drive, or else the first joint. A joint in another articulation than its leader takes no `NewtonMimicAPI` and no tendon. A joint for which the source states a mimic schema keeps that one. A cam, and a coupling whose source names no joints, are not written.
+
+The gear prim and the rack-and-pinion prim hold positions without an offset: both joints are at zero together. A joint that follows is thus written with its zero at the place that it has where its leader is at zero. Its first frame is moved there, and its limits, its drive targets, and its stated coordinate count from there. The bodies stand where the document places them. A joint for which the source states a coordinate, and a joint that a mimic schema of the source names as its leader, keep their zero.
+
 The frames of a coupling joint do not change the coupling. Each relationship of a coupling joint targets exactly one joint of its type. `physics:axis` is `X` (unauthored value), `Y`, or `Z`. `physics:lowerLimit` and `physics:upperLimit` (float, unauthored values `-inf` and `inf`) bound the motion: degrees for a revolute joint and lengths for a prismatic joint.
 
 | Attribute | Type | Unauthored value | Meaning |
@@ -1289,6 +1301,8 @@ The unit of an attribute of a joint can depend on the degree of freedom it acts 
 
 A relationship of a PhysX schema, such as `physxMimicJoint:*:referenceJoint`, targets a joint or a rigid body.
 
+CADIR decision: `PhysxMimicJointAPI` is written only where the source states it. PhysX replaces it with `NewtonMimicAPI`, which it reads when the Newton schemas are registered and the joint that follows has finite limits.
+
 ### 16.9 Newton and MuJoCo schemas
 
 The Newton API schemas state the parameters of the Newton solver, in the namespace `newton:`. The MuJoCo API schemas state the parameters of the MuJoCo solver, in the namespace `mjc:`. A prim can apply more than one schema of a namespace. A property in the namespace belongs to the applied schema that defines it. `NewtonArticulationRootAPI` applies `PhysicsArticulationRootAPI` as a built-in schema, `MjcJointAPI` applies `NewtonJointAPI`, and `MjcEqualityJointAPI` applies `NewtonMimicAPI`: a prim that applies one of these schemas also applies its built-in schema and has the properties of both.
@@ -1301,6 +1315,10 @@ The Newton API schemas state the parameters of the Newton solver, in the namespa
 | `NewtonMimicAPI` | a joint | `newton:mimicEnabled` (bool), `newton:mimicJoint` (relationship), `newton:mimicCoef0`, `newton:mimicCoef1` (float) |
 | `MjcEqualityJointAPI` | a joint | `mjc:solref`, `mjc:solimp` (uniform double[]) |
 | `MjcJointAPI` | a joint | `mjc:armature`, `mjc:frictionloss` (uniform double) |
+
+A prim `MjcTendon` with `uniform token mjc:type = "fixed"` states a length: the sum over the joints of `rel mjc:path` of each joint position times its coefficient in `uniform double[] mjc:path:coef`. A rotation is in radians. `uniform double mjc:range:min` and `mjc:range:max` bound the length where `uniform token mjc:limited` is `true`. Newton reads the prim after `SolverMuJoCo.register_custom_attributes(builder)`.
+
+CADIR decision: a tendon holds a rotation and a translation at `follower − rate · leader = offset`, within 10⁻⁶ on each side, because MuJoCo refuses a range without width. A tendon is not read. A `NewtonMimicAPI` between a rotation and a translation is not written: Newton applies `newton:mimicCoef1` to radians and PhysX applies it to degrees.
 
 Units are in layer units (§16.1). The joint type names the degree of freedom as in §16.8. An angle of a Newton attribute is in degrees.
 

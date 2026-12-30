@@ -31,6 +31,7 @@ use cadmpeg_ir::ids::{
 use cadmpeg_ir::physics::{
     Articulation, Collider, ColliderShape, PhysicsScene, PhysicsTarget, RigidBody,
 };
+use cadmpeg_ir::queries::followers::{applied_coupling, coupled};
 use cadmpeg_ir::queries::joint_sides::JointSides;
 use cadmpeg_ir::queries::joint_trees::{applied_motion, joint_trees, JointTree};
 use cadmpeg_ir::queries::placed::EnumerationFailure;
@@ -290,6 +291,22 @@ fn add_joints(ir: &mut CadIr, assembly: &Assembly, losses: &mut Vec<LossNote>) {
                 fixed.insert(part);
             }
             _ => {}
+        }
+    }
+    // A solver couples two joints of one articulation only.
+    for feature in &ir.design.features {
+        let joints = applied_coupling(feature).and_then(|(_, joints)| coupled(ir, joints?));
+        let Some([first, second]) = joints else {
+            continue;
+        };
+        let part = |feature| {
+            let (joint, _) = applied_motion(feature)?;
+            let pair = sides.of(feature, joint)?;
+            pair.into_iter()
+                .find_map(|side| of.get(side.component?).copied())
+        };
+        if let (Some(first), Some(second)) = (part(first), part(second)) {
+            connected.push([first, second]);
         }
     }
     let ends = connected.iter().enumerate();
