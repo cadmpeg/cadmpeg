@@ -664,11 +664,32 @@ pub(super) fn delete_faces(mut reader: Reader<'_>) -> FeatureOperation {
     }))
 }
 
+/// A face replacement. Its object names the replaced faces and then the surface
+/// bodies that replace them.
 pub(super) fn replace_faces(mut reader: Reader<'_>) -> FeatureOperation {
-    FeatureOperation::ReplaceFaces(Box::new(ReplaceFaces::new(
-        reader.unread_picks("the replaced faces"),
-        reader.unread_picks("the replacing faces"),
-    )))
+    let entities = reader.context.read.walked_entities(reader.record);
+    let entities = entities.unwrap_or_default();
+    let count = entities
+        .iter()
+        .take_while(|entity| entity.names_face())
+        .count();
+    let (faces, surfaces) = entities.split_at(count);
+    let faces = faces.iter().map(|face| reader.entity(face));
+    let faces = named(faces).filter(|_| count != 0);
+    let bodies = surfaces.iter().map(|surface| match surface {
+        WalkedEntity::Body(_) | WalkedEntity::BodyBy(_) => reader.reached(surface),
+        _ => None,
+    });
+    let bodies = named(bodies).filter(|_| !surfaces.is_empty());
+    let (faces, replacement) = if let (Some(faces), Some(bodies)) = (faces, bodies) {
+        (reader.selection(faces), reader.selection(bodies))
+    } else {
+        (
+            reader.unread_picks("the replaced faces"),
+            reader.unread_picks("the replacing faces"),
+        )
+    };
+    FeatureOperation::ReplaceFaces(Box::new(ReplaceFaces::new(faces, replacement)))
 }
 
 /// The offset of faces in place that a face move of the kind states: along the

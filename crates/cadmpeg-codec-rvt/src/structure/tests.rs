@@ -178,6 +178,7 @@ fn link_transform_rotation_mirror_and_attached_nesting_place_once() {
             load_state: Some("Unloaded".to_owned()),
             ..ExternalFileReference::default()
         }],
+        encoding_replaced: false,
     };
 
     let ctx = decode_ctx();

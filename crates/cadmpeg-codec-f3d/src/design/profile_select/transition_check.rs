@@ -505,10 +505,10 @@ fn of_open_group(
     let mut entries = entries.into_iter();
     let mut stored = Stored::default();
     let mut selected_rings = Vec::new();
-    for member in member_selections(group, selection.paths.profile_curves) {
-        let Some(member) = member else {
-            return Ok(None);
-        };
+    let Some(members) = member_selections(group, selection.paths.profile_curves) else {
+        return Ok(None);
+    };
+    for member in members {
         for group in &member.groups {
             let parts = std::iter::once(&group.region).chain(&group.further);
             for (position, loops) in parts.enumerate() {

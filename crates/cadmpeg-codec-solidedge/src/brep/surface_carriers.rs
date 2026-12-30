@@ -9,7 +9,7 @@ use crate::loss::SolidEdgeLossCode;
 use crate::units::MM_PER_M;
 use cadmpeg_core::decode::DecodeContext;
 use cadmpeg_core::CodecError;
-use cadmpeg_ir::eval::swept::{walk_offset_lineage, OffsetStep};
+use cadmpeg_ir::eval::swept::{walk_offset_lineage, OffsetStep, MAX_OFFSET_DEPTH};
 use cadmpeg_ir::geometry::blends::{BlendCrossSection, BlendRadiusLaw};
 use cadmpeg_ir::geometry::procedural_surfaces::ProceduralSurfaceDefinition;
 use cadmpeg_ir::geometry::surface_payloads::{BlendSurfacePayload, OffsetSurfaceConstruction};
@@ -28,10 +28,8 @@ use cadmpeg_parasolid::xt::topology;
 use std::collections::{BTreeMap, BTreeSet};
 use std::convert::Infallible;
 
-// resource-cap: MAX_OFFSET_LINKS = 2
-const MAX_OFFSET_LINKS: usize = 32;
 // resource-cap: MAX_OFFSET_LINEAGE_STEPS = 2
-const MAX_OFFSET_LINEAGE_STEPS: usize = MAX_OFFSET_LINKS + 1;
+const MAX_OFFSET_LINEAGE_STEPS: usize = MAX_OFFSET_DEPTH + 1;
 const EPS_EQUAL_RADII: f64 = 1.0e-9;
 
 pub(super) fn admit_procedural_surface(
@@ -210,7 +208,7 @@ fn construction_surface_inner(
             Some(SolvedSurfaceGeometry::Unknown { .. })
         ));
     }
-    if depth >= MAX_OFFSET_LINKS {
+    if depth >= MAX_OFFSET_DEPTH {
         return Ok(false);
     }
     let next_depth = depth

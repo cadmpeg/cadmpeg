@@ -1,5 +1,6 @@
 // SPDX-License-Identifier: Apache-2.0
 //! Source annotations and retained native records produced during decode.
+#![cfg_attr(not(test), deny(clippy::arithmetic_side_effects))]
 
 #[cfg(feature = "schema")]
 use schemars::JsonSchema;
@@ -181,13 +182,15 @@ impl DecodeSidecar {
         annotations: &Annotations,
     ) -> Result<(), crate::hash::finite_json::CanonicalJsonError> {
         let workers = cadmpeg_core::parallelism();
-        let map_entries = annotations.provenance.len()
-            + annotations.exactness().len()
-            + fidelity.retained_records.len();
+        let map_entries = annotations
+            .provenance
+            .len()
+            .checked_add(annotations.exactness().len())
+            .and_then(|n| n.checked_add(fidelity.retained_records.len()));
         let has_large_inline = fidelity.retained_records.values().any(|record| {
             record.bytes.data().is_some() && record.bytes.byte_len() > STREAM_RETAINED_THRESHOLD
         });
-        if (workers > 1 && map_entries >= 512) || has_large_inline {
+        if (workers > 1 && map_entries.is_none_or(|n| n >= 512)) || has_large_inline {
             return write_bound_parallel(writer, ir_sha256, report, fidelity, annotations, workers);
         }
         Self::write_bound_serial(writer, ir_sha256, report, fidelity, annotations)
@@ -540,7 +543,11 @@ impl RetainedSourceRecord {
     /// Returns the exclusive end offset admitted by construction.
     #[must_use]
     pub fn end_offset(&self) -> u64 {
-        self.offset + self.bytes.byte_len()
+        let mut end = self.offset;
+        if let Some(sum) = self.offset.checked_add(self.bytes.byte_len()) {
+            end = sum;
+        }
+        end
     }
 
     /// Returns the lowercase hexadecimal SHA-256 of the source bytes.
@@ -903,9 +910,19 @@ fn stream_bound_value<T: Serialize + ?Sized>(
                 self.writer.write_all(b",\n").map_err(write_err)?;
             }
             self.has_field = true;
-            let field_level = self.level + 1;
-            let mut prefix = Vec::with_capacity(2 * field_level + key.len() + 4);
-            prefix.resize(2 * field_level, b' ');
+            let field_level = self
+                .level
+                .checked_add(1_usize)
+                .ok_or_else(|| write_err(std::io::Error::other("JSON level overflow")))?;
+            let indent_bytes = field_level
+                .checked_mul(2_usize)
+                .ok_or_else(|| write_err(std::io::Error::other("JSON indent overflow")))?;
+            let prefix_cap = indent_bytes
+                .checked_add(key.len())
+                .and_then(|n| n.checked_add(4_usize))
+                .ok_or_else(|| write_err(std::io::Error::other("JSON prefix overflow")))?;
+            let mut prefix = Vec::with_capacity(prefix_cap);
+            prefix.resize(indent_bytes, b' ');
             prefix.push(b'"');
             prefix.extend_from_slice(key.as_bytes());
             prefix.extend_from_slice(b"\": ");
@@ -974,11 +991,22 @@ fn stream_bound_value<T: Serialize + ?Sized>(
             self.writer.write_all(&prefix).map_err(write_err)
         }
         fn end(self) -> Result<(), StreamErr> {
-            let mut close = Vec::with_capacity(2 * self.level + 2);
+            let indent = self
+                .level
+                .checked_mul(2_usize)
+                .ok_or_else(|| write_err(std::io::Error::other("JSON indent overflow")))?;
+            let cap = indent
+                .checked_add(2_usize)
+                .ok_or_else(|| write_err(std::io::Error::other("JSON closing buffer overflow")))?;
+            let mut close = Vec::with_capacity(cap);
             if self.has_field {
                 close.push(b'\n');
             }
-            close.resize(close.len() + 2 * self.level, b' ');
+            let new_len = close
+                .len()
+                .checked_add(indent)
+                .ok_or_else(|| write_err(std::io::Error::other("JSON closing buffer overflow")))?;
+            close.resize(new_len, b' ');
             close.push(b'}');
             self.writer.write_all(&close).map_err(write_err)
         }
@@ -1019,7 +1047,9 @@ fn write_retained_records_streaming(
     let is_streamed = |record: &RetainedSourceRecord| -> bool {
         record.bytes.data().is_some() && record.bytes.byte_len() > STREAM_RETAINED_THRESHOLD
     };
-    let entry_level = level + 1;
+    let entry_level = level
+        .checked_add(1_usize)
+        .ok_or_else(|| write_err(std::io::Error::other("JSON nesting depth overflow")))?;
     let mut run_start = 0usize;
     let total = entries.len();
     for idx in 0..total {
@@ -1035,9 +1065,11 @@ fn write_retained_records_streaming(
             workers,
         )?;
         let (key, record) = entries[idx];
-        let is_last = idx + 1 == total;
+        let is_last = idx.checked_add(1_usize) == Some(total);
         write_retained_record_streaming(writer, entry_level, key, record, !is_last, workers)?;
-        run_start = idx + 1;
+        run_start = idx
+            .checked_add(1_usize)
+            .ok_or_else(|| write_err(std::io::Error::other("entry index overflow")))?;
     }
     write_entries(
         writer,
@@ -1048,8 +1080,14 @@ fn write_retained_records_streaming(
         workers,
     )?;
 
-    let mut suffix = Vec::with_capacity(2 * level + 1);
-    suffix.resize(2 * level, b' ');
+    let indent_bytes = level
+        .checked_mul(2_usize)
+        .ok_or_else(|| write_err(std::io::Error::other("JSON indent overflow")))?;
+    let suffix_cap = indent_bytes
+        .checked_add(1_usize)
+        .ok_or_else(|| write_err(std::io::Error::other("JSON suffix overflow")))?;
+    let mut suffix = Vec::with_capacity(suffix_cap);
+    suffix.resize(indent_bytes, b' ');
     suffix.push(b'}');
     writer.write_all(&suffix).map_err(write_err)?;
     Ok(())
@@ -1079,7 +1117,11 @@ fn write_entries<K: Serialize + Sync, V: Serialize + Sync>(
                              batch: &mut PrettyBatch|
      -> Result<(), CanonicalJsonError> {
         for (idx, (key, value)) in slice.iter().enumerate() {
-            out.resize(out.len() + 2 * entry_level, b' ');
+            let indent_len = 2_usize
+                .checked_mul(entry_level)
+                .and_then(|spaces| out.len().checked_add(spaces))
+                .ok_or_else(|| write_err(std::io::Error::other("JSON indent overflow")))?;
+            out.resize(indent_len, b' ');
             batch
                 .render_serialize_at(0, out, key)
                 .map_err(CanonicalJsonError::from)?;
@@ -1087,7 +1129,7 @@ fn write_entries<K: Serialize + Sync, V: Serialize + Sync>(
             batch
                 .render_serialize_at(entry_level, out, value)
                 .map_err(CanonicalJsonError::from)?;
-            if !(is_last && idx + 1 == slice.len()) {
+            if !(is_last && idx.checked_add(1_usize) == Some(slice.len())) {
                 out.push(b',');
             }
             out.push(b'\n');
@@ -1099,9 +1141,13 @@ fn write_entries<K: Serialize + Sync, V: Serialize + Sync>(
                         mut out: Vec<u8>|
      -> Result<Vec<u8>, CanonicalJsonError> {
         out.clear();
-        let need = slice.len().checked_mul(96).unwrap_or(out.capacity());
-        if out.capacity() < need {
-            out.reserve(need - out.capacity());
+        if let Some(extra) = slice
+            .len()
+            .checked_mul(96_usize)
+            .and_then(|need| need.checked_sub(out.capacity()))
+            .filter(|&extra| extra > 0)
+        {
+            out.reserve(extra);
         }
         let mut batch = PrettyBatch::new(JsonFloats::Canonical);
         render_chunk_into(slice, is_last, &mut out, &mut batch)?;
@@ -1111,13 +1157,16 @@ fn write_entries<K: Serialize + Sync, V: Serialize + Sync>(
     let chunks: Vec<&[(&K, &V)]> = entries.chunks(chunk_size).collect();
     let total_chunks = chunks.len();
     if total_chunks < 2 || workers <= 1 {
-        let mut out = Vec::with_capacity(chunk_size * 96);
+        let cap = chunk_size
+            .checked_mul(96_usize)
+            .ok_or_else(|| write_err(std::io::Error::other("chunk buffer size overflow")))?;
+        let mut out = Vec::with_capacity(cap);
         let mut batch = PrettyBatch::new(JsonFloats::Canonical);
         for (ci, chunk) in chunks.iter().enumerate() {
             out.clear();
             render_chunk_into(
                 chunk,
-                is_last && ci + 1 == total_chunks,
+                is_last && ci.checked_add(1_usize) == Some(total_chunks),
                 &mut out,
                 &mut batch,
             )?;
@@ -1128,11 +1177,14 @@ fn write_entries<K: Serialize + Sync, V: Serialize + Sync>(
     let pool_cap = workers.min(total_chunks);
     let pool = std::sync::Mutex::new(Vec::<Vec<u8>>::with_capacity(pool_cap));
     let mut outcome: Result<(), CanonicalJsonError> = Ok(());
+    let window_items = workers
+        .checked_mul(2_usize)
+        .ok_or_else(|| write_err(std::io::Error::other("stream window size overflow")))?;
     stream(
         total_chunks,
         pool_cap,
         Window {
-            items: 2 * workers,
+            items: window_items,
             weight: 16 << 20,
         },
         |at| {
@@ -1141,7 +1193,11 @@ fn write_entries<K: Serialize + Sync, V: Serialize + Sync>(
                 .unwrap_or_else(std::sync::PoisonError::into_inner)
                 .pop()
                 .unwrap_or_default();
-            render_chunk(chunks[at], is_last && at + 1 == total_chunks, spare)
+            render_chunk(
+                chunks[at],
+                is_last && at.checked_add(1_usize) == Some(total_chunks),
+                spare,
+            )
         },
         |res| res.as_ref().map_or(0, Vec::len),
         |_at, res| match res {
@@ -1186,37 +1242,49 @@ fn write_retained_record_streaming(
     let write_err = |e: std::io::Error| {
         CanonicalJsonError::from(cadmpeg_core::finite_json::FiniteJsonError::Write(e))
     };
-    let field_level = entry_level + 1;
-    let inner_level = field_level + 1;
+    let field_level = entry_level
+        .checked_add(1_usize)
+        .ok_or_else(|| write_err(std::io::Error::other("JSON level overflow")))?;
+    let inner_level = field_level
+        .checked_add(1_usize)
+        .ok_or_else(|| write_err(std::io::Error::other("JSON level overflow")))?;
     let Some(data) = record.bytes.data() else {
         return Err(write_err(std::io::Error::other(
             "expected inline retained bytes for streaming write",
         )));
     };
+    let indent = |buf: &mut Vec<u8>, indent_level: usize| -> Result<(), CanonicalJsonError> {
+        let target = indent_level
+            .checked_mul(2_usize)
+            .and_then(|spaces| buf.len().checked_add(spaces))
+            .ok_or_else(|| write_err(std::io::Error::other("JSON indent overflow")))?;
+        buf.resize(target, b' ');
+        Ok(())
+    };
     let mut head = Vec::with_capacity(256);
-    head.resize(2 * entry_level, b' ');
+    indent(&mut head, entry_level)?;
     render_pretty_at(0, JsonFloats::Canonical, &mut head, &|s| key.serialize(s))
         .map_err(CanonicalJsonError::from)?;
     head.extend_from_slice(b": {\n");
-    head.resize(head.len() + 2 * field_level, b' ');
+    indent(&mut head, field_level)?;
     head.extend_from_slice(b"\"stream\": ");
     render_pretty_at(field_level, JsonFloats::Canonical, &mut head, &|s| {
         record.stream.serialize(s)
     })
     .map_err(CanonicalJsonError::from)?;
     head.extend_from_slice(b",\n");
-    head.resize(head.len() + 2 * field_level, b' ');
+    indent(&mut head, field_level)?;
     head.extend_from_slice(b"\"offset\": ");
     render_pretty_at(field_level, JsonFloats::Canonical, &mut head, &|s| {
         record.offset.serialize(s)
     })
     .map_err(CanonicalJsonError::from)?;
     head.extend_from_slice(b",\n");
-    head.resize(head.len() + 2 * field_level, b' ');
+    indent(&mut head, field_level)?;
     head.extend_from_slice(b"\"bytes\": {\n");
-    head.resize(head.len() + 2 * inner_level, b' ');
+    indent(&mut head, inner_level)?;
     head.extend_from_slice(b"\"kind\": \"inline\",\n");
-    head.resize(head.len() + 2 * inner_level, b' ');
+    indent(&mut head, inner_level)?;
     head.extend_from_slice(b"\"data\": \"");
     writer.write_all(&head).map_err(write_err)?;
 
@@ -1224,16 +1292,16 @@ fn write_retained_record_streaming(
 
     let mut tail = Vec::with_capacity(128);
     tail.extend_from_slice(b"\"\n");
-    tail.resize(tail.len() + 2 * field_level, b' ');
+    indent(&mut tail, field_level)?;
     tail.extend_from_slice(b"},\n");
-    tail.resize(tail.len() + 2 * field_level, b' ');
+    indent(&mut tail, field_level)?;
     tail.extend_from_slice(b"\"untyped\": ");
     render_pretty_at(field_level, JsonFloats::Canonical, &mut tail, &|s| {
         cadmpeg_core::distinct_keys::set::serialize(&record.untyped, s)
     })
     .map_err(CanonicalJsonError::from)?;
     tail.push(b'\n');
-    tail.resize(tail.len() + 2 * entry_level, b' ');
+    indent(&mut tail, entry_level)?;
     tail.push(b'}');
     if trailing_comma {
         tail.push(b',');
@@ -1260,10 +1328,19 @@ fn write_map_parallel<K: Serialize + Sync, V: Serialize + Sync>(
     }
     writer.write_all(b"{\n").map_err(write_err)?;
 
-    write_entries(writer, level + 1, entries, true, chunk_size, workers)?;
+    let entry_level = level
+        .checked_add(1_usize)
+        .ok_or_else(|| write_err(std::io::Error::other("JSON level overflow")))?;
+    write_entries(writer, entry_level, entries, true, chunk_size, workers)?;
 
-    let mut suffix = Vec::with_capacity(2 * level + 1);
-    suffix.resize(2 * level, b' ');
+    let indent_bytes = level
+        .checked_mul(2_usize)
+        .ok_or_else(|| write_err(std::io::Error::other("JSON indent overflow")))?;
+    let suffix_cap = indent_bytes
+        .checked_add(1_usize)
+        .ok_or_else(|| write_err(std::io::Error::other("JSON suffix overflow")))?;
+    let mut suffix = Vec::with_capacity(suffix_cap);
+    suffix.resize(indent_bytes, b' ');
     suffix.push(b'}');
     writer.write_all(&suffix).map_err(write_err)?;
     Ok(())

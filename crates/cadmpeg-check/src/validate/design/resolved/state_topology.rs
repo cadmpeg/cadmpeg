@@ -12,6 +12,8 @@
 //! the next region. A pass in which the rules stop at their work limit or
 //! fail runs again on the calling thread, which reads the whole state there.
 
+#![cfg_attr(not(test), deny(clippy::arithmetic_side_effects))]
+
 use std::collections::{HashSet, VecDeque};
 use std::panic::AssertUnwindSafe;
 use std::sync::{Condvar, Mutex, PoisonError};
@@ -308,7 +310,9 @@ impl<'a> Checks<'_, '_, '_, 'a> {
             caches,
             region,
         };
-        self.sent += 1;
+        if let Some(next) = self.sent.checked_add(1_usize) {
+            self.sent = next;
+        }
         if let Some(job) = worker_queue.shared.try_push(job) {
             worker_queue
                 .inline_done
@@ -385,7 +389,8 @@ impl<'c, 'd> StateRules<'c, 'd> {
                     .append(&mut done);
             }
         };
-        let walked = cadmpeg_core::parallelism::join_pool(workers - 1, &drain, || {
+        let extra_workers = workers.checked_sub(1_usize).map_or(0_usize, |w| w);
+        let walked = cadmpeg_core::parallelism::join_pool(extra_workers, &drain, || {
             let walked = {
                 let _close = CloseOnDrop(&shared);
                 let mut checks = Checks {

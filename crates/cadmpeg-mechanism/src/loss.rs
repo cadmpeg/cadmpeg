@@ -18,8 +18,15 @@ pub(crate) enum MechanismLossCode {
     ComponentRepeated,
     /// The placement of a component mirrors or shears it.
     PlacementNotRigid,
-    /// A relation between two parts states no motion, so they move apart.
+    /// A relation between two parts states no geometry that is read, so it
+    /// holds neither of them.
     JointWithoutMotion,
+    /// A mate states a range or a value that is not read, so its parts move
+    /// further than the source lets them.
+    MateOpen,
+    /// The mates between two parts leave a motion that no joint states, so they
+    /// move apart.
+    MatesWithoutJoint,
     /// A joint names the part that it moves first, and a tree cannot hold it.
     JointOutsideTree,
     /// A stated mass covers parts that move apart from each other.
@@ -35,6 +42,8 @@ impl MechanismLossCode {
             Self::ComponentRepeated => "component.repeated",
             Self::PlacementNotRigid => "placement.not-rigid",
             Self::JointWithoutMotion => "joint.without-motion",
+            Self::MateOpen => "mate.open",
+            Self::MatesWithoutJoint => "mates.without-joint",
             Self::JointOutsideTree => "joint.outside-tree",
             Self::MassOfSeveralParts => "mass.of-several-parts",
         }

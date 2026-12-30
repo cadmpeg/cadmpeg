@@ -64,7 +64,7 @@ mod typed_regions;
 mod unnamed_split;
 mod unprofiled_curves;
 
-fn group() -> DesignConstructionOperandGroup {
+pub(super) fn group() -> DesignConstructionOperandGroup {
     DesignConstructionOperandGroup::try_from(
         cadmpeg_f3d_native::records::topology::construction::DesignConstructionOperandGroupDraft {
             paired_class_tag: "277".to_owned().try_into().unwrap(),
