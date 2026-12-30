@@ -467,6 +467,18 @@ fn counted_owner_withholds_conflicting_complete_endpoint_cycles() {
     assert!(parsed_compact_edge_endpoints(&bytes, &records).is_empty());
 }
 
+fn compact_walk_stream(tail: &[u8]) -> (Vec<u8>, [usize; 2]) {
+    let first_edge = [
+        0xb2, 0x03, 0x5e, 0x09, 0x05, 0x06, 0x20, 0x03, 0x07, 0x06, 0x30, 0x06, 0x31, 0x21,
+    ];
+    let vertex = [0xb2, 0x03, 0x5d, 0x02, 0x05, 0x03, 0x00];
+    let mut bytes = first_edge.to_vec();
+    bytes.extend_from_slice(&vertex);
+    bytes.extend_from_slice(&vertex);
+    bytes.extend_from_slice(tail);
+    (bytes, [first_edge.len(), first_edge.len() + vertex.len()])
+}
+
 #[test]
 fn compact_endpoint_walk_follows_a_deferring_chain_past_any_recursion_limit() {
     let deferring_edge = [

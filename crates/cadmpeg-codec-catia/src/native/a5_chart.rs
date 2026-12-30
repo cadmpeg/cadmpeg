@@ -13,9 +13,7 @@ use crate::families::consolidated::a5_chart::{
     a5_chart_boundaries, chart_bounds, chart_side_payload, side_operand, ChartAxis,
 };
 use crate::wire::compact_unsigned::CompactUnsigned;
-use crate::wire::records::{
-    ConsolidatedFamily, ConsolidatedRawFrame, ConsolidatedRecord, WidthCodedToken,
-};
+use crate::wire::records::{ConsolidatedFamily, ConsolidatedRawFrame, ConsolidatedRecord};
 
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 #[serde(try_from = "ChartBoundaryWire")]

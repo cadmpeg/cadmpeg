@@ -380,3 +380,24 @@ fn standard_carrier_endpoints_refuse_caller_depth() {
         assert_eq!(ctx.resource_refusal(), Some(limit));
     });
 }
+
+#[test]
+fn planar_rechart_accepts_either_motion_for_sites_on_one_line() {
+    let (target, _, _) = foreign_plane_chart_sites(0.4, [1.0, 2.0]);
+    let sites = [[0.0, 0.0], [1.0, 1.0], [2.0, 2.0]];
+    let loci = sites.map(|[u, v]| {
+        cadmpeg_ir::eval::decode::surface_point(
+            cadmpeg_ir::eval::admission::EvaluationAdmission::Standard,
+            &target,
+            u,
+            v,
+        )
+        .expect("plane")
+        .get()
+    });
+    let chart = solve_planar_chart_rechart(&sites, &loci, &target).expect("a chart");
+    for (site, image) in sites.into_iter().zip(sites) {
+        let mapped = chart.point(site);
+        assert!((mapped[0] - image[0]).hypot(mapped[1] - image[1]) < 1.0e-9);
+    }
+}

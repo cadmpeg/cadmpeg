@@ -3242,7 +3242,6 @@ mod tests {
 
     fn mapped_spline_trim(bytes: &[u8]) -> super::Trim {
         use super::*;
-        use crate::wire::bytes::AllocationReferenceEncoding;
         use crate::wire::records::consolidated_records;
 
         let records = consolidated_records(bytes);
@@ -3280,7 +3279,6 @@ mod tests {
     #[test]
     fn trim_uses_selector_stations_from_a_spline_companion() {
         use super::*;
-        use crate::wire::bytes::AllocationReferenceEncoding;
         use crate::wire::records::consolidated_records;
 
         let bytes = include_bytes!("../../../../tests/fixtures/endpoint_stations/mapped-trim.bin");
