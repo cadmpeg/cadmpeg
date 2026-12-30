@@ -1,1 +1,0 @@
-SLDASM flexible parts state the two ends of each straight edge and the plane of each flat face that their features follow. An SLDPRT extrude that ends at a flat face of another document states the plane of that face as the witness of its pick.
