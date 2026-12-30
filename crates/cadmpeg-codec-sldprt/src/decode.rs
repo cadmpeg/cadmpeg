@@ -635,10 +635,6 @@ fn decode_result(
     }
     retention.opaque_records(&unknowns, &source_fidelity.annotations);
     if ctx.depth() == DecodeDepth::Geometry {
-        body.transfer = cadmpeg_ir::report::decode::DecodeTransfer::at(
-            DecodeDepth::Geometry,
-            body.transfer.geometry_transferred(),
-        );
         retention.undelivered_design(&unknowns, &source_fidelity.annotations);
     }
     source_fidelity.attach_native_unknown_records(&mut ir, "sldprt", unknowns, ctx)?;
@@ -654,6 +650,13 @@ fn decode_result(
         &mut source_fidelity,
         &mut body.losses,
     )?;
+    let depth = if ctx.depth() == DecodeDepth::Geometry {
+        DecodeDepth::Geometry
+    } else {
+        body.transfer.depth()
+    };
+    body.transfer =
+        cadmpeg_ir::report::decode::DecodeTransfer::at(depth, ir.has_transferred_geometry());
     Ok(Decoded {
         ir,
         body,
@@ -3966,7 +3969,7 @@ fn build_ir(
     if !solid && push.mesh_count > 0 {
         pmi_losses.push(
             SldprtLossCode::TessellationDisplayWithoutGeometry.note(format!(
-                "{} DisplayLists tessellation mesh(es) transferred without B-rep geometry; ownership is unresolved and geometry_transferred is false.",
+                "{} DisplayLists tessellation mesh(es) transferred without B-rep geometry; ownership is unresolved.",
                 push.mesh_count
             )),
         );
