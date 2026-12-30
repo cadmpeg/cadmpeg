@@ -484,13 +484,12 @@ fn extrusion_form_11_cut_rejects_unreadable_lane() {
             })
             .collect()
     }
-    let lane = |id: &str, code: u32, dirty_pad: bool| {
+    let lane = |id: &str, code: u32, unreadable_token: bool| {
         let mut payload = vec![0; 40];
         payload[6..10].copy_from_slice(&code.to_le_bytes());
-        if dirty_pad {
-            payload[12] = 1;
+        if !unreadable_token {
+            payload[18..20].copy_from_slice(&0x8001u16.to_le_bytes());
         }
-        payload[18..20].copy_from_slice(&0x8001u16.to_le_bytes());
         let name = FeatureInputName {
             id: format!("{id}-name"),
             parent: id.into(),

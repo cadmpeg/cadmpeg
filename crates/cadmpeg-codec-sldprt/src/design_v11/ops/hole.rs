@@ -43,7 +43,7 @@ use crate::resolved_features::hole_profile::{
 };
 use crate::resolved_features::holes::catalog::{EndCondition, Family, HoleData, TypeEnd};
 use crate::resolved_features::holes::{
-    outlined_hole, stated_recesses, unique_thread_major_diameter, ProfileGeometry,
+    outlined_hole, stated_recesses, unique_thread_major_diameter, ProfileGeometry, ThreadMajor,
 };
 use crate::resolved_features::sketch_projection::FacePlane;
 use crate::sole::{sole, unanimous};
@@ -1252,7 +1252,7 @@ pub(super) fn thread(mut reader: Reader<'_>) -> FeatureOperation {
     let holes = holes_on_path(context, &faces);
     let hole = sole(holes.iter().copied());
     if major_diameter.is_none() {
-        if let Some((record, major)) = unique_thread_major_diameter(
+        if let ThreadMajor::One(record, major) = unique_thread_major_diameter(
             holes,
             |hole| {
                 let [_, sketch] = reader.hole_sketches(hole);

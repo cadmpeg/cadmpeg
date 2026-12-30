@@ -308,7 +308,8 @@ fn spatial_sketches_falls_through_to_vertex_lines_when_points_disagree() {
             0,
             0,
             crate::records::SketchInputKind::Point,
-        );
+        )
+        .with_test_identity(Some(1), None);
         marker.feature_ref = Some("sketch".into());
         FeatureInputLane {
             configuration: Some(number.to_string()),
@@ -371,7 +372,8 @@ fn spatial_sketches_charges_loss_on_disagreeing_vertex_lines() {
             0,
             0,
             crate::records::SketchInputKind::Point,
-        );
+        )
+        .with_test_identity(Some(1), None);
         marker.feature_ref = Some("sketch".into());
         FeatureInputLane {
             configuration: Some(number.to_string()),

@@ -529,21 +529,27 @@ fn inherited_thread_diameters(
                 .iter()
                 .chain(&selection.terminal_feature_ref)
                 .filter_map(|producer| by_id.get(producer.as_str()).copied());
-            let Some((_, major)) = unique_thread_major_diameter(
+            match unique_thread_major_diameter(
                 holes,
                 |hole| drawn_profile_of_hole(hole, &by_source, &history.features),
                 |hole| hole_data(&objects, hole).family.value(),
-            ) else {
-                continue;
-            };
-            let diameter = major.get();
-            if inherited
-                .get(thread.id.as_str())
-                .is_some_and(|existing| existing.is_none() || *existing == Some(diameter))
-            {
-                continue;
+            ) {
+                ThreadMajor::None => continue,
+                ThreadMajor::Disagree => {
+                    inherited.insert(thread.id.clone(), None);
+                    continue;
+                }
+                ThreadMajor::One(_, major) => {
+                    let diameter = major.get();
+                    if inherited
+                        .get(thread.id.as_str())
+                        .is_some_and(|existing| existing.is_none() || *existing == Some(diameter))
+                    {
+                        continue;
+                    }
+                    insert_consistent(&mut inherited, thread.id.clone(), diameter);
+                }
             }
-            insert_consistent(&mut inherited, thread.id.clone(), diameter);
         }
     }
     inherited
@@ -571,6 +577,12 @@ pub(crate) fn stated_recesses(hole: &crate::records::Feature) -> [bool; 2] {
     ]
 }
 
+pub(crate) enum ThreadMajor<'a> {
+    None,
+    One(&'a crate::records::Feature, Shown<'a, PositiveLength>),
+    Disagree,
+}
+
 /// Finds the one major diameter agreed on by the threaded `holes`, using the
 /// caller's profile and family lookups. Clears the parameter name when two
 /// distinct records agree on the same value.
@@ -580,7 +592,7 @@ pub(crate) fn unique_thread_major_diameter<'a>(
         &'a crate::records::Feature,
     ) -> Option<(&'a crate::records::Feature, DrawnHole<'a>)>,
     mut family_of: impl FnMut(&'a crate::records::Feature) -> Option<catalog::Family>,
-) -> Option<(&'a crate::records::Feature, Shown<'a, PositiveLength>)> {
+) -> ThreadMajor<'a> {
     let mut threads = holes
         .into_iter()
         .filter_map(|hole| {
@@ -596,8 +608,9 @@ pub(crate) fn unique_thread_major_diameter<'a>(
         agree
     });
     match threads.as_slice() {
-        [only] => Some(*only),
-        _ => None,
+        [] => ThreadMajor::None,
+        [only] => ThreadMajor::One(only.0, only.1),
+        _ => ThreadMajor::Disagree,
     }
 }
 

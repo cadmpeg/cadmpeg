@@ -277,14 +277,7 @@ pub(crate) fn spatial_sketches(
                     });
             let mut projected_lines = Vec::new();
             let mut valid_lines = true;
-            if !lines_agree {
-                losses.push(
-                    crate::loss::SldprtLossCode::SketchSpatialLaneDisagreement.note(format!(
-                        "spatial sketch {} omitted vertex lines because configuration lanes disagreed",
-                        node.id.as_str()
-                    )),
-                );
-            } else {
+            if lines_agree {
                 for (offsets, vertices) in lines.1.chunks_exact(2).zip(lines.2.chunks_exact(2)) {
                     let Ok(geometry) =
                         SpatialSketchGeometry::try_line_from_parts(vertices[0], vertices[1])
@@ -304,6 +297,13 @@ pub(crate) fn spatial_sketches(
                         endpoints: None,
                     });
                 }
+            } else {
+                losses.push(
+                    crate::loss::SldprtLossCode::SketchSpatialLaneDisagreement.note(format!(
+                        "spatial sketch {} omitted vertex lines because configuration lanes disagreed",
+                        node.id.as_str()
+                    )),
+                );
             }
             if !valid_lines {
                 continue;
@@ -2980,15 +2980,14 @@ fn legacy_linked_coordinates(payload: &[u8], offset: usize) -> Option<FiniteVect
                 slice_at(payload, offset, 90, 102)?,
             ],
         )
-    } else if let Some(point) =
-        tagged_point_body_with(payload, offset, false, &[0x1a]).filter(|_| {
+    } else {
+        let point = tagged_point_body_with(payload, offset, false, &[0x1a]).filter(|_| {
             slice_at(payload, offset, 74, 76) == Some(&[0; 2])
                 && slice_at(payload, offset, 76, 78) == Some(&2u16.to_le_bytes())
                 && slice_at(payload, offset, 94, 100) == Some(&[0x00, 0x00, 0xfe, 0xff, 0xff, 0xff])
                 && slice_at(payload, offset, 100, 138) == Some(&[0; 38])
                 && sketch_marker_follows(payload, offset, 146)
-        })
-    {
+        })?;
         (
             point,
             [
@@ -2996,8 +2995,6 @@ fn legacy_linked_coordinates(payload: &[u8], offset: usize) -> Option<FiniteVect
                 slice_at(payload, offset, 86, 94)?,
             ],
         )
-    } else {
-        return None;
     };
     let [first, second] = cells;
     if first[..2] != second[..2]

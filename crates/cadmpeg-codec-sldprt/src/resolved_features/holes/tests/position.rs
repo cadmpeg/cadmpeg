@@ -625,13 +625,17 @@ fn all_three_hole_profile_fallbacks_continue_past_a_tie() {
     history.features[0].ordinal = 1;
     let mut pos = reordered_sketch(&template, 15, 10, None);
     pos.source_id = FeatureSource::from_value(15);
-    let mut left = reordered_sketch(&template, 14, 20, Some("<MOD-DIAM>4.2"));
-    left.source_id = FeatureSource::from_value(14);
-    let mut right = reordered_sketch(&template, 16, 30, Some("<MOD-DIAM>5.0"));
-    right.source_id = FeatureSource::from_value(16);
+    // Two adjacent sketches both at source 16 (outside (7, 15)) tie at step 1
+    // without polluting the bounded range (7, 15) in step 2.
+    let mut adj_a = reordered_sketch(&template, 16, 20, Some("<MOD-DIAM>4.2"));
+    adj_a.id = "adj-a".into();
+    adj_a.source_id = FeatureSource::from_value(16);
+    let mut adj_b = reordered_sketch(&template, 16, 30, Some("<MOD-DIAM>5.0"));
+    adj_b.id = "adj-b".into();
+    adj_b.source_id = FeatureSource::from_value(16);
     let mut middle = reordered_sketch(&template, 11, 40, Some("<MOD-DIAM>6.0"));
     middle.source_id = FeatureSource::from_value(11);
-    history.features.extend([pos, left, right, middle]);
+    history.features.extend([pos, adj_a, adj_b, middle]);
 
     let lanes = [lane_with_position_reference(15)];
     let named = super::super::named_lanes(&lanes);
