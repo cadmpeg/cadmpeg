@@ -171,6 +171,11 @@ fn push_finding(
     });
 }
 
+const NATIVE_CONSTANT_RULE: cadmpeg_ir::report::check::RuleName =
+    cadmpeg_ir::rule_name!("f3d/validate.native-constant");
+const UNREAD_OPERAND_RULE: cadmpeg_ir::report::check::RuleName =
+    cadmpeg_ir::rule_name!("f3d/validate.operand-unread");
+
 fn push_constant_finding(
     findings: &mut Vec<Finding>,
     check: Check,
@@ -180,7 +185,7 @@ fn push_constant_finding(
     push_finding(
         findings,
         check,
-        cadmpeg_ir::rule_name!("f3d/validate.native-constant"),
+        NATIVE_CONSTANT_RULE,
         Severity::Error,
         message,
         entity,
@@ -196,7 +201,7 @@ fn push_unread_operand_finding(
     push_finding(
         findings,
         check,
-        cadmpeg_ir::rule_name!("f3d/validate.operand-unread"),
+        UNREAD_OPERAND_RULE,
         Severity::Warning,
         message,
         entity,
