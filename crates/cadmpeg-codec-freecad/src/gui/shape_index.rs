@@ -270,7 +270,8 @@ pub(super) fn displayed_shape_payload<'s>(
     }
 }
 
-pub(super) fn displayed_shape_topology<'s>(
+#[cfg(test)]
+fn displayed_shape_topology<'s>(
     object_id: &str,
     shapes: &ShapeIndex<'s>,
     indexed_name: &str,

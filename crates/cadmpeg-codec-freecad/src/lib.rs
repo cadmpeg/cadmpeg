@@ -1740,7 +1740,7 @@ struct SelectionPropertyRefs<'a, 'b> {
     referenced: &'a mut HashSet<&'b str, cadmpeg_ir::identity_hash::FastBuildHasher>,
 }
 
-impl<'a, 'b> cadmpeg_ir::design::walk::Visit<'_> for SelectionPropertyRefs<'a, 'b> {
+impl cadmpeg_ir::design::walk::Visit<'_> for SelectionPropertyRefs<'_, '_> {
     fn selection<O: cadmpeg_ir::design::selection::MemberOrder>(
         &mut self,
         selection: &cadmpeg_ir::design::selection::Selection<O>,
