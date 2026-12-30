@@ -12,6 +12,7 @@ pub(crate) enum CgrLossCode {
     DirectoryUnreadable,
     MetadataUnreadable,
     MetadataHeaderControlsOmitted,
+    PreviewUnreadable,
     BodyScanCapped,
     SceneGraphPending,
     MeshPending,
@@ -35,6 +36,10 @@ impl CgrLossCode {
             Self::MetadataHeaderControlsOmitted => (
                 "metadata.header-controls-omitted",
                 LossTaxonomy::NoncanonicalSourceSyntax,
+            ),
+            Self::PreviewUnreadable => (
+                "metadata.preview-unreadable",
+                LossTaxonomy::MetadataNotTransferred,
             ),
             Self::BodyScanCapped => ("body.scan-capped", LossTaxonomy::DecodeDiagnostic),
             Self::SceneGraphPending => (
@@ -76,6 +81,10 @@ mod tests {
             (
                 CgrLossCode::MetadataHeaderControlsOmitted,
                 "metadata.header-controls-omitted",
+            ),
+            (
+                CgrLossCode::PreviewUnreadable,
+                "metadata.preview-unreadable",
             ),
             (CgrLossCode::BodyScanCapped, "body.scan-capped"),
             (CgrLossCode::SceneGraphPending, "scene-graph.decode-pending"),
