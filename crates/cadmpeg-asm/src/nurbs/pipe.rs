@@ -5,9 +5,9 @@
 //! Layout (`sat/legacy_subtypes.rs`):
 //! `pipesur <radius> <spine> [<rail>] <opt u0> <opt u1> <none tail>`
 //! where `<none tail>` carries explicit `[u0, u1]` and `[v0, v1]` parameter
-//! bounds. When both a positive finite radius and an explicit rail curve are
+//! bounds. When both a nonzero finite signed radius and an explicit rail curve are
 //! present, the surface is:
-//! `S(u, v) = C(v) + r * (cos(u) * n(v) + sin(u) * (T(v) × n(v)))`,
+//! `S(u, v) = C(v) + |r| * (cos(u) * n(v) + sign(r) * sin(u) * (T(v) × n(v)))`,
 //! with `T(v) = unit(C'(v))` and `n(v) = unit(perp(R(v) - C(v), T(v)))`.
 
 use crate::nurbs::proc_curve::{take_bounded_base_curve, BaseCurve};
@@ -44,10 +44,12 @@ pub(super) fn unstamped_pipe_surface(toks: &[Token], table: &SubtypeTable) -> Op
     let (_, _, scope) = toks::find_owned_subtype_scope(toks, &["pipesur", "pipe_spl_sur"])?;
     let mut cur = Cur::at(scope.tokens(), 2);
 
-    let radius = cur.take_f64()? * LEN_TO_MM;
-    if !radius.is_finite() || radius <= 0.0 {
+    let signed_radius = cur.take_f64()? * LEN_TO_MM;
+    if !signed_radius.is_finite() || signed_radius == 0.0 {
         return None;
     }
+    let radius = signed_radius.abs();
+    let binormal_sign = if signed_radius < 0.0 { -1.0 } else { 1.0 };
 
     let (spine_base, spine_bounds) = take_bounded_base_curve(&mut cur)?;
     // A rail curve is mandatory so we never guess a cross-section frame.
@@ -87,7 +89,7 @@ pub(super) fn unstamped_pipe_surface(toks: &[Token], table: &SubtypeTable) -> Op
     spine.validate_domain([v0, v1])?;
     rail.validate_domain([v0, v1])?;
 
-    build_pipe_surface(radius, [u0, u1], [v0, v1], &spine, &rail)
+    build_pipe_surface(radius, binormal_sign, [u0, u1], [v0, v1], &spine, &rail)
 }
 
 enum PreparedCurve {
@@ -310,7 +312,7 @@ struct PipeFrame {
 }
 
 impl PipeFrame {
-    fn at(v: f64, spine: &PreparedCurve, rail: &PreparedCurve) -> Option<Self> {
+    fn at(v: f64, binormal_sign: f64, spine: &PreparedCurve, rail: &PreparedCurve) -> Option<Self> {
         let (center, raw_tan) = spine.eval_pos_der(v)?;
         let tan_len = raw_tan.norm();
         if !tan_len.is_finite() || tan_len <= MIN_TANGENT_NORM {
@@ -325,8 +327,8 @@ impl PipeFrame {
             return None;
         }
         let normal = perp.scale(1.0 / perp_len);
-        // Verified against native pipesur pcurves: b = T × n.
-        let binormal = tangent.cross(normal);
+        // Verified against native pipesur pcurves: b = sign(r) * (T × n).
+        let binormal = tangent.cross(normal).scale(binormal_sign);
         Some(Self {
             center,
             normal,
@@ -350,11 +352,12 @@ fn pipe_poles_and_der(
     v: f64,
     v_bounds: [f64; 2],
     radius: f64,
+    binormal_sign: f64,
     u_specs: &[(f64, f64)],
     spine: &PreparedCurve,
     rail: &PreparedCurve,
 ) -> Option<(Vec<Vector3>, Vec<Vector3>)> {
-    let frame = PipeFrame::at(v, spine, rail)?;
+    let frame = PipeFrame::at(v, binormal_sign, spine, rail)?;
     let span = v_bounds[1] - v_bounds[0];
     let h = (DERIV_STEP_REL * span).max(MIN_DERIV_STEP);
     let (v_lo, v_hi, denom) = if v - h >= v_bounds[0] && v + h <= v_bounds[1] {
@@ -364,8 +367,8 @@ fn pipe_poles_and_der(
     } else {
         (v - h, v, h)
     };
-    let f_lo = PipeFrame::at(v_lo, spine, rail)?;
-    let f_hi = PipeFrame::at(v_hi, spine, rail)?;
+    let f_lo = PipeFrame::at(v_lo, binormal_sign, spine, rail)?;
+    let f_hi = PipeFrame::at(v_hi, binormal_sign, spine, rail)?;
     let mut poles = Vec::with_capacity(u_specs.len());
     let mut ders = Vec::with_capacity(u_specs.len());
     for &(u, w) in u_specs {
@@ -419,6 +422,7 @@ fn eval_cubic_bezier(p: [Vector3; 4], s: f64) -> Vector3 {
 
 fn build_pipe_surface(
     radius: f64,
+    binormal_sign: f64,
     [u0, u1]: [f64; 2],
     [v0, v1]: [f64; 2],
     spine: &PreparedCurve,
@@ -492,6 +496,7 @@ fn build_pipe_surface(
                 v,
                 [v0, v1],
                 radius,
+                binormal_sign,
                 &u_specs,
                 spine,
                 rail,
@@ -505,7 +510,7 @@ fn build_pipe_surface(
             let vb = v_stations[s_idx + 1];
             let dv = vb - va;
             let vm = 0.5 * (va + vb);
-            let exact_frame = PipeFrame::at(vm, spine, rail)?;
+            let exact_frame = PipeFrame::at(vm, binormal_sign, spine, rail)?;
             let (p_a, d_a) = &samples[s_idx];
             let (p_b, d_b) = &samples[s_idx + 1];
             let mut mid_poles = Vec::with_capacity(n_u);
