@@ -31,6 +31,12 @@ const MAX_MANIFEST_BYTES: u64 = 256 * 1024;
 // resource-cap: MAX_ROOT_XML_BYTES = 2
 pub(crate) const MAX_ROOT_XML_BYTES: u64 = 32 * 1024 * 1024;
 
+// resource-cap: MAX_REP_XML_BYTES = 2
+pub(crate) const MAX_REP_XML_BYTES: u64 = 32 * 1024 * 1024;
+
+// resource-cap: MAX_AUX_XML_BYTES = 2
+pub(crate) const MAX_AUX_XML_BYTES: u64 = 8 * 1024 * 1024;
+
 // resource-cap: MAX_MANIFEST_PROBE_BYTES = 1
 const MAX_MANIFEST_PROBE_BYTES: usize = 64 * 1024;
 

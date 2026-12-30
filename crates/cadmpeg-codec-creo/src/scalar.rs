@@ -3146,6 +3146,7 @@ pub(crate) fn named_constant(selector: u8) -> Option<f64> {
         0x04 => f64::from_bits(ONE_BELOW),
         0x05 => -f64::from_bits(ONE_BELOW),
         0x07 => 0.001,
+        0x08 => 0.003,
         0x09 => 0.005,
         0x0a => 0.01,
         0x0b => 0.06,
