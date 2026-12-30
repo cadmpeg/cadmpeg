@@ -831,6 +831,32 @@ fn a_line_sweep_with_a_missing_first_length_keeps_the_second_in_place() {
 }
 
 #[test]
+fn a_listed_entity_without_a_record_is_reported() {
+    let result = after_surfaces(
+        feature("GSMAssemble").list("Elements", &[SURFACE, 40, OTHER]),
+        Vec::new(),
+    );
+    assert!(
+        has_loss(&result, CatiaLossCode::DesignOperandsUnread, ""),
+        "{:?}",
+        result.report().losses
+    );
+}
+
+#[test]
+fn a_line_sweep_with_a_missing_first_guide_does_not_move_the_second_to_its_place() {
+    let result = after_surfaces(
+        feature("GSMSweep").one("TypeObject", 30),
+        vec![NamedEntity::new(30, "GSMSweepSegment")
+            .list("GuideCrv", &[40, OTHER])
+            .property("Mode", Property::Integer(6))
+            .one("DraftDirection", PLANE)],
+    );
+    let op = operation(result.ir(), USER);
+    assert!(op["section"]["value"]["line"].is_null(), "{op}");
+}
+
+#[test]
 fn a_loft_with_an_unknown_section_coupling_keeps_it_as_an_option() {
     let result = after_surfaces(
         feature("GSMLoft")

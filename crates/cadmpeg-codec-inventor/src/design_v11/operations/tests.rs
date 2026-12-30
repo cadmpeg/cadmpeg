@@ -674,6 +674,7 @@ fn a_thread_without_a_standard_keeps_its_designation_and_class() {
         class: Some(cadmpeg_core::nonblank_literal!("6H")),
         minor_diameter: None,
         pitch: None,
+        decimal_comma_assumed: false,
     });
     let FeatureOperation::Hole(value) = admit(&record) else {
         panic!("hole");
