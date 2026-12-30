@@ -44,27 +44,11 @@ enum Selector {
 
 impl Selector {
     fn read(name: &str) -> Option<Self> {
-        let indexed = match name.rsplit_once('.') {
-            Some((path, indexed)) => path
-                .rsplit('.')
-                .next()
-                .is_some_and(|segment| segment.starts_with(';'))
-                .then_some(indexed)?,
-            None => name,
-        };
-        let number = |digits: &str| {
-            digits
-                .bytes()
-                .all(|digit| digit.is_ascii_digit())
-                .then(|| digits.parse::<usize>().ok())
-                .flatten()
-        };
-        if let Some(digits) = indexed.strip_prefix("Axis") {
-            return number(digits).map(Self::Axis);
+        match super::indexed_subelement(name)? {
+            ("Axis", index) => Some(Self::Axis(index)),
+            ("Edge", index) if index > 0 => Some(Self::Edge(index)),
+            _ => None,
         }
-        number(indexed.strip_prefix("Edge")?)
-            .filter(|index| *index > 0)
-            .map(Self::Edge)
     }
 }
 
@@ -123,25 +107,7 @@ impl<'a> Shapes<'a> {
                 id,
             );
         }
-        let keys = payloads
-            .iter()
-            .map(|payload| {
-                (
-                    crate::native::id_key(&payload.id),
-                    payload.property.as_str(),
-                )
-            })
-            .collect::<HashMap<_, _>>();
-        for body in &ir.geometry.bodies {
-            let property =
-                crate::native::payload_of(body.id.as_str(), |key| keys.contains_key(key))
-                    .and_then(|key| keys.get(key));
-            let Some(property) = property else {
-                continue;
-            };
-            let placement = body.transform.unwrap_or_else(Transform::identity);
-            insert_consistent(&mut shapes.placements, *property, placement);
-        }
+        shapes.placements = super::body_placements_by_property(&ir.geometry.bodies, payloads);
         shapes
     }
 

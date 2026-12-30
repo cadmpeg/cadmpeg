@@ -737,46 +737,41 @@ impl<'r> Locations<'r> {
     }
 
     fn opened(&self, root: u32, room: &mut usize) -> Option<Location> {
-        enum Step {
-            Open(u32),
-            Close,
-        }
-        *room = room.checked_sub(1)?;
         let mut label = "2".to_owned();
         let mut entities = Vec::new();
-        let mut depth = 0;
-        let mut steps = vec![Step::Open(root)];
-        while let Some(step) = steps.pop() {
-            let Step::Open(id) = step else {
-                label.push(')');
-                depth -= 1;
-                continue;
-            };
-            let node = self.nodes.get(&id)?;
-            *room = room.checked_sub(node.children.len())?;
-            depth += 1;
-            (depth <= MAX_LOCATION_DEPTH).then_some(())?;
-            label.push('(');
-            match (node.entity, &*node.key) {
-                (Some(entity), key) => {
-                    entities.push(entity);
-                    match key {
-                        NodeKey::None => label.push('E'),
-                        NodeKey::Text(key) if !key.contains(['(', ')', '#']) => {
-                            label.push_str("E,");
-                            label.push_str(key);
+        crate::naming_report::walk_location(
+            root,
+            room,
+            MAX_LOCATION_DEPTH,
+            |id| {
+                let node = self.nodes.get(&id)?;
+                Some((node, node.children.iter().copied()))
+            },
+            |event| {
+                match event {
+                    crate::naming_report::WalkEvent::Open { value: node, .. } => {
+                        label.push('(');
+                        match (node.entity, &*node.key) {
+                            (Some(entity), key) => {
+                                entities.push(entity);
+                                match key {
+                                    NodeKey::None => label.push('E'),
+                                    NodeKey::Text(key) if !key.contains(['(', ')', '#']) => {
+                                        label.push_str("E,");
+                                        label.push_str(key);
+                                    }
+                                    NodeKey::Text(_) | NodeKey::Numbers => label.push(UNREAD),
+                                }
+                            }
+                            (None, NodeKey::None) => label.push('S'),
+                            (None, _) => label.push(UNREAD),
                         }
-                        NodeKey::Text(_) | NodeKey::Numbers => label.push(UNREAD),
                     }
+                    crate::naming_report::WalkEvent::Close { .. } => label.push(')'),
                 }
-                (None, NodeKey::None) => label.push('S'),
-                (None, _) => label.push(UNREAD),
-            }
-            steps.push(Step::Close);
-            for child in node.children.iter().rev() {
-                steps.push(Step::Open((*child)?));
-            }
-        }
+                Some(())
+            },
+        )?;
         Some(Location { label, entities })
     }
 }

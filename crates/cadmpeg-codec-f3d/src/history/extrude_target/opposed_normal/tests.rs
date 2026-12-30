@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: Apache-2.0
 use super::*;
-use crate::design::extrude_travel::ExtrudeTravel;
+use crate::design::extrude_travel::{ExtrudeTravel, TravelStart};
 use crate::design::profiles::{PlanarProfileRef, ProfileRef};
 use crate::history::extrude_target::tests::{add_plane, state};
 use crate::test_support::extrusion::{distance, extrusion, prologue, travel};

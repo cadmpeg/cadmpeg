@@ -254,7 +254,7 @@ fn paths(
         .filter(|&sequence| {
             source
                 .entries
-                .get(sequence)
+                .get(*sequence)
                 .is_some_and(|entry| entry.entity_type == entity_type)
         })
         .filter_map(|sequence| read(source.records.get(sequence)?))
@@ -592,7 +592,7 @@ impl Callout<'_> {
         let mut displays: Vec<NativeOptions> = Vec::new();
         for sequence in groups.properties() {
             let (Some(property), Some(record)) = (
-                self.source.entries.get(sequence),
+                self.source.entries.get(*sequence),
                 self.source.records.get(sequence),
             ) else {
                 continue;
@@ -1137,7 +1137,7 @@ impl Callout<'_> {
                 .filter(|sequence| {
                     self.source
                         .entries
-                        .get(sequence)
+                        .get(*sequence)
                         .is_some_and(|entry| entry.entity_type == 106)
                 })
                 .collect();

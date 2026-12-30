@@ -527,7 +527,9 @@ impl Fixture {
                 crate::design::decode::operands::construction_groups::decode_construction_operand_groups(
                     scan,
                     &mut native.design_parameter_scopes,
-                    &native.design_record_headers,
+                    &crate::design::decode::operands::face_sources::indexed_operand_headers(
+                        &native.design_record_headers,
+                    ),
                     &native.design_types,
                 )?;
             crate::design::decode::scopes::pipe::bind_constructions(

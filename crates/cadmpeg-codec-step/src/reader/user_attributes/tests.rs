@@ -624,3 +624,23 @@ fn an_unreadable_or_conflicting_part_count_is_not_compared() {
         "{losses:?}"
     );
 }
+
+#[test]
+fn distinct_qualified_attributes_with_same_display_text_keep_separate_identities() {
+    let part = part(&[CUBE]);
+    let (ir, losses) = decode(&format!(
+        "{}{}",
+        text(&part, 920, "label", "primary"),
+        text(&part, 940, "label", "secondary")
+    ));
+    assert!(losses.is_empty(), "{losses:?}");
+    let attrs: Vec<_> = ir
+        .model
+        .attributes
+        .iter()
+        .filter(|a| a.name == "label")
+        .collect();
+    assert_eq!(attrs.len(), 2, "{attrs:?}");
+    assert_ne!(attrs[0].id, attrs[1].id);
+    assert_ne!(attrs[0].values, attrs[1].values);
+}

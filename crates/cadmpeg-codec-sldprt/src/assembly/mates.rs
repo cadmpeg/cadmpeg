@@ -107,6 +107,7 @@ pub(super) struct Mates {
     pub(super) records: Vec<MateRecord>,
     pub(super) unread: Vec<String>,
     pub(super) flips_assumed: Vec<String>,
+    pub(super) classes_assumed: Vec<String>,
 }
 
 pub(super) type InstanceNames = BTreeMap<String, Option<OccurrenceId>>;
@@ -196,7 +197,10 @@ pub(super) fn read_list(
             }
             ClassTag::Reference(tag) => match (&first_reference, later_classes.as_slice()) {
                 (Some((first_tag, name)), _) if first_tag == tag => Some(name.clone()),
-                (Some(_), [only]) => Some(only.clone()),
+                (Some((first_tag, _)), [only]) if tag > first_tag => {
+                    mates.classes_assumed.push(format!("{label}: mate class"));
+                    Some(only.clone())
+                }
                 _ => None,
             },
         };
@@ -301,10 +305,15 @@ pub(super) fn read_list(
         }
 
         let listed = operand_count.and_then(|count| usize::try_from(count).ok());
-        let sides = match (&mut sides, listed) {
+        let (sides, assumed_sides) = match (&mut sides, listed) {
             (Some(reader), Some(listed)) => reader.read(ctx, bytes, head.name_end, end, listed)?,
-            _ => Vec::new(),
+            _ => (Vec::new(), Vec::new()),
         };
+        for number in assumed_sides {
+            mates
+                .classes_assumed
+                .push(format!("{label}: wrapper class of side {number}"));
+        }
         for (stored, number) in sides.iter().zip(1..) {
             if stored.class.is_none() {
                 mates

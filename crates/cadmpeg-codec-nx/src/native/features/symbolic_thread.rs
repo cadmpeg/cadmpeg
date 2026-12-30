@@ -83,9 +83,12 @@ pub(super) fn read_construction(
     let class = record
         .payload()
         .first()
-        .and_then(|selector| usize::from(*selector).checked_sub(1))
-        .and_then(|index| section.types.get(index));
-    if class.is_none_or(|class| class.name != PARAMETER_CLASS) {
+        .copied()
+        .and_then(std::num::NonZeroU8::new)
+        .and_then(|selector| {
+            super::construction_records::class_declared_once(&section.types, selector)
+        });
+    if class != Some(PARAMETER_CLASS) {
         return Ok(None);
     }
     let Some(cut) =

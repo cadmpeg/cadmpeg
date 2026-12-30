@@ -13,11 +13,9 @@ pub(crate) fn unverified_bodies(
     group: &DesignConstructionOperandGroup,
     design_types: &[SegmentType],
 ) -> Vec<u32> {
-    record_types(scope, group_members(group), design_types)
-        .into_iter()
-        .filter(|(_, whole_body)| *whole_body != Some(true))
-        .map(|(member, _)| member)
-        .collect()
+    filter_records(scope, group_members(group), design_types, |whole_body| {
+        whole_body != Some(true)
+    })
 }
 
 pub(crate) fn foreign_bodies(
@@ -33,33 +31,32 @@ pub(crate) fn foreign_records(
     members: impl IntoIterator<Item = u32>,
     design_types: &[SegmentType],
 ) -> Vec<u32> {
-    record_types(scope, members, design_types)
-        .into_iter()
-        .filter(|(_, whole_body)| *whole_body == Some(false))
-        .map(|(member, _)| member)
-        .collect()
+    filter_records(scope, members, design_types, |whole_body| {
+        whole_body == Some(false)
+    })
 }
 
 fn group_members(group: &DesignConstructionOperandGroup) -> impl Iterator<Item = u32> + '_ {
     group.members().iter().map(|member| member.value)
 }
 
-fn record_types(
+fn filter_records(
     scope: &DesignParameterScope,
     members: impl IntoIterator<Item = u32>,
     design_types: &[SegmentType],
-) -> Vec<(u32, Option<bool>)> {
+    keep: impl Fn(Option<bool>) -> bool,
+) -> Vec<u32> {
     let types = native_stream(&scope.id)
         .and_then(cadmpeg_f3d_native::ids::stream_entry_name)
         .map(|entry| crate::design::decode::meta::stream_types_by_entity(design_types, &entry))
         .unwrap_or_default();
     members
         .into_iter()
-        .map(|member| {
-            let whole_body = types.get(u64::from(member)).map(|(guid, version)| {
+        .filter(|member| {
+            let whole_body = types.get(u64::from(*member)).map(|(guid, version)| {
                 guid.eq_ignore_ascii_case(BODY_GUID) && version == WHOLE_BODY_VERSION
             });
-            (member, whole_body)
+            keep(whole_body)
         })
         .collect()
 }

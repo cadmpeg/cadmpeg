@@ -76,8 +76,8 @@ impl BinaryDirectory {
         ] = values;
         Ok(Self {
             offset,
-            entity_type: integer_value(&entity_type, "Directory entity type")?,
-            parameter_pointer: pointer_value(&parameter_pointer, "Directory Parameter Data")?,
+            entity_type: binary_i64(&entity_type, "Directory entity type", None)?,
+            parameter_pointer: binary_i64(&parameter_pointer, "Directory Parameter Data", Some(0))?,
             values: [
                 entity_type,
                 structure,
@@ -585,23 +585,20 @@ fn one_value(stream: &mut ValueStream<'_>, what: &str) -> Result<BinaryValue, Co
         .ok_or_else(|| malformed(format!("Binary {what} section ends before its fields")))
 }
 
-fn integer_value(value: &BinaryValue, what: &str) -> Result<i64, CodecError> {
+fn binary_i64(value: &BinaryValue, what: &str, default: Option<i64>) -> Result<i64, CodecError> {
     match value {
         BinaryValue::Integer(value) | BinaryValue::Pointer(value) => Ok(*value),
-        BinaryValue::Default => Err(malformed(format!("Binary {what} field is defaulted"))),
-        BinaryValue::Real(_) | BinaryValue::String(_) => {
-            Err(malformed(format!("Binary {what} field is not an integer")))
+        BinaryValue::Default => {
+            default.ok_or_else(|| malformed(format!("Binary {what} field is defaulted")))
         }
-    }
-}
-
-fn pointer_value(value: &BinaryValue, what: &str) -> Result<i64, CodecError> {
-    match value {
-        BinaryValue::Pointer(value) | BinaryValue::Integer(value) => Ok(*value),
-        BinaryValue::Default => Ok(0),
-        BinaryValue::Real(_) | BinaryValue::String(_) => {
-            Err(malformed(format!("Binary {what} field is not a pointer")))
-        }
+        BinaryValue::Real(_) | BinaryValue::String(_) => Err(malformed(format!(
+            "Binary {what} field is not {}",
+            if default.is_some() {
+                "a pointer"
+            } else {
+                "an integer"
+            }
+        ))),
     }
 }
 
@@ -855,13 +852,15 @@ fn read_parameters(
             return Err(malformed("Binary Parameter entity exceeds its section"));
         }
         let mut stream = ValueStream::new(&payload[body_start..body_end], lengths);
-        let entity_type = integer_value(
+        let entity_type = binary_i64(
             &one_value(&mut stream, "Parameter")?,
             "Parameter entity type",
+            None,
         )?;
-        let directory_pointer = pointer_value(
+        let directory_pointer = binary_i64(
             &one_value(&mut stream, "Parameter Directory pointer")?,
             "Parameter Directory pointer",
+            Some(0),
         )?;
         let mut values = Vec::new();
         while let Some(value) = stream.next()? {

@@ -2,6 +2,7 @@
 //! The body changes after the last feature that states a result.
 
 use std::collections::BTreeMap;
+use std::sync::atomic::{AtomicUsize, Ordering};
 
 use cadmpeg_core::decode::{work_units, WorkBudget};
 use cadmpeg_core::parallelism::Schedule;
@@ -40,12 +41,30 @@ fn topology_slots(topology: &AsmHistoricalTopology) -> Option<usize> {
         .try_fold(0usize, |count, family| count.checked_add(family.len()))
 }
 
-fn charge_slots(topology: &AsmHistoricalTopology, work: &WorkBudget) -> bool {
+fn charge_tracked(work: &WorkBudget, amount: usize, failed: Option<&AtomicUsize>) -> bool {
+    let was_exhausted = work.exhausted();
+    if work.charge_by(amount) {
+        true
+    } else {
+        if !was_exhausted {
+            if let Some(failed) = failed {
+                failed.fetch_max(amount, Ordering::Relaxed);
+            }
+        }
+        false
+    }
+}
+
+fn charge_slots(
+    topology: &AsmHistoricalTopology,
+    work: &WorkBudget,
+    failed: Option<&AtomicUsize>,
+) -> bool {
     let Some(slots) = topology_slots(topology) else {
         work.exhaust();
         return false;
     };
-    work.charge_by(work_units(slots))
+    charge_tracked(work, work_units(slots), failed)
 }
 
 fn tail_work(histories: &[AsmHistory]) -> WorkBudget {
@@ -521,44 +540,83 @@ fn collect_with_work(
                     .len()
                     .checked_mul(group_len)
             };
-            let mut remaining_weight: Option<usize> =
-                groups.iter().try_fold(0_usize, |acc, (h, g)| {
-                    acc.checked_add(group_weight(*h, g.len())?)
-                });
+            let total_weight: Option<usize> = groups.iter().try_fold(0_usize, |acc, (h, g)| {
+                acc.checked_add(group_weight(*h, g.len())?)
+            });
             let mut heavy_split = 0_usize;
             while heavy_split < groups.len() {
-                let remaining = groups.len() - heavy_split;
                 let (h_idx, ref g_jobs) = groups[heavy_split];
                 let w = group_weight(h_idx, g_jobs.len());
                 let is_straggler = histories[h_idx].states().len() >= 16
-                    && match (w.and_then(|w| w.checked_mul(workers)), remaining_weight) {
+                    && match (w.and_then(|w| w.checked_mul(workers)), total_weight) {
                         (Some(scaled), Some(total)) => scaled > total,
                         (None, _) => true,
                         (Some(_), None) => false,
                     };
-                if remaining < workers || is_straggler {
-                    remaining_weight = match (remaining_weight, w) {
-                        (Some(total), Some(weight)) => total.checked_sub(weight),
-                        _ => None,
-                    };
+                if is_straggler {
                     heavy_split += 1;
                 } else {
                     break;
                 }
             }
             let (heavy_groups, balanced_groups) = groups.split_at(heavy_split);
+            let mut solo_end = 0_usize;
+            if heavy_groups.len() >= 2 {
+                let mut rest_heavy: Option<usize> =
+                    heavy_groups.iter().try_fold(0_usize, |acc, (h, g)| {
+                        acc.checked_add(group_weight(*h, g.len())?)
+                    });
+                while solo_end + 1 < heavy_groups.len() {
+                    let (h_idx, ref g_jobs) = heavy_groups[solo_end];
+                    let w = group_weight(h_idx, g_jobs.len());
+                    rest_heavy = match (rest_heavy, w) {
+                        (Some(total), Some(weight)) => total.checked_sub(weight),
+                        _ => None,
+                    };
+                    let dominates = match (w, rest_heavy) {
+                        (Some(weight), Some(rest)) => weight > rest,
+                        (None, _) => true,
+                        (Some(_), None) => false,
+                    };
+                    if dominates {
+                        solo_end += 1;
+                    } else {
+                        break;
+                    }
+                }
+            }
+            let (solo_groups, concurrent_heavy) = heavy_groups.split_at(solo_end);
             let mut results = Vec::with_capacity(groups.len());
             let mut ok = true;
-            if heavy_groups.len() >= 2 {
-                let inner_workers = (workers / heavy_groups.len()).max(1);
-                let heavy_results = Schedule::at_once(workers).map(heavy_groups.len(), |g| {
-                    let (history_index, group_jobs) = &heavy_groups[g];
+            let mut skip_serial_precompute = false;
+            for (idx, &(history_index, ref group_jobs)) in solo_groups.iter().enumerate() {
+                let mut impossible = false;
+                let flag = (idx == 0).then_some(&mut impossible);
+                let Some(group_tails) = eval_group_with_precompute(
+                    changes,
+                    histories,
+                    &unique_histories,
+                    (history_index, group_jobs),
+                    (&pool, limit, workers),
+                    flag,
+                ) else {
+                    ok = false;
+                    skip_serial_precompute = impossible;
+                    break;
+                };
+                results.push(group_tails);
+            }
+            if ok && concurrent_heavy.len() >= 2 {
+                let inner_workers = (workers / concurrent_heavy.len()).max(1);
+                let heavy_results = Schedule::at_once(workers).map(concurrent_heavy.len(), |g| {
+                    let (history_index, group_jobs) = &concurrent_heavy[g];
                     eval_group_with_precompute(
                         changes,
                         histories,
                         &unique_histories,
                         (*history_index, group_jobs),
                         (&pool, limit, inner_workers),
+                        None,
                     )
                 });
                 for result in heavy_results {
@@ -568,16 +626,20 @@ fn collect_with_work(
                     };
                     results.push(group_tails);
                 }
-            } else {
-                for &(history_index, ref group_jobs) in heavy_groups {
+            } else if ok {
+                for &(history_index, ref group_jobs) in concurrent_heavy {
+                    let mut impossible = false;
+                    let flag = solo_groups.is_empty().then_some(&mut impossible);
                     let Some(group_tails) = eval_group_with_precompute(
                         changes,
                         histories,
                         &unique_histories,
                         (history_index, group_jobs),
                         (&pool, limit, workers),
+                        flag,
                     ) else {
                         ok = false;
+                        skip_serial_precompute = impossible;
                         break;
                     };
                     results.push(group_tails);
@@ -592,6 +654,7 @@ fn collect_with_work(
                         &unique_histories,
                         (*history_index, group_jobs),
                         (&pool, limit, 1),
+                        None,
                     )
                 });
                 for result in balanced_results {
@@ -605,6 +668,10 @@ fn collect_with_work(
             if ok && work.charge_by(limit - pool.remaining()) {
                 return finish(results, unread);
             }
+            if !ok && skip_serial_precompute {
+                let tails = collect_group(changes, histories, &unique_histories, &jobs, work);
+                return BodyHistoryTails { tails, unread };
+            }
         }
         let serial_pool = std::sync::Arc::new(cadmpeg_core::decode::AtomicWorkPool::new(limit, 1));
         let mut results = Vec::with_capacity(groups.len());
@@ -616,6 +683,7 @@ fn collect_with_work(
                 &unique_histories,
                 (history_index, group_jobs),
                 (&serial_pool, limit, 1),
+                None,
             ) else {
                 ok = false;
                 break;
@@ -640,6 +708,7 @@ fn eval_group_with_precompute(
         usize,
         usize,
     ),
+    impossible_on_limit: Option<&mut bool>,
 ) -> Option<Vec<(usize, BodyHistoryTail)>> {
     let history = &histories[history_index];
     let unique_history = unique_histories[history_index];
@@ -649,6 +718,7 @@ fn eval_group_with_precompute(
         history,
         group_jobs,
         (pool, limit, workers),
+        impossible_on_limit,
     )?;
     if !touch_cache.is_empty() {
         if let Some(order) = history.states_oldest_first() {
@@ -744,7 +814,7 @@ fn eval_group_with_precompute(
         TouchStore::Window {
             cache: &mut touch_cache,
             window: &mut window,
-            closures: &mut cached_closures,
+            closures: Some(&mut cached_closures),
         }
     } else {
         TouchStore::Local(&mut touch_cache)
@@ -764,6 +834,13 @@ fn eval_group_with_precompute(
     (!local.exhausted()).then_some(group_tails)
 }
 
+struct SharedRevisionLog {
+    base: std::sync::Arc<FastMap<i64, i64>>,
+    diff_log: Vec<(i64, Option<i64>)>,
+    chunk_bounds: Vec<(usize, usize)>,
+    max_first_rank: usize,
+}
+
 fn precompute_touch_cache<'h>(
     changes: &[Change<'_>],
     history_index: usize,
@@ -774,6 +851,7 @@ fn precompute_touch_cache<'h>(
         usize,
         usize,
     ),
+    impossible_on_limit: Option<&mut bool>,
 ) -> Option<TouchCache> {
     let Some(order) = history.states_oldest_first() else {
         return Some(FastMap::default());
@@ -848,13 +926,139 @@ fn precompute_touch_cache<'h>(
         };
         transitions.push((pos, state_index, before_index));
     }
-    if transitions.len() < 4 {
+    if transitions.len() < 2 {
         return Some(FastMap::default());
     }
-    let run_chunk = |chunk: &[(usize, usize, usize)],
+    let chunk_len_opt = super::binding_histories::checkpoint_chunk_len(
+        history.states().len(),
+        transitions.len(),
+        (workers, 2),
+    );
+    let mut shared_revs: Option<SharedRevisionLog> = None;
+    let mut prefix_revs_charge = 0usize;
+    if let Some(chunk_len) = chunk_len_opt {
+        let actual_chunks = transitions.len().div_ceil(chunk_len);
+        let mut chunk_before_ranks: Vec<usize> = Vec::with_capacity(actual_chunks);
+        let mut ascending_chain = true;
+        for chunk in 0..actual_chunks {
+            let start = chunk * chunk_len;
+            let end = ((chunk + 1) * chunk_len).min(transitions.len());
+            let (first_pos, _, first_before) = transitions[start];
+            let Some(first_before_rank) = first_pos.checked_sub(1) else {
+                ascending_chain = false;
+                break;
+            };
+            if order.get(first_before_rank) != Some(&first_before) {
+                ascending_chain = false;
+                break;
+            }
+            if chunk_before_ranks
+                .last()
+                .is_some_and(|&prev| first_before_rank <= prev)
+            {
+                ascending_chain = false;
+                break;
+            }
+            for &(pos, _, b_idx) in &transitions[start..end] {
+                if pos
+                    .checked_sub(1)
+                    .is_none_or(|r| order.get(r) != Some(&b_idx))
+                {
+                    ascending_chain = false;
+                    break;
+                }
+            }
+            if !ascending_chain {
+                break;
+            }
+            chunk_before_ranks.push(first_before_rank);
+        }
+        if ascending_chain && chunk_before_ranks.len() == actual_chunks {
+            let prefix_budget = WorkBudget::drawing_from(pool, limit);
+            let first_rank = chunk_before_ranks[0];
+            let max_first_rank = chunk_before_ranks[actual_chunks - 1];
+            let mut base_versions = FastMap::default();
+            let mut ok = true;
+            for &ord in &order[..=first_rank] {
+                let Some(delta) = state_slice[ord].transition.as_ref() else {
+                    ok = false;
+                    break;
+                };
+                let debit = work_units(delta.records.deleted.len() + delta.record_revisions.len());
+                if !prefix_budget.charge_by(debit) {
+                    ok = false;
+                    break;
+                }
+                prefix_revs_charge = prefix_revs_charge.checked_add(debit)?;
+                for slot in &delta.records.deleted {
+                    base_versions.remove(slot);
+                }
+                base_versions.extend(
+                    delta
+                        .record_revisions
+                        .iter()
+                        .map(|row| (row.entity_ref, row.record_ref)),
+                );
+            }
+            let mut diff_log: Vec<(i64, Option<i64>)> = Vec::new();
+            let mut chunk_bounds: Vec<(usize, usize)> = Vec::with_capacity(actual_chunks);
+            if ok {
+                chunk_bounds.push((first_rank, 0));
+                let mut cur_rank = first_rank;
+                for &target_rank in &chunk_before_ranks[1..] {
+                    for &ord in &order[(cur_rank + 1)..=target_rank] {
+                        let Some(delta) = state_slice[ord].transition.as_ref() else {
+                            ok = false;
+                            break;
+                        };
+                        let debit =
+                            work_units(delta.records.deleted.len() + delta.record_revisions.len());
+                        if !prefix_budget.charge_by(debit) {
+                            ok = false;
+                            break;
+                        }
+                        prefix_revs_charge = prefix_revs_charge.checked_add(debit)?;
+                        for &slot in &delta.records.deleted {
+                            diff_log.push((slot, None));
+                        }
+                        for row in &delta.record_revisions {
+                            diff_log.push((row.entity_ref, Some(row.record_ref)));
+                        }
+                    }
+                    if !ok {
+                        break;
+                    }
+                    cur_rank = target_rank;
+                    chunk_bounds.push((target_rank, diff_log.len()));
+                }
+            }
+            if !ok {
+                return None;
+            }
+            shared_revs = Some(SharedRevisionLog {
+                base: std::sync::Arc::new(base_versions),
+                diff_log,
+                chunk_bounds,
+                max_first_rank,
+            });
+        }
+    }
+    let has_shared_revs = shared_revs.is_some();
+    let failed_debit = AtomicUsize::new(0);
+    let run_chunk = |chunk_idx: usize,
+                     chunk: &[(usize, usize, usize)],
                      local: &WorkBudget|
      -> Option<Vec<(usize, bool, CachedStateTouch)>> {
-        let mut revisions: Option<Revisions<'h>> = None;
+        let mut revisions: Option<Revisions<'h>> = shared_revs.as_ref().map(|shared| {
+            let (rank, diff_end) = shared.chunk_bounds[chunk_idx];
+            Revisions::from_shared(
+                history,
+                std::sync::Arc::clone(&shared.base),
+                &shared.diff_log[..diff_end],
+                rank + 1,
+                shared.max_first_rank,
+            )
+        });
         let mut prev_topo: Option<(usize, AsmHistoricalTopology)> = None;
         let mut closures = WalkedClosures::default();
         let mut entries: Vec<(usize, bool, CachedStateTouch)> = Vec::new();
@@ -865,11 +1069,14 @@ fn precompute_touch_cache<'h>(
                 continue;
             };
             let revs = revisions.get_or_insert_with(|| Revisions::new(history));
-            if attribute_only(before, state, local, revs) {
+            if attribute_only(before, state, local, revs, Some(&failed_debit)) {
                 for deleted in [false, true] {
                     entries.push((state_index, deleted, CachedStateTouch::NoChange));
                 }
                 continue;
+            }
+            if local.exhausted() {
+                return None;
             }
             let left_opt = match prev_topo.take() {
                 Some((prev_pos, mut topo))
@@ -930,7 +1137,7 @@ fn precompute_touch_cache<'h>(
             let deleted_bodies = if lost.is_empty() {
                 None
             } else {
-                if !charge_slots(&left_topo, local) {
+                if !charge_slots(&left_topo, local, Some(&failed_debit)) {
                     return None;
                 }
                 closures
@@ -942,7 +1149,7 @@ fn precompute_touch_cache<'h>(
             let inserted_bodies = if gained.is_empty() {
                 None
             } else {
-                if !charge_slots(&right_topo, local) {
+                if !charge_slots(&right_topo, local, Some(&failed_debit)) {
                     return None;
                 }
                 closures
@@ -965,16 +1172,17 @@ fn precompute_touch_cache<'h>(
                             (forward, undo, &mut field_sorted),
                             bodies,
                             &mut memo,
-                            local,
+                            (local, Some(&failed_debit)),
                             revs,
                         )
                     } else {
-                        changed_bodies(
+                        changed_bodies_tracked(
                             history,
                             (before, state),
                             (&left_topo, &right_topo),
                             bodies,
                             local,
+                            Some(&failed_debit),
                             revs,
                         )
                     }
@@ -996,11 +1204,23 @@ fn precompute_touch_cache<'h>(
                 .and_then(|&(first_pos, _, _)| first_pos.checked_sub(1))
         },
         |range| {
+            let chunk_idx = chunk_len_opt.map_or(0, |cl| range.start / cl);
             let local = WorkBudget::drawing_from(pool, limit);
-            run_chunk(&transitions[range], &local)
+            run_chunk(chunk_idx, &transitions[range], &local)
         },
     );
+    drop(shared_revs);
     if !chunk_results.iter().all(Option::is_some) {
+        if let Some(impossible) = impossible_on_limit {
+            if has_shared_revs || chunk_len_opt.is_none() {
+                let fail = failed_debit.load(Ordering::Relaxed);
+                if let Some(bound) = pool.remaining().checked_add(prefix_revs_charge) {
+                    if fail > bound {
+                        *impossible = true;
+                    }
+                }
+            }
+        }
         return None;
     }
     let mut cache = FastMap::with_capacity_and_hasher(
@@ -1037,7 +1257,7 @@ enum TouchStore<'a, 'h> {
     Window {
         cache: &'a mut TouchCache,
         window: &'a mut Option<SlidingTopologies<'h>>,
-        closures: &'a mut ClosureSlot,
+        closures: Option<&'a mut ClosureSlot>,
     },
 }
 
@@ -1061,7 +1281,7 @@ impl TouchStore<'_, '_> {
                 window, closures, ..
             } => (
                 window.as_mut().and_then(|w| w.pair(before, after)),
-                Some(closures),
+                closures.as_deref_mut(),
             ),
         }
     }
@@ -1101,10 +1321,23 @@ fn collect_group(
     let mut tails = Vec::new();
     let mut revision_maps = FastMap::default();
     let mut touch_cache = FastMap::default();
+    let mut active: Option<(usize, Option<SlidingTopologies<'_>>)> = None;
     for &(history_index, body, change) in jobs {
         let history = &histories[history_index];
         let unique_history = unique_histories[history_index];
-        let mut touch_store = TouchStore::Local(&mut touch_cache);
+        let (_, window) = match active.as_mut() {
+            Some(entry) if entry.0 == history_index => entry,
+            _ => active.insert((history_index, SlidingTopologies::new(history))),
+        };
+        let mut touch_store = if window.is_some() {
+            TouchStore::Window {
+                cache: &mut touch_cache,
+                window,
+                closures: None,
+            }
+        } else {
+            TouchStore::Local(&mut touch_cache)
+        };
         let mut revisions = revision_maps.remove(&history_index);
         if let Some(tail) = eval_job(
             changes,
@@ -1333,7 +1566,7 @@ fn touches<'h>(
     }
     if touch_store.get_cached(state, false).is_none() {
         let revisions = revisions.get_or_insert_with(|| Revisions::new(history));
-        if attribute_only(before, state, work, revisions) {
+        if attribute_only(before, state, work, revisions, None) {
             for deleted in [false, true] {
                 touch_store.insert_cached(state, deleted, CachedStateTouch::NoChange);
             }
@@ -1399,7 +1632,7 @@ fn step_touch<'h>(
         }
     };
     let holder = if deleted { left } else { right }?;
-    if !charge_slots(holder, work) {
+    if !charge_slots(holder, work, None) {
         return None;
     }
     let holder_bodies = closures
@@ -1428,6 +1661,7 @@ fn filter_changed_bodies(
     (left, right): (&AsmHistoricalTopology, &AsmHistoricalTopology),
     bodies: Vec<i64>,
     work: &WorkBudget,
+    failed: Option<&AtomicUsize>,
     mut is_unchanged: impl FnMut(i64) -> bool,
 ) -> Vec<i64> {
     if bodies.is_empty() || history.tail_records().is_none() {
@@ -1439,7 +1673,7 @@ fn filter_changed_bodies(
         work.exhaust();
         return bodies;
     };
-    if !work.charge_by(work_units(slots)) {
+    if !charge_tracked(work, work_units(slots), failed) {
         return bodies;
     }
     bodies
@@ -1454,13 +1688,13 @@ fn changed_bodies_with_cached_closures(
     (cache, undo, field_sorted): (&TopologyForwardMaps, &ClosureUndo, &mut [Option<bool>; 22]),
     bodies: Vec<i64>,
     memo: &mut FastMap<i64, bool>,
-    work: &WorkBudget,
+    (work, failed): (&WorkBudget, Option<&AtomicUsize>),
     revisions: &mut Revisions<'_>,
 ) -> Vec<i64> {
     let Some(archive) = history.tail_records() else {
         return bodies;
     };
-    filter_changed_bodies(history, (left, right), bodies, work, |body| {
+    filter_changed_bodies(history, (left, right), bodies, work, failed, |body| {
         if let Some(&unchanged) = memo.get(&body) {
             return unchanged;
         }
@@ -1469,6 +1703,7 @@ fn changed_bodies_with_cached_closures(
             (cache, undo, field_sorted),
             body,
             work,
+            failed,
             revisions,
         );
         memo.insert(body, unchanged);
@@ -1487,11 +1722,12 @@ fn same_body_cached(
     (cache, undo, field_sorted): (&TopologyForwardMaps, &ClosureUndo, &mut [Option<bool>; 22]),
     body: i64,
     work: &WorkBudget,
+    failed: Option<&AtomicUsize>,
     revisions: &mut Revisions<'_>,
 ) -> bool {
     let closure = |topology: &AsmHistoricalTopology, u: Option<&ClosureUndo>| {
         let slots = cache.body_closure_with_undo(u, topology, body)?;
-        if !work.charge_by(work_units(slots.len())) {
+        if !charge_tracked(work, work_units(slots.len()), failed) {
             return None;
         }
         Some(slots)
@@ -1505,6 +1741,7 @@ fn same_body_cached(
         (&left_slots, &right_slots),
         field_sorted,
         work,
+        failed,
         revisions,
     )
 }
@@ -1515,6 +1752,26 @@ fn changed_bodies(
     (left, right): (&AsmHistoricalTopology, &AsmHistoricalTopology),
     bodies: Vec<i64>,
     work: &WorkBudget,
+    revisions: &mut Revisions<'_>,
+) -> Vec<i64> {
+    changed_bodies_tracked(
+        history,
+        (before, after),
+        (left, right),
+        bodies,
+        work,
+        None,
+        revisions,
+    )
+}
+
+fn changed_bodies_tracked(
+    history: &AsmHistory,
+    (before, after): (&AsmDeltaState, &AsmDeltaState),
+    (left, right): (&AsmHistoricalTopology, &AsmHistoricalTopology),
+    bodies: Vec<i64>,
+    work: &WorkBudget,
+    failed: Option<&AtomicUsize>,
     revisions: &mut Revisions<'_>,
 ) -> Vec<i64> {
     let Some(archive) = history.tail_records() else {
@@ -1530,9 +1787,149 @@ fn changed_bodies(
         right_closures: BodyClosures::new(right),
         field_sorted: [None; 22],
     };
-    filter_changed_bodies(history, (left, right), bodies, work, |body| {
-        same_body(&mut pair, body, work, revisions)
+    filter_changed_bodies(history, (left, right), bodies, work, failed, |body| {
+        same_body(&mut pair, body, work, failed, revisions)
     })
+}
+
+fn count_rows_for_slots<T>(
+    rows: &cadmpeg_f3d_native::history_records::SharedVec<T>,
+    slots: &[i64],
+    key: impl Fn(&T) -> i64,
+    stop_before: Option<i64>,
+) -> usize {
+    let mut si = 0usize;
+    let mut count = 0usize;
+    let mut pages = rows.pages().iter();
+    let Some(mut cur_page) = pages.next() else {
+        return 0;
+    };
+    let mut ri = 0usize;
+    while si < slots.len() {
+        let slot = slots[si];
+        if stop_before.is_some_and(|stop| slot >= stop) {
+            break;
+        }
+        while key(&cur_page[cur_page.len() - 1]) < slot {
+            let Some(next_page) = pages.next() else {
+                return count;
+            };
+            cur_page = next_page;
+            ri = 0;
+        }
+        while ri < cur_page.len() && key(&cur_page[ri]) < slot {
+            ri += 1;
+        }
+        while ri < cur_page.len() && key(&cur_page[ri]) == slot {
+            count += 1;
+            ri += 1;
+            if ri == cur_page.len() {
+                let Some(next_page) = pages.next() else {
+                    return count;
+                };
+                cur_page = next_page;
+                ri = 0;
+            }
+        }
+        si += 1;
+    }
+    count
+}
+
+fn key_run<T>(
+    rows: &cadmpeg_f3d_native::history_records::SharedVec<T>,
+    slot: i64,
+    key: impl Fn(&T) -> i64,
+) -> (usize, usize) {
+    let pages = rows.pages();
+    let prefix = rows.page_prefix();
+    if pages.is_empty() {
+        return (0, 0);
+    }
+    let p = gallop_partition_point(pages, |page| key(&page[page.len() - 1]) < slot);
+    if p >= pages.len() {
+        return (rows.len(), rows.len());
+    }
+    let ls_off = gallop_partition_point(&pages[p], |row| key(row) < slot);
+    let ls = prefix[p] + ls_off;
+    let mut ep = p;
+    let mut eoff = ls_off;
+    while ep < pages.len() {
+        let page = &pages[ep];
+        let step = gallop_partition_point(&page[eoff..], |row| key(row) == slot);
+        eoff += step;
+        if eoff < page.len() {
+            break;
+        }
+        ep += 1;
+        eoff = 0;
+    }
+    let le = if ep < pages.len() {
+        prefix[ep] + eoff
+    } else {
+        rows.len()
+    };
+    (ls, le)
+}
+
+fn delta_sorted_rows_equal<T: Eq>(
+    left: &cadmpeg_f3d_native::history_records::SharedVec<T>,
+    right: &cadmpeg_f3d_native::history_records::SharedVec<T>,
+    delta: &cadmpeg_f3d_native::history_records::AsmHistoricalRowDelta<T>,
+    slots: &[i64],
+    key: impl Fn(&T) -> i64,
+    work: &WorkBudget,
+    failed: Option<&AtomicUsize>,
+) -> Option<bool> {
+    if delta.is_empty() {
+        if left.len() != right.len() {
+            return None;
+        }
+        let charge = count_rows_for_slots(left, slots, &key, None);
+        return Some(charge_tracked(work, charge, failed));
+    }
+    let delta_total = delta.set.len().checked_add(delta.removed.len())?;
+    if delta_total >= slots.len() / 2 {
+        return None;
+    }
+    let mut changed_keys: Vec<i64> = Vec::with_capacity(delta_total);
+    changed_keys.extend(delta.removed.iter().copied());
+    changed_keys.extend(delta.set.iter().map(&key));
+    changed_keys.sort_unstable();
+    changed_keys.dedup();
+    let mut first_diff: Option<(i64, Option<usize>)> = None;
+    let mut slot_lo = 0usize;
+    for ck in changed_keys {
+        if slot_lo >= slots.len() {
+            break;
+        }
+        let off = gallop_partition_point(&slots[slot_lo..], |&s| s < ck);
+        slot_lo += off;
+        if slot_lo >= slots.len() || slots[slot_lo] != ck {
+            continue;
+        }
+        let (ls, le) = key_run(left, ck, &key);
+        let (rs, re) = key_run(right, ck, &key);
+        if le - ls != re - rs {
+            first_diff = Some((ck, None));
+            break;
+        }
+        if !(ls..le).zip(rs..re).all(|(li, ri)| left[li] == right[ri]) {
+            first_diff = Some((ck, Some(le - ls)));
+            break;
+        }
+        slot_lo += 1;
+    }
+    let base_charge = count_rows_for_slots(left, slots, &key, first_diff.map(|(k, _)| k));
+    let Some(total_charge) = base_charge.checked_add(first_diff.and_then(|(_, e)| e).unwrap_or(0))
+    else {
+        work.exhaust();
+        return Some(false);
+    };
+    if !charge_tracked(work, total_charge, failed) {
+        return Some(false);
+    }
+    Some(first_diff.is_none())
 }
 
 fn sorted_rows_equal<T: PartialEq>(
@@ -1541,6 +1938,7 @@ fn sorted_rows_equal<T: PartialEq>(
     slots: &[i64],
     key: impl Fn(&T) -> i64,
     work: &WorkBudget,
+    failed: Option<&AtomicUsize>,
 ) -> bool {
     let range = |rows: &cadmpeg_f3d_native::history_records::SharedVec<T>,
                  start_page: &mut usize,
@@ -1597,7 +1995,7 @@ fn sorted_rows_equal<T: PartialEq>(
     for &slot in slots {
         let (ls, le) = range(left, &mut lp, &mut lo, slot);
         let (rs, re) = range(right, &mut rp, &mut ro, slot);
-        if le - ls != re - rs || !work.charge_by(le - ls) {
+        if le - ls != re - rs || !charge_tracked(work, le - ls, failed) {
             return false;
         }
         if !(ls..le).zip(rs..re).all(|(li, ri)| left[li] == right[ri]) {
@@ -1622,6 +2020,7 @@ fn same_body(
     pair: &mut StatePair<'_>,
     body: i64,
     work: &WorkBudget,
+    failed: Option<&AtomicUsize>,
     revisions: &mut Revisions<'_>,
 ) -> bool {
     let StatePair {
@@ -1640,7 +2039,7 @@ fn same_body(
             cadmpeg_f3d_native::history_records::PagedSlots::default()
         };
         let walked = closures.walk(&bodies, |_, slot| slots.push(slot));
-        if !work.charge_by(work_units(slots.len())) {
+        if !charge_tracked(work, work_units(slots.len()), failed) {
             return None;
         }
         walked?;
@@ -1662,8 +2061,58 @@ fn same_body(
         (&left_slots, &right_slots),
         &mut pair.field_sorted,
         work,
+        failed,
         revisions,
     )
+}
+
+#[inline]
+fn advance_slot_cursor(
+    family: &cadmpeg_f3d_native::history_records::PagedSlots,
+    cursor: &mut usize,
+    target: i64,
+) -> bool {
+    let len = family.len();
+    let mut i = *cursor;
+    if i >= len {
+        return false;
+    }
+    let cur = family[i];
+    if cur >= target {
+        return cur == target;
+    }
+    let mut step = 1_usize;
+    while i + step < len {
+        let next = i + step;
+        if family[next] >= target {
+            let mut lo = i + 1;
+            let mut hi = next;
+            while lo < hi {
+                let mid = lo + (hi - lo) / 2;
+                if family[mid] < target {
+                    lo = mid + 1;
+                } else {
+                    hi = mid;
+                }
+            }
+            *cursor = lo;
+            return family[lo] == target;
+        }
+        i = next;
+        step <<= 1;
+    }
+    let mut lo = i + 1;
+    let mut hi = len;
+    while lo < hi {
+        let mid = lo + (hi - lo) / 2;
+        if family[mid] < target {
+            lo = mid + 1;
+        } else {
+            hi = mid;
+        }
+    }
+    *cursor = lo;
+    lo < len && family[lo] == target
 }
 
 fn same_body_slots(
@@ -1677,12 +2126,63 @@ fn same_body_slots(
     (left_slots, right_slots): (&[i64], &[i64]),
     field_sorted: &mut [Option<bool>; 22],
     work: &WorkBudget,
+    failed: Option<&AtomicUsize>,
     revisions: &mut Revisions<'_>,
 ) -> bool {
     if left_slots != right_slots {
         return false;
     }
-    macro_rules! rows {
+    let step = after
+        .transition
+        .as_ref()
+        .filter(|tr| tr.previous_state_id == Some(before.state_id));
+    macro_rules! rows_eq {
+        ($idx:expr, $field:ident, $key:ident) => {{
+            let sorted = *field_sorted[$idx].get_or_insert_with(|| {
+                left.$field.is_sorted_by_key(|row| row.$key)
+                    && right.$field.is_sorted_by_key(|row| row.$key)
+            });
+            let equal = if sorted {
+                match step.and_then(|tr| {
+                    delta_sorted_rows_equal(
+                        &left.$field,
+                        &right.$field,
+                        &tr.rows.$field,
+                        left_slots,
+                        |row| row.$key,
+                        work,
+                        failed,
+                    )
+                }) {
+                    Some(eq) => eq,
+                    None => sorted_rows_equal(
+                        &left.$field,
+                        &right.$field,
+                        left_slots,
+                        |row| row.$key,
+                        work,
+                        failed,
+                    ),
+                }
+            } else {
+                !left
+                    .$field
+                    .iter()
+                    .filter(|row| {
+                        charge_tracked(work, 1, failed)
+                            && left_slots.binary_search(&row.$key).is_ok()
+                    })
+                    .ne(right.$field.iter().filter(|row| {
+                        charge_tracked(work, 1, failed)
+                            && right_slots.binary_search(&row.$key).is_ok()
+                    }))
+            };
+            if !equal {
+                return false;
+            }
+        }};
+    }
+    macro_rules! rows_partial {
         ($idx:expr, $field:ident, $key:ident) => {{
             let sorted = *field_sorted[$idx].get_or_insert_with(|| {
                 left.$field.is_sorted_by_key(|row| row.$key)
@@ -1695,14 +2195,19 @@ fn same_body_slots(
                     left_slots,
                     |row| row.$key,
                     work,
+                    failed,
                 )
             } else {
                 !left
                     .$field
                     .iter()
-                    .filter(|row| work.charge_by(1) && left_slots.binary_search(&row.$key).is_ok())
+                    .filter(|row| {
+                        charge_tracked(work, 1, failed)
+                            && left_slots.binary_search(&row.$key).is_ok()
+                    })
                     .ne(right.$field.iter().filter(|row| {
-                        work.charge_by(1) && right_slots.binary_search(&row.$key).is_ok()
+                        charge_tracked(work, 1, failed)
+                            && right_slots.binary_search(&row.$key).is_ok()
                     }))
             };
             if !equal {
@@ -1710,127 +2215,185 @@ fn same_body_slots(
             }
         }};
     }
-    rows!(0, body_regions, owner_ref);
-    rows!(1, region_shells, owner_ref);
-    rows!(2, shell_faces, owner_ref);
-    rows!(3, shell_wire_edges, owner_ref);
-    rows!(4, shell_free_vertices, owner_ref);
-    rows!(5, face_loops, owner_ref);
-    rows!(6, loop_coedges, owner_ref);
-    rows!(7, coedge_topology, coedge);
-    rows!(8, edge_vertices, edge);
-    rows!(9, face_surfaces, entity);
-    rows!(10, face_senses, face);
-    rows!(11, edge_curves, entity);
-    rows!(12, coedge_pcurves, entity);
-    rows!(13, vertex_points, entity);
-    rows!(14, point_positions, point);
-    rows!(15, surface_radii, surface);
-    rows!(16, surface_cylinders, surface);
-    rows!(17, surface_planes, surface);
-    rows!(18, surface_axes, surface);
-    rows!(19, curve_axes, curve);
-    rows!(20, edge_samples, edge);
-    rows!(21, face_samples, face);
+    rows_eq!(0, body_regions, owner_ref);
+    rows_eq!(1, region_shells, owner_ref);
+    rows_eq!(2, shell_faces, owner_ref);
+    rows_eq!(3, shell_wire_edges, owner_ref);
+    rows_eq!(4, shell_free_vertices, owner_ref);
+    rows_eq!(5, face_loops, owner_ref);
+    rows_eq!(6, loop_coedges, owner_ref);
+    rows_eq!(7, coedge_topology, coedge);
+    rows_eq!(8, edge_vertices, edge);
+    rows_eq!(9, face_surfaces, entity);
+    rows_eq!(10, face_senses, face);
+    rows_eq!(11, edge_curves, entity);
+    rows_eq!(12, coedge_pcurves, entity);
+    rows_eq!(13, vertex_points, entity);
+    rows_partial!(14, point_positions, point);
+    rows_partial!(15, surface_radii, surface);
+    rows_partial!(16, surface_cylinders, surface);
+    rows_partial!(17, surface_planes, surface);
+    rows_partial!(18, surface_axes, surface);
+    rows_partial!(19, curve_axes, curve);
+    rows_partial!(20, edge_samples, edge);
+    rows_partial!(21, face_samples, face);
     let Some([older, newer]) = revisions.pair(before, after, work) else {
         return false;
     };
-    let lookup = |versions: StateRevisions<'_>, topology: &AsmHistoricalTopology| {
-        #[inline]
-        fn advance_cursor(
-            family: &cadmpeg_f3d_native::history_records::PagedSlots,
-            cursor: &mut usize,
-            target: i64,
-        ) -> bool {
-            let len = family.len();
-            let mut i = *cursor;
-            if i >= len {
+    if !charge_tracked(work, left_slots.len(), failed)
+        || !charge_tracked(work, left_slots.len(), failed)
+    {
+        return false;
+    }
+    let left_families = left.families();
+    let right_families = right.families();
+    let slots_sorted = left_slots.windows(2).all(|w| w[0] <= w[1]);
+    let all_sorted = slots_sorted
+        && left_families.iter().all(|f| f.in_key_order())
+        && right_families.iter().all(|f| f.in_key_order());
+    let step_sorted = slots_sorted
+        && newer.step.is_some_and(|s| {
+            s.record_revisions
+                .windows(2)
+                .all(|w| w[0].entity_ref < w[1].entity_ref)
+                && s.records.deleted.windows(2).all(|w| w[0] < w[1])
+        });
+    let mut left_cursors = [0_usize; 12];
+    let mut right_cursors = [0_usize; 12];
+    let mut rev_i = 0usize;
+    let mut del_i = 0usize;
+    let step_deleted_any = newer.step.is_some_and(|s| {
+        let d = &s.topology;
+        [
+            &d.bodies,
+            &d.regions,
+            &d.shells,
+            &d.faces,
+            &d.loops,
+            &d.coedges,
+            &d.edges,
+            &d.vertices,
+            &d.points,
+            &d.surfaces,
+            &d.curves,
+            &d.pcurves,
+        ]
+        .iter()
+        .any(|f| !f.deleted.is_empty())
+    });
+    for &slot in left_slots {
+        let has_left = if all_sorted {
+            let mut found = false;
+            for (family, cursor) in left_families.iter().zip(&mut left_cursors) {
+                if advance_slot_cursor(family, cursor, slot) {
+                    found = true;
+                    break;
+                }
+            }
+            found
+        } else {
+            left.has_slot(slot)
+        };
+        let step_override = if let Some(s) = newer.step {
+            if step_sorted {
+                while rev_i < s.record_revisions.len()
+                    && s.record_revisions[rev_i].entity_ref < slot
+                {
+                    rev_i += 1;
+                }
+                while del_i < s.records.deleted.len() && s.records.deleted[del_i] < slot {
+                    del_i += 1;
+                }
+                if rev_i < s.record_revisions.len() && s.record_revisions[rev_i].entity_ref == slot
+                {
+                    Some(Some(s.record_revisions[rev_i].record_ref))
+                } else if del_i < s.records.deleted.len() && s.records.deleted[del_i] == slot {
+                    Some(None)
+                } else {
+                    None
+                }
+            } else if let Ok(at) = s
+                .record_revisions
+                .binary_search_by_key(&slot, |row| row.entity_ref)
+            {
+                Some(Some(s.record_revisions[at].record_ref))
+            } else if s.records.deleted.binary_search(&slot).is_ok() {
+                Some(None)
+            } else {
+                None
+            }
+        } else {
+            None
+        };
+        if step_override.is_none() && !step_deleted_any {
+            if !has_left {
                 return false;
             }
-            let cur = family[i];
-            if cur >= target {
-                return cur == target;
+            let Some(rev) = older.get(slot) else {
+                return false;
+            };
+            let Some(rec) = archive.get(&rev) else {
+                return false;
+            };
+            let Some(cost) = rec.tokens.checked_add(rec.tokens) else {
+                work.exhaust();
+                return false;
+            };
+            if !charge_tracked(work, work_units(cost), failed) || !rec.same_content(rec) {
+                return false;
             }
-            let mut step = 1_usize;
-            while i + step < len {
-                let next = i + step;
-                if family[next] >= target {
-                    let mut lo = i + 1;
-                    let mut hi = next;
-                    while lo < hi {
-                        let mid = lo + (hi - lo) / 2;
-                        if family[mid] < target {
-                            lo = mid + 1;
-                        } else {
-                            hi = mid;
-                        }
-                    }
-                    *cursor = lo;
-                    return family[lo] == target;
-                }
-                i = next;
-                step <<= 1;
-            }
-            let mut lo = i + 1;
-            let mut hi = len;
-            while lo < hi {
-                let mid = lo + (hi - lo) / 2;
-                if family[mid] < target {
-                    lo = mid + 1;
-                } else {
-                    hi = mid;
-                }
-            }
-            *cursor = lo;
-            lo < len && family[lo] == target
+            continue;
         }
-
-        let families = topology.families();
-        let all_sorted = families.iter().all(|f| f.in_key_order())
-            && left_slots.windows(2).all(|w| w[0] <= w[1]);
-        if all_sorted {
-            let mut cursors = [0_usize; 12];
-            left_slots
-                .iter()
-                .map(|&slot| {
-                    work.charge_by(1);
-                    let mut found = false;
-                    for (family, cursor) in families.iter().zip(&mut cursors) {
-                        if advance_cursor(family, cursor, slot) {
-                            found = true;
-                            break;
-                        }
-                    }
-                    found.then(|| versions.get(slot)).flatten()
-                })
-                .collect::<Vec<_>>()
+        let has_right = if all_sorted {
+            let mut found = false;
+            for (family, cursor) in right_families.iter().zip(&mut right_cursors) {
+                if advance_slot_cursor(family, cursor, slot) {
+                    found = true;
+                    break;
+                }
+            }
+            found
         } else {
-            left_slots
-                .iter()
-                .map(|slot| {
-                    work.charge_by(1);
-                    topology
-                        .has_slot(*slot)
-                        .then(|| versions.get(*slot))
-                        .flatten()
-                })
-                .collect::<Vec<_>>()
+            right.has_slot(slot)
+        };
+        if !has_left || !has_right {
+            return false;
         }
-    };
-    let older = lookup(older, left);
-    let newer = lookup(newer, right);
-    older.into_iter().zip(newer).all(|(older, newer)| {
-        older
-            .and_then(|revision| archive.get(&revision))
-            .zip(newer.and_then(|revision| archive.get(&revision)))
-            .is_some_and(|(before, after)| {
-                let Some(cost) = before.tokens.checked_add(after.tokens) else {
-                    work.exhaust();
-                    return false;
-                };
-                work.charge_by(work_units(cost)) && before.same_content(after)
-            })
-    })
+        let Some(old_rev) = older.get(slot) else {
+            return false;
+        };
+        let Some(new_rev) = step_override.unwrap_or(Some(old_rev)) else {
+            return false;
+        };
+        if old_rev == new_rev {
+            let Some(rec) = archive.get(&old_rev) else {
+                return false;
+            };
+            let Some(cost) = rec.tokens.checked_add(rec.tokens) else {
+                work.exhaust();
+                return false;
+            };
+            if !charge_tracked(work, work_units(cost), failed) || !rec.same_content(rec) {
+                return false;
+            }
+        } else {
+            let (Some(before_rec), Some(after_rec)) =
+                (archive.get(&old_rev), archive.get(&new_rev))
+            else {
+                return false;
+            };
+            let Some(cost) = before_rec.tokens.checked_add(after_rec.tokens) else {
+                work.exhaust();
+                return false;
+            };
+            if !charge_tracked(work, work_units(cost), failed)
+                || !before_rec.same_content(after_rec)
+            {
+                return false;
+            }
+        }
+    }
+    true
 }
 
 fn attribute_only(
@@ -1838,6 +2401,7 @@ fn attribute_only(
     after: &cadmpeg_f3d_native::history_records::AsmDeltaState,
     work: &WorkBudget,
     revisions: &mut Revisions<'_>,
+    failed: Option<&AtomicUsize>,
 ) -> bool {
     let Some(transition) = &after.transition else {
         return false;
@@ -1872,9 +2436,11 @@ fn attribute_only(
         return false;
     };
     let records = &transition.records;
-    if !work.charge_by(work_units(
-        records.updated.len() + records.inserted.len() + records.deleted.len(),
-    )) {
+    if !charge_tracked(
+        work,
+        work_units(records.updated.len() + records.inserted.len() + records.deleted.len()),
+        failed,
+    ) {
         return false;
     }
     let Some([old, new]) = revisions.pair(before, after, work) else {
@@ -1923,10 +2489,15 @@ struct Revisions<'h> {
     order: Vec<usize>,
     applied: usize,
     versions: FastMap<i64, i64>,
+    base: Option<std::sync::Arc<FastMap<i64, i64>>>,
+    overlay: FastMap<i64, Option<i64>>,
+    charged_through: Option<usize>,
 }
 
 #[derive(Clone, Copy)]
 struct StateRevisions<'r> {
+    base: Option<&'r FastMap<i64, i64>>,
+    overlay: &'r FastMap<i64, Option<i64>>,
     versions: &'r FastMap<i64, i64>,
     step: Option<&'r AsmHistoricalTransition>,
 }
@@ -1941,6 +2512,12 @@ impl StateRevisions<'_> {
             if step.records.deleted.binary_search(&slot).is_ok() {
                 return None;
             }
+        }
+        if let Some(base) = self.base {
+            if let Some(&over) = self.overlay.get(&slot) {
+                return over;
+            }
+            return base.get(&slot).copied();
         }
         self.versions.get(&slot).copied()
     }
@@ -1962,34 +2539,91 @@ impl<'h> Revisions<'h> {
             order,
             applied: 0,
             versions: FastMap::default(),
+            base: None,
+            overlay: FastMap::default(),
+            charged_through: None,
         }
     }
 
-    fn at(&mut self, state: &AsmDeltaState, work: &WorkBudget) -> Option<&FastMap<i64, i64>> {
+    fn from_shared(
+        history: &'h AsmHistory,
+        base: std::sync::Arc<FastMap<i64, i64>>,
+        diff_prefix: &[(i64, Option<i64>)],
+        applied: usize,
+        charged_through: usize,
+    ) -> Self {
+        let order = history.states_oldest_first().unwrap_or_default();
+        let ranks = order
+            .iter()
+            .enumerate()
+            .filter_map(|(rank, &index)| {
+                Some((std::ptr::from_ref(history.states().get(index)?), rank))
+            })
+            .collect();
+        let mut overlay = FastMap::default();
+        for &(slot, val) in diff_prefix {
+            overlay.insert(slot, val);
+        }
+        Self {
+            history,
+            ranks,
+            order,
+            applied,
+            versions: FastMap::default(),
+            base: Some(base),
+            overlay,
+            charged_through: Some(charged_through),
+        }
+    }
+
+    fn ensure_at(&mut self, state: &AsmDeltaState, work: &WorkBudget) -> Option<bool> {
         let rank = *self.ranks.get(&std::ptr::from_ref(state))?;
         if self.applied > rank + 1 {
             self.applied = 0;
             self.versions.clear();
+            self.base = None;
+            self.overlay.clear();
+            self.charged_through = None;
         }
         while self.applied <= rank {
             let index = *self.order.get(self.applied)?;
             let delta = self.history.states().get(index)?.transition.as_ref()?;
-            if !work.charge_by(work_units(
-                delta.records.deleted.len() + delta.record_revisions.len(),
-            )) {
+            let already_charged = self
+                .charged_through
+                .is_some_and(|limit| self.applied <= limit);
+            if !already_charged
+                && !work.charge_by(work_units(
+                    delta.records.deleted.len() + delta.record_revisions.len(),
+                ))
+            {
                 return None;
             }
-            for slot in &delta.records.deleted {
-                self.versions.remove(slot);
+            if self.base.is_some() {
+                for &slot in &delta.records.deleted {
+                    self.overlay.insert(slot, None);
+                }
+                for row in &delta.record_revisions {
+                    self.overlay.insert(row.entity_ref, Some(row.record_ref));
+                }
+            } else {
+                for slot in &delta.records.deleted {
+                    self.versions.remove(slot);
+                }
+                self.versions.extend(
+                    delta
+                        .record_revisions
+                        .iter()
+                        .map(|row| (row.entity_ref, row.record_ref)),
+                );
             }
-            self.versions.extend(
-                delta
-                    .record_revisions
-                    .iter()
-                    .map(|row| (row.entity_ref, row.record_ref)),
-            );
             self.applied += 1;
         }
+        Some(true)
+    }
+
+    #[cfg(test)]
+    fn at(&mut self, state: &AsmDeltaState, work: &WorkBudget) -> Option<&FastMap<i64, i64>> {
+        self.ensure_at(state, work)?;
         Some(&self.versions)
     }
 
@@ -2003,8 +2637,16 @@ impl<'h> Revisions<'h> {
             .transition
             .as_ref()
             .filter(|step| step.previous_state_id == Some(before.state_id))?;
-        let versions = self.at(before, work)?;
-        Some([None, Some(step)].map(|step| StateRevisions { versions, step }))
+        self.ensure_at(before, work)?;
+        let base = self.base.as_deref();
+        let overlay = &self.overlay;
+        let versions = &self.versions;
+        Some([None, Some(step)].map(|step| StateRevisions {
+            base,
+            overlay,
+            versions,
+            step,
+        }))
     }
 }
 
@@ -2901,8 +3543,9 @@ mod cached_closure_tests {
             })
             .collect();
         let pool = std::sync::Arc::new(cadmpeg_core::decode::AtomicWorkPool::new(1 << 20, 4));
-        let cache = precompute_touch_cache(&changes, 0, heavy, &heavy_jobs, (&pool, 1 << 20, 4))
-            .expect("precompute_touch_cache");
+        let cache =
+            precompute_touch_cache(&changes, 0, heavy, &heavy_jobs, (&pool, 1 << 20, 4), None)
+                .expect("precompute_touch_cache");
         let order = heavy.states_oldest_first().unwrap();
         let inverted = InvertedTouchIndex::build(heavy, order.clone(), &cache, true, &changes, 0);
         let head_state = &heavy.states()[*order.last().unwrap()];
@@ -3371,7 +4014,7 @@ mod cached_closure_tests {
             (forward, &undo, &mut [None; 22]),
             vec![10],
             &mut FastMap::default(),
-            &budget_cached,
+            (&budget_cached, None),
             &mut Revisions::new(&history),
         );
         assert_eq!(uncached, cached);

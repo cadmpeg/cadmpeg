@@ -21,7 +21,7 @@ use cadmpeg_ir::report::loss::LossNote;
 use cadmpeg_ir::scalar::{Angle, Length, PositiveLength};
 
 use super::super::profile_check::{Difference, Unchecked};
-use super::super::swept::profile;
+use super::super::swept::{profile, Contours};
 use super::picks::{named, text};
 use super::sizes::LENGTH;
 use super::{sketch_chain, Out, Reader};
@@ -33,6 +33,7 @@ use crate::records;
 use crate::records::{classify, makes_curve};
 use crate::resolved_features::lofts::LoftOperands;
 use crate::resolved_features::lofts::MIN_SECTIONS;
+use crate::resolved_features::profiles::ExactProfiles;
 use crate::sole::sole;
 use crate::stored::NATIVE_TO_IR;
 
@@ -171,10 +172,7 @@ impl Reader<'_> {
 
     fn swept(&mut self, joins: bool) -> SolidOutput {
         let class = self.record.input_class.as_deref().unwrap_or_default();
-        let sheet = class.contains("RefSurface")
-            || super::boundary_surface(self.record)
-            || matches_alnum_ascii(&self.record.kind, b"surfacesweep")
-            || matches_alnum_ascii(&self.record.kind, b"surfaceloft");
+        let sheet = super::is_sheet_record(self.record);
         let op = if class.contains("Cut") {
             Some(BooleanOp::Cut)
         } else {
@@ -184,7 +182,11 @@ impl Reader<'_> {
     }
 
     fn lofted(&mut self) -> SolidOutput {
-        match self.context.read.loft_merge(self.record) {
+        match self
+            .context
+            .read
+            .named(self.record, ExactProfiles::loft_merge)
+        {
             Some(0) => SolidOutput {
                 body: self.form(false),
                 boolean: Some(Boolean::NewBody),
@@ -225,12 +227,21 @@ impl Reader<'_> {
         solid: bool,
         profiles: impl FnOnce(&mut Out) -> &mut Profiles,
     ) -> Option<OrderedSelection> {
-        let profile = profile(sketch, self.context, solid).ok()?;
+        let record = self.profile_record();
+        let profile = profile(sketch, record, self.context, solid).ok()?;
         let (feature, name) = (self.feature.id.clone(), self.feature.name.clone());
         let found = profiles(self.out);
         found
             .picked
             .push((feature.clone(), name.clone(), sketch.clone()));
+        match profile.contours {
+            Contours::Matched => {}
+            Contours::PassedOver => found.passed_over.push((feature.clone(), name.clone())),
+            Contours::Unmatched => {
+                found.unmatched.push((feature, name));
+                return Some(profile.picks);
+            }
+        }
         match profile.differences {
             Ok(differs) if !differs.is_empty() => found.differs.push((feature, name, differs)),
             Ok(_) => {}
@@ -249,6 +260,10 @@ pub(in crate::design_v11) const UNREAD_BOOLEAN: &str = "how the result combines 
 pub(super) struct Profiles {
     pub(super) differs: Vec<(FeatureId, Option<String>, Vec<Difference>)>,
     pub(super) unchecked: Vec<(FeatureId, Option<String>, Unchecked)>,
+    /// The features that take contours that the decoder matches to no region of the sketch.
+    pub(super) unmatched: Vec<(FeatureId, Option<String>)>,
+    /// The features that take some of their contours, where the others name absent curves.
+    pub(super) passed_over: Vec<(FeatureId, Option<String>)>,
     pub(super) picked: Vec<(FeatureId, Option<String>, SketchId)>,
 }
 
@@ -545,7 +560,7 @@ pub(super) fn sweep(mut reader: Reader<'_>) -> FeatureOperation {
         && !joined
         && reader.body
         && !class.contains("Cut")
-        && !class.contains("RefSurface")
+        && !super::is_sheet_record(reader.record)
     {
         let feature = reader.feature.id.clone();
         reader.out.sweep_merges.push(feature);
@@ -749,7 +764,7 @@ fn walked_loft(reader: &mut Reader<'_>) -> Option<(Vec<Section>, Vec<Guide>)> {
         }
     }
     let items = read
-        .reference_lists(reader.record)
+        .listed(reader.record, ExactProfiles::reference_lists)
         .first()?
         .items
         .as_deref()?;

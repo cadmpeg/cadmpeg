@@ -8,7 +8,7 @@
 //! `S_u × S_v`. NURBS and procedural charts evaluate their carriers in local
 //! coordinates and map points and partials by the composed placement.
 
-use cadmpeg_ir::eval::foot::{surface_foot, FootAxis, FootJet, FootSearch};
+use cadmpeg_ir::eval::foot::{surface_foot, FastNormFootJet, FootAxis, FootJet, FootSearch};
 use cadmpeg_ir::geometry::nurbs::nurbs_domain_knots;
 use cadmpeg_ir::geometry::nurbs::sides::{side_extent, side_gap};
 use cadmpeg_ir::geometry::nurbs::NurbsSurface;
@@ -387,6 +387,7 @@ impl<'ir> NurbsChart<'ir> {
         })
     }
 
+    #[inline]
     fn eval_in_domain<T>(
         &self,
         eval: &Eval<'_, '_>,
@@ -501,6 +502,19 @@ impl<'ir> NurbsChart<'ir> {
         u: f64,
         v: f64,
     ) -> Measure<Option<SecondPartials>> {
+        let mut span_hint = None;
+        let mut ir_patch = None;
+        self.second_partials_with_patch(eval, u, v, &mut span_hint, &mut ir_patch)
+    }
+
+    fn second_partials_with_patch(
+        &self,
+        eval: &Eval<'_, '_>,
+        u: f64,
+        v: f64,
+        _span_hint: &mut Option<(usize, usize)>,
+        ir_patch: &mut Option<cadmpeg_ir::eval::NurbsSurfaceSpanPatch<'ir>>,
+    ) -> Measure<Option<SecondPartials>> {
         if self.evaluation.is_some() {
             return Ok(None);
         }
@@ -514,8 +528,13 @@ impl<'ir> NurbsChart<'ir> {
         )? {
             return Ok(Some(fast));
         }
+        let patch = match ir_patch {
+            Some(existing) if existing.matches_surface(self.surface) => existing,
+            slot => slot.insert(cadmpeg_ir::eval::NurbsSurfaceSpanPatch::new(self.surface)),
+        };
+        let mut no_hint = None;
         let local = eval.work.evaluate(eval.ctx, |admission| {
-            cadmpeg_ir::eval::nurbs_surface_second_partials(admission, self.surface, u, v, None)
+            patch.second_partials(admission, u, v, &mut no_hint)
         })?;
         let placement = &self.placement;
         Ok(Some(SecondPartials {
@@ -560,12 +579,12 @@ impl<'ir> NurbsChart<'ir> {
                 self.partials_with_patch(eval, u.get(), v.get(), span_hint, &mut patch)?
             };
             Ok::<_, MeasureFailure>(FinitePoint3::new(partials.point).map(|point| {
-                FootJet {
+                FastNormFootJet(FootJet {
                     partials: FiniteVector3::new(partials.du)
                         .zip(FiniteVector3::new(partials.dv))
                         .map(|(du, dv)| [du, dv]),
                     ..FootJet::new(point)
-                }
+                })
             }))
         })?;
         Ok(foot.and_then(|foot| {
@@ -818,6 +837,21 @@ impl<'ir> Chart<'ir> {
         }
         let partials = self.partials_with_hint(eval, u, v, span_hint)?;
         Ok((!rejected(partials.point)).then_some(partials))
+    }
+
+    pub(crate) fn second_partials_with_patch(
+        &self,
+        eval: &Eval<'_, '_>,
+        u: f64,
+        v: f64,
+        span_hint: &mut Option<(usize, usize)>,
+        ir_patch: &mut Option<cadmpeg_ir::eval::NurbsSurfaceSpanPatch<'ir>>,
+    ) -> Measure<Option<SecondPartials>> {
+        match self {
+            Self::Nurbs(nurbs) => nurbs.second_partials_with_patch(eval, u, v, span_hint, ir_patch),
+            Self::Procedural(_) => Ok(None),
+            analytic => Ok(analytic.closed_second_partials(u, v)),
+        }
     }
 
     pub(crate) fn second_partials(

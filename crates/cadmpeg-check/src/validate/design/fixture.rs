@@ -5,15 +5,20 @@
 use cadmpeg_core::decode::{DecodeArena, DecodeContext, DecodePolicy};
 use cadmpeg_core::text::NonBlankString;
 use cadmpeg_core::CodecError;
-use cadmpeg_ir::design::ops::sketch::PlanarCurve;
+use cadmpeg_ir::design::ops::sketch::{PlanarCurve, Sketch, SketchPlane, SketchSolve};
 use cadmpeg_ir::design::selection::{OccurrencePath, PathStep, StepRef};
 use cadmpeg_ir::math::Point2;
 use cadmpeg_ir::scalar::FinitePoint2;
-use cadmpeg_ir::test_support::design::{id, stored};
+use cadmpeg_ir::test_support::design::{document, feature, id, parameter, stored, unresolved};
+use cadmpeg_ir::test_support::scope_records::scope_records;
 use std::collections::BTreeSet;
 
 use cadmpeg_ir::design::configuration::{Arrangement, ArrangementKind, Overrides};
-use cadmpeg_ir::design::evaluation::StateBase;
+use cadmpeg_ir::design::container::Container;
+use cadmpeg_ir::design::evaluation::{EvaluationStatus, StateBase};
+use cadmpeg_ir::design::feature::{FeatureOperation, OperationFamily};
+use cadmpeg_ir::design::refs::Member;
+use cadmpeg_ir::design::units::{Quantity, ValueKind};
 use cadmpeg_ir::document::CadIr;
 use cadmpeg_ir::index::ModelIndex;
 use cadmpeg_ir::report::check::{Check, Finding};
@@ -154,4 +159,37 @@ pub(in crate::validate) fn apart(ir: &CadIr) -> usize {
         .iter()
         .position(|edge| edge.vertices().all(|end| !ends.contains(end)))
         .unwrap()
+}
+
+/// [`document`] with a joint, a sketch, a parameter, and one record of each
+/// scope record arena.
+pub(in crate::validate) fn with_scope_records() -> CadIr {
+    let mut ir = document();
+    let design = &mut ir.design;
+    let mut sketch = unresolved("sketch", OperationFamily::Sketch);
+    sketch.definition.operation = FeatureOperation::Sketch(id("sketch", "path"));
+    let hinge = unresolved("hinge", OperationFamily::Joint);
+    design.features.extend([sketch, hinge]);
+    let Container::Ordered { members, .. } = &mut design.containers[0] else {
+        panic!("the document's history is ordered")
+    };
+    members.insert(0, Member::Feature(feature("sketch")));
+    members.insert(1, Member::Feature(feature("hinge")));
+    design
+        .parameters
+        .push(parameter("width", ValueKind::Quantity(Quantity::LENGTH)));
+    design.sketches.push(Sketch::new(
+        id("sketch", "path"),
+        feature("sketch"),
+        SketchPlane::Block,
+        SketchSolve::new(EvaluationStatus::Current),
+    ));
+    let records = scope_records("part", "hinge", "width", "path");
+    design.welds = records.welds;
+    design.cable_routes = records.cable_routes;
+    design.motion_studies = records.motion_studies;
+    design.motion_traces = records.motion_traces;
+    design.contact_sets = records.contact_sets;
+    design.configuration_rules = records.configuration_rules;
+    ir
 }

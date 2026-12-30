@@ -16,6 +16,7 @@ use cadmpeg_core::CodecError;
 use super::selections::check_path;
 use super::walk::Expressions;
 use cadmpeg_ir::design::configuration::ParameterOverride;
+use cadmpeg_ir::design::configuration_rules::ConfigurationRule;
 use cadmpeg_ir::design::dimension::{ParamRef, ParameterRef, RefTarget};
 use cadmpeg_ir::design::expr::{
     Expression, ExpressionToken, Measure, MeasureKind, MeasureTarget, Node,
@@ -28,6 +29,7 @@ use cadmpeg_ir::design::program::{ProgramBody, Statement};
 use cadmpeg_ir::design::selection::{Anchor, Picks};
 use cadmpeg_ir::design::units::ValueKind;
 use cadmpeg_ir::design::walk::{ExpressionPlace, Walk};
+use cadmpeg_ir::ids::ProductDefinitionId;
 use cadmpeg_ir::process::groups::ProcessDefinition;
 use cadmpeg_ir::products::Storage;
 use cadmpeg_ir::queries::design::DesignRecords;
@@ -131,6 +133,46 @@ pub(super) fn check_expressions(
             check_expression(index, site, expression, findings);
         }
     }
+    for list in &design.configuration_rules {
+        for (parameter, expression) in list.rules.iter().flat_map(ConfigurationRule::values) {
+            check_value(
+                index,
+                list.id.as_str(),
+                &list.scope,
+                Some(parameter),
+                expression,
+                findings,
+            );
+        }
+    }
+    for study in &design.motion_studies {
+        for key in &study.parameters {
+            let parameter = Some(&key.parameter);
+            check_value(
+                index,
+                study.id.as_str(),
+                &study.scope,
+                parameter,
+                &key.value,
+                findings,
+            );
+        }
+        for expression in study
+            .joints
+            .iter()
+            .flat_map(|track| &track.keys)
+            .filter_map(|key| key.expression.as_ref())
+        {
+            check_value(
+                index,
+                study.id.as_str(),
+                &study.scope,
+                None,
+                expression,
+                findings,
+            );
+        }
+    }
     for feature in &design.features {
         check_feature_expressions(ctx, index, feature, findings)?;
     }
@@ -138,6 +180,28 @@ pub(super) fn check_expressions(
     check_external_kinds(index, findings);
     check_cycles(index, findings);
     Ok(())
+}
+
+/// Checks an expression that a record of `scope` states, in the kind of
+/// `parameter` where it gives or compares that parameter's value.
+fn check_value(
+    index: &DesignRecords<'_>,
+    entity: &str,
+    scope: &ProductDefinitionId,
+    parameter: Option<&ParameterId>,
+    expression: &Expression,
+    findings: &mut Vec<Finding>,
+) {
+    let record = parameter.and_then(|parameter| index.parameters.get(parameter.as_str()));
+    let site = Site {
+        entity,
+        kind: record.and_then(|record| record.kind.as_ref()),
+        feature_owned: false,
+        variables: ExpressionSite::Parameter,
+        scope: Some(scope.as_str()),
+        parameter_value: false,
+    };
+    check_expression(index, site, expression, findings);
 }
 
 fn check_overrides(

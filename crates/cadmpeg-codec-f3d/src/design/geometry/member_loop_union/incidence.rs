@@ -23,6 +23,12 @@ pub(super) enum PieceReading {
     CoincidentCircleAssumed,
 }
 
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(super) enum BoundaryMatch {
+    ExactEdge { assume_twin_circles: bool },
+    CoveredByBoundary,
+}
+
 pub(super) fn validate(
     entities: &[SketchEntity],
     members: &[(SketchEntityUse, [u32; 2])],
@@ -30,8 +36,14 @@ pub(super) fn validate(
     tolerance: f64,
     work: &ProfileGeometryWork,
     ctx: &DecodeContext<'_>,
-    assume_twin_circles: bool,
+    boundary_match: BoundaryMatch,
 ) -> Result<Option<PieceReading>, CodecError> {
+    let assume_twin_circles = matches!(
+        boundary_match,
+        BoundaryMatch::ExactEdge {
+            assume_twin_circles: true
+        }
+    );
     let Some((pieces, reading)) = member_pieces(
         entities,
         members,
@@ -51,8 +63,15 @@ pub(super) fn validate(
     else {
         return Ok(None);
     };
-    let lie_on_edges = pieces.iter().all(|piece| is_edge(piece, &edges, tolerance));
-    Ok(lie_on_edges.then_some(reading))
+    let matched = match boundary_match {
+        BoundaryMatch::ExactEdge { .. } => {
+            pieces.iter().all(|piece| is_edge(piece, &edges, tolerance))
+        }
+        BoundaryMatch::CoveredByBoundary => pieces
+            .iter()
+            .all(|piece| piece.covered_by(&edges, tolerance)),
+    };
+    Ok(matched.then_some(reading))
 }
 
 /// Whether `piece` has the points of one edge, in either traversal direction.
@@ -88,37 +107,6 @@ fn is_edge(piece: &PlanarSegment, edges: &[PlanarSegment], tolerance: f64) -> bo
             point_distance(point, other) <= tolerance
         })
     })
-}
-
-pub(super) fn lie_on_boundary(
-    entities: &[SketchEntity],
-    members: &[(SketchEntityUse, [u32; 2])],
-    boundary: &[SketchProfileBoundaryUse],
-    tolerance: f64,
-    work: &ProfileGeometryWork,
-    ctx: &DecodeContext<'_>,
-) -> Result<bool, CodecError> {
-    let Some((pieces, _)) = member_pieces(
-        entities,
-        members,
-        boundary.len(),
-        tolerance,
-        work,
-        ctx,
-        false,
-    )?
-    else {
-        return Ok(false);
-    };
-    let edges = boundary
-        .iter()
-        .map(|use_| boundary_use_carrier(use_, entities, Some(work)))
-        .collect::<Option<Vec<_>>>();
-    Ok(edges.is_some_and(|edges| {
-        pieces
-            .iter()
-            .all(|piece| piece.covered_by(&edges, tolerance))
-    }))
 }
 
 fn twin_circle_piece_at_pi(
@@ -181,16 +169,15 @@ pub(super) fn validate_twin_circle_coincident(
     work: &ProfileGeometryWork,
     ctx: &DecodeContext<'_>,
 ) -> Result<Option<PieceReading>, CodecError> {
-    if !entities
-        .len()
-        .checked_mul(entities.len())
-        .and_then(|count| count.checked_add(members.len().checked_mul(ring.fragments.len())?))
-        .is_some_and(|count| work.arrangement.charge_by(count))
-    {
-        work.note(ProfileNotes::ARRANGEMENT_SKIPPED);
-        return Ok(None);
-    }
-    let Some(nodes) = arrangement_nodes(entities, tolerance, ctx)? else {
+    let Some(nodes) = charged_arrangement_nodes(
+        entities,
+        members.len(),
+        ring.fragments.len(),
+        tolerance,
+        work,
+        ctx,
+    )?
+    else {
         return Ok(None);
     };
     let mut resolved: Vec<(&SketchEntity, [f64; 2])> = Vec::new();
@@ -295,6 +282,26 @@ pub(super) fn validate_twin_circle_coincident(
     Ok(covered.then_some(PieceReading::CoincidentCircleAssumed))
 }
 
+fn charged_arrangement_nodes(
+    entities: &[SketchEntity],
+    members_len: usize,
+    target_len: usize,
+    tolerance: f64,
+    work: &ProfileGeometryWork,
+    ctx: &DecodeContext<'_>,
+) -> Result<Option<PointGrid<Point2, 2>>, CodecError> {
+    if !entities
+        .len()
+        .checked_mul(entities.len())
+        .and_then(|count| count.checked_add(members_len.checked_mul(target_len)?))
+        .is_some_and(|count| work.arrangement.charge_by(count))
+    {
+        work.note(ProfileNotes::ARRANGEMENT_SKIPPED);
+        return Ok(None);
+    }
+    arrangement_nodes(entities, tolerance, ctx)
+}
+
 fn arrangement_nodes(
     entities: &[SketchEntity],
     tolerance: f64,
@@ -374,16 +381,9 @@ fn member_pieces(
     }) {
         return Ok(None);
     }
-    if !entities
-        .len()
-        .checked_mul(entities.len())
-        .and_then(|count| count.checked_add(members.len().checked_mul(boundary_len)?))
-        .is_some_and(|count| work.arrangement.charge_by(count))
-    {
-        work.note(ProfileNotes::ARRANGEMENT_SKIPPED);
-        return Ok(None);
-    }
-    let Some(nodes) = arrangement_nodes(entities, tolerance, ctx)? else {
+    let Some(nodes) =
+        charged_arrangement_nodes(entities, members.len(), boundary_len, tolerance, work, ctx)?
+    else {
         return Ok(None);
     };
     let mut pieces = Vec::new();

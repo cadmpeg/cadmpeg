@@ -13,7 +13,9 @@ use cadmpeg_ir::design::selection::PrincipalEntity;
 use cadmpeg_ir::scalar::{Angle, FiniteReal, Length};
 
 use super::operands::{value, Reader, Value};
-use super::placements::{against, definition_record, second_axis, settled_definition, FACES};
+use super::placements::{
+    against, definition_record, offset_reversed, second_axis, settled_definition,
+};
 use crate::classes;
 use crate::math::degrees_to_radians;
 use crate::native::named_records::NamedRecord;
@@ -337,9 +339,7 @@ impl<'a> Reader<'_, 'a> {
             "GSMPlaneOffset" => {
                 let distance = self
                     .values::<1>(definition, "Distance")?
-                    .and_then(|[distance]| {
-                        distance.signed(against(definition) != self.faces(definition, "RefPlane"))
-                    })
+                    .and_then(|[distance]| distance.signed(offset_reversed(self.named, definition)))
                     .map(ScalarDimension::Length);
                 let reference = self.reference(definition, "RefPlane")?;
                 inputs.push(reference.zip(distance).map(|(reference, distance)| {
@@ -510,11 +510,6 @@ impl<'a> Reader<'_, 'a> {
             _ => inputs.unread = true,
         }
         Ok(())
-    }
-
-    fn faces(&self, record: &NamedRecord<'a>, name: &str) -> bool {
-        self.select(record, name)
-            .is_some_and(|target| FACES.contains(&target.class()))
     }
 
     fn lengths(&self, definition: &NamedRecord<'a>, inputs: &mut Inputs) -> Result<(), CodecError> {

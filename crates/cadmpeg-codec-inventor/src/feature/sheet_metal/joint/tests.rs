@@ -354,7 +354,7 @@ fn a_proved_joint_retains_no_control_of_its_plate_bend_or_corner() {
             Operation::Bend(Box::new(Bend {
                 plate: plate.id.clone(),
                 attachment,
-                inside_radius: length(INSIDE_RADIUS),
+                inside_radius: length(INSIDE_RADIUS).into(),
                 relief: BendRelief {
                     width: length(1.0),
                     depth: length(1.0),

@@ -219,10 +219,10 @@ pub(crate) fn operands<'a>(
     Ok(operands)
 }
 
-pub(crate) fn empty_sets<'a>(
+pub(crate) fn edge_set_summary<'a>(
     source: &PmDcFeature,
     property: impl Fn(PmDcReference) -> Option<&'a PmDcFeatureProperty>,
-) -> usize {
+) -> (usize, Vec<bool>, bool) {
     let Some(PmDcFeaturePropertyKind::References {
         family: PmDcFeatureReferenceFamily::FilletEdgeSets,
         items,
@@ -233,53 +233,30 @@ pub(crate) fn empty_sets<'a>(
         .and_then(|slot| property(*slot))
         .map(|p| &p.kind)
     else {
-        return 0;
+        return (0, Vec::new(), false);
     };
-    items
-        .references()
-        .iter()
-        .filter(|reference| {
-            let Some(PmDcFeaturePropertyKind::FilletEdgeSet { edges, .. }) =
-                property(**reference).map(|p| &p.kind)
-            else {
-                return false;
-            };
-            property(*edges).is_some_and(|collection| {
-                super::edge_selection::all_items_empty(collection, &property)
-            })
-        })
-        .count()
-}
-
-pub(crate) fn listed_set_forms<'a>(
-    source: &PmDcFeature,
-    property: impl Fn(PmDcReference) -> Option<&'a PmDcFeatureProperty>,
-) -> Vec<bool> {
-    let Some(PmDcFeaturePropertyKind::References {
-        family: PmDcFeatureReferenceFamily::FilletEdgeSets,
-        items,
-    }) = source
-        .properties
-        .references()
-        .first()
-        .and_then(|slot| property(*slot))
-        .map(|p| &p.kind)
-    else {
-        return Vec::new();
-    };
-    items
-        .references()
-        .iter()
-        .filter_map(|reference| {
-            let PmDcFeaturePropertyKind::FilletEdgeSet { edges, .. } =
-                property(*reference).map(|p| &p.kind)?
-            else {
-                return None;
-            };
-            let counts = super::edge_selection::count_items(property(*edges)?, &property)?;
-            (counts.listed > 0).then_some(counts.empty > 0)
-        })
-        .collect()
+    let (mut empty, mut listed, mut any_empty) = (0_usize, Vec::new(), false);
+    for reference in items.references() {
+        let Some(PmDcFeaturePropertyKind::FilletEdgeSet { edges, .. }) =
+            property(*reference).map(|p| &p.kind)
+        else {
+            continue;
+        };
+        let Some(collection) = property(*edges) else {
+            continue;
+        };
+        let (counts, has_empty) =
+            super::edge_selection::item_counts_and_empty(collection, &property);
+        any_empty |= has_empty;
+        if let Some(counts) = counts {
+            if counts.listed == 0 {
+                empty += 1;
+            } else {
+                listed.push(counts.empty > 0);
+            }
+        }
+    }
+    (empty, listed, any_empty)
 }
 
 pub(crate) fn explicit_selection_controls<'a>(

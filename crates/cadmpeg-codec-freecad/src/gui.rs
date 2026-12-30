@@ -408,6 +408,18 @@ fn transfer_schema_one(
         let material = values
             .get("ShapeMaterial")
             .map(|node| MaterialElement::new(*node, requires_alpha_conversion));
+        let shape_color = match packed_color {
+            Some(packed) => Some(decode_color(packed, transparency)?),
+            None => match &material {
+                Some(material) => material.base_color_or_opaque(
+                    name,
+                    "ShapeMaterial",
+                    &mut losses,
+                    property_provenance("ShapeMaterial", "App::PropertyMaterial"),
+                )?,
+                None => None,
+            },
+        };
         let shape_payloads = payloads_by_owner
             .get(object_id)
             .into_iter()
@@ -421,9 +433,7 @@ fn transfer_schema_one(
                 &mut plan,
                 body_id,
                 visibility.map_or(Assignment::Keep, |visible| Assignment::Set(Some(visible))),
-                packed_color
-                    .map(|packed| decode_color(packed, transparency))
-                    .transpose(),
+                Ok(shape_color),
             )?;
         }
         if let Some(file) = values
@@ -573,10 +583,6 @@ fn transfer_schema_one(
                 property_provenance(property, "App::PropertyMaterial"),
             );
         }
-        let Some(packed_color) = packed_color else {
-            continue;
-        };
-        let appearance_id = object_appearance_id(&provider_key)?;
         if material.as_ref().is_some_and(MaterialElement::has_image) {
             material::charge_images(
                 &mut losses,
@@ -586,6 +592,10 @@ fn transfer_schema_one(
                 property_provenance("ShapeMaterial", "App::PropertyMaterial"),
             );
         }
+        let Some(shape_color) = shape_color else {
+            continue;
+        };
+        let appearance_id = object_appearance_id(&provider_key)?;
         plan.appearances.push(Appearance {
             name: Some(format!("{name} shape appearance")),
             asset_guid: material.as_ref().and_then(MaterialElement::uuid),
@@ -596,7 +606,7 @@ fn transfer_schema_one(
             ..Appearance::of_color(
                 appearance_id.clone(),
                 "FCStd ViewProvider ShapeMaterial",
-                decode_color(packed_color, transparency)?,
+                shape_color,
             )
         });
         for (index, body) in body_ids.into_iter().enumerate() {

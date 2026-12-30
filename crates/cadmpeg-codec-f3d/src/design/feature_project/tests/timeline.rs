@@ -83,6 +83,45 @@ fn history_state_predecessors_are_component_qualified() {
 }
 
 #[test]
+fn cyclic_unlisted_scopes_yield_cyclic_instead_of_error() {
+    use cadmpeg_f3d_native::records::feature::scope::{DesignFeatureKind, DesignParameterScope};
+
+    let scope = |record_index: u32, current: i64, previous: i64| {
+        let mut scope = DesignParameterScope::try_empty(
+            &format!("f3d:stream:design-parameter-scope#{record_index}"),
+            DesignFeatureKind::Extrude,
+            record_index,
+        )
+        .expect("scope");
+        scope
+            .try_edit(|draft| {
+                draft.history_state_id = Some(current);
+                draft.previous_history_state_id = Some(previous);
+                draft.layout_fixture_tail();
+            })
+            .expect("state ids");
+        scope
+    };
+    let scopes = [scope(1, 5, 7), scope(2, 7, 5), scope(3, 9, 7)];
+    let graph = ScopeHistoryGraph::new(
+        &scopes,
+        &[],
+        &[],
+        crate::history::edge_recipe_scope::Sources::default(),
+        &[],
+        &[],
+        &[],
+    );
+    let predecessor = graph
+        .predecessor(&scopes[2], |candidate| candidate.record_index == 3)
+        .expect("cycle must not fail decode");
+    assert!(matches!(
+        predecessor,
+        crate::history::scope_graph::ScopeHistoryPredecessor::Cyclic
+    ));
+}
+
+#[test]
 fn a_position_without_references_keeps_the_order_of_a_stream_without_a_timeline() {
     use cadmpeg_f3d_native::records::feature::scope::{DesignFeatureKind, DesignParameterScope};
     use cadmpeg_f3d_native::records::identity::ReferenceRun;

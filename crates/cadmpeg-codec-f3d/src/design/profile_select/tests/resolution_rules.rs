@@ -62,7 +62,7 @@ pub(super) fn history_with_topologies(topologies: &[AsmHistoricalTopology]) -> A
     )
 }
 
-const EPS: f64 = 1.0e-6;
+pub(super) const EPS: f64 = 1.0e-6;
 
 pub(super) fn make_sketch(id: &str, profiles: Vec<Vec<SketchEntityId>>) -> Sketch {
     crate::design::test_support::sketch_of_loops(SketchId::mint(id).unwrap(), profiles)
@@ -244,7 +244,7 @@ fn historical_extrude_to_distance_ignores_decoy_below_tenth_mm() {
     };
     let history = history_with_topologies(&[topo0, topo1]);
 
-    let dist = historical_extrude_to_distance(&sketch, 0.0, &[history], 1, 0);
+    let dist = historical_extrude_to_distance(&sketch, 0.0, &[history], 1, 0, 1.0e-9);
     assert_eq!(dist, Some(5.0));
 }
 
@@ -1185,7 +1185,7 @@ fn resolved_explicit_profiles_reject_partial_or_hole_candidates() {
     });
 }
 
-fn face_member_topology(curved: bool) -> AsmHistoricalTopology {
+pub(super) fn face_member_topology(curved: bool) -> AsmHistoricalTopology {
     let mut topo = AsmHistoricalTopology::default();
     topo.faces.push(10);
     topo.loops.push(11);
@@ -1229,14 +1229,15 @@ fn historical_face_profile_of(curved: bool) -> Option<PlanarProfileRef> {
         },
     );
     let mut note = None;
+    let mut untyped_note = None;
     let profile = super::super::historical_face_profile_selection(
         &[&group],
         &[member],
         Some(0),
         std::slice::from_ref(&history),
         &mut note,
-    )
-    .unwrap();
+        &mut untyped_note,
+    );
     assert_eq!(
         note.map(|note| note.code),
         curved.then(|| crate::loss::F3dLossCode::FeatureExtrudeProfileFaceCurved.kind()),
@@ -1503,7 +1504,7 @@ fn historical_extrude_to_distance_refuses_chain_longer_than_eight_states() {
     .into();
     let history = history_with_topologies(&topologies);
     assert_eq!(
-        historical_extrude_to_distance(&sketch, 0.0, &[history], 9, 0),
+        historical_extrude_to_distance(&sketch, 0.0, &[history], 9, 0, 1.0e-9),
         None
     );
 }
@@ -1526,7 +1527,7 @@ fn historical_extrude_to_distance_ignores_oblique_plane_origin() {
             ..Default::default()
         };
         let history = history_with_topologies(&[topo0, topo1]);
-        historical_extrude_to_distance(&sketch, 0.0, &[history], 1, 0)
+        historical_extrude_to_distance(&sketch, 0.0, &[history], 1, 0, 1.0e-9)
     };
     let at_zero = oblique(Point3::new(0.0, 0.0, 10.0));
     let shifted = oblique(Point3::new(0.0, 100.0, -90.0));

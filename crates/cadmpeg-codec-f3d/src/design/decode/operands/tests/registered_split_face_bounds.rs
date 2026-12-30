@@ -1,5 +1,5 @@
 use crate::test_support::split_face::metadata;
-use crate::test_support::{indexed_header, lp_ascii, push_marked_reference};
+use crate::test_support::{indexed_header, push_marked_reference};
 use cadmpeg_core::decode::u64_from_index;
 use cadmpeg_core::serde_erase::json;
 use cadmpeg_f3d_native::records::decal::DesignRecordHeader;
@@ -10,6 +10,7 @@ use cadmpeg_f3d_native::records::topology::construction::DesignConstructionOpera
 use cadmpeg_f3d_native::records::topology::extrude_selection::DesignOperandRole;
 use cadmpeg_f3d_native::records::topology::face::DesignFaceOperand;
 use cadmpeg_ir::report::loss::LossNote;
+use cadmpeg_test_support::bytes::push_lp;
 
 const PRIMARY_TYPE: &str = "00000000-0000-0000-0000-000000000001";
 const SECONDARY_TYPE: &str = "00000000-0000-0000-0000-000000000002";
@@ -39,7 +40,7 @@ fn fixture(kind: ConstructionRecipeKind, fake_headers: bool) -> Fixture {
         indexed_header(&mut bytes, *b"256", index);
     }
     let name_at = bytes.len() + 4;
-    lp_ascii(
+    push_lp(
         &mut bytes,
         match kind {
             ConstructionRecipeKind::Face => "face_recipe_data",
@@ -147,7 +148,9 @@ fn decode_with_scanned_header(
                 scan,
                 &[scope],
                 &groups,
-                &[scanned_header],
+                &crate::design::decode::operands::face_sources::indexed_operand_headers(
+                    std::slice::from_ref(&scanned_header),
+                ),
                 std::slice::from_ref(&fixture.recipe),
                 &[],
             )
@@ -208,7 +211,7 @@ fn registered_face_envelope_cannot_borrow_a_later_record_recipe() {
     fixture.primary[4].1 = u64_from_index(fixture.bytes.len());
     indexed_header(&mut fixture.bytes, *b"256", 104);
     let name_at = fixture.bytes.len() + 4;
-    lp_ascii(&mut fixture.bytes, "face_recipe_data");
+    push_lp(&mut fixture.bytes, "face_recipe_data");
     for word in [0i32, -1] {
         fixture.bytes.extend_from_slice(&word.to_le_bytes());
     }
@@ -251,7 +254,7 @@ fn split_face_with_a_separate_status_record_reads_the_recipe_of_its_second_recor
     for index in [102, 103] {
         open(&mut bytes, index);
         names.push(bytes.len() + 4);
-        lp_ascii(&mut bytes, "face_recipe_data");
+        push_lp(&mut bytes, "face_recipe_data");
         for word in [0i32, -1, 4] {
             bytes.extend_from_slice(&word.to_le_bytes());
         }

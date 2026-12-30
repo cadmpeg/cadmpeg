@@ -190,6 +190,18 @@ fn named_segments(
     Some(named)
 }
 
+/// Whether the part states that it has no body: its segment index has no body
+/// segment, and its model section has no body record.
+pub(super) fn states_no_body(payload: &[u8]) -> bool {
+    let Some(segments) = segments(payload) else {
+        return false;
+    };
+    !segments.values().any(|segment| body_segment(segment.kind))
+        && model_section(payload, &segments)
+            .and_then(|section| named_segments(section, &segments))
+            .is_some_and(|named| named.is_empty())
+}
+
 /// The segment that owns the stream of a body segment.
 fn stream_owner(payload: &[u8], id: u32, segment: &Segment) -> Option<u32> {
     let wrapper = payload.get(segment.offset..)?;

@@ -5,8 +5,8 @@ use crate::design::decode::sketch::{
     decode_sketch_point_record, SKETCH_CONTAINER_TYPE_GUID, SKETCH_POINT_COMPANION_TYPE,
     SKETCH_POINT_TYPE_GUID,
 };
-use crate::test_support::lp_ascii;
 use cadmpeg_f3d_native::records::sketch_geometry::{SketchPointClosure, SketchPointRecordForm};
+use cadmpeg_test_support::bytes::push_lp;
 
 const POINT: u32 = 41;
 const COMPANION: u32 = 43;
@@ -22,7 +22,7 @@ fn push_reference(out: &mut Vec<u8>, target: u32, type_guid: Option<&str>) {
     out.push(1);
     out.extend_from_slice(&u64::from(target).to_le_bytes());
     if let Some(type_guid) = type_guid {
-        lp_ascii(out, type_guid);
+        push_lp(out, type_guid);
     }
     out.extend_from_slice(&[0; 2]);
 }
@@ -39,8 +39,8 @@ fn tagged_point_payload(
     payload.extend_from_slice(&[0; 9]);
     payload.push(1);
     payload.extend_from_slice(&1u32.to_le_bytes());
-    lp_ascii(&mut payload, "pt_tag");
-    lp_ascii(&mut payload, "IntrinsicMetaTypeuint64");
+    push_lp(&mut payload, "pt_tag");
+    push_lp(&mut payload, "IntrinsicMetaTypeuint64");
     payload.extend_from_slice(&500u64.to_le_bytes());
     let paired_type = inline_typed.then_some(SKETCH_POINT_COMPANION_TYPE.0);
     push_reference(&mut payload, COMPANION, paired_type);

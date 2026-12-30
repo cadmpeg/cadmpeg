@@ -190,7 +190,7 @@ fn is_line_display(entry: &DirectoryEntry) -> bool {
 }
 
 fn owners(
-    entries: &BTreeMap<u32, &DirectoryEntry>,
+    entries: &crate::directory::SeqIndex<&DirectoryEntry>,
     records: &BTreeMap<u32, &ParameterRecord>,
 ) -> Owners {
     let mut owners = Owners {
@@ -216,7 +216,7 @@ fn owners(
             }
             for stroke in parts.strokes() {
                 if entries
-                    .get(stroke)
+                    .get(*stroke)
                     .is_some_and(|curve| is_line_display(curve))
                 {
                     owners
@@ -255,13 +255,22 @@ fn string_count_of(entity_type: i64, record: &ParameterRecord) -> usize {
 }
 
 /// The text bytes of string `index` of the note `record`, or `None` for a
-/// string that states nothing: one with no characters, or the Kanji null
-/// string of one blank.
-fn string_bytes(entity_type: i64, record: &ParameterRecord, index: usize) -> Option<&[u8]> {
+/// string that states nothing: one with no characters, the Kanji null string
+/// of one blank, or the IGES 5.0 RP 45 single-blank General Note string.
+fn string_bytes(
+    entity_type: i64,
+    record: &ParameterRecord,
+    index: usize,
+    global_table: crate::global::GlobalTable,
+) -> Option<&[u8]> {
     let start = string_start(entity_type, index);
     let bytes = record.string_or_empty(start + 11)?;
     let code = record.integer_or(start + 3, 1).unwrap_or(1);
-    (!bytes.is_empty() && (code != 2001 || bytes != b" ")).then_some(bytes)
+    let empty = bytes.is_empty()
+        || (code == 2001 && bytes == b" ")
+        || (entity_type == 212
+            && super::is_v5_general_note_null_string(record, start, bytes, global_table));
+    (!empty).then_some(bytes)
 }
 
 /// What the strings of a dimension's note state for its value.
@@ -284,7 +293,7 @@ fn stated(record: &ParameterRecord, index: usize) -> bool {
 /// What every annotation of the pass reads.
 pub(super) struct Source<'a> {
     pub(super) records: &'a BTreeMap<u32, &'a ParameterRecord>,
-    pub(super) entries: &'a BTreeMap<u32, &'a DirectoryEntry>,
+    pub(super) entries: &'a crate::directory::SeqIndex<&'a DirectoryEntry>,
     /// The entities that the annotation pass decoded.
     pub(super) decoded: &'a BTreeSet<u32>,
     /// The entities that the passes before the annotation pass decoded.
@@ -333,7 +342,7 @@ impl Source<'_> {
             let Some(code) = record.integer_or(string_start(212, index) + 3, 1) else {
                 continue;
             };
-            let Some(bytes) = string_bytes(212, record, index) else {
+            let Some(bytes) = string_bytes(212, record, index, self.global.global_table()) else {
                 continue;
             };
             let characters = if code < 0 {
@@ -481,7 +490,7 @@ impl Pass<'_, '_> {
         };
         let owner = named_by
             .first()
-            .and_then(|owner| self.source.entries.get(owner).copied());
+            .and_then(|owner| self.source.entries.get(*owner).copied());
         let transform = match factor {
             Some(factor) => self.transform(entry, owner, factor)?,
             None => None,
@@ -568,8 +577,15 @@ impl Pass<'_, '_> {
         losses: &mut Vec<LossNote>,
     ) -> Result<bool, CodecError> {
         if entry.entity_type != 214
-            && !(0..string_count(entry, record))
-                .any(|index| string_bytes(entry.entity_type, record, index).is_some())
+            && !(0..string_count(entry, record)).any(|index| {
+                string_bytes(
+                    entry.entity_type,
+                    record,
+                    index,
+                    self.source.global.global_table(),
+                )
+                .is_some()
+            })
         {
             return Ok(true);
         }
@@ -579,7 +595,7 @@ impl Pass<'_, '_> {
         let owners = self
             .named_by(entry.sequence)
             .iter()
-            .filter_map(|owner| self.source.entries.get(owner).copied())
+            .filter_map(|owner| self.source.entries.get(*owner).copied())
             .collect::<Vec<_>>();
         let visible =
             entry.status.is_visible() && owners.iter().all(|owner| owner.status.is_visible());
@@ -724,7 +740,7 @@ impl Pass<'_, '_> {
             entry.status.is_visible()
                 && named_by
                     .iter()
-                    .filter_map(|owner| self.source.entries.get(owner))
+                    .filter_map(|owner| self.source.entries.get(*owner))
                     .all(|owner| owner.status.is_visible()),
         );
         annotation.native_options = options;
@@ -767,7 +783,7 @@ impl Pass<'_, '_> {
                     let levels = self
                         .source
                         .entries
-                        .get(&sequence)
+                        .get(sequence)
                         .map_or_else(Vec::new, |entry| self.levels(entry));
                     drawn.draw(curves, levels, self.source.line_colors.get(&sequence));
                 }
@@ -789,7 +805,7 @@ impl Pass<'_, '_> {
         let Some((entry, record)) = self
             .source
             .entries
-            .get(&sequence)
+            .get(sequence)
             .copied()
             .filter(|entry| is_line_display(entry) && self.source.earlier.contains(&sequence))
             .zip(self.source.records.get(&sequence).copied())
@@ -855,7 +871,7 @@ fn segment_curves(
 /// annotations of it that no presentation places.
 pub(super) fn project(
     records: &BTreeMap<u32, &ParameterRecord>,
-    entries: &BTreeMap<u32, &DirectoryEntry>,
+    entries: &crate::directory::SeqIndex<&DirectoryEntry>,
     decoded: &BTreeSet<u32>,
     sink: &mut Sink<'_>,
     global: &ProjectedGlobal,
@@ -894,7 +910,7 @@ pub(super) fn project(
                 };
                 let part = parts
                     .first()
-                    .and_then(|part| entries.get(&part).copied())
+                    .and_then(|part| entries.get(part).copied())
                     .unwrap_or(entry);
                 let space = pass.component_space(entry, part)?;
                 let callout = Callout {
@@ -1055,7 +1071,7 @@ impl Note<'_> {
             let Some(property) = self
                 .source
                 .entries
-                .get(sequence)
+                .get(*sequence)
                 .filter(|property| property.entity_type == 406)
             else {
                 continue;
@@ -1321,7 +1337,13 @@ impl Note<'_> {
         if matches!(font.characters, 0 | 1001..=1003 | 2001) {
             put(
                 codec_name!("iges:font_characters"),
-                string_bytes(self.entry.entity_type, record, index).and_then(text_option),
+                string_bytes(
+                    self.entry.entity_type,
+                    record,
+                    index,
+                    self.source.global.global_table(),
+                )
+                .and_then(text_option),
             );
         }
         match &font.modified {
@@ -1470,7 +1492,12 @@ impl Note<'_> {
         let mut plane_unusable = false;
         for index in 0..string_count(entry, record) {
             let start = string_start(entry.entity_type, index);
-            let Some(bytes) = string_bytes(entry.entity_type, record, index) else {
+            let Some(bytes) = string_bytes(
+                entry.entity_type,
+                record,
+                index,
+                self.source.global.global_table(),
+            ) else {
                 continue;
             };
             let code = record.integer_or(start + 3, 1).unwrap_or(1);

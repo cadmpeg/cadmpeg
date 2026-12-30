@@ -4,14 +4,12 @@
 //! Each record decodes as one neutral-binary transmit through the shared XT
 //! driver of `cadmpeg_parasolid`.
 
-use cadmpeg_core::decode::{u64_from_index, DecodeContext, View};
+use cadmpeg_core::decode::{DecodeContext, View};
 use cadmpeg_core::CodecError;
 use cadmpeg_ir::annotations::StreamHandle;
 use cadmpeg_ir::attributes::SourceAttribute;
 use cadmpeg_ir::brep::Topology;
 use cadmpeg_ir::document::CadIr;
-use cadmpeg_ir::eval::torus_sheet::state_spindle_sheets;
-use cadmpeg_ir::ids::ProceduralSurfaceId;
 use cadmpeg_ir::report::loss::LossNote;
 use cadmpeg_ir::schema::rewrite::typed::{IdentityMap, RewriteIdentities};
 use cadmpeg_ir::unknown::part::GivenUpPart;
@@ -28,13 +26,10 @@ use cadmpeg_parasolid::xt::identity::{
 };
 use cadmpeg_parasolid::xt::issue::{completion_losses, XtCompletionLoss};
 use cadmpeg_parasolid::xt::layout_profile::ParasolidFixedLayout;
-use cadmpeg_parasolid::xt::policy::{
-    EmittedProjectionHost, IdentityCandidate, ParasolidProjectionPolicy, XtExactness, XtKeySources,
-    XtProjectionSite,
-};
 use cadmpeg_parasolid::xt::transfer::attribute::{
     attach_attributes, stream_attributes, StreamAttributes,
 };
+use cadmpeg_parasolid::xt::XtDecode;
 use cadmpeg_parasolid::xt::{XtKind, XtOrigin, XtStream};
 use cadmpeg_parasolid::Carrier;
 use std::collections::BTreeMap;
@@ -50,6 +45,7 @@ pub(crate) struct TransmitGeometry {
     pub(crate) attributes: Vec<SourceAttribute>,
     pub(crate) losses: Vec<LossNote>,
     pub(crate) given_up: Vec<GivenUpPart>,
+    pub(crate) framed_with_nodes: bool,
 }
 
 struct TransmitIdentity;
@@ -148,42 +144,34 @@ fn transmit(
         profile: &ParasolidFixedLayout,
         hooks: &mut host,
     };
+    let has_nodes = !cadmpeg_parasolid::stream::holds_no_node(neutral);
     let mut decoded = match cadmpeg_parasolid::xt::driver::decode(ctx, &streams, &mut xt_host)? {
         Ok(decoded) => decoded,
         Err(refused) => {
             return Ok(TransmitGeometry {
                 given_up: refused.given_up,
+                framed_with_nodes: has_nodes,
                 ..TransmitGeometry::default()
             })
         }
     };
-    let completion = cadmpeg_parasolid::xt::emitted::project::site::complete_boundaries(
+    let (mut carrier_losses, completion_messages) = decoded.complete_embedded_boundaries(
         ctx,
-        None,
-        &mut decoded,
-        &CompletionPolicy(ParasolidProjectionPolicy::new(PROFILES)),
+        PROFILES,
         name,
-        &mut Admission(ctx),
-    )?;
-    let cleared =
-        cadmpeg_parasolid::xt::emitted::project::site::clear_off_contract_support_pcurves(
-            ctx,
-            &mut decoded.ir,
-        )?;
-    decoded.state_rail_orders(ctx, None)?;
-    let mut sheets = Vec::new();
-    state_spindle_sheets(
-        ctx,
-        &mut decoded.ir,
-        &mut sheets,
-        |_, ordinal| {
-            ProceduralSurfaceId::compose(
-                &cadmpeg_ir::identity_namespace!("ironcad", "brep", "torus-sheet"),
-                ordinal,
-            )
+        "admit IronCAD B-rep entity",
+        &cadmpeg_ir::identity_namespace!("ironcad", "brep", "torus-sheet"),
+        |loss| match loss {
+            cadmpeg_parasolid::xt::driver::CarrierLoss::SupportPcurvesCleared(msg) => {
+                IronCadLossCode::ParasolidBodyPartial.note(msg)
+            }
+            cadmpeg_parasolid::xt::driver::CarrierLoss::TorusSheetUnresolved(msg) => {
+                IronCadLossCode::SurfaceTorusSheetUnresolved.note(msg)
+            }
+            cadmpeg_parasolid::xt::driver::CarrierLoss::TorusSheetAssumed(msg) => {
+                IronCadLossCode::SurfaceTorusSheetAssumed.note(msg)
+            }
         },
-        |message| IronCadLossCode::SurfaceTorusSheetUnresolved.note(message),
-        |message| IronCadLossCode::SurfaceTorusSheetAssumed.note(message),
     )?;
     let mut given_up = std::mem::take(&mut decoded.given_up);
     let mut losses: Vec<String> = decoded
@@ -206,19 +194,9 @@ fn transmit(
             .chain(&facts.transfer)
             .map(ToString::to_string),
     );
-    losses.extend(
-        completion_losses(&decoded.ir, &decoded.stats).map(|loss| match loss {
-            XtCompletionLoss::PhasesBounded(text)
-            | XtCompletionLoss::LanesUnresolved(text)
-            | XtCompletionLoss::IntersectionsRejected(text) => text,
-        }),
-    );
-    losses.extend(completion_messages(completion));
-    if cleared > 0 {
-        losses.push(format!(
-            "{cleared} intersection support pcurve(s) whose ends miss the solved curve are removed"
-        ));
-    }
+    losses
+        .extend(completion_losses(&decoded.ir, &decoded.stats).map(XtCompletionLoss::into_message));
+    losses.extend(completion_messages);
     let partial = losses
         .into_iter()
         .map(|text| IronCadLossCode::ParasolidBodyPartial.note(text));
@@ -230,83 +208,13 @@ fn transmit(
         geometry: decoded.ir.geometry,
         unknowns: decoded.unknowns,
         attributes: decoded.ir.model.attributes,
-        losses: partial.chain(sheets).chain(unresolved).collect(),
+        losses: partial
+            .chain(carrier_losses.drain(..))
+            .chain(unresolved)
+            .collect(),
         given_up,
+        framed_with_nodes: has_nodes,
     })
-}
-
-struct CompletionPolicy(ParasolidProjectionPolicy<'static>);
-
-impl EmittedProjectionHost for CompletionPolicy {
-    fn profiles(&self) -> XtProfiles<'_> {
-        self.0.profiles()
-    }
-
-    fn identity_key(
-        &self,
-        site: XtProjectionSite,
-        candidate: &IdentityCandidate<'_>,
-    ) -> XtKeySources {
-        if candidate.composite.is_some() {
-            return XtKeySources::Composite;
-        }
-        self.0.identity_key(site, candidate)
-    }
-
-    fn annotation_label(&self, site: XtProjectionSite) -> Option<&'static str> {
-        self.0.annotation_label(site)
-    }
-
-    fn annotation_exactness(&self, site: XtProjectionSite) -> Option<XtExactness> {
-        self.0.annotation_exactness(site)
-    }
-
-    fn annotation_fields(&self, site: XtProjectionSite) -> &'static [(&'static str, XtExactness)] {
-        self.0.annotation_fields(site)
-    }
-}
-
-struct Admission<'a, 'ctx>(&'a DecodeContext<'ctx>);
-
-impl cadmpeg_parasolid::xt::emitted::project::EdgeAdmission for Admission<'_, '_> {
-    fn admit_entity(&mut self) -> Result<(), CodecError> {
-        self.0.charge_entities(1, "admit IronCAD B-rep entity")?;
-        Ok(())
-    }
-}
-
-fn completion_messages(
-    completion: cadmpeg_parasolid::xt::emitted::project::site::BoundaryCompletion,
-) -> Vec<String> {
-    let mut messages = Vec::new();
-    if completion.refined > 0 {
-        messages.push(format!(
-            "{} surface-intersection chart(s) carry a cubic cache refined onto the intersection of their supports",
-            completion.refined
-        ));
-    }
-    messages.extend(completion.blends.issues.iter().map(ToString::to_string));
-    if completion.blends.dropped.support > 0 {
-        messages.push(format!(
-            "{} intersection support pcurve(s) on a newly cached blend do not move to the cache parameters and are removed",
-            completion.blends.dropped.support
-        ));
-    }
-    if completion.blends.dropped.coedges > 0 {
-        messages.push(format!(
-            "{} coedge(s) of a face on a newly cached blend give up a pcurve that does not move to the cache parameters by inversion of the edge curve",
-            completion.blends.dropped.coedges
-        ));
-    }
-    if completion.fitted > 0 {
-        messages.push(format!(
-            "{} surface-parameter curve(s) carry a fitted cubic cache within {} mm",
-            completion.fitted,
-            cadmpeg_parasolid::xt::emitted::fit::FIT_TOLERANCE_MM
-        ));
-    }
-    messages.extend(completion.derived.refusals);
-    messages
 }
 
 struct TransmitHost {
@@ -384,16 +292,13 @@ impl XtHostHooks for TransmitHost {
         stream: &XtStream<'_>,
         unknown: &mut UnknownRecord,
     ) -> Result<(), CodecError> {
-        if unknown.data().is_some() || self.retained {
-            return Ok(());
-        }
-        ctx.retain_bytes(
-            u64_from_index(stream.bytes.len()),
+        XtDecode::retain_stream_once(
+            ctx,
+            &mut self.retained,
+            stream.bytes,
             "retain IronCAD Parasolid transmit bytes",
-        )?;
-        unknown.retain_data(stream.bytes.to_vec());
-        self.retained = true;
-        Ok(())
+            unknown,
+        )
     }
 
     fn stream_name(&self, _stream_index: usize, _stream: &XtStream<'_>) -> Option<StreamName> {
@@ -417,6 +322,7 @@ pub(crate) fn qualify(
         attributes,
         losses,
         mut given_up,
+        framed_with_nodes,
     } = decoded;
     let geometry = geometry.rewrite_identities(ctx, &mut map)?;
     let attributes = attributes.rewrite_identities(ctx, &mut map)?;
@@ -439,6 +345,7 @@ pub(crate) fn qualify(
         attributes,
         losses,
         given_up,
+        framed_with_nodes,
     })
 }
 

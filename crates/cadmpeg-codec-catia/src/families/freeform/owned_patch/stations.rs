@@ -4,7 +4,9 @@
 use cadmpeg_core::decode::View;
 
 use crate::families::consolidated::records::class25::{self, Class25SourceRelation};
-use crate::families::parameter_map::{interpolated_image, is_identity_map, site_image, AffineMap};
+use crate::families::parameter_map::{
+    constant_shift, interpolated_image, is_identity_map, site_image, AffineMap,
+};
 use crate::layout::consolidated_vertex_wide_roster as wide_roster;
 use crate::nurbs::LaneRefusals;
 use crate::wire::bytes::{
@@ -192,7 +194,7 @@ impl<'a, F: Fn(usize, AllocationReference) -> Option<usize>> StationLookup<'a, F
                 if first == curve {
                     return Some((t, true));
                 }
-                if let Some(t) = map_parameter(&mapping.source, 0, t) {
+                if let Some(t) = map_parameter(&mapping.source, fit_tolerance(&mapping), 0, t) {
                     return Some((t, true));
                 }
             }
@@ -231,7 +233,7 @@ impl<'a, F: Fn(usize, AllocationReference) -> Option<usize>> StationLookup<'a, F
         if t < limits[0] - STATION_TOLERANCE || t > limits[1] + STATION_TOLERANCE {
             return None;
         }
-        map_parameter(&mapping.source, axis, t).map(|t| (t, false))
+        map_parameter(&mapping.source, fit_tolerance(&mapping), axis, t).map(|t| (t, false))
     }
 
     pub(super) fn sampled_line_station(
@@ -255,12 +257,25 @@ impl<'a, F: Fn(usize, AllocationReference) -> Option<usize>> StationLookup<'a, F
         let Class25SourceRelation::Sampled { samples, .. } = &mapping.source else {
             return None;
         };
-        let parameter = interpolated_image(samples.pairs(), t)?;
-        refusal.push_sampled_endpoint_station_inferred(
-            format_args!("allocation {incidence}"),
-            format_args!("allocation {map}"),
-            parameter,
-        );
+        let (first, last) = (samples.pairs().next()?, samples.pairs().last()?);
+        if !(first[0].min(last[0])..=first[0].max(last[0])).contains(&t) {
+            return None;
+        }
+        let parameter = if is_identity_map(samples.pairs()) {
+            t
+        } else if let Some(shift) =
+            fit_tolerance(&mapping).and_then(|tol| constant_shift(samples.pairs(), tol))
+        {
+            t + shift
+        } else {
+            let parameter = interpolated_image(samples.pairs(), t)?;
+            refusal.push_sampled_endpoint_station_inferred(
+                format_args!("allocation {incidence}"),
+                format_args!("allocation {map}"),
+                parameter,
+            );
+            parameter
+        };
         Some(parameter)
     }
 
@@ -375,7 +390,19 @@ impl<'a, F: Fn(usize, AllocationReference) -> Option<usize>> StationLookup<'a, F
     }
 }
 
-fn map_parameter(relation: &Class25SourceRelation, axis: usize, t: f64) -> Option<f64> {
+fn fit_tolerance(mapping: &class25::Class25ParameterMap) -> Option<f64> {
+    match mapping.accuracy {
+        class25::Class25Accuracy::Fitted { fit_tolerance, .. } => Some(fit_tolerance.get()),
+        class25::Class25Accuracy::Elided { .. } => None,
+    }
+}
+
+fn map_parameter(
+    relation: &Class25SourceRelation,
+    fit_tolerance: Option<f64>,
+    axis: usize,
+    t: f64,
+) -> Option<f64> {
     match relation {
         &Class25SourceRelation::Affine { scale, offset, .. } => {
             let map = AffineMap { scale, offset };
@@ -387,7 +414,18 @@ fn map_parameter(relation: &Class25SourceRelation, axis: usize, t: f64) -> Optio
         }
         Class25SourceRelation::Sampled { samples, .. } => {
             let pairs = samples.pairs().map(|pair| [pair[axis], pair[1 - axis]]);
-            site_image(pairs.clone(), t).or_else(|| is_identity_map(pairs).then_some(t))
+            if let Some(image) = site_image(pairs.clone(), t) {
+                return Some(image);
+            }
+            let (first, last) = (pairs.clone().next()?, pairs.clone().last()?);
+            if !(first[0].min(last[0])..=first[0].max(last[0])).contains(&t) {
+                return None;
+            }
+            is_identity_map(pairs.clone()).then_some(t).or_else(|| {
+                fit_tolerance
+                    .and_then(|tol| constant_shift(pairs, tol))
+                    .map(|shift| t + shift)
+            })
         }
         Class25SourceRelation::Absent => None,
     }
@@ -663,7 +701,17 @@ fn incidence_parameter(
         return None;
     }
     if let Some(first_tag) = inferred {
-        refusal.push_endpoint_station_reading_inferred(record, curve, t, first_tag);
+        let reading = if first_tag {
+            "first-scalar tag"
+        } else {
+            "final-scalar tag"
+        };
+        refusal.push_note(
+            crate::loss::CatiaLossCode::TopologyEndpointStationReadingInferred,
+            format!(
+                "For incidence allocation {record} and curve allocation {curve}, chose the {reading} reading of an ambiguous three-lane endpoint station; native parameter {t}."
+            ),
+        );
     }
     let arc_station = count == 2
         && knots.is_some()

@@ -14,8 +14,7 @@ use crate::design::dimensions::{
     exact_atomic_constraint, exact_carrier_symmetry, exact_coincident_loci,
     exact_offset_constraint, relation_kind_name,
 };
-use crate::design::face_resolve::design_angle;
-use crate::design::parameters::design_length;
+use crate::design::parameters::{design_angle, design_length};
 use cadmpeg_core::decode::DecodeContext;
 use cadmpeg_core::CodecError;
 use cadmpeg_f3d_native::ids::native_stream;
@@ -162,14 +161,13 @@ pub(crate) fn project_sketch_constraints(
                 };
                 match loci {
                     Some(loci) => Some(loci),
-                    None => {
-                        exact_atomic_constraint(kind, &semantic_entities).or_else(|| match kind {
+                    None => exact_atomic_constraint(kind, &semantic_entities, linear_tolerance)
+                        .or_else(|| match kind {
                             SketchConstraintKind::Symmetry => {
                                 exact_carrier_symmetry(&semantic_entities)
                             }
                             _ => None,
-                        })
-                    }
+                        }),
                 }
             } else {
                 None
@@ -904,10 +902,13 @@ fn scalar_within(first: f64, second: f64, tolerance: f64) -> bool {
 }
 
 pub(crate) fn scalar_close(first: f64, second: f64) -> bool {
+    scalar_close_at(first, second, EPS_CONSTRAINTS_SCALAR_CLOSE_E9)
+}
+
+pub(crate) fn scalar_close_at(first: f64, second: f64, eps: f64) -> bool {
     first.is_finite()
         && second.is_finite()
-        && (first - second).abs()
-            <= EPS_CONSTRAINTS_SCALAR_CLOSE_E9 * (1.0 + first.abs().max(second.abs()))
+        && (first - second).abs() <= eps * (1.0 + first.abs().max(second.abs()))
 }
 
 fn translated_sketch_geometry_matches(

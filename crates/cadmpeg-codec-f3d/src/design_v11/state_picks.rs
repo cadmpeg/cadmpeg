@@ -9,6 +9,7 @@
 //! pick's ASM slot against the live entity set of its anchored state and
 //! populates `Picked.resolved` with derived or inferred exactness annotations.
 
+use self::consumed_slots::OmittedBody;
 use self::tail_slots::{TailBodies, TailSlot};
 use self::topo::{BaseGeometry, TopoIndex, TopoLayer};
 use super::exactness::{self, Mark, MarkOwner};
@@ -32,6 +33,7 @@ use cadmpeg_f3d_native::records::feature::datum_input::{
 use cadmpeg_f3d_native::records::feature::hole::StartFaceEvidence;
 use cadmpeg_f3d_native::records::feature::input_state::DesignInputEntity;
 use cadmpeg_f3d_native::records::feature::scope::DesignParameterScope;
+use cadmpeg_f3d_native::records::sketch_geometry::SketchDerivationPlaces;
 use cadmpeg_f3d_native::records::topology::body_recipe::DesignComponentBody;
 use cadmpeg_f3d_native::records::topology::construction::{
     DesignGroupEntity, DesignMemberEvidence, DesignUnresolvedMember, DesignUnresolvedMemberReason,
@@ -97,6 +99,11 @@ pub(crate) struct ScopePickRequest<'a> {
     pub(crate) scope_definition: &'a ProductDefinitionId,
     pub(crate) inputs: Inputs<'a>,
     pub(crate) head_consumed: &'a BTreeMap<(String, u64), BodyId>,
+    /// The working bodies of the kernel that the states omit.
+    pub(crate) head_working: &'a BTreeSet<BodyId>,
+    /// The sketch derivations whose picks state where the source is, or that it
+    /// is in the component of the Sketch.
+    pub(crate) placed_sources: &'a BTreeSet<String>,
 }
 
 pub(crate) fn resolve(
@@ -244,7 +251,7 @@ fn resolve_disjoint(
     });
 
     let mut resolved = Vec::with_capacity(requests.len());
-    for walk in walks {
+    for (walk, request) in walks.into_iter().zip(requests) {
         let (walked, deriving) = walk?;
         let mut derived = (Vec::new(), Vec::new());
         if let Some((states, prefix)) = deriving {
@@ -257,7 +264,7 @@ fn resolve_disjoint(
                 },
                 &document.occurrence_breps,
                 &states,
-                &document.derivations,
+                (&document.derivations, request.placed_sources),
                 &prefix,
                 &document.scopes_by_id,
                 (&mut derived.0, &mut derived.1),
@@ -457,7 +464,7 @@ impl<'a: 'b, 'b> ScopeWalk<'a, 'b> {
             inputs: request.inputs,
             consumed_slots: consumed_slots::ConsumedSlots::new(
                 &states,
-                head_consumed,
+                (head_consumed, request.head_working),
                 std::iter::once(document.geometry)
                     .chain(
                         evaluations
@@ -548,6 +555,7 @@ fn walk_feature_in_scope(
         copy_sources: env.copy_sources.get(native_ref),
         consumed_slots: &env.consumed_slots,
         assumed_consumed: std::cell::RefCell::default(),
+        assumed_working: std::cell::RefCell::default(),
         assumed_identity: std::cell::Cell::new(false),
         assumed_tail: std::cell::Cell::new(false),
         assumed_body: std::cell::Cell::new(false),
@@ -617,15 +625,28 @@ fn walk_feature_in_scope(
             feature.id
         )));
     }
-    let assumed_consumed = walker.assumed_consumed.take();
-    if !assumed_consumed.is_empty() {
-        let slots = assumed_consumed
+    for (code, assumed, owner) in [
+        (
+            F3dLossCode::FeatureConsumedBodySlotAssumed,
+            walker.assumed_consumed.take(),
+            "a consumed body",
+        ),
+        (
+            F3dLossCode::FeatureWorkingBodySlotAssumed,
+            walker.assumed_working.take(),
+            "a working body of the modeling kernel",
+        ),
+    ] {
+        if assumed.is_empty() {
+            continue;
+        }
+        let slots = assumed
             .iter()
             .map(i64::to_string)
             .collect::<Vec<_>>()
             .join(", ");
-        losses.push(F3dLossCode::FeatureConsumedBodySlotAssumed.note(format!(
-            "feature {}: the input state omits the slots {slots} of its operands; they are assumed to belong to a consumed body that the input state omits too, and the picks name the entities of the other slots",
+        losses.push(code.note(format!(
+            "feature {}: the input state omits the slots {slots} of its operands; they are assumed to belong to {owner} that the input state omits too, and the picks name the entities of the other slots",
             feature.id
         )));
     }
@@ -760,7 +781,7 @@ fn is_identity_transform(transform: Option<cadmpeg_ir::transform::Transform>) ->
     })
 }
 
-const DERIVATION_PICKS: &str = "definition.value.form.value.source.picks.value";
+pub(super) const DERIVATION_PICKS: &str = "definition.value.form.value.source.picks.value";
 
 struct DerivedSketches<'a> {
     features: &'a [cadmpeg_ir::design::feature::Feature],
@@ -807,7 +828,7 @@ fn resolve_sketch_derivation_picks(
     design: DerivedSketches<'_>,
     occurrence_breps: &OccurrenceBreps<'_>,
     states: &ScopeStates<'_>,
-    sources: &DerivationSources<'_>,
+    (sources, placed_sources): (&DerivationSources<'_>, &BTreeSet<String>),
     prefix: &str,
     scopes_by_id: &FastMap<&str, (&str, u32)>,
     (marks, losses): (&mut Vec<Mark>, &mut Vec<LossNote>),
@@ -887,6 +908,8 @@ fn resolve_sketch_derivation_picks(
     });
     let mut assumed_sources = BTreeSet::new();
     let mut every_name_sources = BTreeSet::new();
+    let mut first_operand_sources = BTreeSet::new();
+    let mut component_sources = BTreeSet::new();
     let mut resolve_source = |feature_id: &FeatureId,
                               stream: &str,
                               scope_record_index: u32,
@@ -902,10 +925,7 @@ fn resolve_sketch_derivation_picks(
         let mut changed = false;
         let mut assumed = false;
         for (index, pick) in picks.iter_mut().enumerate() {
-            if pick.resolved.is_some()
-                || pick.context.is_some()
-                || pick.target != (PickTarget::Native { within: None })
-            {
+            if pick.resolved.is_some() || pick.target != (PickTarget::Native { within: None }) {
                 continue;
             }
             let Some(NativeNameValue::Integers(values)) =
@@ -956,14 +976,23 @@ fn resolve_sketch_derivation_picks(
                     slot,
                     ..
                 } = assumed.slot;
-                let in_place = assumed.occurrences.iter().all(|occurrence| {
+                let owned = assumed.occurrences.iter().all(|occurrence| {
                     occurrence_breps
                         .get(&(stream, *occurrence))
                         .and_then(Option::as_ref)
                         .is_some_and(|breps| brep_source.is_some_and(|brep| breps.contains(brep)))
                 });
+                let elsewhere = assumed
+                    .places
+                    .is_some_and(|places| !places.own.is_same_occurrence(&places.source));
+                let placed = if elsewhere {
+                    placed_sources.contains(assumed.derivation)
+                        || (!assumed.occurrences.is_empty() && owned)
+                } else {
+                    pick.context.is_none() && (assumed.places.is_some() || owned)
+                };
                 if stored.is_empty()
-                    || !in_place
+                    || !placed
                     || states.slot_entities(&stored, prefix, brep_source, entity_kind, slot) != 1
                 {
                     continue;
@@ -975,7 +1004,15 @@ fn resolve_sketch_derivation_picks(
                 };
                 pick.resolved = Some(vec![entity]);
                 changed = true;
-                assumed_sources.insert(assumed.derivation);
+                if assumed.of_first_operand {
+                    first_operand_sources.insert(assumed.derivation);
+                } else {
+                    assumed_sources.insert(assumed.derivation);
+                }
+                // The projection notes the component of a pick with a context.
+                if assumed.places.is_some_and(|places| places.assumed) && pick.context.is_none() {
+                    component_sources.insert(assumed.derivation);
+                }
                 marks.push(Mark {
                     owner: owner.clone(),
                     field: format!("{DERIVATION_PICKS}.{index}.resolved"),
@@ -1142,31 +1179,60 @@ fn resolve_sketch_derivation_picks(
         )));
     }
     losses.extend(assumed_source_losses(
+        F3dLossCode::DesignSketchDerivationSourceAssumed,
         &assumed_sources,
-        "that the record admits and whose compared points and directions agree with the solved results",
+        "that the record admits and whose compared points and directions agree with the solved results; each edge of a face is assumed to give one result at most",
         "their solved results",
     ));
     losses.extend(assumed_source_losses(
+        F3dLossCode::DesignSketchDerivationOperandAssumed,
+        &first_operand_sources,
+        "of the first operand of its recipe whose boundary agrees with the solved results, where each edge is assumed to give one result at most; the solved results do not rule out a face that another operand names",
+        "the first operands of their recipes",
+    ));
+    losses.extend(assumed_source_losses(
+        F3dLossCode::DesignSketchDerivationSourceAssumed,
         &every_name_sources,
         "of those that its recipe binds whose bound faces carry every persistent name of the recipe (DR-4065L)",
         "the persistent names of their recipes",
+    ));
+    losses.extend(super::sketch::source_picks::component_losses(
+        &component_sources,
     ));
 }
 
 const ASSUMED_SOURCE_NOTES: usize = 16;
 
 fn assumed_source_losses(
+    code: F3dLossCode,
     derivations: &BTreeSet<&str>,
     rule: &str,
     evidence: &str,
 ) -> Vec<LossNote> {
-    let code = F3dLossCode::DesignSketchDerivationSourceAssumed;
+    derivation_losses(
+        code,
+        derivations,
+        &format!(
+            "does not name one model entity; its source is assumed to be the one entity {rule}"
+        ),
+        evidence,
+    )
+}
+
+/// One note of `code` for each of the first `derivations`, which says that its
+/// selection record `states` something, and one note for the rest.
+pub(super) fn derivation_losses(
+    code: F3dLossCode,
+    derivations: &BTreeSet<&str>,
+    states: &str,
+    evidence: &str,
+) -> Vec<LossNote> {
     let mut losses = derivations
         .iter()
         .take(ASSUMED_SOURCE_NOTES)
         .map(|derivation| {
             code.note(format!(
-                "The selection record of sketch derivation {derivation} does not name one model entity; its source is assumed to be the one entity {rule}."
+                "The selection record of sketch derivation {derivation} {states}."
             ))
         })
         .collect::<Vec<_>>();
@@ -1331,6 +1397,10 @@ struct AssumedDerivationSlot<'a> {
     derivation: &'a str,
     slot: DerivationSlot<'a>,
     occurrences: &'a [u32],
+    /// The places of the Sketch and of the component that holds the source,
+    /// where two locators name them.
+    places: Option<&'a SketchDerivationPlaces>,
+    of_first_operand: bool,
 }
 
 #[derive(Clone, Copy)]
@@ -1415,6 +1485,8 @@ impl<'a> DerivationSources<'a> {
                         derivation: &derivation.id,
                         slot: DerivationSlot::new(&derivation.id, &source.source),
                         occurrences: &source.occurrence_records,
+                        of_first_operand: source.of_first_operand,
+                        places: derivation.source_places.as_ref(),
                     },
                 );
             }
@@ -3214,6 +3286,7 @@ struct FeatureWalker<'a, 'b> {
     copy_sources: Option<&'a BTreeMap<u64, BodyId>>,
     consumed_slots: &'a consumed_slots::ConsumedSlots<'b>,
     assumed_consumed: std::cell::RefCell<BTreeSet<i64>>,
+    assumed_working: std::cell::RefCell<BTreeSet<i64>>,
     assumed_identity: std::cell::Cell<bool>,
     assumed_tail: std::cell::Cell<bool>,
     assumed_body: std::cell::Cell<bool>,
@@ -3768,6 +3841,7 @@ impl FeatureWalker<'_, '_> {
         let several = slots.len() > 1;
         let mut resolved = Vec::with_capacity(slots.len());
         let mut assumed_consumed = Vec::new();
+        let mut assumed_working = Vec::new();
         for (slot, brep) in slots {
             let source = source.or(brep);
             if several && !self.datum_element() {
@@ -3777,11 +3851,15 @@ impl FeatureWalker<'_, '_> {
                     (self.prefix, source),
                     (kind, slot),
                 ) {
-                    Some(Exactness::Inferred) => {
+                    Some(OmittedBody::Consumed) => continue,
+                    Some(OmittedBody::AssumedConsumed) => {
                         assumed_consumed.push(slot);
                         continue;
                     }
-                    Some(_) => continue,
+                    Some(OmittedBody::AssumedWorking) => {
+                        assumed_working.push(slot);
+                        continue;
+                    }
                     None => {}
                 }
             }
@@ -3836,13 +3914,18 @@ impl FeatureWalker<'_, '_> {
         if body_assumed {
             self.assumed_body.set(true);
         }
-        let exactness =
-            if inferred || body_assumed || self.datum_element() || !assumed_consumed.is_empty() {
-                Exactness::Inferred
-            } else {
-                Exactness::Derived
-            };
+        let exactness = if inferred
+            || body_assumed
+            || self.datum_element()
+            || !assumed_consumed.is_empty()
+            || !assumed_working.is_empty()
+        {
+            Exactness::Inferred
+        } else {
+            Exactness::Derived
+        };
         self.assumed_consumed.borrow_mut().extend(assumed_consumed);
+        self.assumed_working.borrow_mut().extend(assumed_working);
         Some((resolved, exactness))
     }
 

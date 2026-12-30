@@ -68,13 +68,34 @@ impl Boundary {
 
 const BOUNDARY_WORDS: usize = 5;
 
-pub(crate) fn scan_history_boundary(
+fn skip_string_token(bytes: &[u8], pos: usize, ref_width: RefWidth) -> Option<usize> {
+    let p = pos.checked_add(1)?;
+    let (header, len) = match *bytes.get(pos)? {
+        0x07 => (1, usize::from(*bytes.get(p)?)),
+        0x08 => (2, usize::from(View::u16_le_at(bytes, p)?)),
+        0x09 | 0x12 => {
+            let int_bytes = match ref_width {
+                RefWidth::Four => 4,
+                RefWidth::Eight => 8,
+            };
+            let len = usize::try_from(int_le_at(bytes, p, ref_width)?).ok()?;
+            (int_bytes, len)
+        }
+        _ => return None,
+    };
+    let end = p.checked_add(header)?.checked_add(len)?;
+    (end <= bytes.len()).then_some(end)
+}
+
+pub(crate) fn walk_record_headers(
     bytes: &[u8],
     start: usize,
     ref_width: RefWidth,
     interned_names: bool,
-) -> Option<usize> {
+    mut on_name: impl FnMut(usize, Option<usize>, &[&[u8]]) -> bool,
+) -> Option<()> {
     let mut pos = start;
+    let mut prev_terminator: Option<usize> = None;
     let mut names = NameTable {
         enabled: interned_names,
         entries: crate::fast_hash::FastMap::default(),
@@ -86,6 +107,11 @@ pub(crate) fn scan_history_boundary(
         let mut name_done = false;
         let mut depth = 0usize;
         loop {
+            if let Some(next) = skip_string_token(bytes, pos, ref_width) {
+                name_done = true;
+                pos = next;
+                continue;
+            }
             let (lexed, next) = lex(bytes, pos, ref_width).ok()?;
             pos = next;
             let last_word = matches!(lexed, Lexed::Ident(_));
@@ -99,8 +125,8 @@ pub(crate) fn scan_history_boundary(
                     if last_word {
                         name_done = true;
                         let chain = words.get(..word_count).unwrap_or_default();
-                        if Boundary::of(chain) == Some(Boundary::History) {
-                            return Some(rec_start);
+                        if on_name(rec_start, prev_terminator, chain) {
+                            return Some(());
                         }
                     }
                 }
@@ -109,7 +135,10 @@ pub(crate) fn scan_history_boundary(
                         names.resolve(word, word.offset).ok()?;
                     }
                 }
-                Lexed::Terminator if depth == 0 => break,
+                Lexed::Terminator if depth == 0 => {
+                    prev_terminator = Some(next - 1);
+                    break;
+                }
                 Lexed::Terminator => return None,
                 payload => {
                     name_done = true;
@@ -122,7 +151,30 @@ pub(crate) fn scan_history_boundary(
             }
         }
     }
-    None
+    Some(())
+}
+
+pub(crate) fn scan_history_boundary(
+    bytes: &[u8],
+    start: usize,
+    ref_width: RefWidth,
+    interned_names: bool,
+) -> Option<usize> {
+    let mut found = None;
+    walk_record_headers(
+        bytes,
+        start,
+        ref_width,
+        interned_names,
+        |rec_start, _, chain| {
+            if Boundary::of(chain) == Some(Boundary::History) {
+                found = Some(rec_start);
+                return true;
+            }
+            false
+        },
+    )?;
+    found
 }
 
 pub(crate) fn history_section_chain(parts: &[&str]) -> bool {

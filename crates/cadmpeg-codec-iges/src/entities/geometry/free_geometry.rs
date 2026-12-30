@@ -4,12 +4,12 @@
 use super::SourceSequences;
 use crate::directory::{DirectoryEntry, Subordinate};
 use cadmpeg_ir::{ids::ShellId, topology::ShellMember, CadIr};
-use std::collections::{BTreeMap, HashMap, HashSet};
+use std::collections::{HashMap, HashSet};
 
 pub(super) fn retain_independent(
     ir: &mut CadIr,
     shell_id: &ShellId,
-    entries: &BTreeMap<u32, &DirectoryEntry>,
+    entries: &crate::directory::SeqIndex<&DirectoryEntry>,
     sequences: &mut SourceSequences,
 ) {
     let Some(shell_index) = ir
@@ -53,7 +53,7 @@ pub(super) fn retain_independent(
             .and_then(|edge| edge.curve())
             .and_then(|curve| sequences.curve(curve))
             .filter(|sequence| !sequences.is_consumed_dependency(*sequence))
-            .and_then(|sequence| entries.get(&sequence))
+            .and_then(|sequence| entries.get(sequence))
             .is_some_and(|entry| {
                 !matches!(
                     entry.status.subordinate(),
@@ -149,7 +149,7 @@ pub(super) fn retain_independent(
             || used_points.contains(&point.id)
             || sequences
                 .point(&point.id)
-                .and_then(|sequence| entries.get(&sequence))
+                .and_then(|sequence| entries.get(sequence))
                 .is_some_and(|entry| entry.entity_type == 116)
     });
     let mut live_points = HashSet::new();

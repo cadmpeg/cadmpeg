@@ -66,11 +66,17 @@ fn plane_coordinates(plane: Transform, point: [f64; 3]) -> Option<FiniteVector<2
     FiniteVector::new([dot(offset, column(plane, 0)), dot(offset, column(plane, 1))])
 }
 
+pub(super) fn vectors_agree(left: [f64; 3], right: [f64; 3]) -> bool {
+    let difference = difference(left, right);
+    dot(difference, difference).sqrt() <= AGREEMENT
+}
+
+pub(super) fn transforms_agree(left: Transform, right: Transform) -> bool {
+    (0..4).all(|index| vectors_agree(column(left, index), column(right, index)))
+}
+
 pub(super) fn in_plane(plane: Transform, carrier: Transform) -> Option<Placement> {
-    let agree = |axis| {
-        let difference = difference(column(plane, axis), column(carrier, axis));
-        dot(difference, difference).sqrt() <= AGREEMENT
-    };
+    let agree = |axis| vectors_agree(column(plane, axis), column(carrier, axis));
     if !agree(2) {
         return None;
     }
@@ -317,9 +323,7 @@ fn frames(
 }
 
 fn items_of(record: &RawRecord) -> Option<Vec<u64>> {
-    let items = representation::item_values(record)
-        .or_else(|| record.parameter(1).and_then(ValueExt::list))?;
-    Some(items.iter().filter_map(ValueExt::reference).collect())
+    Some(representation::items(record)?.collect())
 }
 
 fn imaged_items(exchange: &Exchange, item: u64) -> Vec<u64> {

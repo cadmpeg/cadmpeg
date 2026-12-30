@@ -3,15 +3,14 @@
 //! an Extrude, and the targets of a Decal, and what each names.
 
 use super::entity_selections::parse_work_point_sketch_point_frame;
+use super::face_sources::{indexed_operand_headers, OperandHeaderIndex};
 use super::limit_places::LimitPlaces;
 use super::recipe_operands::{parse_recipe_operand, RecipeOperandTerminator};
 use super::work_constructions::{recipe_envelope_end, resolve_sketch_point_selection};
 use crate::container::ContainerScan;
 use crate::design::decode::meta::stream_types_by_entity;
 use crate::design::decode::scopes::point_data::exact_point_data_construction;
-use crate::design::decode::scopes::point_direction::{
-    point_direction_carrier_at, PointDirectionBoundary,
-};
+use crate::design::decode::scopes::point_direction::indexed_single_input_carrier;
 use crate::design::extrude_travel::LimitGroups;
 use crate::metastream::IndexedRecordOffsets;
 use cadmpeg_core::container::ContainerRole;
@@ -143,7 +142,7 @@ impl<'a> DatumInputRecords<'a> {
         ctx: &'a DecodeContext<'c>,
         (stream, entry): (&'a str, &str),
         (bytes, records): (&'a [u8], &'a IndexedRecordOffsets),
-        headers: &'a HashMap<(&'a str, u32), &'a DesignRecordHeader>,
+        headers: &'a OperandHeaderIndex<'a>,
     ) -> Reader<'a, 'c> {
         Reader {
             ctx,
@@ -163,12 +162,7 @@ pub(crate) fn read(
     scopes: &[DesignParameterScope],
     inputs: DatumInputRecords<'_>,
 ) -> Result<Vec<DatumInputPick>, CodecError> {
-    let mut headers = HashMap::new();
-    for header in inputs.headers {
-        if let Some(stream) = native_stream(&header.id) {
-            headers.insert((stream, header.record_index), header);
-        }
-    }
+    let headers = indexed_operand_headers(inputs.headers);
     let mut groups = HashMap::<_, Vec<_>>::new();
     for group in inputs.groups {
         if let Some(stream) = native_stream(&group.id) {
@@ -235,6 +229,7 @@ pub(crate) fn limit_vertices(
     limits: &HashMap<String, LimitPlaces>,
     inputs: DatumInputRecords<'_>,
 ) -> Result<HashMap<String, Vec<DesignRecipeReference>>, CodecError> {
+    let headers = indexed_operand_headers(inputs.headers);
     let mut vertices = HashMap::new();
     for group in inputs.groups {
         let (Some(stream), [member], true) = (
@@ -244,14 +239,6 @@ pub(crate) fn limit_vertices(
         ) else {
             continue;
         };
-        let headers = inputs
-            .headers
-            .iter()
-            .filter(|header| {
-                header.record_index == member.value && native_stream(&header.id) == Some(stream)
-            })
-            .map(|header| ((stream, header.record_index), header))
-            .collect::<HashMap<_, _>>();
         let Some(entry) = scan.design_stream_entry_for_scope(ContainerRole::Bulkstream, stream)
         else {
             continue;
@@ -297,7 +284,7 @@ struct Reader<'a, 'c> {
     records: &'a IndexedRecordOffsets,
     stream: &'a str,
     types: crate::design::decode::meta::StreamTypes<'a>,
-    headers: &'a HashMap<(&'a str, u32), &'a DesignRecordHeader>,
+    headers: &'a OperandHeaderIndex<'a>,
     inputs: DatumInputRecords<'a>,
 }
 
@@ -541,33 +528,21 @@ impl Reader<'_, '_> {
                 _ => Ok(DatumInputName::Unread),
             };
         }
-        let version = self
-            .types
-            .get(u64::from(record))
-            .filter(|(guid, _)| guid.eq_ignore_ascii_case(POINT_DIRECTION_TYPE_GUID))
-            .map(|(_, version)| version);
-        let mut frames = self.records.frames(record);
-        let (Some(version), Some((start, end)), None) = (version, frames.next(), frames.next())
+        let Some((carrier, _, target)) = indexed_single_input_carrier(
+            self.ctx,
+            self.bytes,
+            self.records,
+            &self.types,
+            record,
+            |guid, _| guid.eq_ignore_ascii_case(POINT_DIRECTION_TYPE_GUID),
+        )?
         else {
             return Ok(DatumInputName::Unread);
         };
-        let Some(carrier) = point_direction_carrier_at(
-            self.ctx,
-            self.bytes,
-            start,
-            PointDirectionBoundary::Indexed(end),
-            record,
-            version,
-        )?
-        .filter(|carrier| carrier.inputs_complete) else {
-            return Ok(DatumInputName::Unread);
-        };
-        let inputs = carrier.local_inputs().collect::<Vec<_>>();
-        match (inputs.as_slice(), carrier.position, carrier.direction) {
-            ([input], Some(position), Some(direction)) => self.selection(
-                input.value,
-                DatumLocus::Axis(point(position), vector(direction)),
-            ),
+        match (target, carrier.position, carrier.direction) {
+            (target, Some(position), Some(direction)) if target != 0 => {
+                self.selection(target, DatumLocus::Axis(point(position), vector(direction)))
+            }
             _ => Ok(DatumInputName::Unread),
         }
     }

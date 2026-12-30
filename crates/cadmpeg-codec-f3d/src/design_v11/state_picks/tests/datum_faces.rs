@@ -252,6 +252,7 @@ fn only_a_midplane_between_its_two_faces_withdraws_its_unchecked_roles() {
         (F3dLossCode::WorkPlaneInputRolesUnchecked, "datum"),
         (F3dLossCode::WorkPlaneInputRolesUnchecked, "other"),
         (F3dLossCode::WorkPlaneOffsetParentInferred, "datum"),
+        (F3dLossCode::WorkPlaneEdgeListAssumed, "datum"),
     ]
     .map(|(code, feature)| code.note(format!("feature f3d:model:feature#{feature}: assumed")));
     let faces = || {

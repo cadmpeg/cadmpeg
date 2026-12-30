@@ -1167,9 +1167,9 @@ fn check_target_order<'a>(
     );
 }
 
-/// Whether `target` is a stateless feature (§5.4), in every configuration
-/// of its scope, that `holder`, a member of an unordered container, picks
-/// from a selection anchored `Current`: the attachment depend-orders
+/// Whether `target` is a joint, or a stateless feature (§5.4) in every
+/// configuration of its scope, that `holder`, a member of an unordered
+/// container, picks from a selection anchored `Current`: the attachment depend-orders
 /// `target` before the member's `Current` selections (§5.3). The pick itself
 /// makes `holder` depend on `target`.
 fn attached(index: &DesignIndex<'_>, site: Site<'_>, holder: &str, target: &str) -> bool {
@@ -1179,7 +1179,8 @@ fn attached(index: &DesignIndex<'_>, site: Site<'_>, holder: &str, target: &str)
             index.place(MemberKey::Feature(holder)),
             Some((Container::Unordered { .. }, _))
         )
-        && stateless_everywhere(index, target)
+        && (matches!(index.operation(target), Some(FeatureOperation::Joint(_)))
+            || stateless_everywhere(index, target))
 }
 
 /// Whether `feature` is stateless (§5.4) in every configuration of its

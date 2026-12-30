@@ -79,7 +79,7 @@ pub struct HistoryHeaderIndex {
 
 impl HistoryHeaderIndex {
     pub fn read(bytes: &[u8], width: RefWidth, history_boundary: usize) -> Option<Self> {
-        let framing = HistoryFraming::scan(bytes, history_boundary);
+        let framing = HistoryFraming::scan(bytes, width, history_boundary);
         Self::read_from_framing(bytes, width, &framing)
     }
 
@@ -158,7 +158,7 @@ pub struct HistoryFraming {
 }
 
 impl HistoryFraming {
-    pub fn scan(bytes: &[u8], history_boundary: usize) -> Self {
+    pub fn scan(bytes: &[u8], width: RefWidth, history_boundary: usize) -> Self {
         let start = if history_boundary > 0 {
             history_boundary - 1
         } else {
@@ -166,12 +166,15 @@ impl HistoryFraming {
         }
         .min(bytes.len());
         let tail = &bytes[start..];
+        let preamble_offset =
+            cadmpeg_core::bytes::find(tail, PREAMBLE).map(|offset| start + offset);
+        let delta_offsets = delta_state_offsets(tail, width)
+            .into_iter()
+            .map(|offset| start + offset)
+            .collect();
         Self {
-            preamble_offset: cadmpeg_core::bytes::find(tail, PREAMBLE).map(|offset| start + offset),
-            delta_offsets: delta_state_offsets(tail)
-                .into_iter()
-                .map(|offset| start + offset)
-                .collect(),
+            preamble_offset,
+            delta_offsets,
         }
     }
 
@@ -276,13 +279,41 @@ mod tests {
             for word in words {
                 put_int(&mut bytes, width, 0x04, word);
             }
-            HistoryFraming::scan(&bytes, 0)
+            HistoryFraming::scan(&bytes, width, 0)
                 .preamble(&bytes, width)
                 .map(|preamble| (preamble.words(), preamble.larger_duplicate))
         };
         assert_eq!(read([5, 5, 0, 3]), Some(([5, 5, 0, 3], None)));
         assert_eq!(read([5, 7, 0, 3]), Some(([5, 7, 0, 3], Some(7))));
         assert_eq!(read([5, 4, 0, 3]), None);
+    }
+
+    #[test]
+    fn preamble_bytes_inside_a_string_do_not_restart_mid_string() {
+        let width = RefWidth::Eight;
+        let mut bytes = Vec::new();
+        put_header(&mut bytes, width);
+        bytes[39] |= 1;
+        put_plain(&mut bytes, width, "asmheader", &[]);
+        // An unlexable byte precedes a string payload that contains both
+        // PREAMBLE and a valid-looking delta_state record.
+        bytes.push(0xff);
+        let mut payload = PREAMBLE.to_vec();
+        payload.push(0x11);
+        put_state(&mut payload, width, (99, -1, -1, 0), &[(-1, 1)]);
+        put_name(&mut bytes, "string-attrib");
+        put_int(&mut bytes, width, REF, -1);
+        bytes.push(0x07);
+        bytes.push(u8::try_from(payload.len()).unwrap());
+        bytes.extend_from_slice(&payload);
+        bytes.push(0x11);
+
+        let framing = HistoryFraming::scan(&bytes, width, 0);
+        assert!(
+            framing.delta_offsets.is_empty(),
+            "must not restart scanning mid-string at raw PREAMBLE bytes: {:?}",
+            framing.delta_offsets
+        );
     }
 
     #[test]
@@ -308,7 +339,7 @@ mod tests {
         put_name(&mut stream_a, "End-of-ASM-data");
         stream_a.push(0x11);
 
-        let full_scan = HistoryFraming::scan(&stream_a, 0);
+        let full_scan = HistoryFraming::scan(&stream_a, width, 0);
         let mut cache = HistoryHeaderCache::new();
         let key_zero = HistoryHeaderKey {
             stream: "s".to_owned(),
@@ -320,19 +351,27 @@ mod tests {
             width,
             boundary,
         };
-        // Boundary 0 fails on the solved-prefix marker; history_boundary succeeds via sliced scan!
-        assert!(cache
+        // Both boundaries ignore the marker inside the string token and find the
+        // one real state; their cache keys stay distinct.
+        let found_zero = cache
             .get_or_read(key_zero.clone(), &stream_a, Some(&full_scan))
-            .is_none());
+            .expect("header index at boundary 0 skips string payload")
+            .clone();
         let found = cache
             .get_or_read(key_bound.clone(), &stream_a, Some(&full_scan))
             .expect("header index at history_boundary succeeds");
+        assert_eq!(found_zero.state_count(), 1);
         assert_eq!(found.state_count(), 1);
+        assert_eq!(found_zero, *found);
         assert_eq!(
             found,
             &HistoryHeaderIndex::read(&stream_a, width, boundary).unwrap()
         );
-        assert!(HistoryHeaderIndex::read(&stream_a, width, 0).is_none());
+        assert_eq!(
+            HistoryHeaderIndex::read(&stream_a, width, 0).as_ref(),
+            Some(found)
+        );
+        assert_eq!(cache.len(), 2);
 
         // Stream B: valid delta_state headers with an invalid (unterminated) archived record:
         // header scan succeeds while RawSabArchive::build rejects it!

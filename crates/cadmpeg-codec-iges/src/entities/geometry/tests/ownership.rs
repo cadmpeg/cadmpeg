@@ -67,3 +67,35 @@ fn logical_group_members_keep_their_physical_wire_geometry() {
         .expect("wire validation")
         .is_ok());
 }
+
+#[test]
+fn v4_noncanonical_line_font_loss_carries_provenance() {
+    use crate::loss::IgesLossCode;
+    use crate::test_support::test_owned::{
+        owned_test_file_with_global_and_line_fonts, OwnedTestEntity,
+    };
+    use crate::test_support::{decode, source_tag, GLOBAL_V4_0};
+
+    let result = decode(owned_test_file_with_global_and_line_fonts(
+        &[OwnedTestEntity::new(
+            110,
+            0,
+            "LINE",
+            "00000000",
+            "110,0,0,0,1,0,0;",
+        )],
+        GLOBAL_V4_0,
+        &[(1, 0)],
+    ));
+    let loss = result
+        .report()
+        .losses
+        .iter()
+        .find(|loss| loss.code == IgesLossCode::DirectoryMetadataNoncanonical.kind())
+        .expect("expected directory.metadata-noncanonical loss");
+    assert_eq!(
+        source_tag(loss),
+        Some("directory_entry:D1"),
+        "missing provenance on {loss:#?}"
+    );
+}

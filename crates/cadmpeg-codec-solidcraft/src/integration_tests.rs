@@ -321,7 +321,21 @@ fn primitives_carry_their_evaluated_dimensions_and_placement() {
             &DecodeOptions::default(),
         )
         .unwrap();
-    assert_eq!(result.ir().design.names.entries().len(), 1);
+    assert_eq!(result.ir().design.names.entries().len(), 2);
+    assert!(result
+        .ir()
+        .design
+        .names
+        .entries()
+        .keys()
+        .any(|entity| { matches!(entity, cadmpeg_ir::design::refs::EntityRef::Body(_)) }));
+    assert!(result
+        .ir()
+        .design
+        .names
+        .entries()
+        .keys()
+        .any(|entity| { matches!(entity, cadmpeg_ir::design::refs::EntityRef::Face(_)) }));
 }
 
 #[test]
@@ -913,7 +927,7 @@ fn components_occurrences_and_joints_form_the_product_structure() {
     assert_eq!(motion["offset"]["z"], literal(2.0));
     let codes = loss_codes(&bytes);
     assert!(codes.contains(&"solidcraft/assembly.joint-unresolved".to_owned()));
-    assert!(codes.contains(&"solidcraft/assembly.links-undecoded".to_owned()));
+    assert!(codes.contains(&"solidcraft/assembly.motion-undecoded".to_owned()));
 }
 
 #[test]
@@ -954,7 +968,7 @@ fn a_definition_outside_the_root_span_does_not_assign_a_component() {
 }
 
 #[test]
-fn named_views_are_retained_and_a_hidden_occurrence_is_hidden() {
+fn a_named_view_is_a_camera_and_a_hidden_occurrence_is_hidden() {
     let mut document = box_document("solidcraft/57");
     document["named_views"] = json!([
         {"name": "Front", "target": [1.0, 2.0, 3.0], "yaw": 0.0, "pitch": 0.0, "distance": 10.0, "fov": 0.0}
@@ -974,7 +988,12 @@ fn named_views_are_retained_and_a_hidden_occurrence_is_hidden() {
         retained.contains("solidcraft:native:section#named_views"),
         "{retained}"
     );
-    assert!(loss_codes(&bytes).contains(&"solidcraft/document.section-undecoded".to_owned()));
+    let view = &model["saved_views"][0];
+    assert_eq!(view["name"], "Front");
+    assert_eq!(
+        view["camera"]["target"],
+        json!({"x": 1.0, "y": 2.0, "z": 3.0})
+    );
     let hidden = model["occurrences"]
         .as_array()
         .unwrap()
@@ -1195,6 +1214,7 @@ mod joints;
 mod looks;
 mod occurrences;
 mod parameters;
+mod records;
 mod repeated_ids;
 mod replay;
 mod suppressed_body;

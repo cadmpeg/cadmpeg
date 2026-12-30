@@ -54,9 +54,9 @@ use cadmpeg_ir::ExternalDocument;
 
 use crate::container::DocStreams;
 use crate::layout::{
-    assembly_reference, assembly_reference_early_tail, file_moniker, file_moniker_extension,
-    link_stream_header, occurrence_structure_entry, occurrence_structure_header,
-    occurrence_structure_node, occurrence_structure_property,
+    assembly_reference, assembly_reference_early_tail, assembly_reference_middle_tail,
+    file_moniker, file_moniker_extension, link_stream_header, occurrence_structure_head,
+    occurrence_structure_header, occurrence_structure_placement, occurrence_structure_property,
 };
 use crate::loss::SolidEdgeLossCode;
 use crate::placement::placement;
@@ -82,8 +82,17 @@ const MONIKER_VERSION: u16 = 0xDEAD;
 const EXTENSION_FIXED: usize = 6;
 /// The stream that lists the occurrences of an assembly (§9.4).
 const STRUCTURE_STREAM: &str = "Preview/Structure/IOT";
-/// The flag of a structure entry that marks a hidden occurrence (§9.4).
+/// The flag of a structure item that marks a hidden occurrence (§9.4).
 const HIDDEN_FLAG: u32 = 0x2;
+/// The flag that marks a structure item as a node (§9.4).
+const NODE_FLAG: u32 = 0x8000_0000;
+/// The flag of a structure entry that marks a placement block (§9.4).
+const PLACEMENT_FLAG: u32 = 0x8000;
+/// The first two words of a placement block (§9.4).
+const PLACEMENT_HEAD: [u32; 2] = [1, 1];
+/// The flag of a structure entry that marks one word before the placement
+/// block (§9.4).
+const EXTRA_WORD_FLAG: u32 = 0x8_0000;
 /// The bit of a structure item's detail word that marks a property list after
 /// the item's head (§9.4).
 const PROPERTY_LIST_FLAG: u32 = 0x1_0000;
@@ -223,9 +232,34 @@ fn occurrence_name(object: u32, text: &[u8], losses: &mut Vec<LossNote>) -> Opti
     NonBlankString::new(String::from_utf8_lossy(text)).map(|name| name.as_str().to_owned())
 }
 
+/// The offsets of an occurrence tail (§9.2).
+struct Tail {
+    site: usize,
+    rotation: usize,
+    translation: usize,
+    unit: usize,
+}
+
+/// The tails that precede the one of [`assembly_reference`], in reading order.
+const SHIFTED_TAILS: [Tail; 2] = [
+    Tail {
+        site: assembly_reference_middle_tail::SITE,
+        rotation: assembly_reference_middle_tail::ROTATION,
+        translation: assembly_reference_middle_tail::TRANSLATION,
+        unit: assembly_reference_middle_tail::UNIT,
+    },
+    Tail {
+        site: assembly_reference_early_tail::SITE,
+        rotation: assembly_reference_early_tail::ROTATION,
+        translation: assembly_reference_early_tail::TRANSLATION,
+        unit: assembly_reference_early_tail::UNIT,
+    },
+];
+
 struct Stored {
     site: u32,
-    shifted_tail: bool,
+    /// The bytes by which the tail precedes that of [`assembly_reference`].
+    tail_shift: Option<usize>,
     grounded: Option<bool>,
     transform: Result<Transform, String>,
 }
@@ -255,7 +289,7 @@ fn read_occurrence(cluster: &Cluster<'_>, types: &TypeTable, id: u32) -> Result<
             .map(|_| ())
             .ok_or_else(|| format!("the object {site:#x} is not a site of the cluster"))
     };
-    let (site, transform, shifted_tail) = match site_check(site) {
+    let (site, transform, tail_shift) = match site_check(site) {
         Ok(()) => (
             site,
             placement(
@@ -264,22 +298,18 @@ fn read_occurrence(cluster: &Cluster<'_>, types: &TypeTable, id: u32) -> Result<
                 assembly_reference::TRANSLATION,
                 assembly_reference::UNIT,
             ),
-            false,
+            None,
         ),
-        Err(reason) => {
-            let early_site = View::u32_le_at(bytes, assembly_reference_early_tail::SITE)
-                .filter(|site| site_check(*site).is_ok());
-            let early_transform = placement(
-                bytes,
-                assembly_reference_early_tail::ROTATION,
-                assembly_reference_early_tail::TRANSLATION,
-                assembly_reference_early_tail::UNIT,
-            );
-            match (early_site, early_transform) {
-                (Some(site), Ok(transform)) => (site, Ok(transform), true),
-                _ => return Err(reason),
-            }
-        }
+        Err(reason) => SHIFTED_TAILS
+            .iter()
+            .find_map(|tail| {
+                let site = View::u32_le_at(bytes, tail.site)?;
+                site_check(site).ok()?;
+                let transform = placement(bytes, tail.rotation, tail.translation, tail.unit);
+                let shift = assembly_reference::SITE - tail.site;
+                transform.is_ok().then_some((site, transform, Some(shift)))
+            })
+            .ok_or(reason)?,
     };
     let grounded = match View::u32_le_at(bytes, assembly_reference::STATE) {
         Some(STATE_GROUNDED) => Some(true),
@@ -288,7 +318,7 @@ fn read_occurrence(cluster: &Cluster<'_>, types: &TypeTable, id: u32) -> Result<
     };
     Ok(Stored {
         site,
-        shifted_tail,
+        tail_shift,
         grounded,
         transform,
     })
@@ -451,7 +481,7 @@ fn link_path(bytes: &[u8]) -> Option<LinkPath> {
     })
 }
 
-type StructureItem = (u32, Option<u32>);
+type StructureItem = (u32, u32);
 
 pub(super) fn push_timeline_container(
     ir: &mut CadIr,
@@ -479,11 +509,34 @@ pub(super) fn push_timeline_container(
     ir.design.features.extend(features);
 }
 
+/// The offset after the words and the placement block that follow the head of
+/// a structure entry at `at` (§9.4), or `None` where they do not read.
+fn structure_entry_end(bytes: &[u8], at: usize, flags: u32, detail: u32) -> Option<usize> {
+    let mut end = at;
+    if detail & EXTRA_WORDS_FLAG != 0 {
+        end = end.checked_add(8)?;
+    }
+    if flags & EXTRA_WORD_FLAG != 0 {
+        end = end.checked_add(4)?;
+    }
+    if flags & PLACEMENT_FLAG != 0 {
+        let head = [
+            View::u32_le_at(bytes, end)?,
+            View::u32_le_at(bytes, end.checked_add(4)?)?,
+        ];
+        if head != PLACEMENT_HEAD {
+            return None;
+        }
+        end = end.checked_add(occurrence_structure_placement::LEN)?;
+    }
+    (end <= bytes.len()).then_some(end)
+}
+
 /// The item at `at` in `bytes` and the offset after it (§9.4), or `None` where
-/// it does not parse. A leaf entry is followed by its property list where its
-/// detail word has `PROPERTY_LIST_FLAG`. A node has the head
-/// `occurrence_structure_node`, the property list on the same condition, a
-/// `u32` member count and the members. Every object the items state is
+/// it does not parse. The head `occurrence_structure_head` is followed by the
+/// data of `structure_entry_end` on an entry, by the property list where the
+/// detail word has `PROPERTY_LIST_FLAG`, and by a `u32` member count and the
+/// members on a node. Every object the items state is
 /// appended to `objects`, the item's own first. A node nests one level of the
 /// session's recursion depth.
 fn structure_item(
@@ -495,11 +548,11 @@ fn structure_item(
     let Some(first) = View::u32_le_at(bytes, at) else {
         return Ok(None);
     };
-    let leaf = first != occurrence_structure_node::MARKER_VALUE;
+    let leaf = first & NODE_FLAG == 0;
     let (Some(detail), Some(object), Some(mut next)) = (
-        at.checked_add(occurrence_structure_node::DETAIL),
-        at.checked_add(occurrence_structure_node::OBJECT),
-        at.checked_add(occurrence_structure_node::LEN),
+        at.checked_add(occurrence_structure_head::DETAIL),
+        at.checked_add(occurrence_structure_head::OBJECT),
+        at.checked_add(occurrence_structure_head::LEN),
     ) else {
         return Ok(None);
     };
@@ -509,13 +562,10 @@ fn structure_item(
     ) else {
         return Ok(None);
     };
-    if leaf && detail & EXTRA_WORDS_FLAG != 0 {
-        let Some(end) = at.checked_add(occurrence_structure_entry::LEN) else {
+    if leaf {
+        let Some(end) = structure_entry_end(bytes, next, first, detail) else {
             return Ok(None);
         };
-        if end > bytes.len() {
-            return Ok(None);
-        }
         next = end;
     }
     if detail & PROPERTY_LIST_FLAG != 0 {
@@ -525,11 +575,10 @@ fn structure_item(
         };
         next = end;
     }
+    objects.push((object, first));
     if leaf {
-        objects.push((object, Some(first)));
         return Ok(Some(next));
     }
-    objects.push((object, None));
     let _depth = ctx.enter_nested("Solid Edge occurrence structure nesting")?;
     let Some(members) = View::u32_le_at(bytes, next).and_then(|count| usize::try_from(count).ok())
     else {
@@ -541,7 +590,7 @@ fn structure_item(
     let room = bytes
         .len()
         .checked_sub(next)
-        .map(|rest| rest / occurrence_structure_node::LEN);
+        .map(|rest| rest / occurrence_structure_head::LEN);
     if room.is_none_or(|room| members > room) {
         return Ok(None);
     }
@@ -556,12 +605,12 @@ fn structure_item(
 }
 
 /// The flags of each top-level item of an occurrence structure list (§9.4) by
-/// occurrence object, `None` for a node, or `None` where the stream does not
-/// parse to its end for its stated count or states an object twice.
+/// occurrence object, or `None` where the stream does not parse to its end for
+/// its stated count or states an object twice.
 fn structure_flags(
     ctx: &DecodeContext<'_>,
     bytes: &[u8],
-) -> Result<Option<BTreeMap<u32, Option<u32>>>, CodecError> {
+) -> Result<Option<BTreeMap<u32, u32>>, CodecError> {
     let Some(count) = View::u32_le_at(bytes, occurrence_structure_header::COUNT)
         .and_then(|count| usize::try_from(count).ok())
     else {
@@ -571,7 +620,7 @@ fn structure_flags(
     let room = bytes
         .len()
         .checked_sub(at)
-        .map(|rest| rest / occurrence_structure_node::LEN);
+        .map(|rest| rest / occurrence_structure_head::LEN);
     if room.is_none_or(|room| count > room) {
         return Ok(None);
     }
@@ -741,9 +790,9 @@ pub(crate) fn project(
                 continue;
             }
         };
-        if stored.shifted_tail {
+        if let Some(shift) = stored.tail_shift {
             losses.push(SolidEdgeLossCode::AssemblyReferenceTailShifted.note(format!(
-                "occurrence object {id:#x} uses the tail 12 bytes earlier; its site and placement select this layout"
+                "occurrence object {id:#x} uses the tail {shift} bytes earlier; its site and placement select this layout"
             )));
         }
         occurrence_designs.insert(
@@ -799,7 +848,7 @@ pub(crate) fn project(
             for (id, occurrence) in &mut occurrences {
                 let entry = flags.get(id);
                 occurrence.suppressed = Some(entry.is_none());
-                occurrence.visible = entry.copied().flatten().map(|bits| bits & HIDDEN_FLAG == 0);
+                occurrence.visible = entry.map(|bits| bits & HIDDEN_FLAG == 0);
             }
         }
         (None, Some(hidden)) => {
@@ -813,10 +862,16 @@ pub(crate) fn project(
                 occurrence.visible = Some(!hidden.contains(id));
             }
         }
-        (None, None) => losses.push(SolidEdgeLossCode::AssemblyVisibilityUnread.note(
-            "the occurrence structure list does not read; the occurrences state no suppression \
-             or visibility",
-        )),
+        (None, None) => {
+            let list = if has_structure {
+                "the occurrence structure list does not read"
+            } else {
+                "the document has no occurrence structure list"
+            };
+            losses.push(SolidEdgeLossCode::AssemblyVisibilityUnread.note(format!(
+                "{list}; the occurrences state no suppression or visibility"
+            )));
+        }
     }
     for (id, occurrence) in &mut occurrences {
         if snapshot.excludes(*id) {

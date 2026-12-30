@@ -74,7 +74,7 @@ pub(super) struct Inputs<'i> {
     pub(super) bodies: &'i super::bind::BodyNames,
     /// The count of the selections that are only native text.
     pub(super) unread: Cell<usize>,
-    /// Unknown non-null fields left out of a typed operation.
+    /// The fields of a typed operation that no native option holds.
     pub(super) omitted: RefCell<Vec<String>>,
 }
 
@@ -142,7 +142,7 @@ impl Inputs<'_> {
 
     /// The selection of named bodies, by the features that make them where the
     /// names say which.
-    fn bodies<O: MemberOrder>(&self, names: &Value) -> Option<Selection<O>> {
+    pub(super) fn bodies<O: MemberOrder>(&self, names: &Value) -> Option<Selection<O>> {
         match names {
             Value::String(_) => self.bodies.selection(std::slice::from_ref(names)),
             Value::Array(names) if !names.is_empty() => self.bodies.selection(names),
@@ -211,6 +211,10 @@ impl Inputs<'_> {
             )))),
             "construction_axis" => self.construction_axis(record),
             "sheet_contour" => self.sheet_contour(record),
+            "cell_grid" => self.cell_grid(record),
+            "living_hinge" => self.living_hinge(record),
+            "finger_joint" => self.finger_joint(record),
+            "tab_slot" => self.tab_slot(record),
             _ => None,
         }
     }

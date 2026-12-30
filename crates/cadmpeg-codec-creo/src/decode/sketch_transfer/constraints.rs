@@ -196,7 +196,7 @@ impl<'a> JoinedIncidences<'a> {
     }
 
     pub(in super::super) fn disabled(&self, id: u32) -> bool {
-        self.activity(id) == Some(false)
+        !section_row_is_active(self.activity(id))
     }
 
     fn joined(
@@ -223,6 +223,10 @@ impl<'a> JoinedIncidences<'a> {
                 .collect(),
         )
     }
+}
+
+pub(in super::super) fn section_row_is_active(active: Option<bool>) -> bool {
+    active != Some(false)
 }
 
 pub(in super::super) fn relation_incidences(
@@ -418,16 +422,16 @@ fn section_segment_radius_bindings(
 }
 
 fn section_segment_radius_constraint(
-    binding: SectionSegmentRadiusBinding,
+    binding: &SectionSegmentRadiusBinding,
     sketch: &SketchId,
 ) -> Result<Option<(SectionRelation, usize)>, cadmpeg_core::CodecError> {
     let Some(entity) = sketch_entity_id(sketch, &binding.suffix) else {
         return Ok(None);
     };
-    let (definition, kind) = match binding.typed_circle {
-        Some((dimension_type, parameter)) if matches!(dimension_type, 3 | 4) => (
-            circular_dimension_constraint(entity, parameter, dimension_type),
-            if dimension_type == 4 {
+    let (definition, kind) = match &binding.typed_circle {
+        Some((dimension_type, parameter)) if matches!(*dimension_type, 3 | 4) => (
+            circular_dimension_constraint(entity, parameter.clone(), *dimension_type),
+            if *dimension_type == 4 {
                 "diameter"
             } else {
                 "radius"
@@ -448,32 +452,18 @@ fn section_segment_radius_constraint(
     Ok(SectionRelation::new(id, definition, None).map(|constraint| (constraint, binding.offset)))
 }
 
-pub(in super::super) fn section_segment_radius_constraints(
-    definition: &crate::feature::definitions::FeatureDefinition,
-    sketch: &SketchId,
-) -> Result<Vec<(SectionRelation, usize)>, cadmpeg_core::CodecError> {
-    let mut constraints = Vec::new();
-    for binding in section_segment_radius_bindings(definition, sketch)? {
-        if let Some(constraint) = section_segment_radius_constraint(binding, sketch)? {
-            constraints.push(constraint);
-        }
-    }
-    Ok(constraints)
-}
-
 pub(in super::super) fn section_segment_radius_constraints_for_emitted(
     definition: &crate::feature::definitions::FeatureDefinition,
     sketch: &SketchId,
     emitted: &BTreeSet<SketchEntityId>,
     available_parameters: &BTreeSet<ParameterId>,
 ) -> Result<Vec<(SectionRelation, usize)>, cadmpeg_core::CodecError> {
-    let bindings = section_segment_radius_bindings(definition, sketch)?;
     let mut constraints = Vec::new();
-    for ((mut constraint, offset), binding) in
-        section_segment_radius_constraints(definition, sketch)?
-            .into_iter()
-            .zip(bindings)
-    {
+    for binding in section_segment_radius_bindings(definition, sketch)? {
+        let Some((mut constraint, offset)) = section_segment_radius_constraint(&binding, sketch)?
+        else {
+            continue;
+        };
         let reconciled = reconcile_constraint_or_native(
             &mut constraint.kind,
             emitted,
@@ -1106,7 +1096,7 @@ pub(in super::super) fn section_equation_unsigned_distance_constraints(
                 let solved = [equation.first, equation.second]
                     .map(|point| coordinates.get(&point)?[equation.coordinate.index()]);
                 if let ([Some(first), Some(second)], true) =
-                    (solved, equation.active != Some(false))
+                    (solved, section_row_is_active(equation.active))
                 {
                     if linear_binding_contradicts(equation.value, [first, 0.0], [second, 0.0], None)
                     {
@@ -1783,7 +1773,7 @@ pub(super) fn section_dimension_constraints_with_losses_resolved(
                 if coordinate_refusal.is_some() {
                     return None;
                 }
-                let holds = active != Some(false);
+                let holds = section_row_is_active(active);
                 let radius_contradicts = holds
                     && matches!(relation.relation_type, 5 | 6)
                     && matches!(
@@ -2124,24 +2114,18 @@ mod tests {
             ..blank_definition(5, None)
         };
         let sketch = mint::<SketchId>("creo:model:sketch#5");
-        let rows =
-            super::section_segment_radius_constraints(&definition, &sketch).expect("radius row");
+        let emitted = BTreeSet::from([mint::<SketchEntityId>("creo:featdefs:sketch_entity#5:42")]);
+        let rows = super::section_segment_radius_constraints_for_emitted(
+            &definition,
+            &sketch,
+            &emitted,
+            &BTreeSet::new(),
+        )
+        .expect("emitted radius row");
         assert_eq!(rows.len(), 1);
         assert_eq!(
             rows[0].0.id.as_str(),
             "creo:featdefs:sketch_constraint#5:segtab-radius:42"
-        );
-        let emitted = BTreeSet::from([mint::<SketchEntityId>("creo:featdefs:sketch_entity#5:42")]);
-        assert_eq!(
-            super::section_segment_radius_constraints_for_emitted(
-                &definition,
-                &sketch,
-                &emitted,
-                &BTreeSet::new(),
-            )
-            .expect("emitted radius row")
-            .len(),
-            1
         );
     }
 

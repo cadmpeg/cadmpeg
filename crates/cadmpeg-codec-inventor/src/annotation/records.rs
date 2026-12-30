@@ -108,9 +108,7 @@ pub(super) const GEOMETRY_LINK: [u8; 16] = [
 pub(super) const GEOMETRY: [u8; 16] = [
     0xa4, 0x26, 0x0c, 0xf1, 0x3b, 0x48, 0x84, 0x0a, 0xa3, 0xaf, 0x85, 0xaa, 0xad, 0xaf, 0xf6, 0x5d,
 ];
-pub(super) const PLANE: [u8; 16] = [
-    0x42, 0xdf, 0x52, 0xce, 0xd0, 0x11, 0xd0, 0xd2, 0x00, 0x08, 0xcc, 0xbc, 0x06, 0x63, 0xdc, 0x09,
-];
+pub(super) const PLANE: [u8; 16] = crate::sketch::sketch_entity_id(0xce52_df42);
 pub(super) const FACE_SELECTOR: [u8; 16] = [
     0x68, 0x05, 0xba, 0x23, 0x32, 0x46, 0x11, 0xfa, 0xf6, 0x72, 0x5e, 0xbb, 0x87, 0xbd, 0xfd, 0x05,
 ];
@@ -363,7 +361,12 @@ fn diameter_owner(segment: &Segment<'_>, payload: View<'_>) -> Result<Owner, Cod
     let reference = |offset: usize| {
         View::u32_le_at(body, offset)
             .map(PmDcReference::from_packed)
-            .ok_or_else(|| CodecError::malformed("truncated Inventor diameter owner"))
+            .ok_or_else(|| {
+                CodecError::truncated(
+                    payload.location_at(payload.start() + segment.state_header_len() + offset),
+                    "diameter owner reference",
+                )
+            })
     };
     let first = if segment.version >= 28 {
         diameter_v28::FIRST_REFERENCE
@@ -879,7 +882,12 @@ pub(super) fn frame_row(segment: &Segment<'_>, payload: View<'_>) -> Result<Fram
         ));
     }
     let word = |offset: usize| {
-        View::u32_le_at(bytes, offset).ok_or_else(|| CodecError::malformed("truncated frame row"))
+        View::u32_le_at(bytes, offset).ok_or_else(|| {
+            CodecError::truncated(
+                payload.location_at(payload.start() + offset),
+                "frame row word",
+            )
+        })
     };
     let reference = |offset: usize| word(offset).map(PmDcReference::from_packed);
     let magnitude = expect_type(
@@ -1352,12 +1360,13 @@ pub(super) fn item_selector(
 }
 
 pub(super) fn naming_table(payload: View<'_>) -> Result<HashMap<u32, u32>, CodecError> {
-    let bytes = payload.window();
-    let count = View::u32_le_at(bytes, table_header::COUNT)
-        .ok_or_else(|| CodecError::malformed("truncated Inventor naming table"))?;
-    let mut cursor = Cursor::new(View::over_retained(
-        bytes.get(table_header::LEN..).unwrap_or_default(),
-    ));
+    let mut cursor = Cursor::new(payload);
+    cursor.skip(table_header::COUNT, "naming-table header")?;
+    let count = cursor.u32("naming-table count")?;
+    cursor.skip(
+        table_header::LEN - table_header::COUNT - 4,
+        "naming-table header",
+    )?;
     let mut entries = HashMap::new();
     for _ in 0..count {
         let id = cursor.u32("naming-table identifier")?;

@@ -77,19 +77,11 @@ fn own_once_with(
 }
 
 fn definition<'a>(ir: &'a CadIr, id: &str) -> &'a ProductDefinition {
-    ir.model
-        .product_definitions
-        .iter()
-        .find(|definition| definition.id.as_str() == id)
-        .unwrap_or_else(|| panic!("definition {id}"))
+    cadmpeg_test_support::ids::find_by_id(&ir.model.product_definitions, id, |d| d.id.as_str())
 }
 
 fn placed<'a>(ir: &'a CadIr, id: &str) -> &'a Occurrence {
-    ir.model
-        .occurrences
-        .iter()
-        .find(|occurrence| occurrence.id.as_str() == id)
-        .unwrap_or_else(|| panic!("occurrence {id}"))
+    cadmpeg_test_support::ids::find_by_id(&ir.model.occurrences, id, |o| o.id.as_str())
 }
 
 fn listed(definition: &ProductDefinition) -> Vec<&str> {
@@ -263,7 +255,7 @@ fn a_scope_does_not_merge_two_placements_that_fold_to_one_occurrence() {
     ];
     scope.placed_occurrences = Some(DesignPlacedOccurrences {
         occurrences: original.clone(),
-        unjoined: Vec::new(),
+        ..DesignPlacedOccurrences::default()
     });
     let arena = cadmpeg_core::decode::DecodeArena::new();
     let policy = cadmpeg_core::decode::DecodePolicy::default();
@@ -397,6 +389,8 @@ fn shared_references_use_unique_native_keys_and_preserve_existing_paths() {
                     value: KEY.to_owned().try_into().unwrap(),
                     offset: 0,
                 }),
+                carrier_moved: false,
+                key_yields: false,
                 placement: None,
             },
         );
@@ -406,7 +400,7 @@ fn shared_references_use_unique_native_keys_and_preserve_existing_paths() {
         scoped
             .native
             .namespace_any_mut(cadmpeg_ir::codec_id!("f3d")),
-        &[scope],
+        std::slice::from_ref(&scope),
     )
     .unwrap();
     for row in scoped
@@ -417,6 +411,21 @@ fn shared_references_use_unique_native_keys_and_preserve_existing_paths() {
     {
         row.native_ref = cadmpeg_ir::native::native_record_id(SCOPE.to_owned());
     }
+    let mut yielding = scoped.clone();
+    if let cadmpeg_f3d_native::records::feature::scope::DesignScopePayloadMut::ComponentInsert(
+        slot,
+    ) = scope.payload_mut()
+    {
+        slot.construction.as_mut().unwrap().key_yields = true;
+    }
+    cadmpeg_f3d_native::native::set_parameter_scopes_arena(
+        &ctx,
+        yielding
+            .native
+            .namespace_any_mut(cadmpeg_ir::codec_id!("f3d")),
+        &[scope],
+    )
+    .unwrap();
     let mut canonical_key_only = ir.clone();
     canonical_key_only
         .model
@@ -440,9 +449,26 @@ fn shared_references_use_unique_native_keys_and_preserve_existing_paths() {
             .occurrences
             .push(occurrence_id(&id));
     }
+    let mut beside = ambiguous.clone();
+    beside.native = yielding.native.clone();
+    for row in &mut beside.model.occurrences {
+        if row.id.as_str().ends_with(":bolt") {
+            row.native_ref = cadmpeg_ir::native::native_record_id(SCOPE.to_owned());
+        }
+    }
+    let mut joints = bolt_joint("f3d:model:occurrence#b:nut", &["inside"]);
+    own_once_with(&mut beside, &mut joints, &BTreeMap::new());
+    assert_eq!(
+        *bolt_container(&joints),
+        OperandContainer::Occurrence {
+            occurrence: occurrence_id("f3d:model:occurrence#b"),
+            occurrence_path: vec!["nut".to_owned(), "inside".to_owned()],
+        }
+    );
     for (mut ir, unique) in [
         (ir, true),
         (scoped, true),
+        (yielding, true),
         (canonical_key_only, true),
         (ambiguous, false),
     ] {

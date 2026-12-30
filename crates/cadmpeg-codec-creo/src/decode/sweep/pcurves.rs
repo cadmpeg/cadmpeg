@@ -97,8 +97,8 @@ pub(super) fn add_extrusion_pcurve(
         ),
     };
     if !source_carriers.admit_pcurve(ctx, ir, pcurve, surface_id)? {
-        return Err(cadmpeg_core::CodecError::NotImplemented(
-            "a trim of a swept body has a coordinate with no finite value in millimetres".into(),
+        return Err(cadmpeg_core::CodecError::malformed(
+            "a trim of a swept body has a coordinate with no finite value in millimetres",
         ));
     }
     Ok(id)

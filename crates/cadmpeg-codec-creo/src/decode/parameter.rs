@@ -51,7 +51,7 @@ impl Parameter {
             if let (Some(scale), Some(ParameterReading::Length(length))) =
                 (length_scale_mm, &mut stored.reading)
             {
-                crate::decode::build::units::scale_length_checked(length, scale)?;
+                crate::decode::build::units::scale_checked(length, scale)?;
             }
         }
         Ok(stored)

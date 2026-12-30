@@ -151,6 +151,18 @@ fn hexadecimal_byte(bytes: &[u8]) -> Option<u8> {
     Some((high << 4) | low)
 }
 
+pub(crate) fn is_v5_general_note_null_string(
+    record: &ParameterRecord,
+    start: usize,
+    text: &[u8],
+    global_table: GlobalTable,
+) -> bool {
+    matches!(global_table, GlobalTable::V5_0)
+        && record.integer(1) == Some(1)
+        && record.integer(start) == Some(1)
+        && text == b" "
+}
+
 fn general_note_text_valid_for_global_table(
     text: &[u8],
     font: i64,
@@ -163,7 +175,7 @@ fn general_note_text_valid_for_global_table(
     if matches!(global_table, GlobalTable::V4_0) {
         return false;
     }
-    if is_v5_null_string && matches!(global_table, GlobalTable::V5_0) {
+    if is_v5_null_string {
         return true;
     }
     text.len().is_multiple_of(4)
@@ -178,7 +190,7 @@ fn general_note_text_valid_for_global_table(
 
 fn general_note_valid_for_global_table(
     record: &ParameterRecord,
-    entries: &BTreeMap<u32, &DirectoryEntry>,
+    entries: &crate::directory::SeqIndex<&DirectoryEntry>,
     global_table: GlobalTable,
     form: i64,
 ) -> bool {
@@ -220,7 +232,7 @@ fn general_note_valid_for_global_table(
                                 text,
                                 font,
                                 global_table,
-                                record.integer(1) == Some(1) && text == b" ",
+                                is_v5_general_note_null_string(record, start, text, global_table),
                             )
                     })
                 && record
@@ -301,7 +313,7 @@ fn general_note_string_count_valid(form: i64, count: usize) -> bool {
 
 fn new_general_note_valid(
     record: &ParameterRecord,
-    entries: &BTreeMap<u32, &DirectoryEntry>,
+    entries: &crate::directory::SeqIndex<&DirectoryEntry>,
 ) -> bool {
     let parameter_end = record.parameter_end();
     let count = match record.counted(CountedList::after(12, 20), parameter_end) {
@@ -451,7 +463,7 @@ impl AnnotationLayout {
 #[derive(Clone, Copy)]
 struct Children<'a> {
     record: &'a ParameterRecord,
-    entries: &'a BTreeMap<u32, &'a DirectoryEntry>,
+    entries: &'a crate::directory::SeqIndex<&'a DirectoryEntry>,
     records: &'a BTreeMap<u32, &'a ParameterRecord>,
     global_table: GlobalTable,
 }
@@ -459,7 +471,7 @@ struct Children<'a> {
 impl<'a> Children<'a> {
     fn entry(&self, index: usize) -> Option<&'a DirectoryEntry> {
         self.entries
-            .get(&existing_pointer(self.record, index, self.entries)?)
+            .get(existing_pointer(self.record, index, self.entries)?)
             .copied()
     }
 
@@ -508,7 +520,7 @@ impl<'a> Children<'a> {
 
 fn general_symbol_note_valid(
     record: &ParameterRecord,
-    entries: &BTreeMap<u32, &DirectoryEntry>,
+    entries: &crate::directory::SeqIndex<&DirectoryEntry>,
     records: &BTreeMap<u32, &ParameterRecord>,
     form: i64,
     global_table: GlobalTable,
@@ -538,12 +550,12 @@ pub(crate) fn dimension_enclosure_type_allowed(
 fn dimension_children_valid(
     parent: &DirectoryEntry,
     mut children: impl Iterator<Item = u32> + Clone,
-    entries: &BTreeMap<u32, &DirectoryEntry>,
+    entries: &crate::directory::SeqIndex<&DirectoryEntry>,
 ) -> bool {
     let Some(first_transform) = children
         .clone()
         .next()
-        .and_then(|sequence| entries.get(&sequence))
+        .and_then(|sequence| entries.get(sequence))
         .map(|entry| entry.transform)
     else {
         return false;
@@ -551,7 +563,7 @@ fn dimension_children_valid(
     (parent.transform == 0 || first_transform == 0)
         && children.all(|sequence| {
             entries
-                .get(&sequence)
+                .get(sequence)
                 .is_some_and(|entry| entry.transform == first_transform)
         })
 }
@@ -633,7 +645,7 @@ pub(crate) const fn annotation_layout(entity_type: i64, form: i64) -> Option<Ann
 fn dimension_valid(
     entry: &DirectoryEntry,
     record: &ParameterRecord,
-    entries: &BTreeMap<u32, &DirectoryEntry>,
+    entries: &crate::directory::SeqIndex<&DirectoryEntry>,
     records: &BTreeMap<u32, &ParameterRecord>,
     global_table: GlobalTable,
 ) -> bool {
@@ -692,7 +704,7 @@ fn dimension_valid(
 fn flag_or_label_valid(
     entry: &DirectoryEntry,
     record: &ParameterRecord,
-    entries: &BTreeMap<u32, &DirectoryEntry>,
+    entries: &crate::directory::SeqIndex<&DirectoryEntry>,
     records: &BTreeMap<u32, &ParameterRecord>,
     global_table: GlobalTable,
 ) -> bool {
@@ -733,7 +745,7 @@ fn flag_or_label_valid(
 
 fn general_symbol_valid(
     record: &ParameterRecord,
-    entries: &BTreeMap<u32, &DirectoryEntry>,
+    entries: &crate::directory::SeqIndex<&DirectoryEntry>,
     records: &BTreeMap<u32, &ParameterRecord>,
     form: i64,
     global_table: GlobalTable,
@@ -808,7 +820,7 @@ struct SectionedAreaContext {
 fn sectioned_area_valid(
     index: &ModelIndex<'_>,
     record: &ParameterRecord,
-    entries: &BTreeMap<u32, &DirectoryEntry>,
+    entries: &crate::directory::SeqIndex<&DirectoryEntry>,
     form: i64,
     context: SectionedAreaContext,
     ctx: &DecodeContext<'_>,
@@ -830,7 +842,7 @@ fn sectioned_area_valid(
     let boundary_valid = boundary_sequence.is_some_and(|sequence| {
         sequence.is_none_or(|sequence| {
             entries
-                .get(&sequence)
+                .get(sequence)
                 .copied()
                 .is_some_and(section_boundary_type)
         })
@@ -844,7 +856,7 @@ fn sectioned_area_valid(
     let islands_valid = (0..island_count).all(|offset| {
         existing_pointer(record, 9 + offset, entries).is_some_and(|sequence| {
             entries
-                .get(&sequence)
+                .get(sequence)
                 .is_some_and(|entry| section_boundary_type(entry))
         })
     });
@@ -892,7 +904,7 @@ pub(super) fn project(
     sink: &mut notes::Sink<'_>,
 ) -> Result<ProjectionOutcome, CodecError> {
     let records = crate::parameter::by_directory(parameters);
-    let entries = crate::directory::by_sequence(directory);
+    let entries = crate::directory::seq_index(directory);
     let mut decoded = BTreeSet::new();
     let mut losses = Vec::new();
     let index = std::cell::LazyCell::new(|| ModelIndex::new_model_only(ir));

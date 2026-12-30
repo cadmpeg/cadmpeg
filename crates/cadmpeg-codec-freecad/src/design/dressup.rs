@@ -12,8 +12,8 @@ use super::{
     plane_reference, scalar_named, scalar_value, DesignReferenceGraph, PropertyRecord,
     MAX_SKETCH_RECORDS,
 };
-use crate::layout::fillet_edge_item;
 use crate::native::property;
+use crate::real_list;
 
 #[derive(Debug, Clone, PartialEq)]
 pub(crate) struct ReadFillet {
@@ -118,7 +118,7 @@ pub(super) fn read_fillet(
         )?)));
         return Ok(Some(ReadFillet { edges, radius }));
     }
-    let (edges, values) = required!(part_edges(ctx, properties, entries, links)?);
+    let (edges, values) = required!(part_edges(properties, entries, links)?);
     let [first, _] = required!(values.first()).values;
     let radius = required!(PositiveLength::new(first));
     if !values
@@ -145,7 +145,9 @@ pub(super) fn read_chamfer(
             && required!(bool_selector(ctx, properties, "FlipDirection", false)?);
         // A restore exchanges the two sides of a file older than version 1.
         let legacy_flip = kind == "PartDesign::Chamfer"
-            && program_version.is_some_and(|version| version.starts_with('0'))
+            && program_version
+                .and_then(crate::native::freecad_program_version)
+                .is_some_and(|version| version < (1, 0))
             && scalar_named(ctx, properties, "ChamferType")?
                 .is_some_and(|value| value.get() == 1.0 || value.get() == 2.0);
         return Ok(Some(ReadChamfer {
@@ -155,7 +157,7 @@ pub(super) fn read_chamfer(
             against: None,
         }));
     }
-    let (edges, values) = required!(part_edges(ctx, properties, entries, links)?);
+    let (edges, values) = required!(part_edges(properties, entries, links)?);
     let [first_raw, second_raw] = required!(values.first()).values;
     let first = required!(PositiveLength::new(first_raw));
     let second = required!(PositiveLength::new(second_raw));
@@ -231,14 +233,13 @@ fn design_edges(
 }
 
 pub(super) fn part_edges(
-    ctx: &DecodeContext<'_>,
     properties: &[&PropertyRecord],
     entries: &std::collections::HashMap<&str, &[u8]>,
     links: &Links<'_>,
 ) -> Result<Option<(ReadEdges, Vec<PartFilletEdge>)>, CodecError> {
     let base = links.selection(required!(property(properties, "Base")));
     let edges = required!(property(properties, "Edges"));
-    let values = required!(part_fillet_edge_values(ctx, edges, entries)?);
+    let values = required!(part_fillet_edge_values(edges, entries));
     let numbers = values.iter().map(|edge| edge.index).collect();
     Ok(Some((
         ReadEdges::Named {
@@ -366,49 +367,22 @@ pub(super) struct PartFilletEdge {
 }
 
 fn part_fillet_edge_values(
-    ctx: &DecodeContext<'_>,
     property: &PropertyRecord,
     entries: &std::collections::HashMap<&str, &[u8]>,
-) -> Result<Option<Vec<PartFilletEdge>>, CodecError> {
-    let Some(entry_name) = property.side_entries().first() else {
-        return Ok(None);
-    };
-    let Some(data) = entries.get(entry_name.as_str()).copied() else {
-        return Ok(None);
-    };
-    let mut view = View::over_retained(data);
-    let Some(count) = view.u32_le() else {
-        return Ok(None);
-    };
-    let count_usize = usize::try_from(count)
-        .map_err(|_| CodecError::malformed(format_args!("FreeCAD count {count} exceeds usize")))?;
-    if count_usize > MAX_SKETCH_RECORDS {
-        return Ok(None);
-    }
-    if view
-        .counted(u64::from(count), fillet_edge_item::LEN)
-        .is_none()
-    {
-        return Ok(None);
-    }
-    let mut values = ctx.alloc_filled(
-        count_usize,
-        PartFilletEdge {
-            index: 0,
-            values: [0.0; 2],
+) -> Option<Vec<PartFilletEdge>> {
+    let entry_name = property.side_entries().first()?;
+    let data = entries.get(entry_name.as_str()).copied()?;
+    let mut values = Vec::new();
+    real_list::parse_fillet_edges(
+        View::over_retained(data),
+        Some(MAX_SKETCH_RECORDS),
+        |index, pair| {
+            values.push(PartFilletEdge {
+                index,
+                values: pair,
+            });
         },
-        "freecad fillet edges",
-    )?;
-    for value in &mut values {
-        let Some((index, first, second)) =
-            (|| Some((view.i32_le()?, view.f64_le()?, view.f64_le()?)))()
-        else {
-            return Ok(None);
-        };
-        *value = PartFilletEdge {
-            index,
-            values: [first, second],
-        };
-    }
-    Ok(view.is_empty().then_some(values))
+    )
+    .ok()
+    .map(|()| values)
 }

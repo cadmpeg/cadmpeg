@@ -420,8 +420,8 @@ fn chart_record(
     chart[24..28].copy_from_slice(&chart_count.to_be_bytes());
     put_f64(&mut chart, 28, chordal_error);
     put_f64(&mut chart, 36, angular_error);
-    put_f64(&mut chart, 44, super::MISSING_PARAMETER);
-    put_f64(&mut chart, 52, super::MISSING_PARAMETER);
+    put_f64(&mut chart, 44, crate::records::fields::NULL_REAL);
+    put_f64(&mut chart, 52, crate::records::fields::NULL_REAL);
     for (index, point) in points.iter().enumerate() {
         put_vec3(&mut chart, 60 + index * 24, *point);
     }
@@ -451,6 +451,42 @@ fn intersection_chart_reads_its_chart_count_rows_of_a_longer_hvec_array() {
         .is_empty(),
         "a chart_count above the row count states no chart"
     );
+}
+
+#[test]
+fn xyz3_chart_with_null_base_scale_defaults_to_unit_and_marks_assumed() {
+    let mut bytes = three_row_chart(3, 0.000_01);
+    put_f64(&mut bytes, 16, crate::records::fields::NULL_REAL);
+
+    // Public scan stays strict so callers that do not report assumed parameters
+    // never silently default base_scale to 1.0.
+    assert!(
+        super::chart_source_records(&FIXTURE_LAYOUT, &bytes, super::ChartPointLayout::Xyz3)
+            .is_empty()
+    );
+
+    // XT's internal xyz3 path defaults null base_scale to 1.0 and marks it assumed.
+    let [chart] = super::chart_source_records_from(
+        &FIXTURE_LAYOUT,
+        &bytes,
+        super::ChartPointLayout::Xyz3,
+        super::RecordStarts::Scan,
+        true,
+    )
+    .try_into()
+    .expect("xyz3 chart with null base_scale");
+    assert_eq!(chart.preamble.base_scale(), 1.0);
+    assert!(chart.preamble.base_scale_assumed());
+
+    // Ext11 charts continue to reject null base_scale even when opted in.
+    assert!(super::chart_source_records_from(
+        &FIXTURE_LAYOUT,
+        &bytes,
+        super::ChartPointLayout::Ext11,
+        super::RecordStarts::Scan,
+        true,
+    )
+    .is_empty());
 }
 
 #[test]
@@ -673,8 +709,8 @@ fn auxiliary_source_parsers_reject_reserved_record_identities() {
         put_f64(&mut chart, 16, 1.0);
         chart[24..28].copy_from_slice(&2_u32.to_be_bytes());
         put_f64(&mut chart, 28, 0.01);
-        put_f64(&mut chart, 44, super::MISSING_PARAMETER);
-        put_f64(&mut chart, 52, super::MISSING_PARAMETER);
+        put_f64(&mut chart, 44, crate::records::fields::NULL_REAL);
+        put_f64(&mut chart, 52, crate::records::fields::NULL_REAL);
         put_vec3(&mut chart, 84, [1.0, 0.0, 0.0]);
         let mut term = record(41, 58);
         term[2..6].copy_from_slice(&2_u32.to_be_bytes());
@@ -1060,6 +1096,23 @@ fn a_declared_intersection_keeps_a_sixth_reference_that_reads_as_a_record_tag() 
         declared.references[5],
         crate::xmt::XmtTarget::from_wire(u32::from(NodeKind::Region.code()))
     );
+}
+
+#[test]
+fn intersection_with_null_chart_and_present_terms_is_admitted() {
+    let mut stream = two_support_charted_intersection_curve_stream();
+    let intersection = stream
+        .windows(4)
+        .position(|window| window == [0, 38, 0, 12])
+        .expect("intersection record");
+    // Clear only the chart pointer while keeping start/end terminators present.
+    put_ref(&mut stream, intersection + 23, 1);
+
+    let curves = profile_graph(&stream).composite_curves();
+    assert_eq!(curves.len(), 1);
+    assert_eq!(curves[0].references[2], None);
+    assert!(curves[0].references[3].is_some());
+    assert!(curves[0].references[4].is_some());
 }
 
 #[test]

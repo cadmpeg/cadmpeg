@@ -614,6 +614,8 @@ impl Unwritten {
 pub(super) struct Exported {
     pub(super) brep: Brep,
     pub(super) faces: Vec<FaceId>,
+    pub(super) edges: Vec<(EdgeId, usize)>,
+    pub(super) vertices: Vec<(VertexId, usize)>,
     pub(super) unwritten: Unwritten,
     pub(super) meshes: FaceMeshes,
     pub(super) placed_skipped: bool,
@@ -1252,7 +1254,7 @@ impl<'t, 'ir> Exporter<'t, 'ir> {
             positions.push(position);
             polygons.push(polygon);
         }
-        let outer = nesting(&polygons, periods).outermost()?;
+        let outer = nesting(&polygons, periods).ok()?.outermost()?;
         positions.get(outer).copied()
     }
 
@@ -1314,8 +1316,9 @@ impl<'t, 'ir> Exporter<'t, 'ir> {
         if periods.iter().all(Option::is_none) {
             return;
         }
-        if let Some(start) = (1..oriented.len()).find(|at| {
-            matches!(self.brep.oriented_edges[oriented[at - 1]].pcurve, Some((Catalog::Nurbs, index))
+        if let Some(start) = (0..oriented.len()).find(|at| {
+            let before = at.checked_sub(1).unwrap_or(oriented.len() - 1);
+            matches!(self.brep.oriented_edges[oriented[before]].pcurve, Some((Catalog::Nurbs, index))
                 if self.brep.nurbs_pcurves[index].points.last().is_some_and(|end| self.at_pole(surface, *end)))
         }) {
             oriented.rotate_left(start);
@@ -1568,6 +1571,12 @@ fn export_from<'ir>(
     Some(Exported {
         brep: exporter.brep,
         faces: exporter.faces,
+        edges: exporter
+            .edges
+            .into_iter()
+            .filter_map(|(id, index)| Some((id, index?)))
+            .collect(),
+        vertices: exporter.vertices.into_iter().collect(),
         unwritten: exporter.unwritten,
         meshes: exporter.meshes,
         placed_skipped: exporter.placed_skipped,

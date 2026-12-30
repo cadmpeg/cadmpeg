@@ -349,6 +349,7 @@ Failing bodies include applicable `face_sense`, `loop_winding`, and `complement`
   - `second_moments`: `S - m m^T / V` (`mm5`).
   - `principal_moments` (sorted ascending via cyclic Jacobi) and unit `principal_axes` (largest-magnitude component positive; gaps within `1e-6 * max_moment + 2 * error_sum` return `mass.principal-axes-degenerate`).
   - With `--density VALUE` (positive `kg/m^3`): `mass = rho * V` (`kg`) and `inertia = rho * (tr(M) I - M)` (`kg.mm2`).
+  - `cadmpeg_measure::mass_properties` normalizes units (`kg`/`g`/`lb`, `mm`/`m`/`cm`/`in`, `mm3`/`m3`/`cm3`/`in3`, `kg/mm3`/`kg/m3`/`g/cm3`/`kg/in3`/`lb/in3`, `kg.mm2`/`kg.m2`/`kg.cm2`/`g.cm2`, `K`/`°C`), separates inertia reference points (centroid vs parent origin via explicit parallel-axis shift), rotates symmetric 3x3 tensors (`R T R^T`), attributes supplied assertions to their source, basis, and owner, reports stale/inconsistent values after density edits, and evaluates directional thermal-expansion tensors under temperature applicability intervals without treating missing units, conditions, or components as zero.
 
 ## Comparison
 
@@ -427,19 +428,23 @@ The findings pass resolves face boundaries, regions, and witnesses, integrates a
 
 Unsupported geometry alone does not count toward `measurement_incomplete`. For example, a ring on a doubly periodic NURBS surface or a periodic NURBS surface with an implicit outer boundary has no supported region rule: the pass can check ring and pcurve order, but the loop normal and face flux remain indeterminate. A lower count does not imply that more orientations or volumes were determined.
 
-### Declared geometry quantities
+### Declared geometry quantities and control counts
 
-The STEP reader compares supported assembly and PMI control counts after it
-decodes product structure and PMI. These source assertions add no declared
-measures. Differences emit codec warnings with both numbers; unresolved targets
-and invalid counts remain opaque. Saved-view counts remain opaque. See
+The STEP reader compares supported assembly, PMI, and saved-view control counts
+and records discrete count measures (`DeclaredQuantity::Count`) for assembly
+`number of children` and saved-view `number of views`. Unresolved targets and
+invalid counts remain opaque. See
 [STEP control counts](formats/step.md#product-structure-assemblies-and-validation-properties).
 
-`check` compares `model.declared_measures` (from STEP validation properties) against measured body quantities (visible solid/sheet bodies for part targets; listed bodies for geometry targets). Scalars agree within `numeric_error + model_uncertainty + precision`; centroids use Euclidean distance with `precision * sqrt(3)`.
+`check` compares `model.declared_measures` (from STEP validation properties) against measured body quantities (visible solid/sheet bodies for part targets; listed bodies for geometry targets), per-occurrence placements (`DeclaredTarget::Occurrence`), and discrete counts (`DeclaredQuantity::Count`). Scalars agree within `numeric_error + model_uncertainty + precision`; centroids use Euclidean distance with `precision * sqrt(3)` and report signed differences (`recovered - declared`) on each axis.
 
-- `validation` (or absent `basis`) disagreement -> `declared_measure` error (fails check).
-- `cache` disagreement -> `declared_measure` warning.
-- Unresolved target, empty class, assembly target, or unavailable measurement (including wetted area on voided bodies) -> `declared_measure` warning.
+- Assembly `number of children` mismatch (when `basis` is `validation` or absent) -> `declared_measure` **error** (fails `check`), naming the definition with both stated and recovered numbers.
+- PMI counts (annotations, dimensional locations, dimensional sizes, geometric tolerances, composite tolerances, datum features excluding datum targets, datum targets), saved-view counts, attribute counts, and ply counts -> `declared_measure` **warning** (does not fail `check`).
+- `validation` (or absent `basis`) geometric disagreement -> `declared_measure` **error** (fails `check`).
+- `cache` disagreement -> `declared_measure` **warning**.
+- Missing targets (`declared.target-unresolved`, `declared.no-members`, `declared.not-reported`) and incomparable scopes (`declared.target-state`, `declared.target-assembly`, `declared.void-shell`, `declared.aggregate-unavailable`, `declared.geometry-class`, `declared.per-path-unavailable`, `declared.subject-unavailable`) -> `declared_measure` **warning**.
+- When an assembly with repeated occurrences of a shared component carries only a root-level aggregate centroid and no per-occurrence declared measures, `check` reports `declared.per-path-unavailable` instead of inferring per-path agreement from the aggregate.
+- Structured comparison results (`cadmpeg_measure::compare_declared`) preserve source property, scope, units, declared value, computed value, tolerance, signed difference, and outcome class (`Matched`, `Mismatched`, `Missing`, `Incomparable`).
 
 ## Pass allowance and reader duties
 

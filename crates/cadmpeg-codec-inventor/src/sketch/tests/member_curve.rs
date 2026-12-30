@@ -153,6 +153,60 @@ fn a_clamped_polynomial_member_curve_projects_open_and_closed_nurbs() {
     );
 }
 
+#[test]
+fn an_unknown_flag_on_a_closed_member_curve_stays_out_of_the_profile() {
+    let closed = clamped_polynomial_fixture(
+        4,
+        4,
+        &[[0.0, 0.0], [1.0, 0.0], [1.0, 1.0], [0.0, 1.0], [0.0, 0.0]],
+        &[0.0, 0.0, 0.0, 0.0, 0.5, 1.0, 1.0, 1.0, 1.0],
+        3,
+        0,
+    );
+    let mut flagged = square_with_member_at(Some(closed), 22);
+    let index = flagged
+        .entities
+        .iter()
+        .position(|entity| {
+            matches!(
+                entity.kind,
+                crate::sketch::PmDcSketchEntityKind::MemberCurve { .. }
+            )
+        })
+        .expect("member curve");
+    flagged.entities[index].edit(|payload| payload.entity_flags = 0x20);
+    let flagged_projection = projection(&flagged);
+    assert_eq!(flagged_projection.unresolved_construction, 1);
+    assert_eq!(flagged_projection.reads.sketches[0].profiles.len(), 1);
+}
+
+#[test]
+fn the_region_bit_on_a_closed_member_curve_resolves_its_construction_state() {
+    let closed = clamped_polynomial_fixture(
+        4,
+        4,
+        &[[0.0, 0.0], [1.0, 0.0], [1.0, 1.0], [0.0, 1.0], [0.0, 0.0]],
+        &[0.0, 0.0, 0.0, 0.0, 0.5, 1.0, 1.0, 1.0, 1.0],
+        3,
+        0,
+    );
+    let mut flagged = square_with_member_at(Some(closed), 22);
+    let index = flagged
+        .entities
+        .iter()
+        .position(|entity| {
+            matches!(
+                entity.kind,
+                crate::sketch::PmDcSketchEntityKind::MemberCurve { .. }
+            )
+        })
+        .expect("member curve");
+    flagged.entities[index].edit(|payload| payload.entity_flags = 0x100 | 0x40);
+    let flagged_projection = projection(&flagged);
+    assert_eq!(flagged_projection.unresolved_construction, 0);
+    assert_eq!(flagged_projection.reads.sketches[0].profiles.len(), 2);
+}
+
 fn square_with_reference(first: u32, second: u32, shift: [f64; 3]) -> SketchInventory {
     let bytes = reference_fixture_at(first, second, Auxiliary::List, 22);
     let mut inventory = square_with_member_at(Some(bytes), 22);

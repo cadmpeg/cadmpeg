@@ -233,6 +233,26 @@ pub(crate) fn round_trip(ir: &CadIr, target: &str) -> CadIr {
         .clone()
 }
 
+/// The CADIR of the arrays of the B-rep prims that `ir` is written to, with
+/// no exact carrier (spec §17.7).
+pub(crate) fn nurbs_round_trip(ir: &CadIr) -> CadIr {
+    let (text, _) = encode(ir);
+    let text: String = text
+        .lines()
+        .filter(|line| !line.contains("cadmpeg:brepExactCarrier:"))
+        .map(|line| {
+            let mut line = line.to_owned();
+            while let Some(start) = line.find(", \"CadmpegBrepExactCarrierAPI:") {
+                let name = start + 3;
+                let end = line[name..].find('"').expect("a quoted name") + name + 1;
+                line.replace_range(start..end, "");
+            }
+            line + "\n"
+        })
+        .collect();
+    decode_bytes(text.as_bytes()).ir().clone()
+}
+
 pub(crate) fn area(ir: &CadIr) -> f64 {
     let arena = DecodeArena::new();
     let policy = DecodePolicy::service();
@@ -290,7 +310,7 @@ pub(crate) fn assert_written_on(ir: &CadIr, expected_area: f64, axis: usize, ran
         (area - expected_area).abs() <= RATIO * area,
         "{area} {expected_area}"
     );
-    let read = round_trip(ir, "usda-1.0");
+    let read = nurbs_round_trip(ir);
     let domain = angle_domain(&read, axis);
     for (got, want) in domain.into_iter().zip(range) {
         assert!((got - want).abs() <= KNOT_SLACK, "{domain:?} {range:?}");

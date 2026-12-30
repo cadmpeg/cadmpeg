@@ -218,6 +218,9 @@ impl<'ctx, 'arena> StepDecodeSession<'ctx, 'arena> {
                     StepLossCode::ImplementationLevelUnverified,
                     "implementation_level",
                 ),
+                crate::parse::ParseDiagnosticKind::ReferenceUnresolved => {
+                    (StepLossCode::ParseNoncanonicalSyntax, "reference")
+                }
             };
             let message = diagnostic.message.clone();
             let loss = code.note(message).with_provenance(
@@ -518,7 +521,8 @@ fn decode_exchange_mode(
             session.ctx,
         )?;
         session.charge_pending_ir_entities("step_validation_decode")?;
-        let mut counts = pmi::counts::decode(exchange, &product.value, &session.ir, session.ctx)?;
+        let mut counts =
+            pmi::counts::decode(exchange, &product.value, &mut session.ir, session.ctx)?;
         let mut validation = validation::decode(
             validation::ValidationSources {
                 input,
@@ -558,12 +562,7 @@ fn decode_exchange_mode(
             session.ctx,
             &mut session.admitted_ir_entities,
         )?;
-        if !session.ir.geometry.points.is_empty()
-            || !session.ir.geometry.curves.is_empty()
-            || !session.ir.geometry.surfaces.is_empty()
-            || !session.ir.geometry.bodies.is_empty()
-            || !session.ir.model.tessellations.is_empty()
-        {
+        if session.ir.has_transferred_geometry() || !session.ir.geometry.bodies.is_empty() {
             session.body.transfer = cadmpeg_ir::report::decode::DecodeTransfer::at(
                 cadmpeg_core::decode::DecodeDepth::Design,
                 true,
@@ -1851,6 +1850,44 @@ fn decode_text(
     }
 }
 
+fn decode_metadata_text(
+    exchange: &Exchange,
+    value: &Value,
+    losses: &mut Vec<LossNote>,
+    record_id: u64,
+    field: &str,
+) -> Option<String> {
+    decode_text(
+        exchange,
+        value,
+        losses,
+        record_id,
+        field,
+        StepLossCode::MetadataStringInvalid,
+    )
+}
+
+fn item_name_value<'a>(record: &'a RawRecord, extra_types: &[&str]) -> Option<&'a Value> {
+    if record.partials.len() == 1 {
+        return record.parameter(0);
+    }
+    std::iter::once("REPRESENTATION_ITEM")
+        .chain(extra_types.iter().copied())
+        .find_map(|name| record.partial(name)?.parameters.first())
+}
+
+fn decode_metadata_name(
+    exchange: &Exchange,
+    record: &RawRecord,
+    id: u64,
+    extra_types: &[&str],
+    field: &str,
+    losses: &mut Vec<LossNote>,
+) -> Option<String> {
+    let value = item_name_value(record, extra_types)?;
+    decode_metadata_text(exchange, value, losses, id, field).filter(|name| !name.is_empty())
+}
+
 fn string_text(
     exchange: &Exchange,
     value: &Value,
@@ -1872,6 +1909,8 @@ trait RecordExt {
     fn parameters(&self) -> &[Value];
     fn parameter(&self, index: usize) -> Option<&Value>;
     fn partial(&self, name: &str) -> Option<&PartialRecord>;
+    fn any_partial(&self, matches: impl FnMut(&str) -> bool) -> bool;
+    fn has_any_partial(&self, names: &[&str]) -> bool;
 }
 
 impl RecordExt for RawRecord {
@@ -1886,6 +1925,12 @@ impl RecordExt for RawRecord {
     }
     fn partial(&self, name: &str) -> Option<&PartialRecord> {
         self.partials.iter().find(|partial| partial.name == name)
+    }
+    fn any_partial(&self, mut matches: impl FnMut(&str) -> bool) -> bool {
+        self.partials.iter().any(|partial| matches(&partial.name))
+    }
+    fn has_any_partial(&self, names: &[&str]) -> bool {
+        self.any_partial(|name| names.contains(&name))
     }
 }
 
@@ -1955,7 +2000,12 @@ fn named_parameter<'a>(record: &'a RawRecord, name: &str, index: usize) -> Optio
     record.partial(name)?.parameters.get(index)
 }
 
-const SURFACE_CURVE_NAMES: [&str; 3] = ["SURFACE_CURVE", "SEAM_CURVE", "INTERSECTION_CURVE"];
+pub(super) const SURFACE_CURVE_NAMES: [&str; 4] = [
+    "SURFACE_CURVE",
+    "SEAM_CURVE",
+    "INTERSECTION_CURVE",
+    "BOUNDED_SURFACE_CURVE",
+];
 
 fn entity_type<'a>(record: &RawRecord, names: &[&'a str]) -> Option<&'a str> {
     names
@@ -1983,14 +2033,11 @@ fn inherited_attribute<'a, T>(
         .find_map(read)
 }
 
-fn listed_pcurves<'a>(
-    record: &'a RawRecord,
-    complex_list: impl FnOnce(&'a PartialRecord) -> Option<&'a Value>,
-) -> impl Iterator<Item = u64> + 'a {
+fn listed_pcurves(record: &RawRecord) -> impl Iterator<Item = u64> + '_ {
     let value = if record.partials.len() == 1 {
         record.parameter(2)
     } else {
-        first_partial(record, &SURFACE_CURVE_NAMES).and_then(complex_list)
+        first_partial(record, &SURFACE_CURVE_NAMES).and_then(|partial| partial.parameters.get(1))
     };
     value
         .and_then(ValueExt::list)

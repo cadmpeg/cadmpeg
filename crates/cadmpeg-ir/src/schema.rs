@@ -81,6 +81,8 @@ pub enum EntityKind {
     DeclaredMeasure,
     /// Point cloud.
     PointCloud,
+    /// Saved view.
+    SavedView,
     /// Design scope.
     DesignScope,
     /// Design container.
@@ -115,6 +117,18 @@ pub enum EntityKind {
     DesignPublication,
     /// Evaluation.
     DesignEvaluation,
+    /// Weld.
+    DesignWeld,
+    /// Cable route.
+    DesignCableRoute,
+    /// Motion study.
+    DesignMotionStudy,
+    /// Motion trace.
+    DesignMotionTrace,
+    /// Contact set.
+    DesignContactSet,
+    /// Configuration rules.
+    DesignConfigurationRules,
     /// Setup.
     ProcessSetup,
     /// Operation.
@@ -176,6 +190,7 @@ impl EntityKind {
         Self::SolverSettings,
         Self::DeclaredMeasure,
         Self::PointCloud,
+        Self::SavedView,
         Self::DesignScope,
         Self::DesignContainer,
         Self::DesignFeature,
@@ -193,6 +208,12 @@ impl EntityKind {
         Self::DesignArrangement,
         Self::DesignPublication,
         Self::DesignEvaluation,
+        Self::DesignWeld,
+        Self::DesignCableRoute,
+        Self::DesignMotionStudy,
+        Self::DesignMotionTrace,
+        Self::DesignContactSet,
+        Self::DesignConfigurationRules,
         Self::ProcessSetup,
         Self::ProcessOperation,
         Self::ProcessFeature,

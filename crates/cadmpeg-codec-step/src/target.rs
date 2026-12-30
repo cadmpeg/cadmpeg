@@ -880,6 +880,7 @@ fn coverage(schema: StepSchema) -> ArenaDispositions {
         drawings: Reported,
         tessellations: ap242(schema.supports_tessellation()),
         point_clouds: Omitted,
+        saved_views: Omitted,
         appearances: Written,
         appearance_bindings: Written,
         attributes: Dropped,

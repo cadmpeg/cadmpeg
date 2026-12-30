@@ -3,6 +3,7 @@
 
 use super::edge_operands::is_surface_untrim_face_group;
 use super::face_operand_frames::parse_face_operand;
+use super::face_sources::OperandHeaderIndex;
 use super::sketch_profiles::parse_profile_curve_selection_prefix;
 use super::tail_marker::{nested_record_delta, NESTED_AFTER_MARKER};
 use crate::container::ContainerScan;
@@ -107,18 +108,10 @@ pub(crate) fn decode_face_operands(
     scan: &ContainerScan,
     scopes: &[DesignParameterScope],
     groups: &[DesignConstructionOperandGroup],
-    headers: &[DesignRecordHeader],
+    header_index: &OperandHeaderIndex,
     recipes: &[ConstructionRecipe],
     types: &[cadmpeg_f3d_native::records::entity_header::SegmentType],
 ) -> Result<(Vec<DesignFaceOperand>, Vec<LossNote>), CodecError> {
-    let mut header_index = HashMap::new();
-    for header in headers {
-        let Some(stream) = native_stream(&header.id) else {
-            continue;
-        };
-        let key = (stream, header.record_index);
-        header_index.insert(key, header);
-    }
     let mut scope_index = HashMap::new();
     for scope in scopes {
         let Some(stream) = native_stream(&scope.id) else {

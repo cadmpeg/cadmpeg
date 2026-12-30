@@ -18,6 +18,7 @@ use super::{
 use crate::om::reference_index::PayloadIndexToken;
 use crate::om::scalar_run::{FramedScalarRun, ScalarFrame};
 use cadmpeg_core::iter_wire::IterWire;
+use serde::Deserialize;
 
 /// One ordered payload reference with its resolved data block.
 #[derive(Serialize)]
@@ -28,6 +29,155 @@ pub(super) struct ReferenceView<'a> {
     #[serde(skip_serializing_if = "Option::is_none")]
     pub(super) data_block: Option<&'a str>,
     pub(super) source_offset: u64,
+}
+
+/// Borrowed reference-member slice serialized as ordinal-indexed `ReferenceView` entries.
+pub(super) struct ReferenceMembersView<'a, F> {
+    pub(super) members: &'a [(PayloadIndexToken, Option<String>)],
+    pub(super) offsets: F,
+}
+
+impl<F, I> Serialize for ReferenceMembersView<'_, F>
+where
+    F: Fn() -> I,
+    I: Iterator<Item = u64>,
+{
+    fn serialize<S: serde::Serializer>(&self, serializer: S) -> Result<S::Ok, S::Error> {
+        serialize_references(
+            serializer,
+            self.members.len(),
+            self.members
+                .iter()
+                .zip((self.offsets)())
+                .map(|((token, data_block), offset)| (token, data_block.as_deref(), offset)),
+        )
+    }
+}
+
+pub(super) fn serialize_feature_header<M: SerializeMap>(
+    wire: &mut M,
+    id: &str,
+    operation_label: &str,
+) -> Result<(), M::Error> {
+    wire.serialize_entry("id", id)?;
+    wire.serialize_entry("operation_label", operation_label)
+}
+
+pub(super) fn serialize_column<'a, M, T, V>(
+    wire: &mut M,
+    key: &str,
+    items: &'a [T],
+    map: impl Fn(&'a T) -> V + Clone,
+) -> Result<(), M::Error>
+where
+    M: SerializeMap,
+    V: Serialize,
+{
+    wire.serialize_entry(key, &IterWire(items.iter().map(map)))
+}
+
+pub(super) fn serialize_token_pair<M: SerializeMap>(
+    wire: &mut M,
+    value_key: &str,
+    raw_key: &str,
+    value: u32,
+    raw: &[u8],
+) -> Result<(), M::Error> {
+    wire.serialize_entry(value_key, &value)?;
+    wire.serialize_entry(raw_key, &NativeBytes::from(raw))
+}
+
+pub(super) fn serialize_located_tokens<'a, M, I>(
+    wire: &mut M,
+    (values_key, raw_key, blocks_key, offsets_key): (&str, &str, Option<&str>, Option<&str>),
+    entries: I,
+) -> Result<(), M::Error>
+where
+    M: SerializeMap,
+    I: Iterator<Item = (u32, &'a [u8], Option<&'a str>, u64)> + Clone,
+{
+    wire.serialize_entry(values_key, &IterWire(entries.clone().map(|(v, _, _, _)| v)))?;
+    wire.serialize_entry(
+        raw_key,
+        &IterWire(entries.clone().map(|(_, r, _, _)| NativeBytes::from(r))),
+    )?;
+    if let Some(key) = blocks_key {
+        wire.serialize_entry(key, &IterWire(entries.clone().map(|(_, _, b, _)| b)))?;
+    }
+    if let Some(key) = offsets_key {
+        wire.serialize_entry(key, &IterWire(entries.map(|(_, _, _, o)| o)))?;
+    }
+    Ok(())
+}
+
+pub(super) fn serialize_payload_scalar_lane<M, F, V, R>(
+    wire: &mut M,
+    (id, operation_label, payload_key, payload_id, ordinal): (&str, &str, &str, &str, u32),
+    extra: impl FnOnce(&mut M) -> Result<(), M::Error>,
+    (lane, source_offset): (&FramedScalarRun<F, u64>, u64),
+    value: impl Fn(&F::Atom) -> V + Clone,
+    raw: impl Fn(&F::Atom) -> R + Clone,
+) -> Result<(), M::Error>
+where
+    M: SerializeMap,
+    F: ScalarFrame,
+    V: Serialize,
+    R: Serialize,
+{
+    serialize_feature_header(wire, id, operation_label)?;
+    wire.serialize_entry(payload_key, payload_id)?;
+    wire.serialize_entry("ordinal", &ordinal)?;
+    extra(wire)?;
+    serialize_scalar_lane(wire, lane, source_offset, value, raw)
+}
+
+/// Shared owned wire shape for `FramedScalarRun<ConstructionBinary64Frame, u64>` lanes.
+#[derive(Serialize, Deserialize)]
+pub(super) struct Binary64LaneWire {
+    pub(super) values: Vec<f64>,
+    pub(super) raw_values: Vec<NativeBytes<[u8; 8]>>,
+    pub(super) payload_offset: u64,
+    pub(super) value_payload_offsets: Vec<u64>,
+    pub(super) source_offset: u64,
+    pub(super) value_source_offsets: Vec<u64>,
+}
+
+impl Binary64LaneWire {
+    #[cfg(test)]
+    pub(super) fn from_lane(
+        lane: &FramedScalarRun<crate::om::discriminators::ConstructionBinary64Frame, u64>,
+        source_offset: u64,
+    ) -> Self {
+        Self {
+            values: lane.iter().map(|(_, atom, _)| atom.value().get()).collect(),
+            raw_values: lane.iter().map(|(_, atom, _)| atom.raw().into()).collect(),
+            payload_offset: lane.offset(),
+            value_payload_offsets: lane.iter().map(|(offset, _, _)| offset).collect(),
+            source_offset,
+            value_source_offsets: lane.iter().map(|(_, _, source)| *source).collect(),
+        }
+    }
+
+    pub(super) fn into_lane(
+        self,
+        err: &'static str,
+    ) -> Result<
+        (
+            FramedScalarRun<crate::om::discriminators::ConstructionBinary64Frame, u64>,
+            u64,
+        ),
+        String,
+    > {
+        let lane = super::binary64_lane_from_wire(
+            self.values,
+            self.raw_values,
+            self.payload_offset,
+            self.value_payload_offsets,
+            self.value_source_offsets,
+            err,
+        )?;
+        Ok((lane, self.source_offset))
+    }
 }
 
 pub(super) fn serialize_references<'a, S: serde::Serializer>(
@@ -83,17 +233,18 @@ where
 impl Serialize for FeatureOperationObjectReference {
     fn serialize<S: serde::Serializer>(&self, serializer: S) -> Result<S::Ok, S::Error> {
         let mut wire = serializer.serialize_map(None)?;
-        wire.serialize_entry("id", &self.id)?;
-        wire.serialize_entry("operation_label", &self.operation_label)?;
+        serialize_feature_header(&mut wire, &self.id, &self.operation_label)?;
         wire.serialize_entry("operation_record", &self.operation_record)?;
         wire.serialize_entry("ordinal", &self.ordinal)?;
         if let Some(tag) = self.frame.kind().tag() {
             wire.serialize_entry("tag", &tag)?;
         }
-        wire.serialize_entry("object_index", &self.frame.object().value())?;
-        wire.serialize_entry(
+        serialize_token_pair(
+            &mut wire,
+            "object_index",
             "raw_object_index",
-            &NativeBytes::from(self.frame.object().raw()),
+            self.frame.object().value(),
+            self.frame.object().raw(),
         )?;
         if let Some(data_block) = &self.data_block {
             wire.serialize_entry("data_block", data_block)?;
@@ -110,30 +261,16 @@ impl Serialize for FeatureInputBlockIdentityGroup {
         let mut wire = serializer.serialize_map(None)?;
         wire.serialize_entry("id", &self.id)?;
         wire.serialize_entry("data_block", &self.data_block)?;
-        wire.serialize_entry(
-            "input_blocks",
-            &IterWire(
-                self.members
-                    .iter()
-                    .map(|member| member.input_block.as_str()),
-            ),
-        )?;
-        wire.serialize_entry(
-            "operation_labels",
-            &IterWire(
-                self.members
-                    .iter()
-                    .map(|member| member.operation_label.as_str()),
-            ),
-        )?;
-        wire.serialize_entry(
-            "input_slots",
-            &IterWire(self.members.iter().map(|member| member.input_slot)),
-        )?;
-        wire.serialize_entry(
-            "source_offsets",
-            &IterWire(self.members.iter().map(|member| member.source_offset)),
-        )?;
+        serialize_column(&mut wire, "input_blocks", &self.members, |m| {
+            m.input_block.as_str()
+        })?;
+        serialize_column(&mut wire, "operation_labels", &self.members, |m| {
+            m.operation_label.as_str()
+        })?;
+        serialize_column(&mut wire, "input_slots", &self.members, |m| m.input_slot)?;
+        serialize_column(&mut wire, "source_offsets", &self.members, |m| {
+            m.source_offset
+        })?;
         wire.end()
     }
 }
@@ -190,17 +327,14 @@ impl Serialize for FeatureInputColumnTarget {
 impl Serialize for FeatureParameterUse {
     fn serialize<S: serde::Serializer>(&self, serializer: S) -> Result<S::Ok, S::Error> {
         let mut wire = serializer.serialize_map(None)?;
-        wire.serialize_entry("id", &self.id)?;
-        wire.serialize_entry("operation_label", &self.operation_label)?;
+        serialize_feature_header(&mut wire, &self.id, &self.operation_label)?;
         wire.serialize_entry("expression", &self.expression)?;
-        wire.serialize_entry(
-            "bindings",
-            &IterWire(self.bindings.iter().map(|binding| binding.binding.as_str())),
-        )?;
-        wire.serialize_entry(
-            "source_offsets",
-            &IterWire(self.bindings.iter().map(|binding| binding.source_offset)),
-        )?;
+        serialize_column(&mut wire, "bindings", &self.bindings, |b| {
+            b.binding.as_str()
+        })?;
+        serialize_column(&mut wire, "source_offsets", &self.bindings, |b| {
+            b.source_offset
+        })?;
         wire.end()
     }
 }
@@ -208,30 +342,25 @@ impl Serialize for FeatureParameterUse {
 impl Serialize for FeatureDatumCsysConstruction {
     fn serialize<S: serde::Serializer>(&self, serializer: S) -> Result<S::Ok, S::Error> {
         let mut wire = serializer.serialize_map(None)?;
-        wire.serialize_entry("id", &self.id)?;
-        wire.serialize_entry("operation_label", &self.operation_label)?;
+        serialize_feature_header(&mut wire, &self.id, &self.operation_label)?;
         wire.serialize_entry("control", &self.frame.control())?;
-        wire.serialize_entry(
-            "object_indices",
-            &self
-                .frame
+        let offsets = self.frame.offsets();
+        serialize_located_tokens(
+            &mut wire,
+            (
+                "object_indices",
+                "raw_object_indices",
+                Some("data_blocks"),
+                Some("source_offsets"),
+            ),
+            self.frame
                 .members()
-                .each_ref()
-                .map(|(token, _)| token.value()),
+                .iter()
+                .zip(offsets)
+                .map(|((token, binding), offset)| {
+                    (token.value(), token.raw(), Some(binding.as_str()), offset)
+                }),
         )?;
-        wire.serialize_entry(
-            "raw_object_indices",
-            &self
-                .frame
-                .members()
-                .each_ref()
-                .map(|(token, _)| cadmpeg_ir::native::bytes::NativeBytes::from(token.raw())),
-        )?;
-        wire.serialize_entry(
-            "data_blocks",
-            &self.frame.members().each_ref().map(|(_, binding)| binding),
-        )?;
-        wire.serialize_entry("source_offsets", &self.frame.offsets())?;
         wire.end()
     }
 }
@@ -240,8 +369,7 @@ impl Serialize for FeatureDatumCsysDescriptor {
     fn serialize<S: serde::Serializer>(&self, serializer: S) -> Result<S::Ok, S::Error> {
         let descriptor = self.descriptor.descriptor();
         let mut wire = serializer.serialize_map(None)?;
-        wire.serialize_entry("id", &self.id)?;
-        wire.serialize_entry("operation_label", &self.operation_label)?;
+        serialize_feature_header(&mut wire, &self.id, &self.operation_label)?;
         wire.serialize_entry("construction", &self.construction)?;
         wire.serialize_entry("reference_ordinal", &u8::from(self.reference_ordinal))?;
         wire.serialize_entry("data_block", &self.data_block)?;
@@ -260,8 +388,7 @@ impl Serialize for FeatureDatumCsysDescriptor {
 impl Serialize for FeaturePayloadScalar {
     fn serialize<S: serde::Serializer>(&self, serializer: S) -> Result<S::Ok, S::Error> {
         let mut wire = serializer.serialize_map(None)?;
-        wire.serialize_entry("id", &self.id)?;
-        wire.serialize_entry("operation_label", &self.operation_label)?;
+        serialize_feature_header(&mut wire, &self.id, &self.operation_label)?;
         match &self.payload {
             FeatureScalarPayload::DatumCsys { datum_csys_payload } => {
                 wire.serialize_entry("datum_csys_payload", datum_csys_payload)?;
@@ -280,22 +407,31 @@ impl Serialize for FeaturePayloadScalar {
     }
 }
 
+fn serialize_construction_members<M: SerializeMap>(
+    wire: &mut M,
+    members: &[super::FeatureConstructionMember],
+    terminal_reference: &str,
+    terminal_data_block: &str,
+) -> Result<(), M::Error> {
+    serialize_column(wire, "member_references", members, |m| m.reference.as_str())?;
+    serialize_column(wire, "member_data_blocks", members, |m| {
+        m.data_block.as_str()
+    })?;
+    wire.serialize_entry("terminal_reference", terminal_reference)?;
+    wire.serialize_entry("terminal_data_block", terminal_data_block)
+}
+
 impl Serialize for FeatureSketchConstructionInputs {
     fn serialize<S: serde::Serializer>(&self, serializer: S) -> Result<S::Ok, S::Error> {
         let mut wire = serializer.serialize_map(None)?;
-        wire.serialize_entry("id", &self.id)?;
-        wire.serialize_entry("operation_label", &self.operation_label)?;
+        serialize_feature_header(&mut wire, &self.id, &self.operation_label)?;
         wire.serialize_entry("sketch_record", &self.sketch_record)?;
-        wire.serialize_entry(
-            "member_references",
-            &IterWire(self.members.iter().map(|member| member.reference.as_str())),
+        serialize_construction_members(
+            &mut wire,
+            &self.members,
+            &self.terminal_reference,
+            &self.terminal_data_block,
         )?;
-        wire.serialize_entry(
-            "member_data_blocks",
-            &IterWire(self.members.iter().map(|member| member.data_block.as_str())),
-        )?;
-        wire.serialize_entry("terminal_reference", &self.terminal_reference)?;
-        wire.serialize_entry("terminal_data_block", &self.terminal_data_block)?;
         wire.end()
     }
 }
@@ -303,13 +439,12 @@ impl Serialize for FeatureSketchConstructionInputs {
 impl Serialize for FeatureSketchPayloadScalarLane {
     fn serialize<S: serde::Serializer>(&self, serializer: S) -> Result<S::Ok, S::Error> {
         let mut wire = serializer.serialize_map(None)?;
-        wire.serialize_entry("id", &self.id)?;
-        wire.serialize_entry("operation_label", &self.operation_label)?;
+        serialize_feature_header(&mut wire, &self.id, &self.operation_label)?;
         wire.serialize_entry("construction_payload", &self.construction_payload)?;
         wire.serialize_entry("ordinal", &self.ordinal)?;
         wire.serialize_entry(
             "discriminator",
-            &cadmpeg_ir::native::bytes::NativeBytes::from(self.lane.form().discriminator()),
+            &NativeBytes::from(self.lane.form().discriminator()),
         )?;
         wire.serialize_entry(
             "values",
@@ -318,9 +453,9 @@ impl Serialize for FeatureSketchPayloadScalarLane {
         wire.serialize_entry(
             "raw_values",
             &IterWire(
-                self.lane.iter().map(|(_, scalar, _)| {
-                    cadmpeg_ir::native::bytes::NativeBytes::from(scalar.raw())
-                }),
+                self.lane
+                    .iter()
+                    .map(|(_, scalar, _)| NativeBytes::from(scalar.raw())),
             ),
         )?;
         wire.serialize_entry(
@@ -366,34 +501,18 @@ impl Serialize for OffsetStoreNamedPoint {
 impl Serialize for FeatureSketchPointUse {
     fn serialize<S: serde::Serializer>(&self, serializer: S) -> Result<S::Ok, S::Error> {
         let mut wire = serializer.serialize_map(None)?;
-        wire.serialize_entry("id", &self.id)?;
-        wire.serialize_entry("operation_label", &self.operation_label)?;
-        wire.serialize_entry(
-            "sketch_references",
-            &IterWire(
-                self.references
-                    .iter()
-                    .map(|reference| reference.sketch_reference.as_str()),
-            ),
-        )?;
-        wire.serialize_entry(
-            "block_uses",
-            &IterWire(
-                self.references
-                    .iter()
-                    .map(|reference| reference.block_use.as_str()),
-            ),
-        )?;
+        serialize_feature_header(&mut wire, &self.id, &self.operation_label)?;
+        serialize_column(&mut wire, "sketch_references", &self.references, |r| {
+            r.sketch_reference.as_str()
+        })?;
+        serialize_column(&mut wire, "block_uses", &self.references, |r| {
+            r.block_use.as_str()
+        })?;
         wire.serialize_entry("sketch_point_group", &self.sketch_point_group)?;
         wire.serialize_entry("named_point", &self.named_point)?;
-        wire.serialize_entry(
-            "source_offsets",
-            &IterWire(
-                self.references
-                    .iter()
-                    .map(|reference| reference.source_offset),
-            ),
-        )?;
+        serialize_column(&mut wire, "source_offsets", &self.references, |r| {
+            r.source_offset
+        })?;
         wire.end()
     }
 }
@@ -401,8 +520,7 @@ impl Serialize for FeatureSketchPointUse {
 impl Serialize for FeatureExtrudePayloadHeader {
     fn serialize<S: serde::Serializer>(&self, serializer: S) -> Result<S::Ok, S::Error> {
         let mut wire = serializer.serialize_map(None)?;
-        wire.serialize_entry("id", &self.id)?;
-        wire.serialize_entry("operation_label", &self.operation_label)?;
+        serialize_feature_header(&mut wire, &self.id, &self.operation_label)?;
         wire.serialize_entry("scalars", &self.scalars.map(|scalar| scalar.value().get()))?;
         wire.serialize_entry(
             "raw_scalars",
@@ -416,15 +534,16 @@ impl Serialize for FeatureExtrudePayloadHeader {
 impl Serialize for FeatureOperationBodyMember {
     fn serialize<S: serde::Serializer>(&self, serializer: S) -> Result<S::Ok, S::Error> {
         let mut wire = serializer.serialize_map(None)?;
-        wire.serialize_entry("id", &self.id)?;
-        wire.serialize_entry("operation_label", &self.operation_label)?;
+        serialize_feature_header(&mut wire, &self.id, &self.operation_label)?;
         wire.serialize_entry("body_reference_ordinal", &self.body_reference_ordinal)?;
         wire.serialize_entry("body_object_index", &self.body_object_index)?;
         wire.serialize_entry("ordinal", &self.ordinal)?;
-        wire.serialize_entry("member_index", &self.member.atom.value())?;
-        wire.serialize_entry(
+        serialize_token_pair(
+            &mut wire,
+            "member_index",
             "raw_member_index",
-            &NativeBytes::from(self.member.atom.raw()),
+            self.member.atom.value(),
+            self.member.atom.raw(),
         )?;
         wire.serialize_entry("source_offset", &self.member.offset)?;
         wire.end()
@@ -434,15 +553,16 @@ impl Serialize for FeatureOperationBodyMember {
 impl Serialize for FeatureOperationBodyOperand {
     fn serialize<S: serde::Serializer>(&self, serializer: S) -> Result<S::Ok, S::Error> {
         let mut wire = serializer.serialize_map(None)?;
-        wire.serialize_entry("id", &self.id)?;
-        wire.serialize_entry("operation_label", &self.operation_label)?;
+        serialize_feature_header(&mut wire, &self.id, &self.operation_label)?;
         wire.serialize_entry("body_object_index", &self.body_object_index)?;
         wire.serialize_entry("body_reference_ordinal", &self.body_reference_ordinal)?;
         wire.serialize_entry("ordinal", &self.ordinal)?;
-        wire.serialize_entry("operand_object_index", &self.operand.atom.value())?;
-        wire.serialize_entry(
+        serialize_token_pair(
+            &mut wire,
+            "operand_object_index",
             "raw_operand_object_index",
-            &NativeBytes::from(self.operand.atom.raw()),
+            self.operand.atom.value(),
+            self.operand.atom.raw(),
         )?;
         if let Some(value) = &self.operand_data_block {
             wire.serialize_entry("operand_data_block", value)?;
@@ -458,32 +578,19 @@ impl Serialize for FeatureOperationBodyOperand {
 impl Serialize for FeatureExtrudeConstructionProfile {
     fn serialize<S: serde::Serializer>(&self, serializer: S) -> Result<S::Ok, S::Error> {
         let mut wire = serializer.serialize_map(None)?;
-        wire.serialize_entry("id", &self.id)?;
-        wire.serialize_entry("operation_label", &self.operation_label)?;
-        wire.serialize_entry(
-            "object_indices",
-            &IterWire(self.references.iter().map(|item| item.object_index)),
-        )?;
-        wire.serialize_entry(
-            "data_blocks",
-            &IterWire(self.references.iter().map(|item| item.data_block.as_str())),
-        )?;
-        wire.serialize_entry(
-            "profile_source_offsets",
-            &IterWire(
-                self.references
-                    .iter()
-                    .map(|item| item.profile_source_offset),
-            ),
-        )?;
-        wire.serialize_entry(
-            "witness_source_offsets",
-            &IterWire(
-                self.references
-                    .iter()
-                    .map(|item| item.witness_source_offset),
-            ),
-        )?;
+        serialize_feature_header(&mut wire, &self.id, &self.operation_label)?;
+        serialize_column(&mut wire, "object_indices", &self.references, |r| {
+            r.object_index
+        })?;
+        serialize_column(&mut wire, "data_blocks", &self.references, |r| {
+            r.data_block.as_str()
+        })?;
+        serialize_column(&mut wire, "profile_source_offsets", &self.references, |r| {
+            r.profile_source_offset
+        })?;
+        serialize_column(&mut wire, "witness_source_offsets", &self.references, |r| {
+            r.witness_source_offset
+        })?;
         wire.end()
     }
 }
@@ -491,25 +598,14 @@ impl Serialize for FeatureExtrudeConstructionProfile {
 impl Serialize for FeatureBlockConstruction {
     fn serialize<S: serde::Serializer>(&self, serializer: S) -> Result<S::Ok, S::Error> {
         let mut wire = serializer.serialize_map(None)?;
-        wire.serialize_entry("id", &self.id)?;
-        wire.serialize_entry("operation_label", &self.operation_label)?;
+        serialize_feature_header(&mut wire, &self.id, &self.operation_label)?;
         wire.serialize_entry("control", &self.control)?;
-        wire.serialize_entry(
-            "member_references",
-            &self
-                .members
-                .each_ref()
-                .map(|member| member.reference.as_str()),
+        serialize_construction_members(
+            &mut wire,
+            &self.members,
+            &self.terminal_reference,
+            &self.terminal_data_block,
         )?;
-        wire.serialize_entry(
-            "member_data_blocks",
-            &self
-                .members
-                .each_ref()
-                .map(|member| member.data_block.as_str()),
-        )?;
-        wire.serialize_entry("terminal_reference", &self.terminal_reference)?;
-        wire.serialize_entry("terminal_data_block", &self.terminal_data_block)?;
         wire.end()
     }
 }
@@ -517,28 +613,16 @@ impl Serialize for FeatureBlockConstruction {
 impl Serialize for FeatureBlockDimensions {
     fn serialize<S: serde::Serializer>(&self, serializer: S) -> Result<S::Ok, S::Error> {
         let mut wire = serializer.serialize_map(None)?;
-        wire.serialize_entry("id", &self.id)?;
-        wire.serialize_entry("operation_label", &self.operation_label)?;
+        serialize_feature_header(&mut wire, &self.id, &self.operation_label)?;
         wire.serialize_entry("construction", &self.construction)?;
         wire.serialize_entry("anchor_bindings", &self.anchor_bindings)?;
-        wire.serialize_entry(
-            "declarations",
-            &self
-                .dimensions
-                .each_ref()
-                .map(|dimension| dimension.declaration.as_str()),
-        )?;
-        wire.serialize_entry(
-            "expressions",
-            &self
-                .dimensions
-                .each_ref()
-                .map(|dimension| dimension.expression.as_str()),
-        )?;
-        wire.serialize_entry(
-            "values",
-            &self.dimensions.each_ref().map(|dimension| dimension.value),
-        )?;
+        serialize_column(&mut wire, "declarations", &self.dimensions, |d| {
+            d.declaration.as_str()
+        })?;
+        serialize_column(&mut wire, "expressions", &self.dimensions, |d| {
+            d.expression.as_str()
+        })?;
+        serialize_column(&mut wire, "values", &self.dimensions, |d| d.value)?;
         wire.end()
     }
 }
@@ -546,30 +630,27 @@ impl Serialize for FeatureBlockDimensions {
 impl Serialize for FeatureBooleanOperation {
     fn serialize<S: serde::Serializer>(&self, serializer: S) -> Result<S::Ok, S::Error> {
         let mut wire = serializer.serialize_map(None)?;
-        wire.serialize_entry("id", &self.id)?;
-        wire.serialize_entry("operation_label", &self.operation_label)?;
+        serialize_feature_header(&mut wire, &self.id, &self.operation_label)?;
         wire.serialize_entry("kind", &self.kind)?;
-        wire.serialize_entry("target_object_index", &self.target.token.value())?;
-        wire.serialize_entry(
+        serialize_token_pair(
+            &mut wire,
+            "target_object_index",
             "raw_target_object_index",
-            &NativeBytes::from(self.target.token.raw()),
+            self.target.token.value(),
+            self.target.token.raw(),
         )?;
         wire.serialize_entry("target_source_offset", &self.target.offset)?;
-        wire.serialize_entry(
-            "tool_object_indices",
-            &IterWire(self.tools.iter().map(|tool| tool.token.value())),
-        )?;
-        wire.serialize_entry(
-            "raw_tool_object_indices",
-            &IterWire(
-                self.tools
-                    .iter()
-                    .map(|tool| cadmpeg_ir::native::bytes::NativeBytes::from(tool.token.raw())),
+        serialize_located_tokens(
+            &mut wire,
+            (
+                "tool_object_indices",
+                "raw_tool_object_indices",
+                None,
+                Some("tool_source_offsets"),
             ),
-        )?;
-        wire.serialize_entry(
-            "tool_source_offsets",
-            &IterWire(self.tools.iter().map(|tool| tool.offset)),
+            self.tools
+                .iter()
+                .map(|tool| (tool.token.value(), tool.token.raw(), None, tool.offset)),
         )?;
         wire.serialize_entry("source_offset", &self.source_offset)?;
         wire.end()

@@ -35,7 +35,7 @@ pub enum F {
 }
 
 /// The null-real sentinel.
-pub const NULL_REAL: f64 = -31_415_800_000_000.0;
+pub use crate::records::fields::NULL_REAL;
 
 fn node(out: &mut Vec<u8>, kind: u16, index: u16, fields: &[F]) {
     node_with_program(out, kind, &[0xff], index, fields);

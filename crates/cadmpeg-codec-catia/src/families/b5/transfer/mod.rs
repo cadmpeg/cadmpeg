@@ -822,7 +822,15 @@ fn build_plan(
             }
         }
         if !withheld_faces.is_empty() {
-            refusal.push_b5_faces_withheld(&withheld_faces);
+            refusal.push_note(
+                crate::loss::CatiaLossCode::TopologyB5FacesWithheld,
+                format!(
+                    "The B5 topology plan is withheld: {} b5 03 5f face record(s) have no admitted \
+                     carrier sense or a flipped loop, by object id: {}. The graph stays native.",
+                    withheld_faces.len(),
+                    cadmpeg_core::text::NamedCount::of(&withheld_faces)
+                ),
+            );
             return None;
         }
         let lifts = edges::SupportLifts::new(ctx, &surface_plan, &pcurve_plan);
@@ -888,7 +896,16 @@ fn build_plan(
         }
 
         if !unspanned_pcurves.is_empty() {
-            refusal.push_b5_pcurves_unspanned(&Vec::from_iter(unspanned_pcurves));
+            let ids = Vec::from_iter(unspanned_pcurves);
+            refusal.push_note(
+                crate::loss::CatiaLossCode::GeometryPcurveSourceUseUntransferred,
+                format!(
+                    "{} B5 pcurve(s) store an interval that is not a span of their curve or lie on a \
+                     rolling ball of unknown width, by object id: {}. The edge uses that name them state no pcurve.",
+                    ids.len(),
+                    cadmpeg_core::text::NamedCount::of(&ids)
+                ),
+            );
         }
         Some(Ok(TransferPlan {
             ownership,

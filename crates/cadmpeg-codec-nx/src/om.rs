@@ -249,17 +249,40 @@ impl ColorTable<'_> {
     }
 }
 
+pub(crate) fn checked_relocate(base: u64, offset: usize) -> Option<u64> {
+    base.checked_add(cadmpeg_core::decode::u64_from_index(offset))
+}
+
+pub(super) fn read_fixed_array<T, const N: usize>(
+    bytes: &[u8],
+    at: &mut usize,
+    mut read_one: impl FnMut(&[u8], usize) -> Option<(T, usize)>,
+) -> Option<[T; N]> {
+    let mut out = Vec::with_capacity(N);
+    for _ in 0..N {
+        let (value, width) = read_one(bytes, *at)?;
+        *at += width;
+        out.push(value);
+    }
+    out.try_into().ok()
+}
+
+pub(crate) fn check_wire<T>(
+    token: Option<T>,
+    matches: impl FnOnce(&T) -> bool,
+    parse_err: &'static str,
+    mismatch_err: &'static str,
+) -> Result<T, &'static str> {
+    let token = token.ok_or(parse_err)?;
+    matches(&token).then_some(token).ok_or(mismatch_err)
+}
+
 fn color_components(bytes: &[u8], at: &mut usize) -> Option<[(ColorComponent, usize); 3]> {
-    (0..3)
-        .map(|_| {
-            let offset = *at;
-            let component = ColorComponent::read(bytes.get(offset..)?)?;
-            *at += component.raw().len();
-            Some((component, offset))
-        })
-        .collect::<Option<Vec<_>>>()?
-        .try_into()
-        .ok()
+    read_fixed_array(bytes, at, |bytes, offset| {
+        let component = ColorComponent::read(bytes.get(offset..)?)?;
+        let width = component.raw().len();
+        Some(((component, offset), width))
+    })
 }
 
 fn color_name_frame(bytes: &[u8], offset: usize) -> Option<(&str, usize)> {
@@ -1001,39 +1024,43 @@ impl<'a> Section<'a> {
         self.cached_operation_labels.to_vec()
     }
 
-    pub(crate) fn boolean_operations(&self) -> Vec<BooleanOperation> {
+    fn with_record_area<T>(&self, f: impl FnOnce(&'a [u8], usize) -> Vec<T>) -> Vec<T> {
         let Some((base_offset, bytes)) = self.record_area_parts() else {
             return Vec::new();
         };
-        boolean_operations_with_labels(bytes, base_offset, &self.cached_operation_labels)
+        f(bytes, base_offset)
+    }
+
+    pub(crate) fn boolean_operations(&self) -> Vec<BooleanOperation> {
+        self.with_record_area(|bytes, base_offset| {
+            boolean_operations_with_labels(bytes, base_offset, &self.cached_operation_labels)
+        })
     }
 
     pub(crate) fn operation_records_with_label_ordinals(
         &self,
     ) -> Vec<(usize, OperationRecord<'a>)> {
-        let Some((base_offset, bytes)) = self.record_area_parts() else {
-            return Vec::new();
-        };
-        operation_records_with_labels_and_ordinals(
-            bytes,
-            base_offset,
-            &self.operation_headers,
-            &self.cached_operation_labels,
-        )
+        self.with_record_area(|bytes, base_offset| {
+            operation_records_with_labels_and_ordinals(
+                bytes,
+                base_offset,
+                &self.operation_headers,
+                &self.cached_operation_labels,
+            )
+        })
     }
 
     pub(crate) fn unlabeled_operation_records_with_ordinals(
         &self,
     ) -> Vec<(usize, UnlabeledOperationRecord<'a>)> {
-        let Some((base_offset, bytes)) = self.record_area_parts() else {
-            return Vec::new();
-        };
-        unlabeled_operation_records_with_ordinals(
-            bytes,
-            base_offset,
-            &self.operation_headers,
-            &self.cached_operation_labels,
-        )
+        self.with_record_area(|bytes, base_offset| {
+            unlabeled_operation_records_with_ordinals(
+                bytes,
+                base_offset,
+                &self.operation_headers,
+                &self.cached_operation_labels,
+            )
+        })
     }
 
     fn declares_operation_state(&self) -> bool {
@@ -1303,24 +1330,23 @@ fn label_for_header<'a>(
     Some(label)
 }
 
-fn operation_records_with_labels_and_ordinals<'a>(
+fn collect_operation_records<'a, R>(
     bytes: &'a [u8],
     base_offset: usize,
     headers: &[OperationHeader],
     labels: &[OperationLabel<'a>],
-) -> Vec<(usize, OperationRecord<'a>)> {
+    mut build: impl FnMut(OperationHeader, Option<OperationLabel<'a>>, &'a [u8]) -> Option<R>,
+) -> Vec<(usize, R)> {
     let mut records = Vec::new();
     let mut label_index = 0;
     for (ordinal, header) in headers.iter().enumerate() {
-        let Some(label) = label_for_header(labels, &mut label_index, header.offset()) else {
-            continue;
-        };
+        let label = label_for_header(labels, &mut label_index, header.offset());
         let Some(record) = (|| {
-            let start = label.header.offset().checked_sub(base_offset)?;
+            let start = header.offset().checked_sub(base_offset)?;
             let end = headers
                 .get(ordinal + 1)
                 .map_or(bytes.len(), |next| next.offset() - base_offset);
-            OperationRecord::new(bytes.get(start..end)?, label)
+            build(*header, label, bytes.get(start..end)?)
         })() else {
             continue;
         };
@@ -1329,30 +1355,34 @@ fn operation_records_with_labels_and_ordinals<'a>(
     records
 }
 
+fn operation_records_with_labels_and_ordinals<'a>(
+    bytes: &'a [u8],
+    base_offset: usize,
+    headers: &[OperationHeader],
+    labels: &[OperationLabel<'a>],
+) -> Vec<(usize, OperationRecord<'a>)> {
+    collect_operation_records(bytes, base_offset, headers, labels, |_, label, slice| {
+        OperationRecord::new(slice, label?)
+    })
+}
+
 fn unlabeled_operation_records_with_ordinals<'a>(
     bytes: &'a [u8],
     base_offset: usize,
     headers: &[OperationHeader],
     labels: &[OperationLabel<'a>],
 ) -> Vec<(usize, UnlabeledOperationRecord<'a>)> {
-    let mut records = Vec::new();
-    let mut label_index = 0;
-    for (ordinal, header) in headers.iter().enumerate() {
-        if label_for_header(labels, &mut label_index, header.offset()).is_some() {
-            continue;
-        }
-        let Some(record) = (|| {
-            let start = header.offset().checked_sub(base_offset)?;
-            let end = headers
-                .get(ordinal + 1)
-                .map_or(bytes.len(), |next| next.offset() - base_offset);
-            UnlabeledOperationRecord::new(*header, bytes.get(start..end)?)
-        })() else {
-            continue;
-        };
-        records.push((ordinal, record));
-    }
-    records
+    collect_operation_records(
+        bytes,
+        base_offset,
+        headers,
+        labels,
+        |header, label, slice| {
+            label
+                .is_none()
+                .then(|| UnlabeledOperationRecord::new(header, slice))?
+        },
+    )
 }
 
 pub(crate) fn operation_payload_text_frames(
@@ -1969,48 +1999,74 @@ fn counted_member_header(bytes: &[u8], at: usize) -> Option<(usize, usize)> {
     (count >= 2).then_some((count, at + 2))
 }
 
+fn collect_body_lanes<T>(
+    record: OperationBodyInput<'_>,
+    mut parse: impl FnMut(u32, u32, usize, usize, usize) -> Option<T>,
+) -> Vec<T> {
+    operation_body_reference_candidates(record)
+        .enumerate()
+        .filter_map(|(body_ordinal, reference)| {
+            let end = reference.offset - record.offset() + reference.object_index.raw().len();
+            let (_, at) = read_payload_scalar_triple(record.bytes(), end + 2)?;
+            let (count, next) = counted_member_header(record.bytes(), at)?;
+            parse(
+                u32::try_from(body_ordinal).ok()?,
+                reference.object_index.value(),
+                end,
+                count - 1,
+                next,
+            )
+        })
+        .collect()
+}
+
+fn walk_body_members(
+    bytes: &[u8],
+    at: &mut usize,
+    count: usize,
+    mut read_one: impl FnMut(&[u8], usize) -> Option<usize>,
+) -> Option<()> {
+    for _ in 0..count {
+        if bytes.get(*at) != Some(&0x2e) {
+            return None;
+        }
+        *at += 1;
+        let width = read_one(bytes, *at)?;
+        *at += width;
+        if bytes.get(*at) != Some(&0x00) {
+            return None;
+        }
+        *at += 1;
+    }
+    Some(())
+}
+
 pub(crate) fn operation_body_members(
     record: OperationBodyInput<'_>,
 ) -> Vec<OperationBodyMemberGroup> {
-    let mut groups = Vec::new();
-    for (body_ordinal, reference) in operation_body_reference_candidates(record).enumerate() {
-        let group = (|| {
-            let end = reference.offset - record.offset() + reference.object_index.raw().len();
+    collect_body_lanes(
+        record,
+        |body_reference_ordinal, body_object_index, end, count, mut at| {
             if record.bytes().get(end..end + 2) != Some(&[0xff, 0x11]) {
                 return None;
             }
-            let (_, mut at) = read_payload_scalar_triple(record.bytes(), end + 2)?;
-            let (count, next) = counted_member_header(record.bytes(), at)?;
-            at = next;
-            let mut members = Vec::new();
-            for _ in 0..count - 1 {
-                if record.bytes().get(at) != Some(&0x2e) {
-                    return None;
-                }
-                at += 1;
-                let member_at = at;
-                let atom = record.bytes().get(at..).and_then(CompactIndexAtom::read)?;
-                at += atom.raw().len();
-                if record.bytes().get(at) != Some(&0x00) {
-                    return None;
-                }
-                at += 1;
+            let mut members = Vec::with_capacity(count);
+            walk_body_members(record.bytes(), &mut at, count, |bytes, member_at| {
+                let atom = bytes.get(member_at..).and_then(CompactIndexAtom::read)?;
+                let width = atom.raw().len();
                 members.push(LocatedCompactIndex {
                     atom,
                     offset: record.offset() + member_at,
                 });
-            }
+                Some(width)
+            })?;
             Some(OperationBodyMemberGroup {
-                body_reference_ordinal: u32::try_from(body_ordinal).ok()?,
-                body_object_index: reference.object_index.value(),
+                body_reference_ordinal,
+                body_object_index,
                 members,
             })
-        })();
-        if let Some(group) = group {
-            groups.push(group);
-        }
-    }
-    groups
+        },
+    )
 }
 
 pub(crate) fn operation_body_11_continuations(
@@ -2019,29 +2075,17 @@ pub(crate) fn operation_body_11_continuations(
     if record.name() != "TRIM BODY" {
         return Vec::new();
     }
-    let mut continuations = Vec::new();
-    for (body_ordinal, reference) in operation_body_reference_candidates(record).enumerate() {
-        let continuation = (|| {
-            let end = reference.offset - record.offset() + reference.object_index.raw().len();
+    collect_body_lanes(
+        record,
+        |body_reference_ordinal, body_object_index, end, member_count, mut at| {
             if record.bytes().get(end..end + 2) != Some(&[0xff, 0x11]) {
                 return None;
             }
-            let (_, mut at) = read_payload_scalar_triple(record.bytes(), end + 2)?;
-            let (member_count, next) = counted_member_header(record.bytes(), at)?;
-            at = next;
-            for _ in 0..member_count - 1 {
-                if record.bytes().get(at) != Some(&0x2e) {
-                    return None;
-                }
-                at += 1;
-                let token = NullableCompactIndex::read(record.bytes(), at)?;
+            walk_body_members(record.bytes(), &mut at, member_count, |bytes, member_at| {
+                let token = NullableCompactIndex::read(bytes, member_at)?;
                 token.atom?;
-                at += token.raw().len();
-                if record.bytes().get(at) != Some(&0x00) {
-                    return None;
-                }
-                at += 1;
-            }
+                Some(token.raw().len())
+            })?;
             if record.bytes().get(at..at + 2) != Some(&[0x01, 0x02]) {
                 return None;
             }
@@ -2060,43 +2104,36 @@ pub(crate) fn operation_body_11_continuations(
                 return None;
             }
             Some(OperationBody11Continuation {
-                body_reference_ordinal: u32::try_from(body_ordinal).ok()?,
-                body_object_index: reference.object_index.value(),
+                body_reference_ordinal,
+                body_object_index,
                 continuation,
                 terminal: PayloadObjectReference {
                     token: terminal_token,
                     offset: record.offset() + terminal_at,
                 },
             })
-        })();
-        if let Some(continuation) = continuation {
-            continuations.push(continuation);
-        }
-    }
-    continuations
+        },
+    )
 }
 
 pub(crate) fn operation_body_reference_lanes(
     record: OperationBodyInput<'_>,
 ) -> Vec<OperationBodyReferenceLane> {
-    let mut lanes = Vec::new();
-    for (body_ordinal, reference) in operation_body_reference_candidates(record).enumerate() {
-        let lane = (|| {
-            let end = reference.offset - record.offset() + reference.object_index.raw().len();
+    collect_body_lanes(
+        record,
+        |body_reference_ordinal, body_object_index, end, count, at| {
             let branch = discriminators::OperationBodyReferenceBranch::try_from(
                 *record.bytes().get(end + 1)?,
             )
             .ok()?;
-            let (_, at) = read_payload_scalar_triple(record.bytes(), end + 2)?;
-            let (count, at) = counted_member_header(record.bytes(), at)?;
             let compact =
-                operation_body_reference_lane_values(record, at, count - 1, |bytes, offset| {
+                operation_body_reference_lane_values(record, at, count, |bytes, offset| {
                     let atom = CompactIndexAtom::read(bytes)?;
                     let width = atom.raw().len();
                     Some((LocatedCompactIndex { atom, offset }, width))
                 });
             let objects =
-                operation_body_reference_lane_values(record, at, count - 1, |bytes, offset| {
+                operation_body_reference_lane_values(record, at, count, |bytes, offset| {
                     let token = reference_index::PayloadIndexToken::read(bytes)?;
                     let width = token.raw().len();
                     Some((PayloadObjectReference { offset, token }, width))
@@ -2109,17 +2146,13 @@ pub(crate) fn operation_body_reference_lanes(
                 _ => return None,
             };
             Some(OperationBodyReferenceLane {
-                body_reference_ordinal: u32::try_from(body_ordinal).ok()?,
-                body_object_index: reference.object_index.value(),
+                body_reference_ordinal,
+                body_object_index,
                 branch,
                 values,
             })
-        })();
-        if let Some(lane) = lane {
-            lanes.push(lane);
-        }
-    }
-    lanes
+        },
+    )
 }
 
 fn operation_body_reference_lane_values<T>(

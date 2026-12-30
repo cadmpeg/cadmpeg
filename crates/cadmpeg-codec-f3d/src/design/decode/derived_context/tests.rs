@@ -11,12 +11,13 @@ use crate::layout::indexed_design_record_header;
 use crate::loss::F3dLossCode;
 use crate::test_support::body_map_fixture::f3d_with_breps_design_and_assets;
 use crate::test_support::streams_fixture::design_metastream_with_records;
-use crate::test_support::{indexed_header, lp_ascii, lp_utf16, push_reference_u64};
+use crate::test_support::{indexed_header, lp_utf16, push_reference_u64};
 use cadmpeg_f3d_native::records::feature::derived_context::{
     DerivedContextForm, DesignDerivedContext, DesignDerivedContextScope, DesignDerivedIdentity,
     DesignDerivedListed, DesignDerivedSource, DesignDerivedSourceKind, ZERO_GUID,
 };
 use cadmpeg_ir::report::loss::LossNote;
+use cadmpeg_test_support::bytes::push_lp;
 
 const RECORD: u32 = 470;
 /// The entity that the type table lists for `RECORD`.
@@ -27,6 +28,8 @@ const OTHER_ASSET: &str = "9999abcd-2222-4333-8444-555555555555";
 const UNKEPT: &str = "ffffabcd-2222-4333-8444-555555555555";
 const URN: &str = "urn:adsk.wipprod:fs.file:vf.abc?version=3";
 const OTHER_URN: &str = "urn:adsk.wipprod:fs.file:vf.xyz?version=3";
+/// The Body-container owner record that `RECORD` names.
+const OWNER: u32 = 472;
 const TAG: [u8; 3] = *b"256";
 const KEY: u64 = 7;
 
@@ -76,7 +79,7 @@ impl Frame {
             self.fixed(&[1]);
             self.bytes
                 .extend_from_slice(&u64::from(target).to_le_bytes());
-            lp_ascii(&mut self.bytes, UNKEPT);
+            push_lp(&mut self.bytes, UNKEPT);
             self.fixed(&[0; 2]);
             return;
         }
@@ -89,7 +92,7 @@ impl Frame {
         self.fixed(&[1]);
         self.bytes.extend_from_slice(&record.to_le_bytes());
         if self.inline {
-            lp_ascii(&mut self.bytes, type_guid);
+            push_lp(&mut self.bytes, type_guid);
         }
         self.fixed(&[1]);
         if form == DerivedContextForm::Urn {
@@ -101,7 +104,7 @@ impl Frame {
         }
         self.fixed(&[0]);
         if !self.inline {
-            lp_ascii(&mut self.bytes, type_guid);
+            push_lp(&mut self.bytes, type_guid);
         }
         if form == DerivedContextForm::Urn {
             self.text(UNKEPT);
@@ -126,7 +129,7 @@ fn frame(
     frame.fixed(&[0; 10]);
     frame.guid();
     frame.reference(482);
-    frame.reference(472);
+    frame.reference(OWNER);
     frame.guid();
     frame
         .bytes
@@ -252,6 +255,7 @@ fn a_record_states_the_document_that_it_names_and_the_scopes_of_both_runs() {
         assert_eq!(
             parse(&frame.bytes, RECORD, form),
             Some(Parsed {
+                owner_record: Some(OWNER),
                 ordinal: 2,
                 source_name: "Source v17".to_owned(),
                 source_asset: Some(ASSET.to_owned()),
@@ -439,7 +443,7 @@ fn a_reference_of_a_record_can_store_the_type_of_its_target() {
     let bytes = frame(DerivedContextForm::Key, ASSET, &[486], &[]).bytes;
     let mut typed = [&[1], &482u64.to_le_bytes()[..]].concat();
     let plain = [&typed[..], &[0; 2]].concat();
-    lp_ascii(&mut typed, BODY_TYPE);
+    push_lp(&mut typed, BODY_TYPE);
     typed.extend_from_slice(&[0; 2]);
     let changed = replaced(&bytes, &plain, &typed, &[0]);
     assert!(parse(&changed, RECORD, DerivedContextForm::Key).is_some());
@@ -832,6 +836,7 @@ fn operation_of(
     listed_sources: Vec<DesignDerivedListed>,
 ) -> Parsed {
     Parsed {
+        owner_record: None,
         ordinal: 5,
         source_name: "Source v17".to_owned(),
         source_asset: Some(ASSET.to_owned()),
@@ -987,7 +992,7 @@ fn a_result_of_an_external_derive_with_an_inline_type_leaves_the_record_unread()
     let bytes = operation(Inserted::Body(490, (855, true)), [0; 4], LIST_TYPES).bytes;
     let mut typed = reference(600);
     typed.truncate(9);
-    lp_ascii(&mut typed, BODY_TYPE);
+    push_lp(&mut typed, BODY_TYPE);
     typed.extend_from_slice(&[0; 2]);
     let typed = respelled(&bytes, &reference(600), &typed);
     assert!(parse_operation(&bytes, RECORD).is_some());
@@ -1314,7 +1319,7 @@ fn an_older_external_derive_off_its_grammar_stays_unread() {
 /// `bytes` with the reference at `at` in the other form.
 fn with_other_form(bytes: &[u8], at: usize) -> Vec<u8> {
     let mut type_guid = Vec::new();
-    lp_ascii(&mut type_guid, UNKEPT);
+    push_lp(&mut type_guid, UNKEPT);
     let after = at + 9;
     let mut out = bytes.to_vec();
     if out[after..].starts_with(&type_guid) {
@@ -1532,6 +1537,65 @@ fn a_record_reads_from_the_streams_of_its_own_segment() {
             vec![scope(DerivedContextForm::Key, 488, &[])]
         ))
     );
+}
+
+/// Whether the record of the scopes `plain` states an empty Body container,
+/// beside the owner record `OWNER` that names the container `named`, and the
+/// container 473 that lists `bodies` and names the owner `back`.
+fn empty_container(plain: &[u32], named: u32, bodies: &[u32], back: u32) -> bool {
+    use cadmpeg_f3d_native::records::body_ownership::roster::{OWNER_BASE_GUID, OWNER_GUID};
+    use cadmpeg_f3d_native::records::body_ownership::{CONTAINER_BASE_GUID, CONTAINER_GUID};
+    let mut bulk = frame(DerivedContextForm::Key, ASSET, plain, &[]).bytes;
+    let owner_at = u64::try_from(bulk.len()).unwrap();
+    indexed_header(&mut bulk, *b"258", OWNER);
+    bulk.extend_from_slice(&[0, 0, 0, 0, 0, 0, 0, 0, 1, 1, 0, 0, 0]);
+    push_reference_u64(&mut bulk, u64::from(RECORD));
+    bulk.extend_from_slice(&[0; 8]);
+    bulk.extend_from_slice(&2u32.to_le_bytes());
+    for target in [named, RECORD, 474, 475] {
+        push_reference_u64(&mut bulk, u64::from(target));
+    }
+    bulk.extend_from_slice(&[0; 4]);
+    indexed_header(&mut bulk, *b"257", OWNER);
+    bulk.extend_from_slice(&[0; 9]);
+    push_reference_u64(&mut bulk, 460);
+    let container_at = u64::try_from(bulk.len()).unwrap();
+    indexed_header(&mut bulk, *b"259", 473);
+    bulk.extend_from_slice(&[7; 9]);
+    bulk.extend_from_slice(&u32::try_from(bodies.len()).unwrap().to_le_bytes());
+    for body in bodies {
+        push_reference_u64(&mut bulk, u64::from(*body));
+    }
+    push_reference_u64(&mut bulk, u64::from(back));
+    let rows: [Row; 5] = [
+        CONTEXT_ROW,
+        base_row(2),
+        (OWNER_GUID, OWNER_BASE_GUID, 1, "Fusion", &[472]),
+        (CONTAINER_GUID, CONTAINER_BASE_GUID, 4, "Body", &[473]),
+        (BODY_TYPE, "", 1, "Body", &[480]),
+    ];
+    let records = [(ENTITY, 0), (472, owner_at), (473, container_at)];
+    let meta = design_metastream_with_records(&rows, &records);
+    let read = contexts(&bulk, &meta, &[]);
+    let [context] = read.as_slice() else {
+        panic!("one record: {read:?}");
+    };
+    context.empty_body_container
+}
+
+#[test]
+fn a_record_without_a_scope_states_whether_its_container_lists_no_body() {
+    assert!(empty_container(&[], 473, &[], OWNER));
+    assert!(!empty_container(&[], 473, &[480], OWNER));
+    // The owner record names no container, or one that names another owner.
+    assert!(!empty_container(&[], 474, &[], OWNER));
+    assert!(!empty_container(&[], 473, &[], 471));
+    assert!(!empty_container(&[486], 473, &[], OWNER));
+    // The file holds neither record.
+    let bytes = frame(DerivedContextForm::Key, ASSET, &[], &[]).bytes;
+    let read = decoded((&[CONTEXT_ROW, base_row(2)], &bytes), None);
+    assert_eq!(read.len(), 1);
+    assert!(!read[0].empty_body_container);
 }
 
 #[test]

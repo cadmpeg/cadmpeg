@@ -11,7 +11,7 @@
 
 use std::collections::BTreeMap;
 
-use cadmpeg_core::decode::{u64_from_index, DecodeContext, View};
+use cadmpeg_core::decode::{DecodeContext, View};
 use cadmpeg_core::CodecError;
 use cadmpeg_ir::annotations::StreamHandle;
 use cadmpeg_ir::brep::Topology;
@@ -40,8 +40,6 @@ use cadmpeg_parasolid::stream;
 use cadmpeg_parasolid::stream::{description_kind, holds_no_node, DescriptionKind, TransmitForm};
 use cadmpeg_parasolid::xt::attribute::{attribute_facts_with_primary, AttributeUnresolved};
 use cadmpeg_parasolid::xt::driver::{XtHost, XtHostHooks};
-use cadmpeg_parasolid::xt::emitted::project::site::BoundaryCompletion;
-use cadmpeg_parasolid::xt::emitted::project::EdgeAdmission;
 use cadmpeg_parasolid::xt::graph::ParsedStreams;
 use cadmpeg_parasolid::xt::identity::{
     ParasolidAnnotationProfile, XtIdScope, XtIdentityKind, XtIdentityProfile, XtProfiles,
@@ -49,13 +47,10 @@ use cadmpeg_parasolid::xt::identity::{
 };
 use cadmpeg_parasolid::xt::issue::{completion_losses, XtCompletionLoss};
 use cadmpeg_parasolid::xt::layout_profile::ParasolidFixedLayout;
-use cadmpeg_parasolid::xt::policy::{
-    EmittedProjectionHost, IdentityCandidate, ParasolidProjectionPolicy, XtExactness, XtKeySources,
-    XtProjectionSite,
-};
 use cadmpeg_parasolid::xt::transfer::attribute::{
     attach_attributes, stream_attributes, StreamAttributes,
 };
+use cadmpeg_parasolid::xt::XtDecode;
 use cadmpeg_parasolid::xt::{XtKind, XtOrigin, XtStream};
 use cadmpeg_parasolid::Carrier;
 
@@ -158,46 +153,6 @@ impl XtIdentityProfile for VwxXtIdentity {
     }
 }
 
-struct CompletionPolicy<'p>(ParasolidProjectionPolicy<'p>);
-
-impl EmittedProjectionHost for CompletionPolicy<'_> {
-    fn profiles(&self) -> XtProfiles<'_> {
-        self.0.profiles()
-    }
-
-    fn identity_key(
-        &self,
-        site: XtProjectionSite,
-        candidate: &IdentityCandidate<'_>,
-    ) -> XtKeySources {
-        if candidate.composite.is_some() {
-            return XtKeySources::Composite;
-        }
-        self.0.identity_key(site, candidate)
-    }
-
-    fn annotation_label(&self, site: XtProjectionSite) -> Option<&'static str> {
-        self.0.annotation_label(site)
-    }
-
-    fn annotation_exactness(&self, site: XtProjectionSite) -> Option<XtExactness> {
-        self.0.annotation_exactness(site)
-    }
-
-    fn annotation_fields(&self, site: XtProjectionSite) -> &'static [(&'static str, XtExactness)] {
-        self.0.annotation_fields(site)
-    }
-}
-
-struct Admission<'a, 'ctx>(&'a DecodeContext<'ctx>);
-
-impl EdgeAdmission for Admission<'_, '_> {
-    fn admit_entity(&mut self) -> Result<(), CodecError> {
-        self.0.charge_entities(1, "admit vwx B-rep entity")?;
-        Ok(())
-    }
-}
-
 struct BodyHost {
     name: StreamName,
     scope: String,
@@ -280,16 +235,13 @@ impl XtHostHooks for BodyHost {
         stream: &XtStream<'_>,
         unknown: &mut UnknownRecord,
     ) -> Result<(), CodecError> {
-        if unknown.data().is_some() || self.retained {
-            return Ok(());
-        }
-        ctx.retain_bytes(
-            u64_from_index(stream.bytes.len()),
+        XtDecode::retain_stream_once(
+            ctx,
+            &mut self.retained,
+            stream.bytes,
             "retain vwx Parasolid transmit bytes",
-        )?;
-        unknown.retain_data(stream.bytes.to_vec());
-        self.retained = true;
-        Ok(())
+            unknown,
+        )
     }
 
     fn stream_name(&self, _stream_index: usize, _stream: &XtStream<'_>) -> Option<StreamName> {
@@ -415,20 +367,15 @@ pub(crate) fn decode_xt_stream(
         }
     };
 
-    let completion = cadmpeg_parasolid::xt::emitted::project::site::complete_boundaries(
+    let (carrier_losses, completion_messages) = decoded.complete_embedded_boundaries(
         ctx,
-        None,
-        &mut decoded,
-        &CompletionPolicy(ParasolidProjectionPolicy::new(profiles)),
+        profiles,
         &stream_name,
-        &mut Admission(ctx),
+        "admit vwx B-rep entity",
+        &cadmpeg_ir::identity_namespace!("vwx", "brep", "torus-sheet"),
+        |loss| VwxLossCode::SolidBodyPartial.note(format!("{label}: {loss}")),
     )?;
-    decoded.state_rail_orders(ctx, None)?;
-    cadmpeg_parasolid::xt::project::retain_live_annotations(
-        &decoded.ir,
-        &decoded.unknowns,
-        &mut decoded.annotations,
-    );
+    losses.extend(carrier_losses);
 
     let mut local_given_up = std::mem::take(&mut decoded.given_up);
     losses.extend(decoded.give_up_parts(
@@ -452,14 +399,10 @@ pub(crate) fn decode_xt_stream(
         losses.push(VwxLossCode::SolidBodyPartial.note(format!("{label}: {issue}")));
     }
     for loss in completion_losses(&decoded.ir, &decoded.stats) {
-        let text = match loss {
-            XtCompletionLoss::PhasesBounded(t)
-            | XtCompletionLoss::LanesUnresolved(t)
-            | XtCompletionLoss::IntersectionsRejected(t) => t,
-        };
+        let text = XtCompletionLoss::into_message(loss);
         losses.push(VwxLossCode::SolidBodyPartial.note(format!("{label}: {text}")));
     }
-    for text in completion_messages(completion) {
+    for text in completion_messages {
         losses.push(VwxLossCode::SolidBodyPartial.note(format!("{label}: {text}")));
     }
     for fact in &host.unresolved_attributes {
@@ -467,9 +410,7 @@ pub(crate) fn decode_xt_stream(
     }
 
     if decoded.ir.geometry.bodies.is_empty()
-        && decoded.ir.geometry.surfaces.is_empty()
-        && decoded.ir.geometry.points.is_empty()
-        && decoded.ir.geometry.faces.is_empty()
+        && !decoded.ir.has_transferred_geometry()
         && !holds_no_node(neutral)
     {
         losses.push(VwxLossCode::SolidBodyUnreadable.note(format!(
@@ -519,38 +460,6 @@ pub(crate) fn decode_xt_stream(
     unknowns.extend(decoded.unknowns);
 
     Ok(DecodedXtBody { body_ids })
-}
-
-fn completion_messages(completion: BoundaryCompletion) -> Vec<String> {
-    let mut messages = Vec::new();
-    if completion.refined > 0 {
-        messages.push(format!(
-            "{} surface-intersection chart(s) carry a cubic cache refined onto the intersection of their supports",
-            completion.refined
-        ));
-    }
-    messages.extend(completion.blends.issues.iter().map(ToString::to_string));
-    if completion.blends.dropped.support > 0 {
-        messages.push(format!(
-            "{} intersection support pcurve(s) on a newly cached blend do not move to the cache parameters and are removed",
-            completion.blends.dropped.support
-        ));
-    }
-    if completion.blends.dropped.coedges > 0 {
-        messages.push(format!(
-            "{} coedge(s) of a face on a newly cached blend give up a pcurve that does not move to the cache parameters by inversion of the edge curve",
-            completion.blends.dropped.coedges
-        ));
-    }
-    if completion.fitted > 0 {
-        messages.push(format!(
-            "{} surface-parameter curve(s) carry a fitted cubic cache within {} mm",
-            completion.fitted,
-            cadmpeg_parasolid::xt::emitted::fit::FIT_TOLERANCE_MM
-        ));
-    }
-    messages.extend(completion.derived.refusals);
-    messages
 }
 
 fn scale_topology(

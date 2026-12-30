@@ -3,7 +3,8 @@
 
 use std::cell::OnceCell;
 
-use cadmpeg_core::decode::{u64_from_index, View};
+use cadmpeg_core::decode::{u64_from_index, DecodeContext, View};
+use cadmpeg_core::CodecError;
 use serde::{Deserialize, Serialize};
 
 use crate::container::{self, FragmentedStream, InnerDir, OuterContainerDeclaration};
@@ -14,7 +15,7 @@ pub(crate) mod restatement;
 mod stream_form;
 
 use design_records::DesignRecords;
-use stream_form::{ByteOrder, StreamForm};
+use stream_form::StreamForm;
 
 pub(crate) const CATALOG_OPEN: &[u8] = b"\xde\x04\xfe\xfe\x12CATCatalogManager";
 const SCHEMA_PROGRAM_PREFIX: &[u8] = b"\xfe\xfe\xfe";
@@ -101,21 +102,32 @@ pub(crate) struct RunStreams<'a> {
 }
 
 impl<'a> RunStreams<'a> {
+    pub(crate) fn of_charged(ctx: &DecodeContext<'_>, data: &'a [u8]) -> Result<Self, CodecError> {
+        Self::build(Some(ctx), data)
+    }
+
+    #[cfg(test)]
     pub(crate) fn of(data: &'a [u8]) -> Self {
+        Self::build(None, data).expect("uncharged legacy stream scan cannot fail")
+    }
+
+    fn build(ctx: Option<&DecodeContext<'_>>, data: &'a [u8]) -> Result<Self, CodecError> {
         let openers = memchr::memmem::find_iter(data, CATALOG_OPEN).collect::<Vec<_>>();
         let (directory_offset, directory) = (!openers.is_empty())
             .then(|| container::parse_outer_stream_directory_with_range(data))
             .flatten()
             .map(|(range, directory)| (range.start, directory))
             .unzip();
-        Self {
-            fragmented: directory.map_or_else(Vec::new, |directory| {
-                FragmentedStream::holding(data, &directory, &openers)
-            }),
+        let fragmented = match directory {
+            Some(directory) => FragmentedStream::holding(ctx, data, &directory, &openers)?,
+            None => Vec::new(),
+        };
+        Ok(Self {
             data,
             openers,
             directory_offset,
-        }
+            fragmented,
+        })
     }
 
     pub(crate) fn runs(&self) -> Vec<StoredRun<'_>> {
@@ -221,7 +233,7 @@ impl<'a> StoredRun<'a> {
                     .unwrap_or_else(StreamForm::headerless);
                 let proxy_form = ProxyForm {
                     allow_inline_names: true,
-                    big_endian: form.order == ByteOrder::Big,
+                    order: form.order,
                 };
                 let mut at = start.checked_add(relative)?;
                 let mut last_id = 0_u32;

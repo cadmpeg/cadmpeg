@@ -6,6 +6,7 @@ use std::collections::BTreeSet;
 use cadmpeg_core::decode::{DecodeContext, View, WorkBudget};
 use cadmpeg_ir::codec::DecodeBody;
 use cadmpeg_ir::document::CadIr;
+use cadmpeg_ir::eval::pole_box::EPS_HULL_ROUNDING;
 use cadmpeg_ir::geometry::SolvedSurfaceGeometry;
 use cadmpeg_ir::math::{Point2, Point3};
 use cadmpeg_ir::scalar::FinitePoint3;
@@ -334,28 +335,57 @@ fn earliest_count_form(
     best
 }
 
+#[derive(Debug, PartialEq, Eq)]
+enum RecordDecode {
+    Invalid,
+    Short,
+    Complete(Vec<[u32; 3]>),
+}
+
 fn emit_node(file: &[u8], node: &CompactNode, hi: usize, index: usize) -> NodeEmit {
     let width = if node.points.len() <= 255 { 1 } else { 2 };
     let events = collect_records(file, node.end, hi);
     let mut groups = Vec::new();
     let mut omitted = 0u64;
     let mut form = node.assumed;
-    for (event_index, start) in events.iter().copied().enumerate() {
-        let mut rend = events.get(event_index + 1).copied().unwrap_or(hi);
-        if let Some(term) = terminator(file, start, rend) {
-            rend = term;
-        }
-        match decode_record(file, start, rend, width, node) {
-            Some(triangles) if oriented(&triangles) && !triangles.is_empty() => {
-                if file
-                    .get(start)
-                    .is_some_and(|byte| *byte == 0x51 || *byte == 0xb0)
-                {
-                    form = true;
-                }
-                groups.push((event_index, triangles));
+    let mut event_index = 0;
+    let mut record_ordinal = 0usize;
+    while let Some(&start) = events.get(event_index) {
+        let mut decoded = None;
+        for next in event_index + 1..=events.len() {
+            let mut rend = events.get(next).copied().unwrap_or(hi);
+            if let Some(term) = terminator(file, start, rend) {
+                rend = term;
             }
-            _ => omitted = omitted.checked_add(1).unwrap_or(omitted),
+            match decode_record(file, start, rend, width, node) {
+                RecordDecode::Invalid => break,
+                RecordDecode::Short => {}
+                RecordDecode::Complete(triangles) => {
+                    if oriented(&triangles) {
+                        decoded = Some((next, triangles));
+                        break;
+                    }
+                }
+            }
+        }
+        match decoded {
+            Some((next, triangles)) => {
+                if !triangles.is_empty() {
+                    if file
+                        .get(start)
+                        .is_some_and(|byte| *byte == 0x51 || *byte == 0xb0)
+                    {
+                        form = true;
+                    }
+                    groups.push((record_ordinal, triangles));
+                }
+                record_ordinal += 1;
+                event_index = next;
+            }
+            None => {
+                omitted = omitted.checked_add(1).unwrap_or(omitted);
+                event_index += 1;
+            }
         }
     }
     if groups.is_empty() {
@@ -479,55 +509,77 @@ fn decode_record(
     rend: usize,
     width: usize,
     node: &CompactNode,
-) -> Option<Vec<[u32; 3]>> {
-    let (flag_at, color_record) = if file.get(start) == Some(&0x51) {
-        (start, false)
+) -> RecordDecode {
+    let Some((flag_at, color_record)) = (if file.get(start) == Some(&0x51) {
+        Some((start, false))
     } else {
-        (start.checked_add(record_header::FLAG)?, true)
+        start.checked_add(record_header::FLAG).map(|at| (at, true))
+    }) else {
+        return RecordDecode::Invalid;
     };
-    let flag = *file.get(flag_at)?;
-    let (kind_at, trailer) = if flag == 0x51 {
-        let tag_at = flag_at.checked_add(5)?;
-        if file.get(tag_at..tag_at.checked_add(4)?)? == FACE_TAG {
-            (flag_at.checked_add(49)?, 8usize)
-        } else if file.get(flag_at.checked_add(47)?..flag_at.checked_add(49)?)? == [0x00, 0x03] {
-            (flag_at.checked_add(47)?, 8usize)
+    let Some(&flag) = file.get(flag_at) else {
+        return RecordDecode::Invalid;
+    };
+    let header = (|| -> Option<(usize, usize)> {
+        if flag == 0x51 {
+            let tag_at = flag_at.checked_add(5)?;
+            if file.get(tag_at..tag_at.checked_add(4)?)? == FACE_TAG {
+                Some((flag_at.checked_add(49)?, 8usize))
+            } else if file.get(flag_at.checked_add(47)?..flag_at.checked_add(49)?)? == [0x00, 0x03]
+            {
+                Some((flag_at.checked_add(47)?, 8usize))
+            } else {
+                None
+            }
+        } else if flag == 0x50 && color_record {
+            let extra = match View::u16_le_at(file, start.checked_add(13)?)? {
+                NO_EXTRA => 0,
+                extra if extra <= 256 => usize::from(extra),
+                _ => return None,
+            };
+            Some((start.checked_add(55)?.checked_add(extra)?, 2usize))
         } else {
-            return None;
+            None
         }
-    } else if flag == 0x50 {
-        if !color_record {
-            return None;
-        }
-        let extra = match View::u16_le_at(file, start.checked_add(13)?)? {
-            NO_EXTRA => 0,
-            extra if extra <= 256 => usize::from(extra),
-            _ => return None,
-        };
-        (start.checked_add(55)?.checked_add(extra)?, 2usize)
-    } else {
-        return None;
+    })();
+    let Some((kind_at, trailer)) = header else {
+        return RecordDecode::Invalid;
     };
     let kind = if flag == 0x51 {
         [0x00, 0x03]
     } else {
         [0x00, 0x00]
     };
-    if file.get(kind_at..kind_at.checked_add(2)?)? != kind {
-        return None;
-    }
-    let n_tris = usize::from(*file.get(kind_at.checked_add(2)?)?);
-    let n_strips = usize::from(*file.get(kind_at.checked_add(3)?)?);
-    let n_fans = usize::from(*file.get(kind_at.checked_add(4)?)?);
+    let Some(mut pos) = kind_at
+        .checked_add(2)
+        .filter(|&end| file.get(kind_at..end) == Some(&kind[..]))
+        .and_then(|_| kind_at.checked_add(5)?.checked_add(trailer))
+    else {
+        return RecordDecode::Invalid;
+    };
+    let Some(counts) = (|| -> Option<[usize; 3]> {
+        Some([
+            usize::from(*file.get(kind_at.checked_add(2)?)?),
+            usize::from(*file.get(kind_at.checked_add(3)?)?),
+            usize::from(*file.get(kind_at.checked_add(4)?)?),
+        ])
+    })() else {
+        return RecordDecode::Invalid;
+    };
+    let [n_tris, n_strips, n_fans] = counts;
     if n_tris > MAX_PRIMITIVES || n_strips > MAX_PRIMITIVES || n_fans > MAX_PRIMITIVES {
-        return None;
+        return RecordDecode::Invalid;
     }
-    let mut pos = kind_at.checked_add(5)?.checked_add(trailer)?;
     let mut triangles = Vec::new();
     for _ in 0..n_tris {
-        let a = read_ref(file, &mut pos, width, rend, node)?;
-        let b = read_ref(file, &mut pos, width, rend, node)?;
-        let c = read_ref(file, &mut pos, width, rend, node)?;
+        let [a, b, c] = match (
+            read_ref(file, &mut pos, width, rend, node),
+            read_ref(file, &mut pos, width, rend, node),
+            read_ref(file, &mut pos, width, rend, node),
+        ) {
+            (Ok(a), Ok(b), Ok(c)) => [a, b, c],
+            (Err(status), _, _) | (_, Err(status), _) | (_, _, Err(status)) => return status,
+        };
         if a != b && b != c && a != c {
             triangles.push([a, b, c]);
         }
@@ -535,15 +587,28 @@ fn decode_record(
     for (count, fan) in [(n_strips, false), (n_fans, true)] {
         let mut lengths = Vec::new();
         for _ in 0..count {
-            lengths.push(usize::try_from(read_width(file, &mut pos, width, rend)?).ok()?);
+            let Some(value) = read_width(file, &mut pos, width, rend) else {
+                return if pos.checked_add(width).is_some_and(|end| end <= file.len()) {
+                    RecordDecode::Short
+                } else {
+                    RecordDecode::Invalid
+                };
+            };
+            let Ok(length) = usize::try_from(value) else {
+                return RecordDecode::Invalid;
+            };
+            lengths.push(length);
         }
         for length in lengths {
             if !(3..=MAX_PRIMITIVES).contains(&length) {
-                return None;
+                return RecordDecode::Invalid;
             }
             let mut refs = Vec::new();
             for _ in 0..length {
-                refs.push(read_ref(file, &mut pos, width, rend, node)?);
+                match read_ref(file, &mut pos, width, rend, node) {
+                    Ok(index) => refs.push(index),
+                    Err(status) => return status,
+                }
             }
             for (step, corners) in refs.windows(3).enumerate() {
                 let [a, b, c] = match (fan, step % 2) {
@@ -557,8 +622,12 @@ fn decode_record(
             }
         }
     }
-    let closed = pos == rend || pos.checked_add(1)? == rend;
-    closed.then_some(triangles)
+    let closed = pos == rend || pos.checked_add(1) == Some(rend);
+    if closed {
+        RecordDecode::Complete(triangles)
+    } else {
+        RecordDecode::Invalid
+    }
 }
 
 fn read_ref(
@@ -567,9 +636,19 @@ fn read_ref(
     width: usize,
     rend: usize,
     node: &CompactNode,
-) -> Option<u32> {
-    let slot = usize::try_from(read_width(file, pos, width, rend)?).ok()?;
-    u32::try_from(*node.row_of.get(slot)?).ok()
+) -> Result<u32, RecordDecode> {
+    let Some(raw) = read_width(file, pos, width, rend) else {
+        return Err(
+            if pos.checked_add(width).is_some_and(|end| end <= file.len()) {
+                RecordDecode::Short
+            } else {
+                RecordDecode::Invalid
+            },
+        );
+    };
+    let slot = usize::try_from(raw).map_err(|_| RecordDecode::Invalid)?;
+    let row = *node.row_of.get(slot).ok_or(RecordDecode::Invalid)?;
+    u32::try_from(row).map_err(|_| RecordDecode::Invalid)
 }
 
 fn read_width(file: &[u8], pos: &mut usize, width: usize, rend: usize) -> Option<u32> {
@@ -680,8 +759,17 @@ fn bare_untagged(file: &[u8], at: usize, start: usize) -> bool {
     file.get(kind_at..kind_end) == Some(&[0x00, 0x03][..])
 }
 
+struct BoundedCarrier {
+    place: usize,
+    bounds: [[f64; 2]; 3],
+    prefix_high: f64,
+}
+
 struct ModelSurfaces<'a> {
     carriers: Vec<FaceCarrier<'a>>,
+    unbounded: Vec<usize>,
+    bounded: Vec<BoundedCarrier>,
+    axis: usize,
     partial: Option<Vec<Point3>>,
 }
 
@@ -719,6 +807,47 @@ impl<'a> ModelSurfaces<'a> {
             carriers.push((cost, carrier));
         }
         carriers.sort_by_key(|(cost, _)| *cost);
+        let carriers: Vec<_> = carriers.into_iter().map(|(_, carrier)| carrier).collect();
+        let mut unbounded = Vec::new();
+        let mut bounded = Vec::new();
+        for (place, carrier) in carriers.iter().enumerate() {
+            if let Some((mut bounds, extra)) = carrier.bounds() {
+                for [low, high] in &mut bounds {
+                    let scale = low.abs().max(high.abs()).max(1.0);
+                    let pad = extra + EPS_HULL_ROUNDING * scale;
+                    *low -= pad;
+                    *high += pad;
+                }
+                bounded.push(BoundedCarrier {
+                    place,
+                    bounds,
+                    prefix_high: f64::NEG_INFINITY,
+                });
+            } else {
+                unbounded.push(place);
+            }
+        }
+        let axis = (0..3)
+            .max_by(|&a, &b| {
+                let spread = |ax: usize| {
+                    let (lo, hi) = bounded.iter().fold(
+                        (f64::INFINITY, f64::NEG_INFINITY),
+                        |(lo, hi), item| {
+                            let mid = 0.5 * (item.bounds[ax][0] + item.bounds[ax][1]);
+                            (lo.min(mid), hi.max(mid))
+                        },
+                    );
+                    hi - lo
+                };
+                spread(a).total_cmp(&spread(b))
+            })
+            .unwrap_or(0);
+        bounded.sort_by(|a, b| a.bounds[axis][0].total_cmp(&b.bounds[axis][0]));
+        let mut running = f64::NEG_INFINITY;
+        for item in &mut bounded {
+            running = running.max(item.bounds[axis][1]);
+            item.prefix_high = running;
+        }
         let unevaluated = |face: &Face| unresolved.contains(&face.surface);
         let partial = if face_left_out || geometry.faces.iter().any(unevaluated) {
             let vertices = geometry.vertices.iter();
@@ -729,7 +858,10 @@ impl<'a> ModelSurfaces<'a> {
             None
         };
         Ok(Self {
-            carriers: carriers.into_iter().map(|(_, carrier)| carrier).collect(),
+            carriers,
+            unbounded,
+            bounded,
+            axis,
             partial,
         })
     }
@@ -747,10 +879,39 @@ impl<'a> ModelSurfaces<'a> {
             }
         }
         let tried = last.map(|(place, _)| place);
-        for (place, carrier) in self.carriers.iter().enumerate() {
+        for &place in &self.unbounded {
             let mut parameters = None;
-            if tried != Some(place) && carrier.holds_near(ctx, point, allowance, &mut parameters)? {
+            if tried != Some(place)
+                && self.carriers[place].holds_near(ctx, point, allowance, &mut parameters)?
+            {
                 *last = Some((place, parameters));
+                return Ok(true);
+            }
+        }
+        let coords = [point.x, point.y, point.z];
+        let query_slack = |ax: usize| allowance + EPS_HULL_ROUNDING * coords[ax].abs().max(1.0);
+        let axis_slack = query_slack(self.axis);
+        let low_q = coords[self.axis] - axis_slack;
+        let high_q = coords[self.axis] + axis_slack;
+        let end = self
+            .bounded
+            .partition_point(|item| item.bounds[self.axis][0] <= high_q);
+        for item in self.bounded[..end].iter().rev() {
+            if item.prefix_high < low_q {
+                break;
+            }
+            if tried == Some(item.place) {
+                continue;
+            }
+            if !(0..3).all(|ax| {
+                let slack = query_slack(ax);
+                item.bounds[ax][0] <= coords[ax] + slack && item.bounds[ax][1] >= coords[ax] - slack
+            }) {
+                continue;
+            }
+            let mut parameters = None;
+            if self.carriers[item.place].holds_near(ctx, point, allowance, &mut parameters)? {
+                *last = Some((item.place, parameters));
                 return Ok(true);
             }
         }
@@ -800,12 +961,20 @@ mod tests {
         prefix_with_sag(n_floats, kind, 0.2)
     }
 
-    fn prefix_with_sag(n_floats: u8, kind: u8, sag: f32) -> Vec<u8> {
-        let mut bytes = vec![0x04, 0x04, 0xfd, 0xff, 0xff, 0xff, 0x02, 0x00, n_floats];
+    fn prefix_with_head(head: &[u8], sag: f32, kind: u8) -> Vec<u8> {
+        let mut bytes = head.to_vec();
         bytes.extend_from_slice(&sag.to_le_bytes());
         bytes.extend_from_slice(&std::f32::consts::FRAC_PI_4.to_le_bytes());
         bytes.extend_from_slice(&[0xa5, 0xd4, 0x68, 0x53, kind]);
         bytes
+    }
+
+    fn prefix_with_sag(n_floats: u8, kind: u8, sag: f32) -> Vec<u8> {
+        prefix_with_head(
+            &[0x04, 0x04, 0xfd, 0xff, 0xff, 0xff, 0x02, 0x00, n_floats],
+            sag,
+            kind,
+        )
     }
 
     fn plane_z(z: f64) -> cadmpeg_ir::geometry::Surface {
@@ -820,12 +989,9 @@ mod tests {
     }
 
     fn prefix_count_first(n_floats: u32, kind: u8) -> Vec<u8> {
-        let mut bytes = vec![0x04, 0x04, 0xfd, 0xff, 0xff, 0xff, 0x00, 0xff];
-        bytes.extend_from_slice(&n_floats.to_le_bytes());
-        bytes.extend_from_slice(&0.2f32.to_le_bytes());
-        bytes.extend_from_slice(&std::f32::consts::FRAC_PI_4.to_le_bytes());
-        bytes.extend_from_slice(&[0xa5, 0xd4, 0x68, 0x53, kind]);
-        bytes
+        let mut head = vec![0x04, 0x04, 0xfd, 0xff, 0xff, 0xff, 0x00, 0xff];
+        head.extend_from_slice(&n_floats.to_le_bytes());
+        prefix_with_head(&head, 0.2, kind)
     }
 
     fn face_51(indices: [u8; 3]) -> Vec<u8> {
@@ -862,6 +1028,256 @@ mod tests {
                 .map(cadmpeg_ir::scalar::NonNegativeReal::get),
             Some(f64::from(0.2f32))
         );
+    }
+
+    fn empty_closed_face() -> Vec<u8> {
+        let mut bytes = vec![0x30, 0x04, 0x04, 0xff, 0xff, 0x00, 0x00, 0x00, 0x51];
+        bytes.extend_from_slice(&1u32.to_le_bytes());
+        bytes.extend_from_slice(&[0x02, 0x00, 0x33, 0x32]);
+        bytes.extend_from_slice(&[0; 40]);
+        bytes.extend_from_slice(&[0x00, 0x03, 0x00, 0x00, 0x00]);
+        bytes.extend_from_slice(&[0; 8]);
+        bytes.push(0x00);
+        bytes
+    }
+
+    fn no_unread_face(report: &DecodeBody) -> bool {
+        report
+            .losses
+            .iter()
+            .all(|loss| loss.code != CatiaLossCode::GeometryDisplayMeshCompactFaceUnread.kind())
+    }
+
+    #[test]
+    fn an_empty_closed_face_record_is_not_unread() {
+        let mut bytes = full_triangle();
+        bytes.extend(empty_closed_face());
+        let mut ir = CadIr::empty();
+        let mut closed = report();
+        attach_bytes(&bytes, &mut ir, &mut closed);
+        assert!(no_unread_face(&closed), "{:?}", closed.losses);
+        assert_eq!(ir.model.tessellations.len(), 1);
+        assert_eq!(ir.model.tessellations[0].triangles(), vec![[0, 1, 2]]);
+
+        let mut repeated = full_triangle();
+        repeated.extend(face_51([0, 0, 0]));
+        let mut ir = CadIr::empty();
+        let mut repeated_report = report();
+        attach_bytes(&repeated, &mut ir, &mut repeated_report);
+        assert!(
+            no_unread_face(&repeated_report),
+            "{:?}",
+            repeated_report.losses
+        );
+        assert_eq!(ir.model.tessellations[0].triangles(), vec![[0, 1, 2]]);
+    }
+
+    #[test]
+    fn a_width_two_index_lane_is_not_a_second_face_record() {
+        let mut bytes = prefix_count_first(256 * 3, 0x01);
+        bytes.extend(vec![0u8; 256 * 3 * 4]);
+        let mut face = vec![0x30, 0x04, 0x04, 0xff, 0xff, 0x00, 0x00, 0x00, 0x51];
+        face.extend_from_slice(&1u32.to_le_bytes());
+        face.extend_from_slice(&[0x02, 0x00, 0x33, 0x32]);
+        face.extend_from_slice(&[0; 40]);
+        face.extend_from_slice(&[0x00, 0x03, 0x01, 0x01, 0x00]);
+        face.extend_from_slice(&[0; 8]);
+        let push = |face: &mut Vec<u8>, value: u16| face.extend_from_slice(&value.to_be_bytes());
+        push(&mut face, 0);
+        push(&mut face, 1);
+        push(&mut face, 2);
+        push(&mut face, 60);
+        for index in 0..60u16 {
+            let value = match index {
+                0 => 0x0051,
+                24 => 0x0003,
+                _ => 1,
+            };
+            push(&mut face, value);
+        }
+        let low = face
+            .iter()
+            .enumerate()
+            .find(|(index, byte)| *index > 70 && **byte == 0x51)
+            .map(|(index, _)| index)
+            .expect("the strip holds index 0x0051");
+        assert_eq!(&face[low + 47..low + 49], &[0x00, 0x03]);
+        bytes.extend(face);
+        let mut ir = CadIr::empty();
+        let mut report = report();
+        attach_bytes(&bytes, &mut ir, &mut report);
+        assert!(no_unread_face(&report), "{:?}", report.losses);
+        assert_eq!(ir.model.tessellations.len(), 1);
+        assert_eq!(ir.model.tessellations[0].triangles(), vec![[0, 1, 2]]);
+    }
+
+    #[test]
+    fn decode_record_reports_invalid_for_out_of_range_slot_and_unclosed_trailing_bytes() {
+        let node = super::CompactNode {
+            at: 0,
+            points: vec![[0.0; 3]; 3],
+            row_of: vec![0, 1, 2],
+            end: 0,
+            sag: 0.0,
+            assumed: false,
+        };
+        let bad_slot = face_51([0, 1, 9]);
+        assert_eq!(
+            super::decode_record(&bad_slot, 0, bad_slot.len(), 1, &node),
+            super::RecordDecode::Invalid
+        );
+        let mut trailing = face_51([0, 1, 2]);
+        trailing.extend_from_slice(&[0xaa, 0xbb]);
+        assert_eq!(
+            super::decode_record(&trailing, 0, trailing.len(), 1, &node),
+            super::RecordDecode::Invalid
+        );
+    }
+
+    #[test]
+    fn decode_record_reports_short_only_when_record_runs_past_rend() {
+        let node = super::CompactNode {
+            at: 0,
+            points: vec![[0.0; 3]; 3],
+            row_of: vec![0, 1, 2],
+            end: 0,
+            sag: 0.0,
+            assumed: false,
+        };
+        let record = face_51([0, 1, 2]);
+        assert_eq!(
+            super::decode_record(&record, 0, record.len() - 2, 1, &node),
+            super::RecordDecode::Short
+        );
+        assert_eq!(
+            super::decode_record(&record, 0, record.len(), 1, &node),
+            super::RecordDecode::Complete(vec![[0, 1, 2]])
+        );
+    }
+
+    #[test]
+    fn emit_node_uses_face_record_ordinal_after_skipped_false_start() {
+        let mut bytes = prefix_count_first(256 * 3, 0x01);
+        bytes.extend(vec![0u8; 256 * 3 * 4]);
+        let mut first = vec![0x30, 0x04, 0x04, 0xff, 0xff, 0x00, 0x00, 0x00, 0x51];
+        first.extend_from_slice(&1u32.to_le_bytes());
+        first.extend_from_slice(&[0x02, 0x00, 0x33, 0x32]);
+        first.extend_from_slice(&[0; 40]);
+        first.extend_from_slice(&[0x00, 0x03, 0x01, 0x01, 0x00]);
+        first.extend_from_slice(&[0; 8]);
+        let push = |out: &mut Vec<u8>, value: u16| out.extend_from_slice(&value.to_be_bytes());
+        push(&mut first, 0);
+        push(&mut first, 1);
+        push(&mut first, 2);
+        push(&mut first, 60);
+        for index in 0..60u16 {
+            let value = match index {
+                0 => 0x0051,
+                24 => 0x0003,
+                _ => 1,
+            };
+            push(&mut first, value);
+        }
+        bytes.extend(first);
+        let mut second = vec![0x30, 0x04, 0x04, 0xff, 0xff, 0x00, 0x00, 0x00, 0x51];
+        second.extend_from_slice(&2u32.to_le_bytes());
+        second.extend_from_slice(&[0x02, 0x00, 0x33, 0x32]);
+        second.extend_from_slice(&[0; 40]);
+        second.extend_from_slice(&[0x00, 0x03, 0x01, 0x00, 0x00]);
+        second.extend_from_slice(&[0; 8]);
+        push(&mut second, 3);
+        push(&mut second, 4);
+        push(&mut second, 5);
+        bytes.extend(second);
+        let mut ir = CadIr::empty();
+        let mut report = report();
+        attach_bytes(&bytes, &mut ir, &mut report);
+        assert!(no_unread_face(&report), "{:?}", report.losses);
+        assert_eq!(ir.model.tessellations.len(), 1);
+        let names = ir.model.tessellations[0]
+            .triangle_groups()
+            .iter()
+            .map(|group| group.source_id.as_deref())
+            .collect::<Vec<_>>();
+        assert_eq!(names, vec![Some("0"), Some("1")]);
+    }
+
+    #[test]
+    fn model_surfaces_bounds_index_prunes_disjoint_nurbs_and_offset_surfaces() {
+        use cadmpeg_ir::geometry::nurbs::{NurbsPoleGrid, NurbsSurface, NurbsSurfaceAxis};
+        use cadmpeg_ir::geometry::procedural_surfaces::ProceduralSurfaceDefinition;
+        use cadmpeg_ir::geometry::surface_payloads::OffsetSurfaceConstruction;
+        use cadmpeg_ir::geometry::{
+            ProceduralSurface, SolvedSurfaceGeometry, Surface, SurfaceGeometry,
+        };
+        use cadmpeg_ir::ids::{ProceduralSurfaceId, SurfaceId};
+        use cadmpeg_ir::math::Point3;
+        use cadmpeg_ir::scalar::FiniteReal;
+
+        let mut ir = CadIr::empty();
+        let axis = || NurbsSurfaceAxis::new(1, vec![0.0, 0.0, 1.0, 1.0], false);
+        let patch = |x0: f64| {
+            let row = |x: f64| vec![Point3::new(x, -5.0, 0.0), Point3::new(x, 5.0, 0.0)];
+            NurbsSurface::new(
+                axis(),
+                axis(),
+                NurbsPoleGrid::Polynomial {
+                    rows: vec![row(x0), row(x0 + 10.0)],
+                },
+                false,
+            )
+            .expect("nurbs patch")
+        };
+        for (index, x0) in [(0, 0.0), (1, 100.0), (2, 200.0)] {
+            ir.geometry.surfaces.push(Surface::new(
+                SurfaceId::mint(format!("catia:test:nurbs#{index}")).expect("surface id"),
+                SurfaceGeometry::Solved(SolvedSurfaceGeometry::Nurbs(patch(x0))),
+            ));
+        }
+        let support = SurfaceId::mint("catia:test:nurbs#support").expect("support id");
+        ir.geometry.surfaces.push(Surface::new(
+            support.clone(),
+            SurfaceGeometry::Solved(SolvedSurfaceGeometry::Nurbs(patch(300.0))),
+        ));
+        let offset_id = SurfaceId::mint("catia:test:offset#0").expect("offset id");
+        ir.geometry.surfaces.push(Surface::new(
+            offset_id.clone(),
+            SurfaceGeometry::Solved(SolvedSurfaceGeometry::Unknown { record: None }),
+        ));
+        ir.geometry
+            .add_procedural_surface(
+                &offset_id,
+                ProceduralSurface::new(
+                    ProceduralSurfaceId::mint("catia:test:offset#proc").expect("proc id"),
+                    ProceduralSurfaceDefinition::Offset(OffsetSurfaceConstruction::neutral(
+                        support,
+                        FiniteReal::new(2.0).expect("offset"),
+                    )),
+                    None,
+                ),
+            )
+            .expect("attach offset");
+        crate::test_support::with_service_context(|ctx| {
+            let surfaces = super::ModelSurfaces::new(ctx, &ir, false).expect("model surfaces");
+            assert!(surfaces.unbounded.is_empty());
+            assert_eq!(surfaces.bounded.len(), 5);
+            let mut last = None;
+            assert!(surfaces
+                .hold(ctx, Point3::new(205.0, 0.0, 0.0), 1e-4, &mut last)
+                .expect("hold nurbs"));
+            assert!(surfaces
+                .hold(ctx, Point3::new(305.0, 0.0, 2.0), 1e-4, &mut last)
+                .expect("hold offset"));
+            assert!(!surfaces
+                .hold(ctx, Point3::new(50.0, 0.0, 0.0), 1e-4, &mut last)
+                .expect("gap 50"));
+            assert!(!surfaces
+                .hold(ctx, Point3::new(150.0, 0.0, 0.0), 1e-4, &mut last)
+                .expect("gap 150"));
+            assert!(!surfaces
+                .hold(ctx, Point3::new(500.0, 0.0, 0.0), 1e-4, &mut last)
+                .expect("gap 500"));
+        });
     }
 
     #[test]
@@ -938,9 +1354,7 @@ mod tests {
 
     #[test]
     fn an_unclosed_record_charges_a_loss_and_emits_no_mesh() {
-        let mut bytes = prefix(9, 0x01);
-        bytes.extend_from_slice(&f32s(&[0.0, 0.0, 0.0, 10.0, 0.0, 0.0, 0.0, 10.0, 0.0]));
-        bytes.extend_from_slice(&face_51([0, 1, 2]));
+        let mut bytes = full_triangle();
         bytes.truncate(bytes.len() - 2);
         let mut ir = CadIr::empty();
         let mut report = report();
@@ -956,10 +1370,7 @@ mod tests {
 
     #[test]
     fn a_count_u8_header_emits_the_same_triangle() {
-        let mut bytes = vec![0x04, 0x04, 0xfd, 0xff, 0xff, 0xff, 0x00, 9];
-        bytes.extend_from_slice(&0.2f32.to_le_bytes());
-        bytes.extend_from_slice(&std::f32::consts::FRAC_PI_4.to_le_bytes());
-        bytes.extend_from_slice(&[0xa5, 0xd4, 0x68, 0x53, 0x01]);
+        let mut bytes = prefix_with_head(&[0x04, 0x04, 0xfd, 0xff, 0xff, 0xff, 0x00, 9], 0.2, 0x01);
         bytes.extend_from_slice(&f32s(&[0.0, 0.0, 0.0, 10.0, 0.0, 0.0, 0.0, 10.0, 0.0]));
         bytes.extend_from_slice(&face_51([0, 1, 2]));
         let mut ir = CadIr::empty();

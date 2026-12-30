@@ -34,7 +34,7 @@ use cadmpeg_ir::design::ops::shared::{
     Alignment, AxisLimits, Bounds, Joint, JointConnector, JointKind, JointMotion, JointOffset,
 };
 use cadmpeg_ir::design::options::{NativeOption, NativeOptions};
-use cadmpeg_ir::design::selection::Anchor;
+use cadmpeg_ir::design::selection::{Anchor, OccurrencePath};
 use cadmpeg_ir::document::CadIr;
 use cadmpeg_ir::ids::{BodyId, OccurrenceId};
 use cadmpeg_ir::math::Vector3;
@@ -48,6 +48,9 @@ use cadmpeg_ir::ExternalDocument;
 use serde_json::{Map, Value};
 
 use super::make;
+use super::motion::{self, KnownJoint, Mechanism, Motions};
+use super::records::Records;
+use super::routes;
 use super::sketch::{self, AxisLine, V3};
 use crate::document::list;
 use crate::loss::SolidcraftLossCode;
@@ -104,6 +107,7 @@ pub(super) struct Outcome {
     /// Whether the `assembly` section is not stated in full.
     pub(super) unread_joints: bool,
     pub(super) grounded: BTreeSet<OccurrenceId>,
+    pub(super) motions: Motions,
 }
 
 /// The transform of a column-major 4×4 matrix. It is absent where the shape, a
@@ -357,9 +361,10 @@ impl Assembly<'_, '_> {
         &mut self,
         document: &Map<String, Value>,
         axes: &ResolvedAxes,
+        records: Option<&Records<'_>>,
     ) -> Result<Outcome, CodecError> {
         let mut outcome = Outcome::default();
-        self.joints(document, axes, &mut outcome)?;
+        self.joints(document, axes, records, &mut outcome)?;
         Ok(outcome)
     }
 
@@ -602,6 +607,7 @@ impl Assembly<'_, '_> {
         &mut self,
         document: &Map<String, Value>,
         axes: &ResolvedAxes,
+        records: Option<&Records<'_>>,
         outcome: &mut Outcome,
     ) -> Result<(), CodecError> {
         let assembly = document.get("assembly");
@@ -627,9 +633,7 @@ impl Assembly<'_, '_> {
                 ))
             })
             .collect();
-        let operand = |origin: &Value| -> Option<(JointConnector, bool)> {
-            let occurrence_id = origin.get("occurrence")?.as_u64()?;
-            let component = *components.get(&occurrence_id)?;
+        let first_path = |occurrence_id: u64| -> Option<(OccurrencePath, bool)> {
             let occurrence = placed.get(&make::occurrence_id(&occurrence_id.to_string()))?;
             let mut repeated = false;
             let path =
@@ -637,8 +641,17 @@ impl Assembly<'_, '_> {
                     repeated |= placements.len() > 1;
                     placements.first().copied()
                 })?;
+            Some((
+                path.into_iter().map(|step| step.id.clone()).collect(),
+                repeated,
+            ))
+        };
+        let operand = |origin: &Value| -> Option<(JointConnector, bool)> {
+            let occurrence_id = origin.get("occurrence")?.as_u64()?;
+            let component = *components.get(&occurrence_id)?;
+            let (path, repeated) = first_path(occurrence_id)?;
             let connector = JointConnector::on_component(
-                Some(path.into_iter().map(|step| step.id.clone()).collect()),
+                Some(path),
                 Anchor::Current,
                 snap_frame(origin, component, axes)?.to_transform(),
             );
@@ -649,6 +662,7 @@ impl Assembly<'_, '_> {
         let mut limits_reordered = 0_usize;
         let mut unresolved = 0_usize;
         let mut unnamed_kind = BTreeSet::new();
+        let mut stated = BTreeMap::new();
         for joint in joints {
             let Some(joint_id) = joint.get("id").and_then(Value::as_u64) else {
                 unresolved += 1;
@@ -683,6 +697,13 @@ impl Assembly<'_, '_> {
             } else {
                 Alignment::Aligned
             };
+            stated.insert(
+                joint_id,
+                KnownJoint {
+                    record: joint,
+                    connectors: [a.clone(), b.clone()],
+                },
+            );
             outcome.joints.push(Feature {
                 name: joint
                     .get("name")
@@ -755,21 +776,48 @@ impl Assembly<'_, '_> {
                     }
                 )));
         }
-        let links = assembly
-            .and_then(|assembly| assembly.get("links"))
-            .and_then(Value::as_array)
-            .map_or(0, Vec::len);
-        let studies = assembly
-            .and_then(|assembly| assembly.get("studies"))
-            .and_then(Value::as_array)
-            .map_or(0, Vec::len);
-        outcome.unread_joints = limits_unread + unresolved + links + studies > 0;
-        if links + studies > 0 {
+        if let (Some(records), Some(assembly)) = (records, assembly.and_then(Value::as_object)) {
+            outcome.motions = Mechanism {
+                records,
+                joints: stated,
+                connector: &|origin| Some(operand(origin)?.0),
+                path: &|occurrence| Some(first_path(occurrence)?.0),
+                wire: &|sketch, curve| {
+                    let is = |record: &&Value, name: &Value| record.get("id") == Some(name);
+                    let feature = list(document, "features")
+                        .iter()
+                        .find(|feature| is(feature, &sketch.into()))?;
+                    let wires = feature.get("sketch")?.get("wires")?.as_array()?;
+                    let wire = wires.iter().find(|wire| is(wire, &curve.into()))?;
+                    let of_part = wire.get("space").and_then(Value::as_str) == Some("component");
+                    let part = feature.get("component").and_then(Value::as_u64);
+                    if of_part && part.is_some_and(|part| part != 0) {
+                        return None;
+                    }
+                    routes::points(wire.get("fit")?).filter(|points| !points.is_empty())
+                },
+            }
+            .decode(assembly);
+        }
+        let undecoded: Vec<&str> = assembly
+            .and_then(Value::as_object)
+            .into_iter()
+            .flatten()
+            .filter(|(name, value)| {
+                let read = name.as_str() == "joints"
+                    || (records.is_some() && motion::MEMBERS.contains(&name.as_str()));
+                !read && value.as_array().is_some_and(|records| !records.is_empty())
+            })
+            .map(|(name, _)| name.as_str())
+            .collect();
+        outcome.unread_joints = limits_unread + unresolved + undecoded.len() > 0;
+        if !undecoded.is_empty() {
             outcome
                 .losses
                 .push(SolidcraftLossCode::AssemblyLinksUndecoded.note(format!(
-                "{links} joint links and {studies} motion studies are retained without decoding"
-            )));
+                    "assembly records are retained without decoding: {}",
+                    undecoded.join(", ")
+                )));
         }
         Ok(())
     }

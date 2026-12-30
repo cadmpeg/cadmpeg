@@ -90,10 +90,14 @@ The `model` records hold `features` (each with `id`, `skipped`, and the
 index of its `state`), `states` (each with its model bodies as runs of
 `[first, count]`), and `model_bodies` (each with its `body` entry, its
 persistent `key`, its `name`, and its `component`). The final state is the
-state of the last feature whose `skipped` is false. At design depth, earlier
-states of non-stateless features decode as evaluations chained back from the
-final state up to the session state-chain depth limit; states beyond that
-limit, or states at model depth, stay in the retained cache
+state of the last feature whose `skipped` is false. Persistent face names
+from each model body's `names.faces` list (when its length matches the
+body's face count) that parse as neutral topological names enter
+`design.names` for the final state and evaluation `delta.names` for earlier
+states, provided every referenced feature exists in that state. At design
+depth, earlier states of non-stateless features decode as evaluations chained
+back from the final state up to the session state-chain depth limit; states
+beyond that limit, or states at model depth, stay in the retained cache
 (`solidcraft/cache.model-undecoded`). A manifest whose `document` is not the
 digest of the `document.json` that the container holds belongs to another
 document.
@@ -180,7 +184,7 @@ separator. `%` is the remainder, and two operands side by side multiply
 definition `name = expression` is worth its expression. A parameter's value
 is its `expr` in its `unit`; a `model` parameter was made by a dimension or a
 feature. CADIR decision: a compound expression over parameters in a field of
-a feature is a parameter that the feature owns.
+a feature or of a joint coupling is a parameter that the feature owns.
 
 ### 3.4 Sketches
 
@@ -304,7 +308,26 @@ definition `two_planes` intersects two resolvable planes along the unit cross
 product `n_a × n_b` of their normals through the intersection point nearest
 the origin, decoding as a neutral datum axis. A `sheet_contour` sweeps an open
 chain of sketch `curves` by a positive `distance`, with optional `thickness`
-and `bend_radius`, decoding as a neutral sheet-metal contour flange. Every
+and `bend_radius`, decoding as a neutral sheet-metal contour flange.
+
+A `cell_grid` repeats cells inside the closed `profiles` of its `sketch`,
+with an inner loop as a keep-out. `shape` is `hexagon`, `square`, `triangle`,
+`circle`, `polygon` (of `sides`), or `voronoi` (with a `seed`, an
+`irregularity`, and a `corner_radius`). `size` is the diameter of the
+inscribed circle, or the side of a square. `web` is the wall between cells,
+and `dot_grid` the lattice of circles and polygons, `hexagonal` or `square`.
+A `cell_sketch` takes the place of `shape` and is repeated at `pitch_x` and
+`pitch_y`. `clip` is `snap` (the default, moved inward by `snap_inset` lattice
+lines), `whole`, or `free`, and `keepout_clip` is the same for the keep-outs.
+`mode` is `cut` or `raised`. `depth`, `direction`, and `through_all` are those
+of an extrude. A `living_hinge` cuts rows of slots of `slot_length` and
+`slot_width`, `bridge` apart in a row and `row_spacing` between rows, and its
+`clip` is `run_out` (the default), `shorten`, or `whole`. A `finger_joint`
+cuts its two `bodies` along their intersection into `count` fingers. A
+`tab_slot` adds tabs to the bodies of `tab_plates` and cuts slots in those of
+`slot_plates`. Its `relief` is `dogbone` or `tbone` for a cutter of
+`bit_diameter`. These decode as `CellField`, `LivingHinge`, and `PlateJoint`
+operations. Every
 model parameter that a feature made is listed in its `param_names`.
 
 ### 3.6 Sketch constraints
@@ -340,8 +363,8 @@ is absent or has another form states no placement. An occurrence whose
 contain itself, is not placed (`solidcraft/assembly.occurrence-unplaced`).
 The geometry of an occurrence stays in the component's frame, so two
 occurrences of one component share its bodies. A `grounded` occurrence does
-not move. The `assembly` section holds the `joints`, the `links` between
-them, and the motion `studies`.
+not move. The `assembly` section holds the `joints` and the records of
+[section 3.15](#315-links-motion-and-contact).
 
 A joint mates the frame `a` of one occurrence to the frame `b` of another. A
 snap names a frame: `frame` (an `origin`, a `z` axis, and an `x` axis),
@@ -416,18 +439,48 @@ written components that a feature makes. The names that an import states are
 certain and cause no report where no other feature changes a body and no
 `new_body` comes before the import; suppressed features do not count there. The
 writer counts no copy that a pattern or a move makes, and gives no such report
-where it writes one before the rollback position.
+where it writes one before the rollback position. A part beside an external
+document that no occurrence places is an exception: the writer gives the report
+where another feature, or a pattern that joins its instances, can also make
+bodies that it does not count. It reports
+`solidcraft/writer.feature-bodies-assumed` for such a part, where a feature can
+make the bodies that the writer does not count. The count for this report
+includes a rolled-back `new_body`.
 
 ### 3.9 Presentation and application data
 
 `materials` maps a body name to a material name, and `user_materials` lists
 the user's materials with a `density` in g/cm³ and an `appearance`. `visibility`
 lists the `hidden_bodies` by name and the `hidden_occurrences` by path of
-occurrence ids, with other hidden and shown sets. A named view is an orbit
+occurrence ids, with other hidden and shown sets. CADIR decision: the
+writer does not state a hidden state where a step of its path has no record or
+is not resolved. It reports `solidcraft/writer.hidden-occurrence-omitted`, except
+where a suppressed occurrence, or one inside a component that only suppressed
+occurrences reach, gives the state. A named view is an orbit
 camera: its eye is `target` moved back by `distance` along `(-sin yaw cos
-pitch, -cos yaw cos pitch, sin pitch)`, and an `fov` of 0 is orthographic.
+pitch, -cos yaw cos pitch, sin pitch)`, and an `fov` of 0 is orthographic,
+with an image height of 0.8 times `distance`. `roll` turns the image about the
+line of sight. `up` is `z` or `y`, and a `frame` of a `front` and a `top`
+direction takes its place. `named_views` lists the views, and `home_view` is
+the one that the design returns to. `saved_sections` lists sections, each with
+a `name`, up to six `planes`, and a `hatch`. A plane has an `origin`, a
+`normal` that points to the hidden side, a `hidden` switch that turns the
+plane off, and a `slice` thickness. Each view and section is a `SavedView`. A
+record that states no camera and no section that reads stays in the retained
+section, and `solidcraft/document.view-undecoded` names it. CADIR decision: the
+writer states each camera with `up` `z` and no `frame`, which is the same
+camera.
+
+A `physical_card` of a user material is its data sheet: a `schema_version`, a
+`designation`, a `family`, `sources`, and `properties`. A property has its
+`data` (one of 21 kinds, tagged by `kind`), its `conditions`, a `basis`, and
+the `source_id` of its source. Values are in SI units. It decodes as the
+`data` of the physical material, densities in kg/mm³ and thicknesses in
+millimetres. A part that does not read stays in the retained section, and
+`solidcraft/appearance.material-data-undecoded` names it.
+
 The sections `metadata`, `plugin_data`, `render`, `favorites`,
-`browser_groups`, `browser_order`, `configs`, `plastic`,
+`browser_groups`, `browser_order`, `plastic`,
 `sheet`, `parts`, `text_params`, `param_comments`, `print_faces`,
 `body_components`, `body_offsets`, `reserved_body_names`,
 `deleted_feature_names`, `notes`, `canvases`, and `point_clouds`
@@ -525,3 +578,125 @@ the joints their `offset_xy`. A change it does not read is named by a loss.
 A design listing any other change, or a format past 87, is
 `solidcraft:unknown`: the decoder reads it with the grammar of its format, or
 of format 87, and charges `solidcraft/source.dialect-unverified`.
+
+### 3.15 Links, motion, and contact
+
+A coordinate of a joint is named by the joint's id and an `index` into its
+`values`. CADIR decision: a neutral joint coordinate starts where the two
+frames meet, so it is the stored value plus the joint's `angle` for a turn and
+plus its `offset` for a slide. The decoder states every value below so, and
+the writer takes the amount off again.
+
+A `link` drives coordinate `ib` of joint `b` by coordinate `ia` of joint `a`:
+`b = ratio * a + offset`. A `coupling` states the mechanism behind the link: a
+`gear` with the radii `ra` and `rb`, a `rack_pinion` with a `radius`, a `screw` with a `pitch`, or a `cam` with a `profile`, a `follower`,
+and the `lift` at equal steps of one turn. Each link is a `Joint` feature of
+the joints' group with a `Coupling` that picks the two joints. A link without
+a `coupling` is `Linear`. A `rack_pinion` is stated from the pinion to the
+rack, whichever is `a`. Where a screw couples the two coordinates of one
+`cylindrical` joint, the feature has that joint's connectors and picks none.
+
+A study has `steps`, `keys`, `configs`, and `params`. An entry of `keys` names
+a coordinate and lists `points` of a step and a value, with `easings` (`linear`,
+`ease_in`, `ease_out`, `ease_in_out`, `step`) or `curves` (formulas in `t`)
+between them, and `exprs` that give the values. A trace names the 3D curve
+`wire` of `sketch` that holds the path of a `point` of the part at
+`occurrence`, under a `motion` along one `joint` coordinate or a `study`. The
+curve is a member of the sketch's `wires`, and its `fit` points are the
+`positions` of the trace.
+
+`contact_sets` lists occurrences that stop each other, and
+`contact_all` is a set of every part. A set applies where `contact_enabled` is
+true and the set is not `suppressed`. `intended_contacts` lists pairs of
+occurrences or bodies that touch by design, each with a `reason`.
+
+A record that does not read stays in the retained document, and
+`solidcraft/assembly.motion-undecoded` names it. A study does not read where one
+of its keys names a joint, a configuration, or a parameter that does not read. A
+cam link without a `lift` has a lift that is not computed. The other members of the
+section (`origins`, `exploded`, `rigid_groups`, `item_numbers`, `poses`,
+`mirrors`) have no neutral form here, and
+`solidcraft/assembly.links-undecoded` names them.
+
+### 3.16 Welds
+
+`welds` lists the welds, each with an `id`, a `number`, an optional `label`
+that is shown in its place, `settings`, and a `suppressed` flag.
+`weld_sequence` lists weld ids in the order of welding, and `weld_bodies`
+pairs a weld with a feature that holds a copy of its bead.
+
+`weld_type` is `fillet`, `butt`, `edge`, `plug`, `spot`, `seam`, `stud`,
+`surfacing`, or `tack`. A `butt` weld has a `groove`, a `penetration`, and a
+`root`. `picks` groups what the weld runs along by role (`line`, `groove`,
+`point`, `hole`, `ring`, `area`, `backing`, `start`). A pick is a `point`, or a
+point on an `edge` or a `face` of `body` with its persistent `name`. A `path` of
+sketch curves takes the place of the picks. `size` has these keys, in
+millimetres:
+
+| Key | Size |
+| --- | --- |
+| `a` | Throat. |
+| `z`, or `z1` and `z2` | Leg, or the two legs. |
+| `s` | Depth of penetration. |
+| `h`, `h2` | Height of the reinforcement, and of the second half. |
+| `d`, `w`, `t` | Diameter, width, thickness. |
+| `l`, `e`, `n` | Length, pitch, and count of the elements. |
+| `o` | Inset of a row of spots. |
+
+`side` is the side of the symbol's arrow that the settings state. `both_sides`
+puts the weld on the other side too, as `other_side` states it or equal.
+`spans` and `staggered` state an intermittent weld, `extent` a start and a
+length, `ends` and `last_end` the ends, `corners` the turn at a corner, and
+`passes` the passes of each layer. `process`, `position`, `quality`, `wps`,
+`filler`, `treatment`, `density` (kg/m³), and `ndt` (percent by method) state
+the procedure.
+
+CADIR decision: an absent `penetration` is full, an absent `root` as welded,
+an absent `face` convex, and an absent `ends` square, as the format's defaults
+state. The path is an operand of the role `solidcraft:path`. A setting without
+a neutral field is a native option, and one that only selects how the weld is
+drawn is a source setting. A weld that does not read stays in the retained
+section, and `solidcraft/history.weld-undecoded` names it.
+
+A document refuses a weld whose settings do not fit its type. An `angle`, a
+`root_face`, and a `root_radius` belong to a weld with a `path`, and partial
+penetration needs an `s`. The writer leaves out a setting that a document
+refuses, or the weld where its type or sizes do not fit, and reports it with
+`solidcraft/writer.weld-omitted`.
+
+### 3.17 Cable routes
+
+A route has an `id`, a `name`, an `od` or a `section` of kind `ribbon` with a
+`width` and a `thickness`, `anchors`, and the `lengths` of its spans. An anchor
+has the `point` in the frame of the part at the path `occurrence`, a bend
+`radius`, the flags `round` and `slides`, a `direction`, and the `normal` of a
+ribbon's face. `component` repeats the component of the last occurrence.
+`lengths` that do not have one length for each span stay a native option of the
+route. `accepted` holds the `spans`, `anchors`, and `directions` of the shape that the
+user accepted. A route that does not read stays in the retained section, and
+`solidcraft/history.cable-route-undecoded` names it.
+
+### 3.18 Configuration rules
+
+`configs` holds a table (`columns`, `rows`) and `rules`. A rule has a `name`,
+`enabled`, `enforce_on_edit`, a `condition`, and an `effect`. A condition is
+`always`, `all`, `any`, `not`, a `parameter` comparison (`eq`, `ne`, `lt`,
+`le`, `gt`, `ge`), or a `suppression` test. An effect is `drive_parameter`,
+`drive_suppression`, `parameter_range`, or `allow_parameter_values`. The rules
+decode as the `ConfigurationRules` of the root's scope. The table and the
+other members stay in the retained section, and
+`solidcraft/history.configuration-undecoded` names them.
+
+### 3.19 Writing these records
+
+The writer numbers welds, routes, studies, and contact sets from 1 in the
+order of the document, and joints and links after the features. A record that
+a design document cannot hold is left out whole or in part, and one loss of
+its kind names each part: `solidcraft/writer.weld-omitted`,
+`solidcraft/writer.cable-route-omitted`,
+`solidcraft/writer.configuration-rule-omitted`,
+`solidcraft/writer.motion-omitted`, `solidcraft/writer.view-omitted`, or
+`solidcraft/writer.material-data-omitted`. A design document has these records
+in its root component only. It has no table of configurations that a study's
+key could name in what this writer states, no duration of a step, and no
+one-ended range.

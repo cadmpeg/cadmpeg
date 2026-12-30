@@ -749,6 +749,65 @@ fn dummy_fast_pattern_and_body_pattern_read_name_relative_slots() {
 }
 
 #[test]
+fn a_wrapper_group_takes_the_place_of_its_carrier_in_the_predecessor_chain() {
+    use crate::layout::{feature_predecessor, pattern_group};
+    use crate::test_support::{
+        cluster_and_map, document, part_body_with_profile, type_table, Object,
+    };
+    let object = |id, form, body| Object {
+        id,
+        form,
+        flags: 0,
+        body,
+    };
+    for carrier_fn in ["JMFastPatternFunction", "JMBodyPatternFunction"] {
+        let mut wrapper = dummy_wrapper_body("Occ12", 12, 10);
+        let slot = pattern_group::FAST_PATTERN_PART - 8;
+        wrapper[slot..slot + 4].copy_from_slice(&12_u32.to_le_bytes());
+        let mut carrier = part_body_with_profile(carrier_fn, 68, 101);
+        let previous = carrier.len() - 72 + feature_predecessor::PREVIOUS;
+        carrier[previous..previous + 4].copy_from_slice(&10_u32.to_le_bytes());
+        let mut objects = vec![
+            object(1, 0, vec![0; 8]),
+            object(2, 0, vec![0; 8]),
+            object(3, 0, vec![0; 8]),
+            object(
+                10,
+                1,
+                part_body_with_profile("JMProtrusionFunction", feature_predecessor::PREVIOUS, 0),
+            ),
+            object(11, 2, wrapper),
+            object(12, 1, carrier),
+        ];
+        objects.extend(pattern_profile_for_doc(4, PI / 2.0));
+        objects.sort_by_key(|object| object.id);
+        let (cluster, map) = cluster_and_map(&objects);
+        let result = decode(document(&[
+            ("PSMcluster0", cluster),
+            ("PSMspacemap/0x00000000", map),
+            ("PSMclustertable", crate::test_support::cluster_table(&[0])),
+            (
+                "PSMtypetable",
+                type_table(&dressup_pattern_classes(""), &[]),
+            ),
+        ]));
+        assert_seed(pattern(&result));
+        let ids: Vec<_> = result
+            .ir()
+            .design
+            .features
+            .iter()
+            .map(|feature| feature.id.clone())
+            .collect();
+        assert!(ids.contains(&feature_id(11)), "{carrier_fn}: {ids:?}");
+        assert!(!ids.contains(&feature_id(12)), "{carrier_fn}: {ids:?}");
+        let all_codes = codes(&result);
+        assert!(all_codes.contains(&"feature.chain-assumed".to_owned()));
+        assert!(!all_codes.contains(&"feature.pattern-unread".to_owned()));
+    }
+}
+
+#[test]
 fn smart_pattern_reads_profile_driver_and_rejects_mismatch_or_curve_driver() {
     use crate::test_support::{
         cluster_and_map, document, navigator_body, part_body, type_table, Object,

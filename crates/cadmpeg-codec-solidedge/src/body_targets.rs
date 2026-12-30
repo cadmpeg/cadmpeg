@@ -10,9 +10,12 @@ use cadmpeg_ir::document::CadIr;
 use cadmpeg_ir::report::loss::LossNote;
 
 use crate::body_records::{BodyRecords, DesignBody, RecordedBody};
-use crate::feature_list::{feature_id, Kind, Listed, EXTRUDE_FUNCTION, INTERSECTION_FUNCTION};
+use crate::feature_list::{
+    feature_id, feature_indices, Kind, Listed, EXTRUDE_FUNCTION, INTERSECTION_FUNCTION,
+};
 use crate::loss::SolidEdgeLossCode;
 
+pub(crate) mod recorded;
 pub(crate) mod unrecorded;
 
 pub(crate) fn project(
@@ -29,6 +32,7 @@ pub(crate) fn project(
         vec![false; listed.len()]
     };
     let record = record.filter(|record| one_design_body && holds_one_body(listed, record));
+    let features = feature_indices(&ir.design.features);
     let mut assumed = 0_usize;
     for (position, (entry, single)) in listed.iter().zip(proved).enumerate() {
         let recorded = !single
@@ -42,15 +46,10 @@ pub(crate) fn project(
         if !(single || recorded || copied.is_some()) || entry.suppressed.is_none() {
             continue;
         }
-        let Some(feature) = ir
-            .design
-            .features
-            .iter_mut()
-            .find(|f| f.id == feature_id(entry.object))
-        else {
+        let Some(&index) = features.get(&feature_id(entry.object)) else {
             continue;
         };
-        if let Some(targets) = targets_of(&mut feature.definition.operation) {
+        if let Some(targets) = targets_of(&mut ir.design.features[index].definition.operation) {
             if let Some(copied) = copied {
                 *targets = Some(copied);
                 losses.push(SolidEdgeLossCode::FeatureBooleanTargetAssumed.note(
@@ -111,7 +110,7 @@ fn targets_of(operation: &mut FeatureOperation) -> Option<&mut Option<Targets>> 
 
 fn holds_one_body(listed: &[Listed], record: &DesignBody) -> bool {
     effects_after_first(listed).is_some_and(|(first, effects)| {
-        listed[first].object == record.creator
+        Some(listed[first].object) == record.creator
             && effects
                 .iter()
                 .skip(first + 1)

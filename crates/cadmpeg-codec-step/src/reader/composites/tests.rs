@@ -554,3 +554,33 @@ fn a_usage_outside_the_layup_that_no_root_reaches_is_unreadable() {
         cycle.map(|_| cadmpeg_ir::unknown::part::Cause::Unreadable.kind())
     );
 }
+
+#[test]
+fn complex_styled_item_of_a_ply_is_withheld_with_its_shape() {
+    let mut records = Records::new();
+    let (composite, [ply, _]) = records.composite_part("PART");
+    let solid = records.solid(10.0);
+    let shape = records.brep(&[solid]);
+    records.shape(composite.definition, shape);
+    let ply_solid = records.solid(1.0);
+    let ply_shape = records.brep(&[ply_solid]);
+    records.shape(ply.definition, ply_shape);
+    let style = records.add("PRESENTATION_STYLE_ASSIGNMENT(())");
+    let styled = records.add(&format!(
+        "(REPRESENTATION_ITEM('') STYLED_ITEM((#{style}),#{ply_solid}))"
+    ));
+    let source = format!(
+        "ISO-10303-21;HEADER;FILE_DESCRIPTION(('test'),'2;1');FILE_NAME('test','2026-07-14T00:00:00',('cadmpeg'),('cadmpeg'),'cadmpeg-step','','');FILE_SCHEMA(('AP242_MANAGED_MODEL_BASED_3D_ENGINEERING_MIM_LF'));ENDSEC;DATA;{}ENDSEC;END-ISO-10303-21;",
+        records.text
+    );
+    crate::test_support::with_service_context(source.as_bytes(), |bytes, ctx| {
+        let (exchange, _) = crate::parse::parse_inner(bytes, ctx).expect("parse");
+        let composites = super::find(&exchange, ctx)
+            .expect("find composites")
+            .expect("composite layup");
+        assert!(
+            composites.withheld.contains(&styled),
+            "complex STYLED_ITEM #{styled} should be withheld with #{ply_solid}"
+        );
+    });
+}

@@ -2,7 +2,7 @@ use super::{
     admitted_scalar_body, compact_inline_frame, decode_in_lane, decode_in_pcurve_lane,
     decode_in_row_lane, decode_in_surface_row_lane, decode_in_torus_row_lane,
     decode_plane_support_lane_variants, decode_plane_support_local_system, CompactFrameAxes,
-    ScalarCache, POSITIONAL_SLOT_TABLE_WIDTH,
+    PlaneSupportFrameLayout, ScalarCache, POSITIONAL_SLOT_TABLE_WIDTH,
 };
 
 fn with_depth_limit<T>(
@@ -240,8 +240,9 @@ fn compact_frames_carry_a_right_handed_orthonormal_basis() {
         for reference_sign in [1.0, -1.0] {
             for axis_sign in [1.0, -1.0] {
                 let values = compact_inline_frame(axes, reference_sign, axis_sign);
-                let axis = axes.axis().index();
-                let reference = axes.reference().index();
+                let (axis, reference) = axes.axes();
+                let axis = axis.index();
+                let reference = reference.index();
                 assert_eq!(values[reference], reference_sign);
                 assert_eq!(values[6 + axis], axis_sign);
                 let second: [f64; 3] = match values[3..6].try_into() {
@@ -562,4 +563,138 @@ fn rotation_plane_prefix_reads_dict_direction_columns_including_59_and_a4() {
     let mut bad = body_a4;
     bad[1] ^= 0xff;
     assert!(rotation_plane_prefix(&bad, &cache).is_none());
+}
+
+#[test]
+fn plane_support_compact_matrix_columns_read_constant_replacement_origin() {
+    let body = [
+        0x18, 0x10, 0x18, 0xb9, 0xa0, 0x9e, 0x66, 0x7f, 0x3b, 0xcc, 0x18, 0xb9, 0xa0, 0x9e, 0x66,
+        0x7f, 0x3b, 0xcc, 0x71, 0xa0, 0x9e, 0x66, 0x7f, 0x3b, 0xcc, 0x18, 0xb9, 0xa0, 0x9e, 0x66,
+        0x7f, 0x3b, 0xcc, 0x2e, 0x31, 0xff, 0x2e, 0x00, 0xcc, 0x00, 0x0c, 0xa0,
+    ];
+    let (slots, layout) = crate::decode::with_service_context(|ctx| {
+        decode_plane_support_local_system(ctx, &body, &ScalarCache::default(), &mut Vec::new())
+    })
+    .expect("decode the compact matrix-column plane support")
+    .expect("complete frame");
+    assert_eq!(layout, PlaneSupportFrameLayout::MatrixColumns);
+    let values = slots.get();
+    assert!((values[9] - 18.0).abs() < 1.0e-12);
+    assert!((values[10] - 2.1).abs() < 1.0e-12);
+    assert_eq!(values[11].to_bits(), 0x3fb9_9999_9999_99a0);
+
+    let mut zero_origin_body = body[..39].to_vec();
+    zero_origin_body.push(0x18);
+    let (zero_slots, zero_layout) = crate::decode::with_service_context(|ctx| {
+        decode_plane_support_local_system(
+            ctx,
+            &zero_origin_body,
+            &ScalarCache::default(),
+            &mut Vec::new(),
+        )
+    })
+    .expect("decode the compact matrix-column plane support with a zero origin")
+    .expect("complete zero-origin frame");
+    assert_eq!(zero_layout, PlaneSupportFrameLayout::MatrixColumns);
+    assert_eq!(&zero_slots.get()[..9], &values[..9]);
+    assert_eq!(zero_slots.get()[11], 0.0);
+}
+
+#[test]
+fn trailing_rank_reflected_plane_support_accepts_sub_tolerance_rounding() {
+    let push_28 = |out: &mut Vec<u8>, value: f64| {
+        let raw = value.to_be_bytes();
+        assert_eq!(raw[0], 0x3f);
+        out.push(0x28);
+        out.extend_from_slice(&raw[1..]);
+    };
+    let y = 0.6_f64;
+    let z = 0.8_f64;
+    let mut body = vec![0x18];
+    push_28(&mut body, y);
+    push_28(&mut body, z);
+    body.push(0x18);
+    push_28(&mut body, z + 1.0e-12);
+    push_28(&mut body, y - 1.0e-12);
+    body.extend_from_slice(&[0x18, 0x18, 0xe4, 0x18, 0x18, 0x18]);
+    let (slots, layout) = crate::decode::with_service_context(|ctx| {
+        decode_plane_support_local_system(ctx, &body, &ScalarCache::default(), &mut Vec::new())
+    })
+    .expect("decode trailing-rank reflected plane support")
+    .expect("sub-tolerance rounding must be admitted");
+    assert_eq!(layout, PlaneSupportFrameLayout::SupportTriples);
+    assert!((slots.get()[1] - y).abs() < 1.0e-12);
+    assert!((slots.get()[2] - z).abs() < 1.0e-12);
+    assert_eq!(slots.get()[6], 0.0);
+    assert!((slots.get()[7] - z).abs() < 1.0e-12);
+    assert!((slots.get()[8] + y).abs() < 1.0e-12);
+
+    // A discrepancy beyond EPS_SUPPORT_FRAME_AGREEMENT must still be rejected.
+    let mut bad = vec![0x18];
+    push_28(&mut bad, y);
+    push_28(&mut bad, z);
+    bad.push(0x18);
+    push_28(&mut bad, z + 1.0e-6);
+    push_28(&mut bad, y - 1.0e-6);
+    bad.extend_from_slice(&[0x18, 0x18, 0xe4, 0x18, 0x18, 0x18]);
+    assert!(crate::decode::with_service_context(|ctx| {
+        decode_plane_support_local_system(ctx, &bad, &ScalarCache::default(), &mut Vec::new())
+    })
+    .expect("decode out-of-tolerance trailing-rank reflected plane")
+    .is_none());
+}
+
+#[test]
+fn plane_support_rejects_non_orthogonal_primary_frame() {
+    let push_28 = |out: &mut Vec<u8>, value: f64| {
+        let raw = value.to_be_bytes();
+        assert_eq!(raw[0], 0x3f);
+        out.push(0x28);
+        out.extend_from_slice(&raw[1..]);
+    };
+    // Compact 0x0f prefix with parallel (non-orthogonal) support triples.
+    let mut compact_body = vec![0x0f];
+    push_28(&mut compact_body, 0.8);
+    push_28(&mut compact_body, 0.6);
+    compact_body.push(0x18);
+    push_28(&mut compact_body, 0.8);
+    push_28(&mut compact_body, 0.6);
+    compact_body.extend_from_slice(&[0x18, 0x18, 0x18, 0x18, 0x18, 0x18]);
+    let compact = crate::decode::with_service_context(|ctx| {
+        decode_plane_support_local_system(
+            ctx,
+            &compact_body,
+            &ScalarCache::default(),
+            &mut Vec::new(),
+        )
+    })
+    .expect("compact non-orthogonal decode");
+    assert!(
+        compact.is_none(),
+        "compact prefix must not return an invalid frame: {:?}",
+        compact.map(|(_, l)| l)
+    );
+
+    // Non-compact prefix with zero valid lane variants.
+    let mut non_compact = Vec::new();
+    push_28(&mut non_compact, 0.8);
+    push_28(&mut non_compact, 0.6);
+    non_compact.push(0x18);
+    push_28(&mut non_compact, 0.8);
+    push_28(&mut non_compact, 0.6);
+    non_compact.extend_from_slice(&[0x18, 0x18, 0x18, 0x18, 0x18, 0x18, 0x18]);
+    let fallback = crate::decode::with_service_context(|ctx| {
+        decode_plane_support_local_system(
+            ctx,
+            &non_compact,
+            &ScalarCache::default(),
+            &mut Vec::new(),
+        )
+    })
+    .expect("non-compact non-orthogonal decode");
+    assert!(
+        fallback.is_none(),
+        "zero-variant fallback must not return an invalid frame: {:?}",
+        fallback.map(|(_, l)| l)
+    );
 }

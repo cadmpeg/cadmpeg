@@ -9,7 +9,9 @@ use cadmpeg_ir::geometry::nurbs::NurbsCurve;
 use cadmpeg_ir::unknown::part::Cause;
 
 use cadmpeg_asm::brep::given_up::WithheldRecord;
-use cadmpeg_asm::brep::{decode_with_header, inspect_with_header, AsmBrep, DecodePurpose};
+use cadmpeg_asm::brep::{
+    decode_with_header, inspect, AsmBrep, DecodeOptions, DecodePurpose, SubtypeSource,
+};
 use cadmpeg_asm::history::FramedSpan;
 use cadmpeg_asm::kernel_header::{BinaryHeader, KernelFamily};
 use cadmpeg_asm::nurbs::proc_curve::procedural_curve_resolving_refs;
@@ -160,12 +162,16 @@ pub(crate) fn inspect_kernel_carrier(
     header: &BinaryHeader,
 ) -> Result<AsmBrep, CodecError> {
     let solved = frame_kernel_records(scratch, carrier, header)?;
-    inspect_with_header(
+    inspect(
         scratch,
         &solved.records,
-        Some(&header.metadata),
-        &carrier.record_stream(),
-        cadmpeg_asm::asm_format!("inventor"),
+        DecodeOptions {
+            header: Some(&header.metadata),
+            source_bytes: None,
+            subtypes: SubtypeSource::Auto,
+            stream: &carrier.record_stream(),
+            format: cadmpeg_asm::asm_format!("inventor"),
+        },
     )
 }
 
@@ -292,11 +298,6 @@ fn parse_carrier_layout<'a>(
     segment_version_major: u8,
 ) -> Result<ActiveCarrier<'a>, CodecError> {
     let bytes = payload.window();
-    if bytes.len() < carrier_header::LEN {
-        return Err(CodecError::Malformed(
-            "truncated Inventor kernel-carrier record".into(),
-        ));
-    }
     // The segment major versions whose records store class-offset words store
     // the same words in the carrier head: the head is the plain head with one
     // word inserted before `header_value` and one before `schema`, so the
@@ -362,9 +363,14 @@ fn parse_carrier_layout<'a>(
             "Inventor kernel-carrier schema is unsupported",
         ));
     }
-    if bytes.len() < layout.header_len + layout.footer_len {
-        return Err(CodecError::Malformed(
-            "truncated Inventor kernel-carrier record".into(),
+    let needed = layout
+        .header_len
+        .checked_add(layout.footer_len)
+        .ok_or_else(|| CodecError::malformed("Inventor kernel-carrier layout length overflows"))?;
+    if bytes.len() < needed {
+        return Err(CodecError::truncated(
+            payload.location_at(payload.start() + bytes.len()),
+            "kernel carrier",
         ));
     }
     let carrier_end = bytes.len() - layout.footer_len;
@@ -556,6 +562,22 @@ mod tests {
             .as_ref()
             .map_err(|detail| CodecError::Malformed(detail.clone()))?;
         Ok(decode_kernel_carrier(ctx, carrier, header)?)
+    }
+
+    #[test]
+    fn parse_carrier_reports_truncated_location_on_short_payload() {
+        let full = carrier_fixture(b"ASM BinaryFile4 synthetic", 18);
+        for len in [4, 14] {
+            let slice = &full[..len];
+            with_view(slice, |view| {
+                let err = parse_carrier(view, &cadmpeg_ir::identity_key!("token"), 7, 100, 18)
+                    .expect_err("truncated carrier");
+                assert!(
+                    matches!(err, CodecError::Truncated { .. }),
+                    "len {len}: expected Truncated, got {err:?}"
+                );
+            });
+        }
     }
 
     #[test]

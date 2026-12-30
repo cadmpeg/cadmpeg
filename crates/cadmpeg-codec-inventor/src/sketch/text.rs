@@ -163,14 +163,7 @@ fn parse_text(
     expect_u32(cursor, 0, "text reserved 0")?;
     let code_unit_count = cursor.u32("text code-unit count")?;
     expect_u32(cursor, 1, "text style count")?;
-    let font_scale_bytes = cursor.take(4, "text font scale")?;
-    let font_scale = View::f32_le_at(font_scale_bytes, 0)
-        .ok_or_else(|| CodecError::malformed("Inventor sketch text font scale is truncated"))?;
-    if !font_scale.is_finite() {
-        return Err(CodecError::malformed(
-            "Inventor sketch text font scale is not finite",
-        ));
-    }
+    let _font_scale = cursor.f32("text font scale")?;
     if cursor
         .take(TEXT_RESERVED_ZERO_LEN, "text reserved zeros")?
         .iter()

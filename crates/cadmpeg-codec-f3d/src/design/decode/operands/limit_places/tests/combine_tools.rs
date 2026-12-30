@@ -2,9 +2,10 @@
 //! The entity and the places that a `Combine` tool without a recipe stores.
 
 use super::super::combine_tools::{DIRECT_SELECTION_TYPE_GUID, IDENTITY_TYPE_GUID};
-use super::super::{Reader, PATH_WRAPPER_TYPE_GUID};
+use super::super::Reader;
 use super::{header, locator_at, reference, ASSET, COMPONENT, KEYS, ROOT, SCOPE};
 use crate::design::decode::body_consumers::OPERAND_GROUP_TYPE_GUID;
+use crate::design::decode::occurrence_path::PATH_WRAPPER_TYPE_GUID;
 use crate::metastream::IndexedRecordOffsets;
 use crate::test_support::lp_utf16;
 use cadmpeg_f3d_native::records::feature::assembly::TYPED_OCCURRENCE_PATH_TYPE_GUID;

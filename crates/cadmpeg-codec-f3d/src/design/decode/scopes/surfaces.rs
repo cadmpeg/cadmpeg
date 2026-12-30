@@ -593,11 +593,6 @@ struct SurfaceBoundaryTail {
     ordinal_copy: usize,
     second_next_reference: usize,
     flag_prefix: Option<usize>,
-    variant: usize,
-    closing_flag: usize,
-    next_reference: usize,
-    zero_byte: usize,
-    scope_reference: usize,
 }
 
 const SURFACE_BOUNDARY_TAILS: [SurfaceBoundaryTail; 2] = [
@@ -613,11 +608,6 @@ const SURFACE_BOUNDARY_TAILS: [SurfaceBoundaryTail; 2] = [
         ordinal_copy: tail_88::ORDINAL_COPY,
         second_next_reference: tail_88::SECOND_NEXT_REFERENCE,
         flag_prefix: Some(tail_88::FLAG_PREFIX),
-        variant: tail_88::VARIANT,
-        closing_flag: tail_88::CLOSING_FLAG,
-        next_reference: tail_88::NEXT_REFERENCE,
-        zero_byte: tail_88::ZERO_BYTE,
-        scope_reference: tail_88::SCOPE_REFERENCE,
     },
     SurfaceBoundaryTail {
         len: tail_87::LEN,
@@ -631,11 +621,6 @@ const SURFACE_BOUNDARY_TAILS: [SurfaceBoundaryTail; 2] = [
         ordinal_copy: tail_87::ORDINAL_COPY,
         second_next_reference: tail_87::SECOND_NEXT_REFERENCE,
         flag_prefix: None,
-        variant: tail_87::VARIANT,
-        closing_flag: tail_87::CLOSING_FLAG,
-        next_reference: tail_87::NEXT_REFERENCE,
-        zero_byte: tail_87::ZERO_BYTE,
-        scope_reference: tail_87::SCOPE_REFERENCE,
     },
 ];
 
@@ -713,6 +698,19 @@ fn exact_surface_boundary_group(
     role: DesignOperandRole,
     scope_record_index: u32,
 ) -> Option<(u32, u64, cadmpeg_ir::scalar::PositiveReal, u64)> {
+    const _: () = assert!(
+        tail_88::SECOND_NEXT_REFERENCE + 11 == tail_88::FLAG_PREFIX
+            && tail_88::FLAG_PREFIX + 1 == tail_88::VARIANT
+            && tail_88::VARIANT + 1 == tail_88::CLOSING_FLAG
+            && tail_88::CLOSING_FLAG + 1 == tail_88::NEXT_REFERENCE
+            && tail_88::NEXT_REFERENCE + 11 == tail_88::ZERO_BYTE
+            && tail_88::ZERO_BYTE + 1 == tail_88::SCOPE_REFERENCE
+            && tail_87::SECOND_NEXT_REFERENCE + 11 == tail_87::VARIANT
+            && tail_87::VARIANT + 1 == tail_87::CLOSING_FLAG
+            && tail_87::CLOSING_FLAG + 1 == tail_87::NEXT_REFERENCE
+            && tail_87::NEXT_REFERENCE + 11 == tail_87::ZERO_BYTE
+            && tail_87::ZERO_BYTE + 1 == tail_87::SCOPE_REFERENCE
+    );
     let tail = start
         .checked_add(25)?
         .checked_add(member_record_indices.len().checked_mul(11)?)?;
@@ -720,7 +718,6 @@ fn exact_surface_boundary_group(
         .iter()
         .find(|layout| tail.checked_add(layout.len) == Some(end))?;
     let (class_tag, after_tag) = lp_ascii_filtered_view(bytes, start, 3..=3, u8::is_ascii_digit)?;
-    let flag = |at: usize| bytes.get(tail + at).is_some_and(|value| *value <= 1);
     let ordinal = View::u32_le_at(bytes, tail + layout.ordinal)?;
     let complete = after_tag == start + 7
         && class_tag.len() == 3
@@ -738,18 +735,18 @@ fn exact_surface_boundary_group(
         && bytes.get(tail + layout.zero_run_10..tail + layout.ordinal)? == [0; 10]
         && ordinal != 0
         && View::u32_le_at(bytes, tail + layout.ordinal_copy)? == ordinal
-        && marked_record_reference(bytes, tail + layout.second_next_reference)
-            == record_index.checked_add(2)
-        && layout
-            .flag_prefix
-            .is_none_or(|at| bytes.get(tail + at) == Some(&1))
-        && flag(layout.variant)
-        && flag(layout.closing_flag)
-        && marked_record_reference(bytes, tail + layout.next_reference)
-            == record_index.checked_add(1)
-        && bytes.get(tail + layout.zero_byte) == Some(&0)
-        && marked_record_reference(bytes, tail + layout.scope_reference)
-            == Some(scope_record_index);
+        && crate::design::decode::operands::tail_marker::exact_selection_close(
+            bytes,
+            tail + layout.second_next_reference,
+            record_index,
+            scope_record_index,
+            Some(end),
+        )
+        .is_some_and(|close| match (layout.flag_prefix, close.separator) {
+            (Some(_), [1, a, b]) => *a <= 1 && *b <= 1,
+            (None, [a, b]) => *a <= 1 && *b <= 1,
+            _ => false,
+        });
     if !complete {
         return None;
     }

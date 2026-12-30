@@ -1265,6 +1265,27 @@ impl<'a> Cur<'a, '_, '_> {
     }
 
     fn opt_bound(&mut self, out: &mut Vec<Token>) -> Option<()> {
+        if self.save_format < 200 {
+            match self.peek() {
+                Some(Prim::Integer(0)) => {
+                    self.bump();
+                    push_token!(self, out, Token::False);
+                    return Some(());
+                }
+                Some(Prim::Integer(1)) => {
+                    let mark = self.pos;
+                    self.bump();
+                    if let Some(value) = self.num() {
+                        push_token!(self, out, Token::True);
+                        push_token!(self, out, Token::Double(value));
+                        return Some(());
+                    }
+                    self.pos = mark;
+                    return None;
+                }
+                _ => {}
+            }
+        }
         match self.word()? {
             "I" => {
                 push_token!(self, out, Token::False);

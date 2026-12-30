@@ -40,13 +40,12 @@ impl StateIndexToken {
     }
 
     pub(crate) fn from_wire(value: u32, raw: &[u8]) -> Result<Self, &'static str> {
-        let token = Self::read_at(raw, 0)
-            .filter(|token| token.raw().len() == raw.len())
-            .ok_or("invalid non-null state-index token")?;
-        if token.value() != value {
-            return Err("decoded value disagrees with raw token");
-        }
-        Ok(token)
+        super::check_wire(
+            Self::read_at(raw, 0).filter(|t| t.raw().len() == raw.len()),
+            |t| t.value() == value,
+            "invalid non-null state-index token",
+            "decoded value disagrees with raw token",
+        )
     }
 
     pub(crate) fn value(self) -> u32 {
@@ -70,7 +69,7 @@ impl StateIndexToken {
 
     /// The object number that the token states. The one-byte form is one more
     /// than the number, so `00` is none; the longer forms start at 127.
-    pub(super) fn object_number(self) -> Option<u32> {
+    pub(crate) fn object_number(self) -> Option<u32> {
         match self.0 {
             IndexBytes::Direct(value) => value.checked_sub(1).map(u32::from),
             _ => Some(self.value()),

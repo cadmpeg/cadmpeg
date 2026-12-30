@@ -329,3 +329,32 @@ fn extrusion_length_has_no_default_while_revolution_fraction_defaults_to_one() {
         revolve.report().losses
     );
 }
+
+#[test]
+fn solid_profile_closure_uses_strict_global_resolution() {
+    let revolve = decode(owned_test_file(&[
+        OwnedTestEntity::new(110, 0, "OPEN", "00010000", "110,0,0,0,0.001,0,0;"),
+        OwnedTestEntity::new(162, 0, "REV", "00000000", "162,1,1,0,0,0,0,0,1;"),
+    ]));
+    assert!(
+        !mentions(
+            revolve.report(),
+            "sweep form disagrees with profile closure"
+        ),
+        "gap == resolution (0.001 mm) must be open for Type 162 Form 0: {:#?}",
+        revolve.report().losses
+    );
+
+    let extrude = decode(owned_test_file(&[
+        OwnedTestEntity::new(110, 0, "OPEN", "00010000", "110,0,0,0,0.001,0,0;"),
+        OwnedTestEntity::new(164, 0, "EXT", "00000000", "164,1,5,0,0,1;"),
+    ]));
+    assert!(
+        mentions(
+            extrude.report(),
+            "sweep form disagrees with profile closure"
+        ),
+        "gap == resolution (0.001 mm) must be rejected for Type 164 Form 0: {:#?}",
+        extrude.report().losses
+    );
+}

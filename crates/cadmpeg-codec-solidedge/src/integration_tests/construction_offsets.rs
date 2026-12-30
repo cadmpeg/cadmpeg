@@ -110,6 +110,18 @@ fn offset_of_faces(
     metres: f64,
     side: Option<f64>,
 ) -> cadmpeg_ir::codec::DecodeResult {
+    offset_with_bodies(proxy, metres, side, &[], false)
+}
+
+/// [`offset_of_faces`] with the body records `records`, and with a stored
+/// construction body of identifier 1 when `stored` is set.
+fn offset_with_bodies(
+    proxy: &[u8],
+    metres: f64,
+    side: Option<f64>,
+    records: &[Vec<u8>],
+    stored: bool,
+) -> cadmpeg_ir::codec::DecodeResult {
     use test_support::{cluster_and_map, document, navigator_body, part_body, type_table, Object};
     let mut offset = part_body("JMOffsetSurfaceAssocFunc");
     let end = offset.len();
@@ -131,6 +143,11 @@ fn offset_of_faces(
         (1, 0, vec![0; 8]),
         (2, 0, vec![0; 8]),
         (3, 0, vec![0; 8]),
+        (
+            7,
+            7,
+            test_support::part_owner_bodies(1, records)[8..].to_vec(),
+        ),
         (10, 1, offset),
         (11, 2, part_body("JMProtrusionFunction")),
         (12, 3, proxy[8..].to_vec()),
@@ -156,15 +173,27 @@ fn offset_of_faces(
             "CLSID_JDim",
             "FeatureNavigatorObject",
             "Double Value Object",
+            "CLSID_JMPartOwner",
         ],
         &[],
     );
-    let bytes = document(&[
+    let mut streams = vec![
         ("PSMcluster0", cluster),
         ("PSMspacemap/0x00000000", map),
         ("PSMclustertable", test_support::cluster_table(&[0])),
         ("PSMtypetable", types),
-    ]);
+    ];
+    if stored {
+        streams.push((
+            "PARASOLID/CNSTRCT0.P_B",
+            test_support::role_partition_with_identifier(
+                "MONIKER/BODY_ID_ATTRIB",
+                "SE 7.0.0.1 Type96",
+                Some(1.0),
+            ),
+        ));
+    }
+    let bytes = document(&streams);
     SolidEdgeCodec
         .decode(&mut Cursor::new(bytes), &DecodeOptions::default())
         .unwrap()
@@ -263,6 +292,72 @@ fn construction_offset_side_gives_the_sign_of_the_distance() {
             .losses
             .iter()
             .any(|loss| loss.code.local_code() == "feature.construction-offset-assumed"));
+        assert_neutral_model_is_valid(&result);
+    }
+}
+
+#[test]
+fn construction_offset_states_the_body_that_its_record_says_it_made() {
+    use cadmpeg_ir::design::feature::FeatureOperation;
+    use cadmpeg_ir::design::names::{CodecName, NativeNameValue};
+    use cadmpeg_ir::design::options::NativeOption;
+    use cadmpeg_ir::design::refs::EntityRef;
+    use cadmpeg_ir::design::selection::{Anchor, Picks};
+    let faces = test_support::face_record(23, [0.0; 3], 0.005);
+    let proxy = test_support::topology_proxy(10, 1, 1, &faces);
+    let name = CodecName::new(&cadmpeg_ir::codec_id!("solidedge"), "result_body").unwrap();
+    let numbered = |kind, creator| test_support::body_record(kind, 0x0c, creator, &[creator], "");
+    let texted = |feature| {
+        let mut record = test_support::body_records::part_copy_body_record(1, "text", &[feature]);
+        record[2] = 2;
+        record
+    };
+    // Each offset charges its assumption once, and a creator text once more.
+    for (record, stored, stated, charges) in [
+        (numbered(2, 10), false, true, 1),
+        (numbered(2, 10), true, true, 1),
+        (texted(10), true, true, 2),
+        // Records of another feature, and a design body.
+        (numbered(2, 11), false, false, 1),
+        (texted(11), false, false, 1),
+        (numbered(1, 10), false, false, 1),
+    ] {
+        let result = offset_with_bodies(&proxy, 0.025, Some(2.0), &[record], stored);
+        let assumed = result
+            .report()
+            .losses
+            .iter()
+            .filter(|loss| loss.code.local_code() == "feature.construction-offset-assumed")
+            .count();
+        assert_eq!(assumed, charges);
+        let ir = result.ir();
+        let feature = ir
+            .design
+            .features
+            .iter()
+            .find(|feature| feature.id == crate::feature_list::feature_id(10))
+            .unwrap();
+        let FeatureOperation::Offset(offset) = &feature.definition.operation else {
+            panic!("expected an offset")
+        };
+        let Some(NativeOption::Selection(selection)) = offset.native_options.get(&name) else {
+            assert!(!stated);
+            continue;
+        };
+        assert!(stated);
+        assert_eq!(selection.at, Anchor::Current);
+        let Picks::Named(picks) = &selection.picks else {
+            panic!("expected a named body")
+        };
+        let [pick] = picks.as_slice() else {
+            panic!("expected one body")
+        };
+        assert_eq!(
+            pick.native.as_ref().unwrap().value,
+            NativeNameValue::Integers(vec![1])
+        );
+        let body = stored.then(|| vec![EntityRef::Body(ir.geometry.bodies[0].id.clone())]);
+        assert_eq!(pick.resolved, body);
         assert_neutral_model_is_valid(&result);
     }
 }

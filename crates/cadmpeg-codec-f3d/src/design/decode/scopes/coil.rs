@@ -48,6 +48,27 @@ mod slotted;
 
 const TEN_REFERENCE_COMPACT_FRAME: usize = 466;
 
+/// Stored section position: `1` inside, `2` centre, `3` outside.
+pub(super) fn coil_section_placement(word: u32) -> Option<DesignCoilSectionPlacement> {
+    match word {
+        1 => Some(DesignCoilSectionPlacement::Inside),
+        2 => Some(DesignCoilSectionPlacement::Center),
+        3 => Some(DesignCoilSectionPlacement::Outside),
+        _ => None,
+    }
+}
+
+/// `1` circle, `2` square, `3` external triangle, `4` internal triangle.
+pub(super) fn coil_section_shape(word: u32) -> Option<DesignCoilSection> {
+    match word {
+        1 => Some(DesignCoilSection::Circular),
+        2 => Some(DesignCoilSection::Square),
+        3 => Some(DesignCoilSection::ExternalTriangle),
+        4 => Some(DesignCoilSection::InternalTriangle),
+        _ => None,
+    }
+}
+
 const COMPACT_COIL_REFERENCE_COUNTS: [usize; 2] = [7, 8];
 
 pub(super) struct CoilDiscriminators {
@@ -322,21 +343,20 @@ fn exact_coil_modern_placement_matrix_frame(
             start + coil_modern_matrix::IDENTITY_LANE + 8
                 ..start + coil_modern_matrix::SUCCESSOR_REFERENCE,
         ) == Some(&[0; 3][..])
-        && marked_record_reference(bytes, start + coil_modern_matrix::SUCCESSOR_REFERENCE)
-            == transform_record_index.checked_add(2)
-        && bytes.get(
-            start + coil_modern_matrix::SUCCESSOR_REFERENCE + 11
-                ..start + coil_modern_matrix::PREDECESSOR_REFERENCE,
-        ) == Some(&[0; 2][..])
-        && marked_record_reference(bytes, start + coil_modern_matrix::PREDECESSOR_REFERENCE)
-            == transform_record_index.checked_add(1)
-        && bytes.get(
-            start + coil_modern_matrix::PREDECESSOR_REFERENCE + 11
-                ..start + coil_modern_matrix::OWNER_REFERENCE,
-        ) == Some(&[0; 1][..])
-        && marked_record_reference(bytes, start + coil_modern_matrix::OWNER_REFERENCE)
-            == Some(scope_record_index)
+        && crate::design::decode::operands::tail_marker::exact_selection_close(
+            bytes,
+            start + coil_modern_matrix::SUCCESSOR_REFERENCE,
+            transform_record_index,
+            scope_record_index,
+            Some(start + coil_modern_matrix::OWNER_REFERENCE + 11),
+        )
+        .is_some_and(|close| close.separator == [0, 0])
 }
+
+const _: () = assert!(
+    coil_modern_matrix::PREDECESSOR_REFERENCE == coil_modern_matrix::SUCCESSOR_REFERENCE + 13
+        && coil_modern_matrix::OWNER_REFERENCE == coil_modern_matrix::PREDECESSOR_REFERENCE + 12
+);
 
 fn exact_coil_legacy_identity_frame(
     bytes: &[u8],
@@ -403,26 +423,22 @@ fn exact_coil_legacy_identity_frame(
         && View::f64_le_at(bytes, start + coil_legacy_identity::CARRIER_SCALAR)
             .is_some_and(|value| value.is_finite() && value > 0.0)
         && View::u32_le_at(bytes, start + coil_legacy_identity::TAIL_SELECTOR) == Some(109)
-        && marked_record_reference(
+        && crate::design::decode::operands::tail_marker::exact_selection_close(
             bytes,
             start + coil_legacy_identity::SUCCESSOR_REFERENCE_MARKER,
-        ) == transform_record_index.checked_add(2)
-        && bytes.get(
-            start + coil_legacy_identity::SUCCESSOR_REFERENCE_MARKER + 11
-                ..start + coil_legacy_identity::PREDECESSOR_REFERENCE_MARKER,
-        ) == Some(&[0; 2][..])
-        && marked_record_reference(
-            bytes,
-            start + coil_legacy_identity::PREDECESSOR_REFERENCE_MARKER,
-        ) == transform_record_index.checked_add(1)
-        && bytes.get(
-            start + coil_legacy_identity::PREDECESSOR_REFERENCE_MARKER + 5
-                ..start + coil_legacy_identity::PREDECESSOR_REFERENCE_MARKER + 11,
-        ) == Some(&[0; 6][..])
-        && bytes.get(start + coil_legacy_identity::OWNER_REFERENCE_MARKER - 1) == Some(&0)
-        && marked_record_reference(bytes, start + coil_legacy_identity::OWNER_REFERENCE_MARKER)
-            == Some(scope_record_index)
+            transform_record_index,
+            scope_record_index,
+            Some(start + coil_legacy_identity::OWNER_REFERENCE_MARKER + 11),
+        )
+        .is_some_and(|close| close.separator == [0, 0])
 }
+
+const _: () = assert!(
+    coil_legacy_identity::PREDECESSOR_REFERENCE_MARKER
+        == coil_legacy_identity::SUCCESSOR_REFERENCE_MARKER + 13
+        && coil_legacy_identity::OWNER_REFERENCE_MARKER
+            == coil_legacy_identity::PREDECESSOR_REFERENCE_MARKER + 12
+);
 
 fn exact_coil_face_selection(
     ctx: &DecodeContext<'_>,
@@ -595,19 +611,8 @@ fn fixed_lane_discriminators(
         // opposite lanes from SpirePrimitive: position at offset 92 and
         // section shape at offset 107.
         scope::DesignFeatureKind::CoilPrimitive => (
-            match View::u32_le_at(bytes, section_placement_offset)? {
-                1 => DesignCoilSection::Circular,
-                2 => DesignCoilSection::Square,
-                3 => DesignCoilSection::ExternalTriangle,
-                4 => DesignCoilSection::InternalTriangle,
-                _ => return None,
-            },
-            match View::u32_le_at(bytes, section_offset)? {
-                1 => DesignCoilSectionPlacement::Inside,
-                2 => DesignCoilSectionPlacement::Center,
-                3 => DesignCoilSectionPlacement::Outside,
-                _ => return None,
-            },
+            coil_section_shape(View::u32_le_at(bytes, section_placement_offset)?)?,
+            coil_section_placement(View::u32_le_at(bytes, section_offset)?)?,
         ),
         _ => return None,
     };
@@ -766,19 +771,8 @@ fn exact_long_coil_discriminators(
         };
         let placement_at = start.checked_add(placement_at)?.checked_add(shift)?;
         let shape_at = start.checked_add(shape_at)?.checked_add(shift)?;
-        let placement = match View::u32_le_at(bytes, placement_at)? {
-            1 => Some(DesignCoilSectionPlacement::Inside),
-            2 => Some(DesignCoilSectionPlacement::Center),
-            3 => Some(DesignCoilSectionPlacement::Outside),
-            _ => None,
-        };
-        let section = match View::u32_le_at(bytes, shape_at)? {
-            1 => Some(DesignCoilSection::Circular),
-            2 => Some(DesignCoilSection::Square),
-            3 => Some(DesignCoilSection::ExternalTriangle),
-            4 => Some(DesignCoilSection::InternalTriangle),
-            _ => None,
-        };
+        let placement = coil_section_placement(View::u32_le_at(bytes, placement_at)?);
+        let section = coil_section_shape(View::u32_le_at(bytes, shape_at)?);
         (
             section,
             section.map(|_| u64_from_index(shape_at)),
@@ -910,5 +904,42 @@ pub(super) fn bind_coil_extent_from_parameters(
             slot.get_or_insert_with(Default::default).extent =
                 Some(cadmpeg_f3d_native::records::identity::MaybeRecordedValue::Unlocated(extent));
         }
+    }
+}
+
+#[cfg(test)]
+mod section_words {
+    use super::{coil_section_placement, coil_section_shape};
+    use cadmpeg_f3d_native::records::feature::coil::{
+        DesignCoilSection, DesignCoilSectionPlacement,
+    };
+
+    #[test]
+    fn stored_coil_words_name_section_position_and_shape() {
+        assert_eq!(
+            coil_section_placement(1),
+            Some(DesignCoilSectionPlacement::Inside)
+        );
+        assert_eq!(
+            coil_section_placement(2),
+            Some(DesignCoilSectionPlacement::Center)
+        );
+        assert_eq!(
+            coil_section_placement(3),
+            Some(DesignCoilSectionPlacement::Outside)
+        );
+        assert_eq!(coil_section_placement(0), None);
+        assert_eq!(coil_section_placement(4), None);
+        assert_eq!(coil_section_shape(1), Some(DesignCoilSection::Circular));
+        assert_eq!(coil_section_shape(2), Some(DesignCoilSection::Square));
+        assert_eq!(
+            coil_section_shape(3),
+            Some(DesignCoilSection::ExternalTriangle)
+        );
+        assert_eq!(
+            coil_section_shape(4),
+            Some(DesignCoilSection::InternalTriangle)
+        );
+        assert_eq!(coil_section_shape(0), None);
     }
 }

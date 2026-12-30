@@ -17,7 +17,7 @@ use crate::design::decode::meta::{
     scan_design_primary_frames, DesignPrimaryFrame, TypedPrimaryFrame,
 };
 use crate::design::decode::sketch::{
-    parse_genesis_entity_header, parse_settled_entity_header, NamedEntityHeader,
+    parse_genesis_entity_header_unchecked, parse_settled_entity_header_unchecked, NamedEntityHeader,
 };
 use cadmpeg_f3d_native::bytes::{
     is_guid_prefix, local_reference_target, lp_utf16_bytes, take_reference,
@@ -455,9 +455,9 @@ fn body_presentation(
         )
         .map(Option::flatten)
     };
-    let named_header = match parse_settled_entity_header(framed_bytes, frame.start) {
+    let named_header = match parse_settled_entity_header_unchecked(framed_bytes, frame.start) {
         Some(header) => Some(header),
-        None => parse_genesis_entity_header(framed_bytes, frame.start),
+        None => parse_genesis_entity_header_unchecked(framed_bytes, frame.start),
     };
     let (entity_suffix, name, owner, material) = if let Some(NamedEntityHeader {
         entity_id,
@@ -1080,7 +1080,7 @@ mod tests {
     use crate::design::test_support::{design_type, primary_record};
     use crate::loss::F3dLossCode;
     use crate::metastream::{MetaStream, RecordIndexEntry};
-    use crate::test_support::{lp_ascii, lp_utf16, push_reference_u64};
+    use crate::test_support::{lp_utf16, push_reference_u64};
     use cadmpeg_f3d_native::bytes::lp_utf16_bytes;
     use cadmpeg_f3d_native::records::entity_header::{
         SegmentTypeData, DESIGN_MODULE_BODY, DESIGN_MODULE_FUSION,
@@ -1093,6 +1093,7 @@ mod tests {
         BROWSER_NODE_TYPE_GUID, BROWSER_NODE_TYPE_VERSION, MODERN_APPEARANCE_LIBRARY_IDS,
         PHYSICAL_MATERIAL_LIBRARY_ID,
     };
+    use cadmpeg_test_support::bytes::push_lp;
 
     const SCENE_NODE_TAIL: [u8; 11] = [1, 1, 0, 0, 0, 0, 0, 0, 0, 0, 0];
 
@@ -1123,7 +1124,7 @@ mod tests {
 
     fn named_frame(body_tag: u32, entity: u64) -> Vec<u8> {
         let mut bytes = Vec::new();
-        lp_ascii(&mut bytes, &body_tag.to_string());
+        push_lp(&mut bytes, body_tag.to_string());
         bytes.extend_from_slice(&entity.to_le_bytes());
         bytes.extend_from_slice(&[0; 6]);
         lp_utf16(&mut bytes, &format!("0_{entity}"));
@@ -1236,7 +1237,7 @@ mod tests {
         tail: [u8; 3],
         entity_suffix: u64,
     ) {
-        lp_ascii(bytes, class_tag);
+        push_lp(bytes, class_tag);
         bytes.extend_from_slice(&record_index.to_le_bytes());
         bytes.extend_from_slice(&[0; 10]);
         lp_utf16(bytes, guid);
@@ -1339,7 +1340,7 @@ mod tests {
         let mut bytes = named_frame(256, entity);
 
         let next_start = bytes.len();
-        lp_ascii(&mut bytes, "257");
+        push_lp(&mut bytes, "257");
         bytes.extend_from_slice(&99u32.to_le_bytes());
         bytes.extend_from_slice(&[0; 10]);
         lp_utf16(&mut bytes, node_guid);
@@ -1399,10 +1400,10 @@ mod tests {
         ]);
 
         let mut bytes = Vec::new();
-        lp_ascii(&mut bytes, &body_tag.to_string());
+        push_lp(&mut bytes, body_tag.to_string());
         bytes.extend_from_slice(&entity.to_le_bytes());
         bytes.extend_from_slice(&[0; 16]);
-        lp_ascii(&mut bytes, "299");
+        push_lp(&mut bytes, "299");
         bytes.extend_from_slice(&999_999u64.to_le_bytes());
         bytes.extend_from_slice(&[0; 16]);
         lp_utf16(&mut bytes, BODY_PRESENTATION_MATERIAL_ENVELOPE_ID);
@@ -1589,7 +1590,7 @@ mod tests {
     fn a_browser_node_whose_body_reference_ends_after_its_target_is_read() {
         const GUID: &str = "11111111-2222-8333-A444-555555555555";
         let mut bytes = Vec::new();
-        lp_ascii(&mut bytes, "256");
+        push_lp(&mut bytes, "256");
         bytes.extend_from_slice(&43u32.to_le_bytes());
         bytes.extend_from_slice(&[0; 10]);
         lp_utf16(&mut bytes, GUID);
@@ -1613,7 +1614,7 @@ mod tests {
     fn browser_node_accepts_zero_second_flag_byte() {
         const GUID: &str = "11111111-2222-8333-A444-555555555555";
         let mut bytes = Vec::new();
-        lp_ascii(&mut bytes, "256");
+        push_lp(&mut bytes, "256");
         bytes.extend_from_slice(&43u32.to_le_bytes());
         bytes.extend_from_slice(&[0; 10]);
         lp_utf16(&mut bytes, GUID);
@@ -1652,5 +1653,93 @@ mod tests {
             assert_eq!(names(name), Vec::<String>::new(), "{name}");
         }
         assert_eq!(names("Bracket"), ["Bracket"]);
+    }
+
+    #[test]
+    fn a_body_presentation_with_a_wrong_entity_number_keeps_the_other_and_reports_a_loss() {
+        let good = 42u64;
+        let bad = 50u64;
+        let node_guid = "11111111-2222-8333-A444-555555555555";
+        let visual_guid = "AAAAAAAA-BBBB-CCCC-DDDD-EEEEEEEEEEEE_Post2015";
+        let mut bytes = named_frame(256, good);
+        push_node_material(&mut bytes, node_guid, visual_guid, good + 1, "Good");
+        let bad_start = bytes.len();
+        push_lp(&mut bytes, "259");
+        bytes.extend_from_slice(&bad.to_le_bytes());
+        bytes.extend_from_slice(&[0; 6]);
+        lp_utf16(&mut bytes, &format!("0_{}", bad + 1));
+        push_node_material(&mut bytes, node_guid, visual_guid, bad + 1, "Bad");
+        let mut meta = presentation_meta(good, good + 1);
+        meta.types.push(presentation_type(bad));
+        meta.records.push(primary_record(bad, bad_start));
+        let (presentations, losses) = read_presentations(&bytes, &meta);
+        assert_eq!(presentations.len(), 1);
+        assert_eq!(presentations[0].entity_suffix, good);
+        assert_eq!(presentations[0].name.as_deref(), Some("Good"));
+        assert_eq!(losses, [F3dLossCode::BodyPresentationUnread.kind()]);
+    }
+
+    #[test]
+    fn a_genesis_body_presentation_with_a_wrong_entity_number_reports_a_loss() {
+        let good = 42u64;
+        let bad = 50u32;
+        let node_guid = "11111111-2222-8333-A444-555555555555";
+        let visual_guid = "AAAAAAAA-BBBB-CCCC-DDDD-EEEEEEEEEEEE_Post2015";
+        let mut bytes = named_frame(256, good);
+        push_node_material(&mut bytes, node_guid, visual_guid, good + 1, "Good");
+        let bad_start = bytes.len();
+        push_lp(&mut bytes, "259");
+        bytes.extend_from_slice(&bad.to_le_bytes());
+        bytes.extend_from_slice(&[0; 9]);
+        bytes.push(1);
+        bytes.extend_from_slice(&1u32.to_le_bytes());
+        push_lp(&mut bytes, "EntityGenesis");
+        push_lp(&mut bytes, "IntrinsicMetaTypeuint64");
+        bytes.extend_from_slice(&0u64.to_le_bytes());
+        lp_utf16(&mut bytes, &format!("0_{}", bad + 1));
+        push_node_material(
+            &mut bytes,
+            node_guid,
+            visual_guid,
+            u64::from(bad + 1),
+            "Bad",
+        );
+        let mut meta = presentation_meta(good, good + 1);
+        meta.types.push(presentation_type(u64::from(bad)));
+        meta.records.push(primary_record(u64::from(bad), bad_start));
+        let (presentations, losses) = read_presentations(&bytes, &meta);
+        assert_eq!(presentations.len(), 1);
+        assert_eq!(presentations[0].entity_suffix, good);
+        assert_eq!(presentations[0].name.as_deref(), Some("Good"));
+        assert_eq!(losses, [F3dLossCode::BodyPresentationUnread.kind()]);
+    }
+
+    #[test]
+    fn a_duplicate_type_registration_of_an_unrelated_entity_keeps_the_body_name() {
+        let entity = 42u64;
+        let unrelated = 999u64;
+        let node_guid = "11111111-2222-8333-A444-555555555555";
+        let visual_guid = "AAAAAAAA-BBBB-CCCC-DDDD-EEEEEEEEEEEE_Post2015";
+        let mut bytes = named_frame(256, entity);
+        push_node_material(&mut bytes, node_guid, visual_guid, entity + 1, "Bottom");
+        let mut meta = presentation_meta(entity, entity + 1);
+        meta.types.push(design_type(
+            "11111111-1111-1111-1111-111111111111",
+            None,
+            0,
+            "Fusion",
+            vec![unrelated],
+        ));
+        meta.types.push(design_type(
+            "22222222-2222-2222-2222-222222222222",
+            None,
+            0,
+            "Fusion",
+            vec![unrelated],
+        ));
+        let (presentations, losses) = read_presentations(&bytes, &meta);
+        assert_eq!(presentations.len(), 1);
+        assert_eq!(presentations[0].name.as_deref(), Some("Bottom"));
+        assert_eq!(losses, Vec::new());
     }
 }

@@ -4,6 +4,7 @@
 //! no sample, area or bounding box decides coverage.
 use cadmpeg_ir::design::regions::chains::{chains, Chain, Link};
 use cadmpeg_ir::design::regions::linear_form::Side;
+use cadmpeg_ir::design::regions::nesting::{admit_simple_ring, Nesting};
 use cadmpeg_ir::math::point_grid::PointGrid;
 use cadmpeg_ir::numeric::planar::encloses;
 use serde_json::Value;
@@ -169,26 +170,24 @@ impl Ring {
         if edges.len() < 3 {
             return Err("a stored boundary needs at least three edges".into());
         }
-        for (i, &first) in edges.iter().enumerate() {
-            if gap(first.0, first.1) <= tolerance {
-                return Err("a stored boundary has a degenerate edge".into());
-            }
-            for (j, &second) in edges.iter().enumerate().skip(i + 1) {
-                let bad = if j == i + 1 {
+        admit_simple_ring(
+            edges.len(),
+            |i| gap(edges[i].0, edges[i].1) <= tolerance,
+            |i, j| Ok(!touches(edges[i], edges[j], tolerance)),
+            |i, j| {
+                let (first, second) = (edges[j], edges[i]);
+                let bad = if i == j + 1 {
                     distance_to(first.0, second) <= tolerance
                         || distance_to(second.1, first) <= tolerance
-                } else if i == 0 && j + 1 == edges.len() {
+                } else {
                     distance_to(first.1, second) <= tolerance
                         || distance_to(second.0, first) <= tolerance
-                } else {
-                    touches(first, second, tolerance)
                 };
-                if bad {
-                    return Err("a stored boundary overlaps or crosses itself".into());
-                }
-            }
-        }
-        Ok(())
+                Ok(!bad)
+            },
+            || "a stored boundary has a degenerate edge".to_owned(),
+            || "a stored boundary overlaps or crosses itself".to_owned(),
+        )
     }
 }
 
@@ -213,20 +212,26 @@ impl Outline {
             }
         }
         let outer = outer.ok_or("the stored target has no outer boundary")?;
-        for (i, hole) in holes.iter().enumerate() {
-            if outer.touches(hole) || !outer.contains(hole.first()?) {
-                return Err("a stored target hole lies outside its outer boundary".into());
+        let rings: Vec<Ring> = std::iter::once(outer).chain(holes).collect();
+        let nesting = Nesting::try_new(rings.len(), |container, inner| {
+            if rings[container].touches(&rings[inner]) {
+                return Err("the stored target loops touch or intersect".to_owned());
             }
-            for other in holes.iter().take(i) {
-                if hole.touches(other)
-                    || hole.contains(other.first()?)
-                    || other.contains(hole.first()?)
-                {
-                    return Err("the stored target hole boundaries touch or nest".into());
-                }
-            }
+            Ok(rings[container].contains(rings[inner].first()?))
+        })?;
+        if !nesting.around(0).is_empty() || (1..rings.len()).any(|i| nesting.around(i) != [0]) {
+            return Err(
+                "a stored target hole lies outside its outer boundary or holes nest".into(),
+            );
         }
-        Ok(Self { outer, holes })
+        let mut iter = rings.into_iter();
+        let outer = iter
+            .next()
+            .ok_or("the stored target has no outer boundary")?;
+        Ok(Self {
+            outer,
+            holes: iter.collect(),
+        })
     }
 
     fn overlaps(&self, profile: &Ring) -> Mapping<bool> {

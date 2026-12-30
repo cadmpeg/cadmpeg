@@ -4,6 +4,8 @@
 use super::*;
 use crate::test_support::design;
 
+mod cut_targets;
+
 fn marked_feature(name: &str, suppressed: bool) -> cadmpeg_ir::design::feature::Feature {
     cadmpeg_ir::design::feature::Feature {
         name: Some(name.to_owned()),

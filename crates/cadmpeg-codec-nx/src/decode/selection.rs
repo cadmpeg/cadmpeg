@@ -12,7 +12,9 @@ use cadmpeg_ir::ids::BodyId;
 use cadmpeg_ir::queries::body_reach::{BodyIndex, ReachedIds, UsedRecord};
 use std::collections::{BTreeMap, BTreeSet, HashSet};
 
-use super::current_bodies::{exported_streams, stated_colors, RecordSelection, StatedColors};
+use super::current_bodies::{
+    exported_streams, stated_colors, states_no_body, RecordSelection, StatedColors,
+};
 use crate::container::Container;
 use crate::parasolid::{Stream, StreamKind};
 
@@ -47,6 +49,12 @@ fn segment_payload<'a>(container: &'a Container<'_>) -> Option<(u64, &'a [u8])> 
     let (entry, _) = container.segment_index()?;
     let (start, _) = entry.file_span()?;
     Some((start, container.bounded_entry_tail(start)?))
+}
+
+/// Whether the segment index and the model section state that the part has no
+/// body.
+pub(super) fn part_states_no_body(container: &Container<'_>) -> bool {
+    segment_payload(container).is_some_and(|(_, payload)| states_no_body(payload))
 }
 
 /// The ordinal of each body stream, and its offset from `start`.

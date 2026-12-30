@@ -106,7 +106,12 @@ fn parse_stream<'a>(
         .window()
         .len()
         .checked_sub(protein_header::LEN)
-        .ok_or_else(|| CodecError::Malformed("Inventor Protein header is truncated".into()))?;
+        .ok_or_else(|| {
+            CodecError::truncated(
+                source.location_at(source.start() + source.window().len()),
+                "Protein header",
+            )
+        })?;
     if usize::try_from(declared_len.get())
         .map_err(|_| CodecError::Malformed("Inventor numeric value exceeds target range".into()))?
         != payload_len

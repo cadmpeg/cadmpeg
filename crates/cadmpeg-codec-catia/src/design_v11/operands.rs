@@ -178,6 +178,7 @@ pub(super) struct Open {
     pub(super) unplaced: Vec<String>,
     surface_sides: Vec<String>,
     surface_readings: Vec<String>,
+    continuity_assumed: Vec<String>,
     unread_profiles: Vec<String>,
     profile_identities: Vec<String>,
     profile_marks: Vec<String>,
@@ -186,7 +187,7 @@ pub(super) struct Open {
 }
 
 impl Open {
-    fn marks(&self) -> [usize; 18] {
+    fn marks(&self) -> [usize; 19] {
         let Self {
             unread,
             limits,
@@ -202,6 +203,7 @@ impl Open {
             unplaced,
             surface_sides,
             surface_readings,
+            continuity_assumed,
             unread_profiles,
             sheet_readings,
             profile_identities,
@@ -227,10 +229,11 @@ impl Open {
             sheet_readings.len(),
             profile_identities.len(),
             profile_marks.len(),
+            continuity_assumed.len(),
         ]
     }
 
-    fn truncate(&mut self, marks: [usize; 18]) {
+    fn truncate(&mut self, marks: [usize; 19]) {
         let Self {
             unread,
             limits,
@@ -246,6 +249,7 @@ impl Open {
             unplaced,
             surface_sides,
             surface_readings,
+            continuity_assumed,
             unread_profiles,
             sheet_readings,
             profile_identities,
@@ -270,6 +274,7 @@ impl Open {
         sheet_readings.truncate(marks[15]);
         profile_identities.truncate(marks[16]);
         profile_marks.truncate(marks[17]);
+        continuity_assumed.truncate(marks[18]);
     }
 
     /// Removes the sense charges of the records that `stated` names.
@@ -349,6 +354,11 @@ impl Open {
                 self.surface_readings,
                 CatiaLossCode::DesignSurfaceReadingAssumed,
                 "feature(s) are stated under an assumed reading of a stored mode number or of an element's role",
+            ),
+            (
+                self.continuity_assumed,
+                CatiaLossCode::DesignContinuityAssumed,
+                "feature(s) state a supported blend limit or fill boundary whose continuity is absent or unknown, read as point contact",
             ),
             (
                 self.unread_profiles,
@@ -756,12 +766,23 @@ impl<'r, 'a> Reader<'r, 'a> {
     }
 
     fn records(&self, record: &NamedRecord<'a>, name: &str) -> Vec<&'r NamedRecord<'a>> {
+        self.record_slots(record, name)
+            .into_iter()
+            .flatten()
+            .collect()
+    }
+
+    fn record_slots(
+        &self,
+        record: &NamedRecord<'a>,
+        name: &str,
+    ) -> Vec<Option<&'r NamedRecord<'a>>> {
         record
             .fields()
             .entities(name)
             .iter()
             .take_while(|_| self.charge_read())
-            .filter_map(|&entity_id| self.named.record(self.graph, entity_id))
+            .map(|&entity_id| self.named.record(self.graph, entity_id))
             .collect()
     }
 
@@ -934,7 +955,7 @@ impl<'r, 'a> Reader<'r, 'a> {
     fn split(&mut self, record: &NamedRecord<'a>) -> Result<Operands, CodecError> {
         let mut operands = self.tool(record, "SplitPlane")?;
         if operands.tool.is_some() {
-            operands.kept_against = switch(record, "SplitType");
+            operands.kept_against = record.properties().flag("SplitType");
         }
         let settled_plane = operands
             .tool
@@ -1112,7 +1133,7 @@ impl<'r, 'a> Reader<'r, 'a> {
         let Some(along) = self.select(direction, "Direction") else {
             return Ok((None, None));
         };
-        let reversed = switch(direction, "Rev");
+        let reversed = direction.properties().flag("Rev");
         if Some(along.entity.entity_id) == record.fields().entity("Profile") {
             return Ok((Some(Heading::Profile), reversed));
         }
@@ -2036,14 +2057,6 @@ impl<'r, 'a> Reader<'r, 'a> {
             Some(plane) => self.pattern(record, Layout::Mirror { plane }),
             None => Ok(Operands::default()),
         }
-    }
-}
-
-fn switch(record: &NamedRecord<'_>, name: &str) -> Option<bool> {
-    match record.properties().integer(name)? {
-        0 => Some(false),
-        1 => Some(true),
-        _ => None,
     }
 }
 

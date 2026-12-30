@@ -1649,7 +1649,6 @@ enum SessionPath {
 }
 
 fn store_bodyless_design(
-    ctx: &DecodeContext<'_>,
     scan: &ContainerScan<'_>,
     mut design: design_intent::DesignNative,
     native: &mut F3dNative,
@@ -1669,7 +1668,6 @@ fn store_bodyless_design(
     let inactive_outputs = std::mem::take(&mut design.inactive_outputs);
     design.store(native);
     attach_design(
-        ctx,
         scan,
         native,
         &crate::history::owners::AttachInputs {
@@ -1690,7 +1688,6 @@ fn store_bodyless_design(
 }
 
 pub(crate) fn attach_design(
-    ctx: &DecodeContext<'_>,
     scan: &ContainerScan<'_>,
     native: &mut F3dNative,
     inputs: &crate::history::owners::AttachInputs<'_>,
@@ -1698,7 +1695,7 @@ pub(crate) fn attach_design(
     losses: &mut Vec<cadmpeg_ir::report::loss::LossNote>,
 ) -> Result<(), CodecError> {
     let producers = crate::design::stored_results::body_producers(native);
-    crate::history::owners::attach(ctx, scan, native, inputs, ir, losses)?;
+    crate::history::owners::attach(scan, native, inputs, ir, losses)?;
     crate::design::configurations::configure(native, &producers);
     Ok(())
 }
@@ -1767,6 +1764,7 @@ impl FinalizePath {
         &self,
         bodies: &[cadmpeg_ir::topology::Body],
         has_pending_body_source: bool,
+        scan: &ContainerScan<'_>,
     ) -> Option<std::collections::BTreeSet<cadmpeg_ir::ids::BodyId>> {
         match self {
             Self::Geometry(_) => Some(
@@ -1776,7 +1774,11 @@ impl FinalizePath {
                     .map(|body| body.id.clone())
                     .collect(),
             ),
-            Self::Bodyless(inputs) if inputs.model_body_maps_empty && !has_pending_body_source => {
+            Self::Bodyless(inputs)
+                if !has_pending_body_source
+                    && (inputs.model_body_maps_empty
+                        || bodies.is_empty() && container::brep_entries(scan).next().is_none()) =>
+            {
                 Some(std::collections::BTreeSet::new())
             }
             Self::Bodyless(_) => None,
@@ -2558,6 +2560,7 @@ impl<'a> F3dDecodeSession<'a> {
             &self.ir.geometry.bodies,
             declares_current_body(&prereqs.design_body_bindings, &prereqs.design_body_members)
                 || container::text_brep_names(scan).next().is_some(),
+            scan,
         );
         let hidden_bodies = self
             .native
@@ -2758,7 +2761,23 @@ impl<'a> F3dDecodeSession<'a> {
             .occurrences
             .extend(unresolved_component_inserts);
         self.report.losses.extend(component_inserts.losses());
+        self.report
+            .losses
+            .extend(crate::design::components::suppressed::state(
+                &mut self.ir.model.occurrences,
+                &crate::design::components::suppressed::Sources {
+                    scopes: &prereqs.design_parameter_scopes,
+                    timelines: prereqs.feature_timelines().unwrap_or_default(),
+                    types: &prereqs.design_types,
+                    groups: &prereqs.design_new_components,
+                    carriers: &prereqs.design_component_occurrences,
+                    references: prereqs
+                        .xref_table()
+                        .map_or(&[], |table| table.references.as_slice()),
+                },
+            ));
         if geometry_only(self.ctx, self.scan, &self.report_scope) {
+            prereqs.design_new_components.clear();
             return Ok(finalize_path);
         }
         let occurrence_paths = crate::design::components::paths::LocalOccurrencePaths::new(
@@ -2859,7 +2878,6 @@ impl<'a> F3dDecodeSession<'a> {
                     let roots_unbound = std::mem::take(&mut design.configuration_roots_unbound);
                     design.store(&mut self.native);
                     attach_design(
-                        ctx,
                         scan,
                         &mut self.native,
                         &crate::history::owners::AttachInputs {
@@ -2907,7 +2925,6 @@ impl<'a> F3dDecodeSession<'a> {
                     DesignState::Projected(design) => {
                         let roots_unbound = design.configuration_roots_unbound.clone();
                         (self.scope_histories, self.parameters) = store_bodyless_design(
-                            ctx,
                             scan,
                             *design,
                             &mut self.native,
@@ -3917,7 +3934,7 @@ fn project_inline_meshes(
     if !unread.is_empty() {
         report.losses.push(F3dLossCode::MeshInlineUndecoded.note_records(
             &unread,
-            "record(s) of a mesh in a Design stream have a type version that the decoder does not read; the mesh stays native.",
+            "record(s) of a mesh in a Design stream have a type version or layout that the decoder does not read; the mesh stays native.",
         ));
     }
     let meshes = match decoded {
@@ -4015,17 +4032,7 @@ fn project_mesh_bodies(
     report.losses.extend(decoded.losses);
     report
         .losses
-        .extend(crate::design::decode::mesh::mesh_guid_byte_losses(
-            &native.design_mesh_features,
-        ));
-    report
-        .losses
-        .extend(crate::design::decode::mesh::mesh_component_flag_losses(
-            &native.design_mesh_features,
-        ));
-    report
-        .losses
-        .extend(crate::design::decode::mesh::mesh_operation_record_losses(
+        .extend(crate::design::decode::mesh::mesh_feature_losses(
             &native.design_mesh_features,
         ));
     report
@@ -4036,26 +4043,6 @@ fn project_mesh_bodies(
     report
         .losses
         .extend(crate::design::decode::mesh::mesh_word_losses(
-            &native.design_mesh_features,
-        ));
-    report
-        .losses
-        .extend(crate::design::decode::mesh::mesh_wrapper_tail_losses(
-            &native.design_mesh_features,
-        ));
-    report
-        .losses
-        .extend(crate::design::decode::mesh::mesh_owner_frame_losses(
-            &native.design_mesh_features,
-        ));
-    report
-        .losses
-        .extend(crate::design::decode::mesh::mesh_body_frame_losses(
-            &native.design_mesh_features,
-        ));
-    report
-        .losses
-        .extend(crate::design::decode::mesh::mesh_scope_prefix_losses(
             &native.design_mesh_features,
         ));
     let mut texture_assets = Vec::new();
@@ -4898,22 +4885,6 @@ pub(crate) fn preserve_source_image_with_ctx(
         shared,
         Vec::new(),
     )
-}
-
-pub(crate) fn document_local_sha256(
-    ctx: &DecodeContext<'_>,
-    ir: &CadIr,
-) -> Result<String, CodecError> {
-    let arena = cadmpeg_core::decode::DecodeArena::new();
-    ctx.with_arena(&arena, |ctx| {
-        cadmpeg_ir::document_digest::document_local_sha256(
-            ctx,
-            ir,
-            ir.source.as_ref(),
-            "f3d",
-            cadmpeg_f3d_native::ids::FILE_SOURCE_IMAGE_ID,
-        )
-    })
 }
 
 fn stream_name(entry_name: &str) -> cadmpeg_ir::StreamName {
@@ -6039,13 +6010,24 @@ impl SelectedBreps {
             workers,
             max_inflight_weight: Some(inflight_bytes),
         };
+        let inner_workers_for = |wave_len: usize| {
+            let wave_concurrent = wave_len.min(workers).max(1);
+            if workers <= 1 {
+                1
+            } else if wave_concurrent == 1 {
+                (workers / 2).clamp(2, 8)
+            } else {
+                1
+            }
+        };
         if let [range] = waves.as_slice() {
             let wave = &breps[range.clone()];
+            let item_workers = inner_workers_for(wave.len());
             let (forks, wave_pending) = ctx.fork_each_with_beside(
                 schedule,
                 wave,
                 |candidate| candidate.uncompressed_len,
-                |local, candidate| self.stream(local, scan, candidate).ok(),
+                |local, candidate| self.stream(local, scan, candidate, item_workers).ok(),
                 Some(|local: &DecodeContext<'_>| decode_beside(local, scan, self.prereq_mode).ok()),
             );
             let mut streams = forks
@@ -6055,7 +6037,7 @@ impl SelectedBreps {
             let done = streams.len();
             let all_committed = done == wave.len();
             for candidate in &wave[done..] {
-                streams.push(self.stream(ctx, scan, candidate));
+                streams.push(self.stream(ctx, scan, candidate, item_workers));
             }
             merge(wave, streams)?;
             for candidate in wave {
@@ -6084,11 +6066,12 @@ impl SelectedBreps {
             let mut wave_err = None;
             for range in waves {
                 let wave = &breps[range];
+                let item_workers = inner_workers_for(wave.len());
                 let forks = ctx.fork_each_with(
                     schedule,
                     wave,
                     |candidate| candidate.uncompressed_len,
-                    |local, candidate| self.stream(local, scan, candidate).ok(),
+                    |local, candidate| self.stream(local, scan, candidate, item_workers).ok(),
                 );
                 let mut streams = forks
                     .into_iter()
@@ -6099,7 +6082,7 @@ impl SelectedBreps {
                     all_committed = false;
                 }
                 for candidate in &wave[done..] {
-                    streams.push(self.stream(ctx, scan, candidate));
+                    streams.push(self.stream(ctx, scan, candidate, item_workers));
                 }
                 if let Err(err) = merge(wave, streams) {
                     wave_err = Some(err);
@@ -6127,6 +6110,7 @@ impl SelectedBreps {
         ctx: &DecodeContext<'_>,
         scan: &ContainerScan<'_>,
         candidate: &BrepFacts,
+        item_workers: usize,
     ) -> Result<ModelStream, CodecError> {
         let Self {
             selected_body_keys,
@@ -6147,6 +6131,7 @@ impl SelectedBreps {
                     scan,
                     candidate,
                     self.solved.get(&candidate.name).map(AsRef::as_ref),
+                    item_workers,
                 )
             })?;
         let mut part = match decoded_part {
@@ -6398,15 +6383,13 @@ fn try_decode_brep(
     scan: &ContainerScan,
     brep_entry: &BrepFacts,
     solved: Option<&[u8]>,
+    item_workers: usize,
 ) -> Result<(Result<Brep, BrepFailure>, Option<KernelFraming>), CodecError> {
     if brep_entry.lazy {
         return scan.with_entry_bytes(&brep_entry.name, |bytes| {
             let kernel = KernelFraming::of_stream(bytes);
             let workers = if bytes.len() >= PARALLEL_BREP_BYTES {
-                match cadmpeg_core::parallelism() {
-                    0 | 1 => 1,
-                    total => (total / 2).clamp(2, 8),
-                }
+                item_workers.max(1)
             } else {
                 1
             };
@@ -6423,11 +6406,21 @@ fn try_decode_brep(
     };
     let Some(bytes) = solved else {
         return scan.with_entry_bytes(&brep_entry.name, |bytes| {
-            decode_asm_stream(ctx, &brep_entry.name, bytes, header, 1)
+            let workers = if bytes.len() >= PARALLEL_BREP_BYTES {
+                item_workers.max(1)
+            } else {
+                1
+            };
+            decode_asm_stream(ctx, &brep_entry.name, bytes, header, workers)
                 .map(|decoded| (decoded, None))
         });
     };
-    decode_asm_stream(ctx, &brep_entry.name, bytes, header, 1).map(|decoded| (decoded, None))
+    let workers = if bytes.len() >= PARALLEL_BREP_BYTES {
+        item_workers.max(1)
+    } else {
+        1
+    };
+    decode_asm_stream(ctx, &brep_entry.name, bytes, header, workers).map(|decoded| (decoded, None))
 }
 
 fn decode_asm_stream(

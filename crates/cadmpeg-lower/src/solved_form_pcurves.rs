@@ -215,7 +215,7 @@ impl<'ir, F: Fn(&Surface, &ProceduralSurfaceDefinition) -> bool> WrittenSurfaces
                 }
             }
             _ => ArcChart::of_solved_form(geometry, construction, |id| {
-                Some(&self.records.curves(id.as_str())?.geometry)
+                self.records.curves(id.as_str())
             }),
         }
     }

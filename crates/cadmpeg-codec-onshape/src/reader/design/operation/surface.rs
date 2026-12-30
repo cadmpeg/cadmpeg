@@ -44,7 +44,7 @@ pub(super) fn offset(source: &Source<'_>, context: &Context<'_, '_>) -> Reading<
     let distance = signed_length(
         source,
         "offset",
-        context.owned(source, "OffsetDistance"),
+        source.owned_parameter("OffsetDistance"),
         reversed,
     )?;
     Ok(FeatureOperation::Offset(Box::new(Offset {
@@ -60,7 +60,7 @@ pub(super) fn offset(source: &Source<'_>, context: &Context<'_, '_>) -> Reading<
     })))
 }
 
-pub(super) fn extend(source: &Source<'_>, context: &Context<'_, '_>) -> Reading<FeatureOperation> {
+pub(super) fn extend(source: &Source<'_>) -> Reading<FeatureOperation> {
     if source.required_flag("oppositeDirection")? || source.required_flag("maintainCurvature")? {
         return Err(
             "extension reversal or curvature continuation has no admitted sheet extension form"
@@ -87,7 +87,7 @@ pub(super) fn extend(source: &Source<'_>, context: &Context<'_, '_>) -> Reading<
     let seeds = picks::witnessed_picks(source, "entities", &ids, None, picks::WitnessKind::Edge)?;
     Ok(FeatureOperation::Extend(Box::new(Extend {
         limit: Some(ExtendLimit::Distance(bound(
-            context.owned(source, "ExtendDistance"),
+            source.owned_parameter("ExtendDistance"),
             distance,
         ))),
         method: Some(ExtendMethod::Tangent),

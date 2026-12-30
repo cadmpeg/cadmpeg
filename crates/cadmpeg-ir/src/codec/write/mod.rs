@@ -52,7 +52,7 @@ mod native;
 pub use loss::{
     edit_dropped_note, edit_unverified, face_partial, general_tolerance_dropped, listed_message,
     native_records_omitted, output_empty, partial_topology_omitted, record_invalid, rule_invalid,
-    solid_partial, ListedExportLoss,
+    solid_partial, sorted_unique_ids, ListedExportLoss,
 };
 #[doc(hidden)]
 pub mod partial;
@@ -60,6 +60,9 @@ pub mod partial;
 pub use partial::{
     leave_out, without_faces_and_bodies, without_partial_topology, LeftOut, NamedOutside,
 };
+mod released;
+#[doc(hidden)]
+pub use released::{record_ids, release_records, state_record_ids, ReleasedRecords};
 mod scene;
 pub mod target;
 

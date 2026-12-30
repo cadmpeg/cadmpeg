@@ -208,6 +208,24 @@ pub(super) fn integer_names(scope: &Scope, features: &[Value]) -> BTreeSet<Strin
                     }
                 }
             }
+            Some("cell_grid") => {
+                if let Some(name) = count_name(scope, feature.get("sides")) {
+                    counts.insert(name);
+                }
+                for key in ["stagger", "snap_inset", "seed", "irregularity"] {
+                    if let Some(name) = unitless_name(scope, feature.get(key)) {
+                        reals.insert(name);
+                    }
+                }
+            }
+            Some("tab_slot") => {
+                if let Some(name) = count_name(scope, feature.get("count")) {
+                    counts.insert(name);
+                }
+                if let Some(name) = unitless_name(scope, feature.get("seed")) {
+                    reals.insert(name);
+                }
+            }
             Some("coil") => {
                 if let Some(name) = unitless_name(scope, feature.get("turns")) {
                     reals.insert(name);

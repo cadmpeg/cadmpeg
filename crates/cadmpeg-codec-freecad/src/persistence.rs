@@ -182,6 +182,58 @@ pub(crate) fn resolve_side_entries(
     Ok(())
 }
 
+pub(crate) struct PropertyValuesOverflow;
+
+pub(crate) fn extract_property_values(
+    xml: &XmlDocument<'_>,
+    node: roxmltree::Node<'_, '_>,
+    type_name: Option<&str>,
+    include_root_side_entries: bool,
+) -> Result<(Vec<ValueRecord>, Vec<String>), PropertyValuesOverflow> {
+    let descendants = node
+        .descendants()
+        .filter(|value| value.is_element() && *value != node);
+    let value_xml_bytes = descendants.clone().try_fold(0_usize, |total, value| {
+        total.checked_add(xml.source_range(value.range()).len())
+    });
+    if value_xml_bytes.is_none_or(|bytes| bytes > MAX_PROPERTY_VALUE_XML_BYTES) {
+        return Err(PropertyValuesOverflow);
+    }
+    let mut values = Vec::new();
+    for (value_order, value) in descendants.enumerate() {
+        values.push(ValueRecord {
+            tag: value.tag_name().name().to_owned(),
+            order: value_order,
+            attributes: value
+                .attributes()
+                .map(|attribute| (attribute.name().to_owned(), attribute.value().to_owned()))
+                .collect(),
+            text: value.text().map(str::to_owned),
+            raw_xml: source_xml(xml, value).to_owned(),
+        });
+    }
+    let matches_side_entry = |name: &str| match type_name {
+        Some(type_name) => names_side_entry(type_name, name),
+        None => matches!(name, "file" | "File"),
+    };
+    let mut side_entries = Vec::new();
+    if include_root_side_entries {
+        for attribute in node.attributes() {
+            if matches_side_entry(attribute.name()) && !attribute.value().is_empty() {
+                side_entries.push(attribute.value().to_owned());
+            }
+        }
+    }
+    for value in &values {
+        for (name, entry_name) in &value.attributes {
+            if matches_side_entry(name) && !entry_name.is_empty() {
+                side_entries.push(entry_name.to_owned());
+            }
+        }
+    }
+    Ok((values, side_entries))
+}
+
 pub(crate) fn names_side_entry(type_name: &str, attribute: &str) -> bool {
     (matches!(attribute, "file" | "File") && !is_xlink_type(type_name))
         || (property_family(type_name) == PropertyFamily::File
@@ -635,48 +687,25 @@ fn parse_properties(
                 Err(error) => return Err(error),
             }
         };
-        let value_xml_bytes = node
-            .descendants()
-            .filter(|value| payload_error.is_none() && value.is_element() && *value != node)
-            .try_fold(0_usize, |total, value| {
-                total.checked_add(xml.source_range(value.range()).len())
-            });
-        if value_xml_bytes.is_none_or(|bytes| bytes > MAX_PROPERTY_VALUE_XML_BYTES) {
-            let detail = format!(
-                "value XML copies exceed the {MAX_PROPERTY_VALUE_XML_BYTES}-byte value copy bound"
-            );
-            losses.push(
-                crate::loss::FreecadLossCode::PersistencePayloadUnresolved.note(format!(
-                    "property {owner}/{name} is unreadable: {detail}; exact XML retained"
-                )),
-            );
-            payload_error = Some(detail);
-        }
-        let mut values = Vec::new();
-        for (value_order, value) in node
-            .descendants()
-            .filter(|value| payload_error.is_none() && value.is_element() && *value != node)
-            .enumerate()
-        {
-            values.push(ValueRecord {
-                tag: value.tag_name().name().to_owned(),
-                order: value_order,
-                attributes: value
-                    .attributes()
-                    .map(|attribute| (attribute.name().to_owned(), attribute.value().to_owned()))
-                    .collect(),
-                text: value.text().map(str::to_owned),
-                raw_xml: source_xml(xml, value).to_owned(),
-            });
-        }
-        let mut side_entries = Vec::new();
-        for value in &values {
-            for (name, entry_name) in &value.attributes {
-                if names_side_entry(&type_name, name) && !entry_name.is_empty() {
-                    side_entries.push(entry_name.to_owned());
+        let (values, side_entries) = if payload_error.is_none() {
+            match extract_property_values(xml, node, Some(&type_name), false) {
+                Ok(extracted) => extracted,
+                Err(PropertyValuesOverflow) => {
+                    let detail = format!(
+                        "value XML copies exceed the {MAX_PROPERTY_VALUE_XML_BYTES}-byte value copy bound"
+                    );
+                    losses.push(
+                        crate::loss::FreecadLossCode::PersistencePayloadUnresolved.note(format!(
+                            "property {owner}/{name} is unreadable: {detail}; exact XML retained"
+                        )),
+                    );
+                    payload_error = Some(detail);
+                    (Vec::new(), Vec::new())
                 }
             }
-        }
+        } else {
+            (Vec::new(), Vec::new())
+        };
         output.push(PropertyRecord {
             id: crate::native::native_child_id("property", owner, &name),
             owner: owner.to_owned(),

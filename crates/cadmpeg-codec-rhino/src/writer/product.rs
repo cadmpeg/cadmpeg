@@ -2,7 +2,6 @@
 //! Assembly product definitions (`IDef`) and occurrence references (`IRef`).
 
 use std::collections::{BTreeSet, HashMap};
-use std::io::Write;
 
 use cadmpeg_core::graph::{dependency_order, Descent};
 use cadmpeg_core::CodecError;
@@ -28,83 +27,42 @@ const INSTANCE_REFERENCE_OBJECT_TYPE: i64 = 0x1000;
 const EMPTY_BOX: [f64; 6] = [1.0, 0.0, 0.0, -1.0, 0.0, 0.0];
 
 #[derive(Debug, Clone, Copy)]
-pub(super) struct BBox {
-    min: [f64; 3],
-    max: [f64; 3],
-    empty: bool,
-}
+pub(super) struct BBox(cadmpeg_ir::math::Aabb3);
 
 impl BBox {
     pub(super) const fn empty() -> Self {
-        Self {
-            min: [f64::INFINITY; 3],
-            max: [f64::NEG_INFINITY; 3],
-            empty: true,
-        }
+        Self(cadmpeg_ir::math::Aabb3::EMPTY)
     }
 
     pub(super) fn from_points(points: impl IntoIterator<Item = Point3>) -> Self {
-        let mut box_ = Self::empty();
-        for p in points {
-            box_.include_point(p);
-        }
-        box_
-    }
-
-    pub(super) fn include_point(&mut self, p: Point3) {
-        if p.x.is_finite() && p.y.is_finite() && p.z.is_finite() {
-            self.min[0] = self.min[0].min(p.x);
-            self.min[1] = self.min[1].min(p.y);
-            self.min[2] = self.min[2].min(p.z);
-            self.max[0] = self.max[0].max(p.x);
-            self.max[1] = self.max[1].max(p.y);
-            self.max[2] = self.max[2].max(p.z);
-            self.empty = false;
-        }
+        Self(cadmpeg_ir::math::Aabb3::from_finite_points(points))
     }
 
     pub(super) fn union(&mut self, other: Self) {
-        if other.empty {
-            return;
-        }
-        if self.empty {
-            *self = other;
-            return;
-        }
-        for axis in 0..3 {
-            self.min[axis] = self.min[axis].min(other.min[axis]);
-            self.max[axis] = self.max[axis].max(other.max[axis]);
-        }
+        self.0 = self.0.union(other.0);
     }
 
     pub(super) fn transformed(self, transform: Transform) -> Self {
-        if self.empty {
-            return Self::empty();
-        }
-        let mut out = Self::empty();
-        for &x in &[self.min[0], self.max[0]] {
-            for &y in &[self.min[1], self.max[1]] {
-                for &z in &[self.min[2], self.max[2]] {
-                    if let Some(p) = transform.apply_point(Point3::new(x, y, z)) {
-                        out.include_point(p.get());
-                    }
-                }
-            }
-        }
-        out
+        Self(cadmpeg_ir::math::Aabb3::from_finite_points(
+            self.0.corners().filter_map(|p| {
+                transform
+                    .apply_point(p)
+                    .map(cadmpeg_ir::scalar::FinitePoint3::get)
+            }),
+        ))
     }
 
     pub(super) fn to_array(self) -> [f64; 6] {
-        if self.empty {
+        if self.0.is_empty() {
             EMPTY_BOX
         } else {
             [
-                self.min[0],
-                self.min[1],
-                self.min[2],
-                self.max[0],
-                self.max[1],
-                self.max[2],
+                self.0.min[0],
+                self.0.min[1],
+                self.0.min[2],
+                self.0.max[0],
+                self.0.max[1],
+                self.0.max[2],
             ]
         }
     }
@@ -124,11 +82,22 @@ pub(super) struct ProductPlan<'a> {
     presence: Presence<'a>,
     suppressed_occurrences: Vec<String>,
     rolled_back_occurrences: Vec<String>,
+    root_occurrences: Vec<String>,
     external_occurrences: Vec<String>,
     cyclic_occurrences: Vec<String>,
     omitted_occurrence_values: Vec<(String, String)>,
     omitted_definition_values: Vec<(String, String)>,
     cut_names: Vec<String>,
+    single_root_body_name: Option<(&'a str, &'a str)>,
+    written_def_names: HashMap<String, BTreeSet<String>>,
+}
+
+/// The archive's own name comes first, so that a read name is written back.
+fn definition_name(def: &ProductDefinition) -> Option<&str> {
+    [&def.source_name, &def.label]
+        .into_iter()
+        .filter_map(Option::as_deref)
+        .find(|name| !name.trim().is_empty())
 }
 
 impl<'a> ProductPlan<'a> {
@@ -212,6 +181,22 @@ impl<'a> ProductPlan<'a> {
             .iter()
             .map(|&id| (id, BBox::empty()))
             .collect::<HashMap<_, _>>();
+        let single_root_body_name = if top_level_defs.len() == 1 && ir.geometry.bodies.len() == 1 {
+            let body = &ir.geometry.bodies[0];
+            top_level_defs
+                .iter()
+                .next()
+                .and_then(|&top_id| defs_by_id.get(top_id).copied())
+                .filter(|def| {
+                    def.bodies.len() == 1
+                        && def.bodies[0].as_str() == body.id.as_str()
+                        && body.name.as_deref().is_none_or(|n| n.trim().is_empty())
+                })
+                .and_then(definition_name)
+                .map(|name| (body.id.as_str(), name))
+        } else {
+            None
+        };
 
         Self {
             top_level_defs,
@@ -227,11 +212,14 @@ impl<'a> ProductPlan<'a> {
             presence: Presence::new(ir),
             suppressed_occurrences: Vec::new(),
             rolled_back_occurrences: Vec::new(),
+            root_occurrences: Vec::new(),
             external_occurrences: Vec::new(),
             cyclic_occurrences: Vec::new(),
             omitted_occurrence_values: Vec::new(),
             omitted_definition_values: Vec::new(),
             cut_names: Vec::new(),
+            single_root_body_name,
+            written_def_names: HashMap::new(),
         }
     }
 
@@ -255,8 +243,29 @@ impl<'a> ProductPlan<'a> {
             .is_some_and(|def_id| self.idef_set.contains(def_id.as_str()))
     }
 
-    pub(super) fn record_body_object(&mut self, body_id: &str, object_id: [u8; 16], bbox: BBox) {
-        self.record_member(self.body_owner(body_id), object_id, bbox);
+    pub(super) fn fallback_body_name(&self, body_id: &str) -> Option<&'a str> {
+        self.single_root_body_name
+            .filter(|(id, _)| *id == body_id)
+            .map(|(_, name)| name)
+    }
+
+    pub(super) fn record_body_object(
+        &mut self,
+        body_id: &str,
+        object_id: [u8; 16],
+        bbox: BBox,
+        written_name: Option<&str>,
+    ) {
+        let owner = self.body_owner(body_id);
+        self.record_member(owner, object_id, bbox);
+        if let (Some(def_id), Some(name)) = (owner, written_name) {
+            if !name.trim().is_empty() {
+                self.written_def_names
+                    .entry(def_id.as_str().to_owned())
+                    .or_default()
+                    .insert(name.to_owned());
+            }
+        }
     }
 
     pub(super) fn record_mesh_object(&mut self, mesh_id: &str, object_id: [u8; 16], bbox: BBox) {
@@ -333,7 +342,7 @@ impl<'a> ProductPlan<'a> {
         archive_version: RhinoArchiveVersion,
         materials: &mut MaterialPlan<'_>,
         records: &mut super::Records,
-    ) -> Result<Vec<Vec<u8>>, CodecError> {
+    ) -> Result<(Vec<Vec<u8>>, Option<String>), CodecError> {
         let (order, cyclic_occs) = self.definition_order();
         let mut visited_occurrences = BTreeSet::new();
 
@@ -377,12 +386,7 @@ impl<'a> ProductPlan<'a> {
         let mut definitions = Vec::with_capacity(self.idef_defs.len());
         for (pos, def) in self.idef_defs.clone().into_iter().enumerate() {
             let def_id = def.id.as_str();
-            // The archive's own name comes first, so that a read name is written back.
-            let raw_name = [&def.source_name, &def.label]
-                .into_iter()
-                .filter_map(Option::as_deref)
-                .find(|name| !name.trim().is_empty())
-                .unwrap_or("");
+            let raw_name = definition_name(def).unwrap_or("");
             let cut_name = super::written_name(Some(raw_name)).unwrap_or("");
             if cut_name != raw_name {
                 self.cut_names.push(def_id.to_owned());
@@ -418,14 +422,70 @@ impl<'a> ProductPlan<'a> {
             )?);
         }
 
+        let mut notes: Option<String> = None;
         for def in &ir.model.product_definitions {
             if !self.top_level_defs.contains(def.id.as_str()) {
                 continue;
             }
+            if let Some(raw_name) = definition_name(def) {
+                let cut_name = super::written_name(Some(raw_name)).unwrap_or("");
+                let held_by_body = self
+                    .written_def_names
+                    .get(def.id.as_str())
+                    .is_some_and(|names| names.contains(cut_name));
+                if !held_by_body {
+                    self.omitted_definition_values.push((
+                        def.id.as_str().to_owned(),
+                        "omits its name, which no top-level 3DM record holds".to_owned(),
+                    ));
+                } else if cut_name != raw_name
+                    && self
+                        .single_root_body_name
+                        .is_none_or(|(_, fallback)| fallback != raw_name)
+                {
+                    self.omitted_definition_values.push((
+                        def.id.as_str().to_owned(),
+                        "truncated its name at a NUL character".to_owned(),
+                    ));
+                }
+            }
+            if let Some(raw_desc) = def
+                .description
+                .as_deref()
+                .filter(|desc| !desc.trim().is_empty())
+            {
+                let cut_desc = super::written_name(Some(raw_desc)).unwrap_or("");
+                match notes.as_deref() {
+                    None => {
+                        if cut_desc != raw_desc {
+                            self.omitted_definition_values.push((
+                                def.id.as_str().to_owned(),
+                                "truncated its description at a NUL character".to_owned(),
+                            ));
+                        }
+                        notes = Some(cut_desc.to_owned());
+                    }
+                    Some(existing) if existing == cut_desc => {
+                        if cut_desc != raw_desc {
+                            self.omitted_definition_values.push((
+                                def.id.as_str().to_owned(),
+                                "truncated its description at a NUL character".to_owned(),
+                            ));
+                        }
+                    }
+                    Some(_) => {
+                        self.omitted_definition_values.push((
+                            def.id.as_str().to_owned(),
+                            "omits its description because document notes hold another description"
+                                .to_owned(),
+                        ));
+                    }
+                }
+            }
             self.omit_definition_values(def);
         }
 
-        Ok(definitions)
+        Ok((definitions, notes))
     }
 
     /// Names the values of `def` that no 3DM record holds.
@@ -501,7 +561,11 @@ impl<'a> ProductPlan<'a> {
                 None => {}
             }
             if !self.idef_set.contains(proto_id) {
-                self.external_occurrences.push(occ_key.to_owned());
+                if self.top_level_defs.contains(proto_id) {
+                    self.root_occurrences.push(occ_key.to_owned());
+                } else {
+                    self.external_occurrences.push(occ_key.to_owned());
+                }
                 continue;
             }
 
@@ -551,10 +615,9 @@ impl<'a> ProductPlan<'a> {
                 cut_name,
                 style,
             );
-            let Some(record) = records.admit(occ_key, built)? else {
+            if !records.write_record(occ_key, built)? {
                 continue;
-            };
-            records.file.write_all(&record)?;
+            }
             if let Some(parent_id) = parent_idef_id {
                 if let Some(members) = self.idef_members.get_mut(parent_id) {
                     members.push(super::object_uuid(&iref_identity));
@@ -580,6 +643,10 @@ impl<'a> ProductPlan<'a> {
         losses.extend(RhinoLossCode::WriterRecordOmitted.listed(
             "these occurrences do not exist at the rollback of their history and are not written",
             self.rolled_back_occurrences,
+        ));
+        losses.extend(RhinoLossCode::WriterRecordOmitted.listed(
+            "these occurrences place a root or top-level definition and are not written",
+            self.root_occurrences,
         ));
         losses.extend(RhinoLossCode::WriterRecordOmitted.listed(
             "these occurrences place an external or unrepresentable definition without local geometry and are not written",
@@ -632,7 +699,7 @@ fn build_instance_ref_record(
     super::attributed_object_record_styled(
         INSTANCE_REFERENCE_OBJECT_TYPE,
         crate::instances::INSTANCE_REFERENCE_UUID.to_wire(),
-        &payload,
+        super::ObjectPayload::Direct(&payload),
         identity,
         name,
         style,

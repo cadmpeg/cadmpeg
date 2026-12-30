@@ -80,6 +80,16 @@ pub struct PlacementFields<Ref = PlacementReference, List = PlacementReferenceLi
     pub values: List,
 }
 
+impl PlacementFields {
+    /// Whether the edge-reference list holds a reference. A placement before type
+    /// version `5` stores no such list.
+    pub fn names_edges(&self) -> bool {
+        self.edge_references
+            .as_ref()
+            .is_some_and(|edges| edges.count.value != 0)
+    }
+}
+
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 #[serde(
     try_from = "PlacementConstructionWire",

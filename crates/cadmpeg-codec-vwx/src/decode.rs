@@ -448,10 +448,8 @@ pub(crate) fn decode(
                 }
                 solid_hints.extend(shapes_outcome.owner_hints);
                 transferred = solids_outcome.has_geometry
-                    || !ir.geometry.bodies.is_empty()
-                    || !ir.model.tessellations.is_empty()
-                    || !ir.geometry.surfaces.is_empty()
-                    || !ir.geometry.points.is_empty();
+                    || ir.has_transferred_geometry()
+                    || !ir.geometry.bodies.is_empty();
 
                 let structure_outcome = structure::decode_structure(
                     &StructureInputs {

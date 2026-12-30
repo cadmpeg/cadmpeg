@@ -58,12 +58,22 @@ impl<'a> Writer<'_, 'a> {
         let presentations = self.presentations(placements);
         let mut names = BTreeSet::new();
         let mut defaults = BTreeSet::new();
+        let mut view_counts = BTreeMap::<u64, usize>::new();
         for planned in saved.values() {
-            let written =
-                self.saved_view(planned, saved, &presentations, &mut names, &mut defaults);
+            let written = self.saved_view(
+                planned,
+                saved,
+                &presentations,
+                &mut names,
+                &mut defaults,
+                &mut view_counts,
+            );
             if let Err(why) = written {
                 self.charges.not_written(planned.drawing, why);
             }
+        }
+        for (shape, count) in view_counts {
+            self.b.emit_view_count(Ref(shape), self.model, count);
         }
     }
 
@@ -74,6 +84,7 @@ impl<'a> Writer<'_, 'a> {
         presentations: &Presentations<'a>,
         names: &mut BTreeSet<String>,
         defaults: &mut BTreeSet<u64>,
+        view_counts: &mut BTreeMap<u64, usize>,
     ) -> Result<(), &'static str> {
         let (drawing, view) = (planned.drawing, planned.view);
         let axes = view.axes().ok_or(NO_AXES)?;
@@ -161,6 +172,17 @@ impl<'a> Writer<'_, 'a> {
         if stated && shape.is_none() {
             let what = "the setting that states whether it is the default view";
             self.charges.reduced(drawing, what);
+        }
+        let target_shape = match definition {
+            Some(definition) => self
+                .b
+                .definition_shapes
+                .get(definition.id.as_str())
+                .copied(),
+            None => self.b.default_product_definition_shape,
+        };
+        if let Some(target_shape) = target_shape {
+            *view_counts.entry(target_shape.0).or_default() += 1;
         }
         self.area(drawing, model);
         Ok(())

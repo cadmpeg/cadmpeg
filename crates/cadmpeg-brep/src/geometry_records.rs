@@ -14,18 +14,6 @@ use super::{
     NurbsCurve2d, TextCurve, TextCurve2d, TextSurface, MAX_GEOMETRY_NESTING_DEPTH,
 };
 
-pub(super) fn read_table<S: RecordSource, T>(
-    source: &mut S,
-    count: usize,
-    read: impl Fn(&mut S, usize, usize) -> Result<T, CodecError>,
-) -> Result<Vec<T>, CodecError> {
-    let mut records = Vec::new();
-    for index in 1..=count {
-        records.push(read(source, 0, index)?);
-    }
-    Ok(records)
-}
-
 fn within_nesting<S: RecordSource>(_: &S, depth: usize, family: &str) -> Result<(), CodecError> {
     if depth > MAX_GEOMETRY_NESTING_DEPTH {
         return Err(CodecError::malformed(format_args!(

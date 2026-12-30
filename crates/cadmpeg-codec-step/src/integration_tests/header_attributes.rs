@@ -228,3 +228,30 @@ fn protocol_context_readability_controls_opaque_retention() {
         }
     }
 }
+
+#[test]
+fn invalid_header_string_escape_reports_metadata_loss() {
+    use crate::loss::StepLossCode;
+    let result = decode_source(
+        source(
+            "FILE_DESCRIPTION(('d'),'2;1');\n\
+             FILE_NAME('\\X2\\004','2026-01-01',(''),(''),'','','');\n\
+             FILE_SCHEMA(('AUTOMOTIVE_DESIGN'));",
+        )
+        .into_bytes(),
+    );
+    assert!(result
+        .ir()
+        .source
+        .as_ref()
+        .is_some_and(|meta| !meta.attributes.contains_key("file_name.name")));
+    assert!(
+        result
+            .report()
+            .losses
+            .iter()
+            .any(|loss| loss.code == StepLossCode::MetadataStringInvalid.kind()),
+        "expected MetadataStringInvalid for undecodable header string, got {:?}",
+        result.report().losses
+    );
+}

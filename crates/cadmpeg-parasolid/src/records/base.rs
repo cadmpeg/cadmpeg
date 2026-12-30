@@ -3,10 +3,13 @@
 use super::{AssumedFieldLists, BaseVersion, BorrowedField, DataType, SchemaPlan};
 
 mod pre11004;
+mod v12006;
 mod v16100;
+mod v19008;
 mod v26105;
 mod v30000;
 mod v30100;
+mod v35001;
 
 /// Field list of an earlier schema: `index[i]` names the field of `source` at
 /// that position. Schema 30100 holds the field definitions; 30000 is a prefix
@@ -38,10 +41,13 @@ pub(super) fn assumed_fields(
         AssumedFieldLists::V9008 => pre11004::fields_9008(kind),
         AssumedFieldLists::V10004 => pre11004::fields_10004(kind),
         AssumedFieldLists::V11004 => fields(BaseVersion::V11004, kind),
+        AssumedFieldLists::V12006 => v12006::fields(kind),
         AssumedFieldLists::V16100 => v16100::fields(kind),
+        AssumedFieldLists::V19008 => v19008::fields(kind),
         AssumedFieldLists::V26105 => v26105::fields(kind),
         AssumedFieldLists::V30000 => v30000::fields(kind),
         AssumedFieldLists::V30100 => v30100::fields(kind),
+        AssumedFieldLists::V35001 => v35001::fields(kind),
     }
 }
 
@@ -56,9 +62,14 @@ pub(super) fn assumes_any(lists: AssumedFieldLists, mut kinds: impl Iterator<Ite
         }
         AssumedFieldLists::V9008 => kinds.any(pre11004::assumes_9008),
         AssumedFieldLists::V10004 => kinds.any(pre11004::assumes_10004),
-        AssumedFieldLists::V11004 | AssumedFieldLists::V16100 | AssumedFieldLists::V30100 => true,
+        AssumedFieldLists::V11004
+        | AssumedFieldLists::V12006
+        | AssumedFieldLists::V16100
+        | AssumedFieldLists::V19008
+        | AssumedFieldLists::V30100 => true,
         AssumedFieldLists::V26105 => kinds.any(v26105::assumes),
         AssumedFieldLists::V30000 => kinds.any(v30000::assumes),
+        AssumedFieldLists::V35001 => kinds.any(v35001::assumes),
     }
 }
 
@@ -72,11 +83,13 @@ pub(super) fn assumed_maximum(lists: AssumedFieldLists) -> u16 {
         | AssumedFieldLists::V9003
         | AssumedFieldLists::V9008
         | AssumedFieldLists::V10004
-        | AssumedFieldLists::V11004 => maximum(BaseVersion::V11004),
-        AssumedFieldLists::V16100 => maximum(BaseVersion::V13006),
+        | AssumedFieldLists::V11004
+        | AssumedFieldLists::V12006 => maximum(BaseVersion::V11004),
+        AssumedFieldLists::V16100 | AssumedFieldLists::V19008 => maximum(BaseVersion::V13006),
         AssumedFieldLists::V26105 => v26105::MAXIMUM,
         AssumedFieldLists::V30000 => v30000::MAXIMUM,
         AssumedFieldLists::V30100 => v30100::MAXIMUM,
+        AssumedFieldLists::V35001 => v35001::MAXIMUM,
     }
 }
 

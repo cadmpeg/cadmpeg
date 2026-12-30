@@ -166,3 +166,16 @@ fn shell_wall_dimension_ignores_unrelated_dimension_kind() {
     ];
     assert_eq!(super::shell_thickness(&rows, 100), Some(positive(2.5)));
 }
+
+#[test]
+fn bad_dimension_slot_reports_dimension_table_unread() {
+    let (mut bytes, starts) =
+        dim_array(b"", &[DimSlot::Prototype(PROTOTYPE), DimSlot::Later(LATER)]);
+    bytes[starts[1]] = 0xff;
+    let mut losses = Vec::new();
+    let parsed = super::dimensions_with_losses(&bytes, 0, &mut losses);
+    assert!(parsed.is_empty());
+    assert!(losses
+        .iter()
+        .any(|loss| loss.code == crate::loss::CreoLossCode::DimensionTableUnread.kind()));
+}

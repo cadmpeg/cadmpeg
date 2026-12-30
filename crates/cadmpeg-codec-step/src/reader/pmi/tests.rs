@@ -1889,3 +1889,78 @@ fn nonfinite_pmi_placement_omits_records_and_retains_source() {
         ],
     );
 }
+
+#[test]
+fn datum_reference_compartment_accepts_typed_datum_select() {
+    let result = decode_inline(
+        "#1=(LENGTH_UNIT() NAMED_UNIT(*) SI_UNIT(.MILLI.,.METRE.));
+#2=(GEOMETRIC_REPRESENTATION_CONTEXT(3) GLOBAL_UNIT_ASSIGNED_CONTEXT((#1)) REPRESENTATION_CONTEXT('model','3D'));
+#3=PRODUCT_DEFINITION_SHAPE('PMI shape','',#99);
+#4=SHAPE_REPRESENTATION('',(#5),#2);
+#5=CARTESIAN_POINT('',(0.,0.,0.));
+#6=DATUM_FEATURE('A','',#3,.T.);
+#7=DATUM('A','',#3,.F.,'A');
+#8=SHAPE_ASPECT_RELATIONSHIP('','',#7,#6);
+#9=GEOMETRIC_ITEM_SPECIFIC_USAGE('','',#6,#4,#5);
+#10=DATUM_REFERENCE_COMPARTMENT('','',#3,.F.,DATUM(#7),$);
+#11=DATUM_SYSTEM('','',#3,.F.,(#10));
+#12=(GEOMETRIC_TOLERANCE('',$,#13,#6) POSITION_TOLERANCE() DATUM_SYSTEM_TARGET() GEOMETRIC_TOLERANCE_WITH_DATUM_REFERENCE((#11)));
+#13=LENGTH_MEASURE_WITH_UNIT(LENGTH_MEASURE(0.1),#1);
+#99=UNRESOLVED_PRODUCT();",
+    );
+    let losses: Vec<_> = result
+        .report()
+        .losses
+        .iter()
+        .filter(|loss| loss.code == StepLossCode::PmiDatumSystemUnresolved.kind())
+        .collect();
+    assert!(
+        losses.is_empty(),
+        "typed DATUM(#7) select should resolve without PmiDatumSystemUnresolved: {losses:?}"
+    );
+}
+
+#[test]
+fn step_fit_rejects_non_digit_grade() {
+    assert!(super::step_fit("H7x", None, "", "ISO 286").is_none());
+    assert!(super::step_fit("H", Some(super::FitZone::Hole), "abc", "ISO 286").is_none());
+    assert!(super::step_fit("H", None, "", "ISO 286").is_none());
+    let valid = super::step_fit("H7", None, "", "ISO 286").expect("valid ISO fit");
+    assert_eq!(valid.form_variance.as_str(), "H");
+    assert_eq!(valid.grade.as_str(), "7");
+}
+
+#[test]
+fn missing_and_broken_pmi_unit_report_distinct_causes() {
+    let decode_unit = |unit_ref: &str, extra: &str| {
+        decode_inline(&format!(
+            "#1=(LENGTH_UNIT() NAMED_UNIT(*) SI_UNIT(.MILLI.,.METRE.));
+#2=(GEOMETRIC_REPRESENTATION_CONTEXT(3) GLOBAL_UNIT_ASSIGNED_CONTEXT((#1)) REPRESENTATION_CONTEXT('model','3D'));
+#5=PRODUCT_DEFINITION_SHAPE('PMI shape','',#99);
+#6=DATUM_FEATURE('feature','',#5,.T.);
+#10=DIMENSIONAL_SIZE(#6,'width');
+#13=LENGTH_MEASURE_WITH_UNIT(LENGTH_MEASURE(5.0),{unit_ref});
+#14=SHAPE_DIMENSION_REPRESENTATION('width value',(#13),#2);
+#15=DIMENSIONAL_CHARACTERISTIC_REPRESENTATION(#10,#14);
+{extra}#99=UNRESOLVED_PRODUCT();"
+        ))
+    };
+    let missing = decode_unit("$", "");
+    let broken = decode_unit(
+        "#31",
+        "#31=(LENGTH_UNIT() NAMED_UNIT(*) SI_UNIT($,.BOGUS.));\n",
+    );
+    let msg = |res: &cadmpeg_ir::codec::DecodeResult| {
+        res.report()
+            .losses
+            .iter()
+            .find(|loss| loss.code == StepLossCode::PmiLengthUnitUnresolved.kind())
+            .map(|loss| loss.message.clone())
+            .expect("PmiLengthUnitUnresolved loss")
+    };
+    assert_ne!(
+        msg(&missing),
+        msg(&broken),
+        "missing unit '$' and broken unit '#31' should report distinct messages"
+    );
+}

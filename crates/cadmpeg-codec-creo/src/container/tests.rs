@@ -154,3 +154,24 @@ fn duplicate_primitive_section_namespace_is_refused() {
 
 mod parent_features;
 mod unit_selection;
+
+#[test]
+fn a_scan_ends_a_feature_row_at_the_row_of_an_unlisted_sketch() {
+    // Extrusion 42 is listed. No other record names sketch 41.
+    let scan = super::scan_bytes_ok(crate::test_support::build_prt(
+        "c",
+        &[
+            (
+                "AllFeatur",
+                b"\x2a\xeb\x04\xe3\xf6\x83\x95\xe1\x01\xe3\x29\xeb\x04\xe3\xf6\x83\xb5\xe1\x01\xe3"
+                    .to_vec(),
+            ),
+            ("MdlStatus", b"Protrusion id 42\0".to_vec()),
+        ],
+    ));
+    let [row] = scan.features.rows.as_slice() else {
+        panic!("one feature row: {:?}", scan.features.rows);
+    };
+    assert_eq!(row.feature_id, 42);
+    assert_eq!(*row.body, *b"\xeb\x04\xe3\xf6\x83\x95\xe1\x01\xe3");
+}

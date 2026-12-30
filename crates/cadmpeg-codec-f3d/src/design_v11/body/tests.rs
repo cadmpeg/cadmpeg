@@ -35,7 +35,7 @@ use cadmpeg_ir::scalar::FinitePoint3;
 use cadmpeg_ir::scalar::Fraction;
 
 mod circular_controls;
-mod circular_spacing;
+pub(in crate::design_v11) mod circular_spacing;
 mod mirror_origin_plane;
 pub(in crate::design_v11) mod mirror_plane_placement;
 mod named_delete_face;
@@ -44,7 +44,7 @@ mod path_patterns;
 mod pattern_seed_scopes;
 mod pipe;
 mod shell;
-mod split_compact_selection;
+pub(in crate::design_v11) mod split_compact_selection;
 mod split_direction;
 mod split_sketch_tool;
 mod split_tool_resolution;
@@ -189,6 +189,8 @@ pub(in crate::design_v11) struct Document {
     pub(in crate::design_v11) member_owner: Option<ProductDefinitionId>,
     pub(in crate::design_v11) sketch_components:
         HashMap<cadmpeg_ir::design::ids::SketchId, ProductDefinitionId>,
+    /// The component of the features that make spatial sketches.
+    pub(in crate::design_v11) spatial_sketch_component: Option<ProductDefinitionId>,
 }
 
 pub(in crate::design_v11) struct Stated {
@@ -225,6 +227,7 @@ impl Document {
             member: false,
             member_owner: None,
             sketch_components: HashMap::new(),
+            spatial_sketch_component: None,
         }
     }
 
@@ -379,6 +382,13 @@ impl Document {
         &self,
         transfers: &HashMap<FeatureId, OccurrenceId>,
     ) -> Stated {
+        self.with_read(|read, places, spanned| self.stated_from(read, (places, spanned), transfers))
+    }
+
+    pub(in crate::design_v11) fn with_read<T>(
+        &self,
+        visit: impl FnOnce(&Read<'_>, &Places<'_>, &BTreeSet<ProductDefinitionId>) -> T,
+    ) -> T {
         let ids = self
             .records
             .design_parameter_scopes
@@ -425,11 +435,33 @@ impl Document {
             .iter()
             .map(|(k, v)| (k.clone(), v.clone()))
             .collect();
+        read.sketch_owner_components = self
+            .sketches
+            .records
+            .iter()
+            .filter_map(|sketch| {
+                let component = self.sketch_components.get(&sketch.id)?;
+                Some((sketch.owner.clone(), component.clone()))
+            })
+            .chain(self.sketches.spatial.iter().filter_map(|sketch| {
+                let component = self.spatial_sketch_component.as_ref()?;
+                Some((sketch.owner.clone(), component.clone()))
+            }))
+            .collect();
         read.member_owners = self
             .member_owner
             .iter()
             .map(|owner| (self.id(), owner.clone()))
             .collect();
+        visit(&read, &places, &spanned)
+    }
+
+    fn stated_from(
+        &self,
+        read: &Read<'_>,
+        (places, spanned): (&Places<'_>, &BTreeSet<ProductDefinitionId>),
+        transfers: &HashMap<FeatureId, OccurrenceId>,
+    ) -> Stated {
         let mut features = [Feature {
             component: self.component.clone(),
             native_ref: cadmpeg_ir::native::native_record_id(
@@ -445,8 +477,8 @@ impl Document {
             &[],
             &BTreeMap::new(),
             &self.records,
-            &places,
-            &spanned,
+            places,
+            spanned,
         );
         joined.extend(
             transfers
@@ -459,7 +491,7 @@ impl Document {
             project(
                 ctx,
                 &mut features,
-                &read,
+                read,
                 Inputs {
                     parameters: &self.parameters.iter().collect::<Vec<_>>(),
                     scopes: &self.records.design_parameter_scopes,
