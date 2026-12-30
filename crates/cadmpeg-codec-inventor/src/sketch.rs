@@ -2374,16 +2374,16 @@ pub(crate) fn project(
         .count();
     let raw_by_id = records_by_id(&inventory.entities);
     let read_index = read::ReadEntityIndex::new(&read_entities);
-    let mut native_midpoints = 0_usize;
-    for pending in relations.iter().filter(|pending| {
-        matches!(
-            &pending.decision,
-            read::RelationDecision::Native { native_kind, .. }
-                if native_kind.as_str() == "midpoint"
-        )
-    }) {
-        checked_inc(&mut native_midpoints, "Inventor native midpoint count")?;
-    }
+    let native_midpoints = relations
+        .iter()
+        .filter(|pending| {
+            matches!(
+                &pending.decision,
+                read::RelationDecision::Native { native_kind, .. }
+                    if native_kind.as_str() == "midpoint"
+            )
+        })
+        .count();
     let mut read_constraints = relations
         .iter()
         .map(|pending| {
