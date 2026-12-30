@@ -101,6 +101,12 @@ impl CadIr {
     pub fn install_state(&mut self, scope: &ProductDefinitionId, state: ResolvedState) {
         let members = state.members;
         let incoming = state.state;
+        let owned_members: Vec<(&OccurrenceId, &ProductDefinitionId)> = members.iter().collect();
+        relist(
+            &mut self.model.product_definitions,
+            |definition| &mut definition.occurrences,
+            &owned_members,
+        );
         let instanced: HashSet<&BodyId> = incoming.instance_bodies.values().flatten().collect();
         let owned: Vec<(&BodyId, &ProductDefinitionId)> = state
             .records

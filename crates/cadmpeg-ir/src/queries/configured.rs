@@ -207,23 +207,17 @@ impl CadIr {
                 .overrides()
                 .filter_map(|level| level.features.get(id))
                 .collect();
-            let suppressed = match entries.iter().find_map(|entry| entry.suppressed) {
-                Some(suppressed) => Some(suppressed),
-                None => match &record.suppressed {
-                    None => None,
-                    Some(Dimension::Literal(value)) => Some(*value),
-                    Some(Dimension::Parameter(parameter) | Dimension::Negated(parameter)) => {
-                        let negated = matches!(record.suppressed, Some(Dimension::Negated(_)));
-                        let bound = records
-                            .parameter(parameter)
-                            .ok_or_else(|| EditError::UnknownParameter(parameter.clone()))?;
-                        match caches.of(bound) {
-                            Some(ParameterValue::Boolean(value)) => Some(*value != negated),
-                            _ => None,
-                        }
-                    }
-                },
-            };
+            let own = entries.iter().find_map(|entry| entry.suppressed);
+            let suppressed =
+                crate::design::configuration::suppressed_in(record, own, |parameter| {
+                    let bound = records
+                        .parameter(parameter)
+                        .ok_or_else(|| EditError::UnknownParameter(parameter.clone()))?;
+                    Ok(match caches.of(bound) {
+                        Some(ParameterValue::Boolean(value)) => Some(*value),
+                        _ => None,
+                    })
+                })?;
             let definition = entries.iter().find_map(|entry| entry.definition.clone());
             states.insert(
                 id.clone(),

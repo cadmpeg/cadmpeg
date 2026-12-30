@@ -16,6 +16,7 @@ use std::collections::HashMap;
 use cadmpeg_ir::design::selection::OccurrencePath;
 use cadmpeg_ir::document::CadIr;
 use cadmpeg_ir::identity_hash::FastBuildHasher;
+use cadmpeg_ir::index::{ModelIndex, StandardIndex};
 use cadmpeg_ir::pmi::{PmiAnnotation, PmiDimension, PmiDimensionKind, PmiTarget};
 use cadmpeg_ir::products::ProductDefinition;
 use cadmpeg_ir::queries::design::{DesignRecords, MemberKey};
@@ -33,6 +34,7 @@ type FastMap<K, V> = HashMap<K, V, FastBuildHasher>;
 
 pub(super) struct Context<'a> {
     ir: &'a CadIr,
+    ids: Option<&'a ModelIndex<'a>>,
     body_definition: FastMap<&'a str, Option<&'a str>>,
     owners: OnceCell<EntityOwners<'a>>,
     point_vertices: FastMap<&'a str, Vec<&'a str>>,
@@ -45,12 +47,22 @@ pub(super) struct Context<'a> {
 
 impl<'a> Context<'a> {
     pub(super) fn new(ir: &'a CadIr) -> Self {
+        Self::build(ir, None)
+    }
+
+    pub(super) fn with_index(ir: &'a CadIr, ids: &'a ModelIndex<'a>) -> Self {
+        Self::build(ir, Some(ids))
+    }
+
+    fn build(ir: &'a CadIr, ids: Option<&'a ModelIndex<'a>>) -> Self {
         let geometry = &ir.geometry;
         let mut body_definition = FastMap::default();
         let mut occurrence_definition = FastMap::default();
         let mut definitions = FastMap::default();
         for definition in &ir.model.product_definitions {
-            definitions.insert(definition.id.as_str(), definition);
+            if ids.is_none() {
+                definitions.insert(definition.id.as_str(), definition);
+            }
             for body in &definition.bodies {
                 insert_consistent(&mut body_definition, body.as_str(), definition.id.as_str());
             }
@@ -90,6 +102,7 @@ impl<'a> Context<'a> {
 
         Self {
             ir,
+            ids,
             body_definition,
             owners: OnceCell::new(),
             point_vertices,
@@ -102,7 +115,10 @@ impl<'a> Context<'a> {
     }
 
     pub(super) fn definition(&self, id: &str) -> Option<&'a ProductDefinition> {
-        self.definitions.get(id).copied()
+        match self.ids {
+            Some(ids) => ids.product_definitions(id, StandardIndex),
+            None => self.definitions.get(id).copied(),
+        }
     }
 
     pub(super) fn of_dimension(
@@ -194,8 +210,7 @@ impl<'a> Context<'a> {
                 self.agreed(edges, |edge| self.owners().of_edge(edge))
             }
             PmiTarget::Product { product } => self
-                .definitions
-                .get(product.as_str())
+                .definition(product.as_str())
                 .map(|definition| definition.id.as_str()),
             PmiTarget::Occurrence { occurrence } => self
                 .occurrence_definition
@@ -204,11 +219,17 @@ impl<'a> Context<'a> {
                 .flatten(),
             PmiTarget::Feature { feature } => self.feature_scope(feature.as_str()),
             PmiTarget::Tessellation { tessellation } => {
-                let meshes = self.meshes.get_or_init(|| {
-                    let meshes = self.ir.model.tessellations.iter();
-                    meshes.map(|mesh| (mesh.id.as_str(), &mesh.of)).collect()
-                });
-                match meshes.get(tessellation.as_str())? {
+                let of = match self.ids {
+                    Some(ids) => &ids.tessellations(tessellation.as_str(), StandardIndex)?.of,
+                    None => {
+                        let meshes = self.meshes.get_or_init(|| {
+                            let meshes = self.ir.model.tessellations.iter();
+                            meshes.map(|mesh| (mesh.id.as_str(), &mesh.of)).collect()
+                        });
+                        meshes.get(tessellation.as_str())?
+                    }
+                };
+                match of {
                     Meshed::Body { body, .. } => self.definition_of_body(body.as_str()),
                     Meshed::Display { definition } | Meshed::Definition { definition, .. } => {
                         Some(definition.as_str())

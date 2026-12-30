@@ -114,32 +114,49 @@ fn literal_node(literal: Literal) -> Result<ExprNode<ParameterRef>, String> {
     })
 }
 
+pub(super) fn attempt_expr<K: Ord + Clone, R>(
+    expression: &Expression,
+    kind: Option<&ValueKind>,
+    pending: &BTreeSet<K>,
+    pending_key: impl Fn(&R) -> Option<&K>,
+    value_of: impl Fn(&R) -> Option<Value>,
+) -> Attempt<K> {
+    let (Expression::Neutral(Neutral(node)), Some(kind)) = (expression, kind) else {
+        return Attempt::Done(None);
+    };
+    let mut blocked = None;
+    let result = evaluate(node, &mut |reference: &R| {
+        if let Some(target) = pending_key(reference).filter(|target| pending.contains(*target)) {
+            blocked = Some(target.clone());
+            return None;
+        }
+        value_of(reference)
+    });
+    match blocked {
+        Some(target) => Attempt::Blocked(target),
+        None => Attempt::Done(result.ok().and_then(|value| kind_value(kind, value).ok())),
+    }
+}
+
 fn attempt(
     expression: &Expression,
     kind: Option<&ValueKind>,
     pending: &BTreeSet<ParameterId>,
     value_of: &dyn Fn(&ParameterId) -> Option<Value>,
 ) -> Attempt<ParameterId> {
-    let (Expression::Neutral(Neutral(node)), Some(kind)) = (expression, kind) else {
-        return Attempt::Done(None);
-    };
-    let mut blocked = None;
-    let result = evaluate(
-        node,
-        &mut |reference: &ParameterRef| match &reference.target {
-            RefTarget::Parameter(_) if reference.through.is_some() => None,
-            RefTarget::Parameter(target) if pending.contains(target) => {
-                blocked = Some(target.clone());
-                None
-            }
-            RefTarget::Parameter(target) => value_of(target),
-            RefTarget::External { .. } => None,
+    attempt_expr(
+        expression,
+        kind,
+        pending,
+        |reference: &ParameterRef| match &reference.target {
+            RefTarget::Parameter(target) if reference.through.is_none() => Some(target),
+            _ => None,
         },
-    );
-    if let Some(target) = blocked {
-        return Attempt::Blocked(target);
-    }
-    Attempt::Done(result.ok().and_then(|value| kind_value(kind, value).ok()))
+        |reference: &ParameterRef| match &reference.target {
+            RefTarget::Parameter(target) if reference.through.is_none() => value_of(target),
+            _ => None,
+        },
+    )
 }
 
 /// Whether a new expression refuses its kind outright: its tree does not
@@ -251,12 +268,7 @@ impl CadIr {
             .arrangements_in_force(prototype, configuration.as_ref())
             .ok()?
         {
-            if !in_force[..own]
-                .iter()
-                .any(|held| held.replaces(arrangement))
-            {
-                in_force.push(arrangement);
-            }
+            crate::design::configuration::push_unreplaced_in(&mut in_force, own, arrangement);
         }
         let chain = self.chain_of(configuration.as_ref())?;
         let mut levels = vec![entries];

@@ -510,22 +510,20 @@ pub(super) fn is_stateless(
 ) -> Option<bool> {
     let scope = index.scope_of(MemberKey::Feature(feature.id.as_str()));
     let chain = index.configuration_chain(scope, configuration)?;
-    let suppressed = chain
-        .iter()
-        .find_map(|configuration| {
-            configuration
-                .overrides
-                .features
-                .get(&feature.id)?
-                .suppressed
-        })
-        .or_else(|| match feature.suppressed.as_ref()? {
-            Dimension::Literal(value) => Some(*value),
-            Dimension::Parameter(parameter) => parameters::boolean_in(index, &chain, parameter),
-            Dimension::Negated(parameter) => {
-                parameters::boolean_in(index, &chain, parameter).map(|value| !value)
-            }
-        });
+    let own = chain.iter().find_map(|configuration| {
+        configuration
+            .overrides
+            .features
+            .get(&feature.id)?
+            .suppressed
+    });
+    let suppressed = cadmpeg_ir::design::configuration::suppressed_in::<std::convert::Infallible>(
+        feature,
+        own,
+        |parameter| Ok(parameters::boolean_in(index, &chain, parameter)),
+    )
+    .ok()
+    .flatten();
     if suppressed == Some(true) {
         return Some(true);
     }

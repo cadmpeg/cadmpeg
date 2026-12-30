@@ -308,10 +308,11 @@ impl CadIr {
         configuration: Option<&ConfigurationId>,
         use_active_fallback: bool,
     ) -> Result<Option<T>, EditError> {
-        let (parameter, negated) = match dimension {
-            Dimension::Literal(value) => return Ok(Some(value.clone())),
-            Dimension::Parameter(parameter) => (parameter, false),
-            Dimension::Negated(parameter) => (parameter, true),
+        let Some((parameter, negated)) = dimension.binding() else {
+            return Ok(match dimension {
+                Dimension::Literal(value) => Some(value.clone()),
+                _ => None,
+            });
         };
         let record = self.design_parameter(parameter)?;
         let scope = &record.scope;
@@ -350,34 +351,30 @@ impl CadIr {
         feature: &Feature,
         chain: &[&DesignConfiguration],
     ) -> Result<bool, EditError> {
-        if let Some(own) = chain.iter().find_map(|level| {
+        let own = chain.iter().find_map(|level| {
             level
                 .overrides
                 .features
                 .get(&feature.id)
                 .and_then(|state| state.suppressed)
-        }) {
-            return Ok(own);
-        }
-        let (parameter, negated) = match &feature.suppressed {
-            None => return Ok(false),
-            Some(Dimension::Literal(value)) => return Ok(*value),
-            Some(Dimension::Parameter(parameter)) => (parameter, false),
-            Some(Dimension::Negated(parameter)) => (parameter, true),
-        };
-        self.design_parameter(parameter)?;
-        Ok(crate::design::expr_eval::boolean_parameter_value(
-            chain,
-            parameter,
-            &|target| self.design_parameter(target).ok(),
-            &|program| {
-                self.design
-                    .programs
-                    .iter()
-                    .find(|candidate| &candidate.id == program)
-            },
+        });
+        Ok(
+            crate::design::configuration::suppressed_in(feature, own, |parameter| {
+                self.design_parameter(parameter)?;
+                Ok(crate::design::expr_eval::boolean_parameter_value(
+                    chain,
+                    parameter,
+                    &|target| self.design_parameter(target).ok(),
+                    &|program| {
+                        self.design
+                            .programs
+                            .iter()
+                            .find(|candidate| &candidate.id == program)
+                    },
+                ))
+            })?
+            .unwrap_or(false),
         )
-        .is_some_and(|value| value != negated))
     }
 
     /// The definition of a feature that applies in a configuration: the
@@ -499,37 +496,8 @@ fn cache_as<T: DeserializeOwned>(
     cache: &ParameterValue,
     negated: bool,
 ) -> Result<T, EditError> {
-    let refusal = |reason: String| EditError::DimensionValue {
+    Dimension::<T>::from_cache(cache, negated).map_err(|reason| EditError::DimensionValue {
         parameter: parameter.clone(),
         reason,
-    };
-    let json = match (cache, negated) {
-        (ParameterValue::Number(value), false) => Json::from(value.get()),
-        (ParameterValue::Number(value), true) => Json::from(-value.get() + 0.0),
-        (ParameterValue::Integer(value), false) => Json::from(*value),
-        (ParameterValue::Boolean(value), negated) => Json::from(*value != negated),
-        (ParameterValue::Text(text), false) => {
-            let forms = [
-                Json::from(text.as_str()),
-                cadmpeg_core::json!({ "kind": text }),
-                cadmpeg_core::json!({ "kind": "native", "value": text }),
-            ];
-            let mut last = None;
-            for form in forms {
-                match cadmpeg_core::serde_erase::from_json_value::<T>(&form) {
-                    Ok(value) => return Ok(value),
-                    Err(error) => last = Some(error),
-                }
-            }
-            return Err(refusal(
-                last.map_or_else(String::new, |error| error.to_string()),
-            ));
-        }
-        (ParameterValue::Integer(_) | ParameterValue::Text(_), true) => {
-            return Err(refusal(
-                "a negated binding takes a quantity or a Boolean".into(),
-            ));
-        }
-    };
-    cadmpeg_core::serde_erase::from_json_value(&json).map_err(|error| refusal(error.to_string()))
+    })
 }

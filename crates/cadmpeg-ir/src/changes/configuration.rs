@@ -441,6 +441,12 @@ impl CadIr {
                         .map(|(entity, entry)| (entity.clone(), Some(entry.clone())))
                         .collect(),
                     owners,
+                    members: exchange
+                        .outgoing
+                        .members
+                        .iter()
+                        .map(|(occurrence, owner)| (occurrence.clone(), Some(owner.clone())))
+                        .collect(),
                     instance_bodies: exchange
                         .outgoing
                         .instance_bodies

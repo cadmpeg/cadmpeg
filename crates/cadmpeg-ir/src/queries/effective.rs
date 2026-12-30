@@ -1315,9 +1315,10 @@ impl PathResolver<'_> {
                     for reference in chosen {
                         match self.arrangement_of(reference, scope) {
                             Some(arrangement) => {
-                                if !in_force.iter().any(|held| held.replaces(arrangement)) {
-                                    in_force.push(arrangement);
-                                }
+                                crate::design::configuration::push_unreplaced(
+                                    &mut in_force,
+                                    arrangement,
+                                );
                             }
                             None => self.passed_over.set(true),
                         }
@@ -1331,9 +1332,10 @@ impl PathResolver<'_> {
                 for reference in named {
                     match self.arrangement_of(reference, scope) {
                         Some(arrangement) => {
-                            if !in_force.iter().any(|held| held.replaces(arrangement)) {
-                                in_force.push(arrangement);
-                            }
+                            crate::design::configuration::push_unreplaced(
+                                &mut in_force,
+                                arrangement,
+                            );
                         }
                         None => self.passed_over.set(true),
                     }
@@ -1341,9 +1343,7 @@ impl PathResolver<'_> {
             }
         }
         for arrangement in self.in_force_at(level)? {
-            if !in_force.iter().any(|held| held.replaces(arrangement)) {
-                in_force.push(arrangement);
-            }
+            crate::design::configuration::push_unreplaced(&mut in_force, arrangement);
         }
         Ok(in_force)
     }

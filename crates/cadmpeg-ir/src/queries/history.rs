@@ -141,6 +141,7 @@ pub(crate) struct History {
     paths: BTreeMap<Member, Vec<Step>>,
     roots: BTreeMap<String, ProductDefinitionId>,
     members: BTreeMap<String, (ContainerOrder, Vec<Member>)>,
+    rollback_cutoffs: BTreeMap<String, usize>,
     unstated: BTreeSet<String>,
 }
 
@@ -161,6 +162,11 @@ impl History {
                 Container::Ordered { rollback: None, .. } | Container::Unstated { .. }
             ) {
                 history.unstated.insert(id.clone());
+            }
+            if let Some(built) = container.built() {
+                if built.len() < container.members().len() {
+                    history.rollback_cutoffs.insert(id.clone(), built.len());
+                }
             }
             let members: Vec<Member> = container.members().into_iter().cloned().collect();
             for (index, member) in members.iter().enumerate() {
@@ -248,7 +254,7 @@ impl History {
     }
 
     fn extent<'a>(&'a self, anchor: Anchor<'a>) -> Option<Extent<'a>> {
-        let (container, at_end) = match anchor {
+        let (container, index_override) = match anchor {
             Anchor::Input(member) => return Some(Extent::Path(self.path(member)?.into(), false)),
             Anchor::At(Position::After(root @ Member::Container(id)))
                 if self.path(root).is_none() && self.roots.contains_key(id.as_str()) =>
@@ -258,12 +264,17 @@ impl History {
             Anchor::At(Position::After(Member::Container(id)))
                 if self.unstated.contains(id.as_str()) =>
             {
-                (id, true)
+                (id, None)
+            }
+            Anchor::At(Position::After(Member::Container(id)))
+                if self.rollback_cutoffs.contains_key(id.as_str()) =>
+            {
+                (id, self.rollback_cutoffs.get(id.as_str()).copied())
             }
             Anchor::At(Position::After(member)) => {
                 return Some(Extent::Path(self.path(member)?.into(), true))
             }
-            Anchor::At(Position::Start(id)) => (id, false),
+            Anchor::At(Position::Start(id)) => (id, Some(0)),
         };
         let (order, members) = self.members(container.as_str())?;
         let mut path = self
@@ -273,7 +284,7 @@ impl History {
         path.push(Step {
             container: container.clone(),
             order: *order,
-            index: if at_end { members.len() } else { 0 },
+            index: index_override.unwrap_or(members.len()),
         });
         Some(Extent::Path(Cow::Owned(path), false))
     }

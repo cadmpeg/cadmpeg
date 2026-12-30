@@ -97,6 +97,56 @@ pub struct DesignConfiguration {
 
 arena_record!(DesignConfiguration, DesignConfiguration, id);
 
+/// Appends `arrangement` to `in_force` when none of its first `checked`
+/// entries replaces it.
+pub fn push_unreplaced_in<'a>(
+    in_force: &mut Vec<&'a Arrangement>,
+    checked: usize,
+    arrangement: &'a Arrangement,
+) -> bool {
+    if in_force
+        .iter()
+        .take(checked)
+        .any(|existing| existing.replaces(arrangement))
+    {
+        return false;
+    }
+    in_force.push(arrangement);
+    true
+}
+
+/// Appends `arrangement` to `in_force` when no entry already in it replaces it.
+pub fn push_unreplaced<'a>(
+    in_force: &mut Vec<&'a Arrangement>,
+    arrangement: &'a Arrangement,
+) -> bool {
+    push_unreplaced_in(in_force, in_force.len(), arrangement)
+}
+
+/// Resolves whether `feature` is suppressed: `own` override if stated, else
+/// the feature's literal suppression or the Boolean cache of its bound
+/// parameter (complemented for `Negated`).
+///
+/// # Errors
+///
+/// Returns the error from `boolean`.
+pub fn suppressed_in<E>(
+    feature: &super::feature::Feature,
+    own: Option<bool>,
+    mut boolean: impl FnMut(&ParameterId) -> Result<Option<bool>, E>,
+) -> Result<Option<bool>, E> {
+    if let Some(own) = own {
+        return Ok(Some(own));
+    }
+    let Some(dimension) = &feature.suppressed else {
+        return Ok(None);
+    };
+    let Some((parameter, negated)) = dimension.binding() else {
+        return Ok(dimension.literal());
+    };
+    Ok(boolean(parameter)?.map(|value| value != negated))
+}
+
 impl DesignConfiguration {
     pub(crate) fn states_nothing(&self) -> bool {
         self.overrides == Overrides::default()

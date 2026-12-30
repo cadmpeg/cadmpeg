@@ -113,10 +113,11 @@ pub(super) fn resolve_dimension<'a, T: Bound + Clone>(
     dimension: &Dimension<T>,
     lookup: impl FnOnce(&cadmpeg_ir::design::ids::ParameterId) -> Option<&'a ParameterValue>,
 ) -> Option<T> {
-    let (parameter, negated) = match dimension {
-        Dimension::Literal(value) => return Some(value.clone()),
-        Dimension::Parameter(parameter) => (parameter, false),
-        Dimension::Negated(parameter) => (parameter, true),
+    let Some((parameter, negated)) = dimension.binding() else {
+        return match dimension {
+            Dimension::Literal(value) => Some(value.clone()),
+            _ => None,
+        };
     };
     from_cache(lookup(parameter)?, negated)
 }
@@ -174,16 +175,7 @@ fn admits<T: Bound>(value: &ParameterValue, negated: bool) -> bool {
 /// `value`, with the opposite sign or the complement where `negated` (§5.14).
 /// `None` where `T` does not admit it.
 fn from_cache<T: Bound>(value: &ParameterValue, negated: bool) -> Option<T> {
-    let wire = match (value, negated) {
-        (ParameterValue::Number(number), false) => Json::from(number.get()),
-        (ParameterValue::Number(number), true) => Json::from(-number.get()),
-        (ParameterValue::Integer(integer), false) => Json::from(*integer),
-        (ParameterValue::Integer(integer), true) => Json::from(integer.checked_neg()?),
-        (ParameterValue::Boolean(boolean), negated) => Json::Bool(*boolean != negated),
-        (ParameterValue::Text(text), false) => Json::String(text.clone()),
-        (ParameterValue::Text(_), true) => return None,
-    };
-    cadmpeg_core::serde_erase::from_json_value::<T>(&wire).ok()
+    Dimension::<T>::from_cache(value, negated).ok()
 }
 
 fn check_bound(

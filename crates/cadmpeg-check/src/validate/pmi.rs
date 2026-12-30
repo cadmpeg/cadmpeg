@@ -70,7 +70,7 @@ pub(super) fn check_pmi(
             } => states_coordinates(placement.as_ref(), movable.as_ref()),
             _ => false,
         })
-        .then(|| context::Context::new(ir));
+        .then(|| context::Context::with_index(ir, ids));
     for annotation in &ir.model.pmi {
         for key in
             super::shared_option_keys(&annotation.native_options, &annotation.source_settings)
