@@ -25,7 +25,8 @@ use cadmpeg_ir::CadIr;
 use super::super::physx::joint_placeholder;
 use super::super::text::{real, unsigned_zero, Names};
 use super::super::Writer;
-use super::{finite_float, joint_type, STILL};
+use super::{finite_float, joint_type};
+use crate::schema::physics::STILL;
 
 pub(super) const GEAR: &str = "PhysxPhysicsGearJoint";
 pub(super) const RACK: &str = "PhysxPhysicsRackAndPinionJoint";

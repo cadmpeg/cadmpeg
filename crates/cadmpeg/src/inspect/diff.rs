@@ -7,6 +7,8 @@
 //! fields. An inserted byte shifts everything after it and shows up as one long
 //! run, which is itself the signal that the files are not positional variants.
 
+#![cfg_attr(not(test), deny(clippy::arithmetic_side_effects))]
+
 use std::num::NonZeroU64;
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -31,8 +33,13 @@ impl DiffRun {
         self.len
     }
 
-    pub(super) const fn end(self) -> u64 {
-        self.start + self.len.get()
+    pub(super) fn end(self) -> u64 {
+        let end = self.start.checked_add(self.len.get());
+        assert!(end.is_some(), "diff run end offset overflow");
+        let Some(end) = end else {
+            return self.start;
+        };
+        end
     }
 
     fn extend_to(&mut self, offset: u64) {
@@ -89,17 +96,25 @@ impl DiffSummary {
 pub(super) fn compare(a: &[u8], b: &[u8], gap: u64, limit: super::CountLimit) -> DiffSummary {
     let compared = a.len().min(b.len());
     let mut runs: Vec<DiffRun> = Vec::new();
-    let mut run_count = 0;
-    let mut last_end = 0;
-    let mut differing = 0u64;
+    let mut run_count = 0_usize;
+    let mut last_end = 0_u64;
+    let mut differing = 0_u64;
     for offset in 0..compared {
         if a[offset] == b[offset] {
             continue;
         }
-        differing += 1;
+        if let Some(next_diff) = differing.checked_add(1_u64) {
+            differing = next_diff;
+        }
         let offset = cadmpeg_core::decode::u64_from_index(offset);
-        if run_count == 0 || offset - last_end > gap {
-            run_count += 1;
+        if run_count == 0
+            || offset
+                .checked_sub(last_end)
+                .is_some_and(|distance| distance > gap)
+        {
+            if let Some(next_run) = run_count.checked_add(1_usize) {
+                run_count = next_run;
+            }
             if limit.is_none_or(|max| runs.len() < max.get()) {
                 runs.push(DiffRun::single(offset));
             }
@@ -108,7 +123,9 @@ pub(super) fn compare(a: &[u8], b: &[u8], gap: u64, limit: super::CountLimit) ->
                 last.extend_to(offset);
             }
         }
-        last_end = offset + 1;
+        if let Some(next_end) = offset.checked_add(1_u64) {
+            last_end = next_end;
+        }
     }
     DiffSummary {
         len_a: cadmpeg_core::decode::u64_from_index(a.len()),

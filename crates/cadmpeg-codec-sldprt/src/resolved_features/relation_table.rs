@@ -52,7 +52,7 @@ use cadmpeg_ir::scalar::FinitePoint2;
 use super::assembly::is_supplemental_config_lane;
 use super::markers::{sketch_marker_offsets, sketch_marker_prefix_at};
 use super::measure;
-use super::sketch_lists::{external_pointer, point_array_record};
+use super::sketch_lists::{external_pointer, point_record};
 use super::sketch_projection::is_profile_stream_sketch;
 use super::transforms::sketch_entity_locus_points;
 use crate::carchive::reader::{
@@ -301,7 +301,7 @@ fn record_kind(payload: &[u8], offset: usize) -> Option<ArrayKind> {
             == Some(0))
         .then_some(ArrayKind::Line);
     }
-    point_array_record(payload, offset).then_some(ArrayKind::Point)
+    point_record(payload, offset).then_some(ArrayKind::Point)
 }
 
 fn external(payload: &[u8], offset: usize) -> bool {
@@ -1435,6 +1435,10 @@ pub(super) fn project_relation_tables_with_cache(
                     entity.is_some_and(|entity| &entity.sketch == *bound)
                 })
             });
+            if let (Some(bound), Some(feature)) = (block_sketch, block_feature) {
+                let feature = feature.to_owned();
+                read.sketch_features.insert(bound.clone(), feature);
+            }
             if let Some(bound) = block_sketch {
                 for (kind, array) in [
                     (ArrayKind::Point, &sketch.points),
