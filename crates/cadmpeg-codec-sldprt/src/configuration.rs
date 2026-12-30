@@ -79,7 +79,10 @@ pub(crate) fn enrich_history_semantic(
     let mut votes = StreamVotes::new(part.active);
     let (HistoryEnrichment::Read(walked) | HistoryEnrichment::Write(walked)) = mode;
     crate::resolved_features::terminations::enrich_history_extrusion_terminations(
-        histories, lanes, walked,
+        histories,
+        lanes,
+        walked,
+        part.length_unit,
     )?;
     let ambiguous_body_features =
         crate::resolved_features::terminations::enrich_history_combine_selections(

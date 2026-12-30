@@ -40,6 +40,7 @@ pub(crate) enum SldprtLossCode {
     MetadataDefaultOwnerAmbiguous,
     MetadataDefaultAliasAmbiguous,
     MetadataDefaultValueUnsupported,
+    MetadataSummaryUnsupported,
     MetadataMassPropertiesNotCompared,
     MetadataConfigurationPropertyOwnerAmbiguous,
     MetadataConfigurationPropertyCarrierUnsupported,
@@ -390,6 +391,7 @@ pub(crate) enum SldprtLossCode {
     WriterHistoryRegenerationRefused,
     WriterExtrudeReversalConfigurationCleared,
     SourcePropertyKeyBlank,
+    SourcePropertyKeyDuplicate,
     AssemblyStructureNotTransferred,
     AssemblyMatesNotTransferred,
     AssemblyMateUnread,
@@ -966,12 +968,14 @@ impl SldprtLossCode {
                 "writer.extrude-reversal-configuration-cleared"
             }
             Self::SourcePropertyKeyBlank => "source.property-key-blank",
+            Self::SourcePropertyKeyDuplicate => "source.property-key-duplicate",
             Self::MetadataPartRootUnsupported => "metadata.part-root-unsupported",
             Self::MetadataConfigurationManagerOpaque => "metadata.configuration-manager-opaque",
             Self::MetadataDefaultCarrierUnsupported => "metadata.default-carrier-unsupported",
             Self::MetadataDefaultOwnerAmbiguous => "metadata.default-owner-ambiguous",
             Self::MetadataDefaultAliasAmbiguous => "metadata.default-alias-ambiguous",
             Self::MetadataDefaultValueUnsupported => "metadata.default-value-unsupported",
+            Self::MetadataSummaryUnsupported => "metadata.summary-unsupported",
             Self::MetadataMassPropertiesNotCompared => "metadata.mass-properties-not-compared",
             Self::MetadataConfigurationPropertyOwnerAmbiguous => {
                 "metadata.configuration-property-owner-ambiguous"
@@ -1448,6 +1452,7 @@ impl SldprtLossCode {
             | Self::KernelSchemaFieldsAssumed
             | Self::DialectLayerCollision
             | Self::SourcePropertyKeyBlank
+            | Self::SourcePropertyKeyDuplicate
             | Self::MetadataPartRootUnsupported
             | Self::MetadataConfigurationManagerOpaque
             | Self::MetadataDefaultCarrierUnsupported
@@ -1457,7 +1462,8 @@ impl SldprtLossCode {
             | Self::MetadataConfigurationPropertyCarrierUnsupported
             | Self::MetadataConfigurationPropertyAliasAmbiguous
             | Self::MetadataConfigurationPropertyValueUnsupported
-            | Self::MetadataDefaultValueUnsupported => Severity::Warning,
+            | Self::MetadataDefaultValueUnsupported
+            | Self::MetadataSummaryUnsupported => Severity::Warning,
             Self::MetadataMassPropertiesNotCompared => Severity::Warning,
             Self::AssemblyMatesNotTransferred
             | Self::AssemblyMateUnread
@@ -1703,6 +1709,7 @@ impl SldprtLossCode {
             | Self::KernelSchemaFieldsAssumed => LossTaxonomy::SourceDialectUnverified,
             Self::DialectLayerCollision => LossTaxonomy::DecodeDiagnostic,
             Self::SourcePropertyKeyBlank
+            | Self::SourcePropertyKeyDuplicate
             | Self::MetadataPartRootUnsupported
             | Self::MetadataConfigurationManagerOpaque
             | Self::MetadataDefaultCarrierUnsupported
@@ -1712,7 +1719,8 @@ impl SldprtLossCode {
             | Self::MetadataConfigurationPropertyCarrierUnsupported
             | Self::MetadataConfigurationPropertyAliasAmbiguous
             | Self::MetadataConfigurationPropertyValueUnsupported
-            | Self::MetadataDefaultValueUnsupported => LossTaxonomy::AttributesNotTransferred,
+            | Self::MetadataDefaultValueUnsupported
+            | Self::MetadataSummaryUnsupported => LossTaxonomy::AttributesNotTransferred,
             Self::MetadataMassPropertiesNotCompared => LossTaxonomy::AttributesNotTransferred,
             Self::AssemblyComponentsExternal
             | Self::DrawingModelsExternal
@@ -2179,6 +2187,7 @@ mod tests {
                 "metadata.default-owner-ambiguous",
                 "metadata.default-alias-ambiguous",
                 "metadata.default-value-unsupported",
+                "metadata.summary-unsupported",
                 "metadata.mass-properties-not-compared",
                 "metadata.configuration-property-owner-ambiguous",
                 "metadata.configuration-property-carrier-unsupported",
@@ -2452,6 +2461,7 @@ mod tests {
                 "writer.history-regeneration-refused",
                 "writer.extrude-reversal-configuration-cleared",
                 "source.property-key-blank",
+                "source.property-key-duplicate",
                 "assembly.structure-not-transferred",
                 "assembly.mates-not-transferred",
                 "assembly.mate-unread",

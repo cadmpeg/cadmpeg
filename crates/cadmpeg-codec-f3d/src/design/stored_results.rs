@@ -157,40 +157,56 @@ pub(crate) fn bound_bodies(
     bound_bodies_in_stream(rows, scope_stream(scope), suffixes)
 }
 
+fn copy_component<'a>(rows: &BodyRows<'a>, stream: &str, suffix: u64) -> Option<(&'a BodyId, u64)> {
+    let binding = rows.row(stream, suffix)?;
+    let component = binding.component_owner.as_ref()?.component_for(suffix)?;
+    Some((binding.body.as_ref()?, component))
+}
+
+fn copied_bodies(
+    rows: &BodyRows<'_>,
+    stream: &str,
+    copies: impl ExactSizeIterator<Item = u64>,
+    sources: usize,
+) -> Option<(Vec<BodyId>, u64)> {
+    if sources == 0 || sources != copies.len() {
+        return None;
+    }
+    let mut copy_bodies = Vec::with_capacity(sources);
+    let mut component = None;
+    for copy in copies {
+        let (body, copy_component) = copy_component(rows, stream, copy)?;
+        if *component.get_or_insert(copy_component) != copy_component {
+            return None;
+        }
+        copy_bodies.push(body.clone());
+    }
+    distinct(&copy_bodies).then_some((copy_bodies, component?))
+}
+
 pub(crate) fn same_component_copies(
     scope: &DesignParameterScope,
     construction: &DesignBaseFeatureConstruction,
     rows: &BodyRows<'_>,
 ) -> Option<(Vec<BodyId>, Vec<BodyId>)> {
     let stream = scope_stream(scope);
-    let current_body = |suffix: u64| {
-        let binding = rows.row(stream, suffix)?;
-        let component = binding.component_owner.as_ref()?.component_for(suffix)?;
-        Some((binding.body.as_ref()?, component))
-    };
     let sources = construction.copy_source_suffixes();
-    let copies = construction.body_entity_suffixes();
-    if sources.len() == 0 || sources.len() != copies.len() {
-        return None;
-    }
-    let mut source_bodies = Vec::new();
-    let mut copy_bodies = Vec::new();
-    let mut component = None;
-    for (source, copy) in sources.zip(copies) {
-        let (source_body, source_component) = current_body(source)?;
-        let (copy_body, copy_component) = current_body(copy)?;
-        if source_component != copy_component
-            || *component.get_or_insert(source_component) != source_component
-        {
+    let (copy_bodies, component) = copied_bodies(
+        rows,
+        stream,
+        construction.body_entity_suffixes(),
+        sources.len(),
+    )?;
+    let mut source_bodies = Vec::with_capacity(sources.len());
+    for source in sources {
+        let (source_body, source_component) = copy_component(rows, stream, source)?;
+        if source_component != component {
             return None;
         }
         source_bodies.push(source_body.clone());
-        copy_bodies.push(copy_body.clone());
     }
-    (distinct(&source_bodies)
-        && distinct(&copy_bodies)
-        && !copy_bodies.iter().any(|copy| source_bodies.contains(copy)))
-    .then_some((source_bodies, copy_bodies))
+    (distinct(&source_bodies) && !copy_bodies.iter().any(|copy| source_bodies.contains(copy)))
+        .then_some((source_bodies, copy_bodies))
 }
 
 pub(crate) fn cross_component_copies(
@@ -199,25 +215,16 @@ pub(crate) fn cross_component_copies(
     rows: &BodyRows<'_>,
 ) -> Option<Vec<BodyId>> {
     let stream = scope_stream(scope);
-    let binding = |suffix: u64| rows.row(stream, suffix);
     let sources = construction.copy_source_suffixes();
-    let copies = construction.body_entity_suffixes();
-    if sources.len() == 0 || sources.len() != copies.len() {
-        return None;
-    }
-    let mut copy_bodies = Vec::new();
-    let mut component = None;
-    for copy in copies {
-        let binding = binding(copy)?;
-        let copy_component = binding.component_owner.as_ref()?.component_for(copy)?;
-        if *component.get_or_insert(copy_component) != copy_component {
-            return None;
-        }
-        copy_bodies.push(binding.body.as_ref()?.clone());
-    }
-    let component = component?;
+    let (copy_bodies, component) = copied_bodies(
+        rows,
+        stream,
+        construction.body_entity_suffixes(),
+        sources.len(),
+    )?;
     for source in sources {
-        let source_component = binding(source)?
+        let source_component = rows
+            .row(stream, source)?
             .component_owner
             .as_ref()?
             .component_for(source)?;
@@ -225,5 +232,5 @@ pub(crate) fn cross_component_copies(
             return None;
         }
     }
-    distinct(&copy_bodies).then_some(copy_bodies)
+    Some(copy_bodies)
 }

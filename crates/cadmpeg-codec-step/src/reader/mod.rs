@@ -53,6 +53,7 @@ pub(crate) mod harness;
 mod header;
 mod index;
 pub(crate) mod kinematics;
+pub(crate) mod laminate;
 mod locally_refined;
 mod management;
 mod manufacturing;
@@ -397,6 +398,7 @@ fn decode_exchange_mode(
         kinematics_out,
         harness_out,
         additive_out,
+        laminate_out,
     ) = if exchange.is_draft() && uses_draft_attribute_layout(exchange) {
         (
             Vec::new(),
@@ -404,6 +406,7 @@ fn decode_exchange_mode(
             None,
             Vec::new(),
             None,
+            Vec::new(),
             Vec::new(),
             Vec::new(),
             Vec::new(),
@@ -704,6 +707,13 @@ fn decode_exchange_mode(
             )?;
         }
         exchange.restore(withheld_records, session.ctx)?;
+        let mut laminate = laminate::decode(
+            input,
+            exchange,
+            geometry.value.length_unit_record.factor_to_mm,
+        );
+        session.body.losses.append(&mut laminate.losses);
+        session.typed_records.append(laminate.claims);
         (
             csg.value.derived,
             topology.value.faces_by_source,
@@ -715,6 +725,7 @@ fn decode_exchange_mode(
             kinematics.records,
             harness.records,
             additive.records,
+            laminate.records,
         )
     };
     if matches!(mode, DecodeMode::Decode(_)) {
@@ -960,6 +971,9 @@ fn decode_exchange_mode(
                 &additive_out,
                 session.ctx,
             )?;
+        }
+        if !laminate_out.is_empty() {
+            laminate::store_native(&mut session.ir, token, &laminate_out, session.ctx)?;
         }
         source_fidelity.attach_native_unknown_records(
             &mut session.ir,

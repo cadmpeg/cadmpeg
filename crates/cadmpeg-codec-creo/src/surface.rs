@@ -3212,6 +3212,32 @@ pub(crate) fn complete_surface_array_bounds(payload: &[u8]) -> Vec<Range<usize>>
     complete_surface_array_bounds_for_rows(payload, &rows(payload))
 }
 
+/// The spans of the complete surface arrays of one section.
+type SurfaceArraySpans = std::rc::Rc<[Range<usize>]>;
+
+/// The spans of the complete surface arrays of each section, by the offset of
+/// the section.
+#[derive(Default)]
+pub(crate) struct SurfaceArrayMemo(Option<std::cell::RefCell<BTreeMap<usize, SurfaceArraySpans>>>);
+
+impl SurfaceArrayMemo {
+    pub(crate) fn on() -> Self {
+        Self(Some(std::cell::RefCell::default()))
+    }
+
+    pub(crate) fn of(&self, section_offset: usize, payload: &[u8]) -> SurfaceArraySpans {
+        let read = || SurfaceArraySpans::from(complete_surface_array_bounds(payload));
+        match &self.0 {
+            Some(memo) => memo
+                .borrow_mut()
+                .entry(section_offset)
+                .or_insert_with(read)
+                .clone(),
+            None => read(),
+        }
+    }
+}
+
 fn complete_surface_array_bounds_for_rows(
     payload: &[u8],
     rows: &[SurfaceRow],
@@ -6820,6 +6846,10 @@ fn unresolved_compact_cone_origin(
     Some(end)
 }
 
+/// The bytes of a half-angle token as [`decode_cone_half_angle_scalar`] reads it:
+/// the prefix, and six bytes after the two that the prefix stands for.
+const CONE_HALF_ANGLE_BYTES: usize = 7;
+
 fn decode_cone_half_angle_scalar(data: &[u8], offset: usize) -> Option<(f64, usize)> {
     let (value, end) = scalar::decode_positive_dict(data, offset).or_else(|| {
         let head = *data.get(offset)?;
@@ -6855,6 +6885,18 @@ fn cone_frame_from_local_slots(
     )
 }
 
+/// More bytes than the twelve slots of a local system take. No separator stands
+/// between two tokens, each token fills at least one slot, and no token of these
+/// lanes is longer than eight bytes. The slots thus take at most 97 bytes with
+/// the `e1` after them, and 109 bytes if every token had nine.
+const LOCAL_SYSTEM_SPAN: usize = 12 * 16;
+
+/// The offsets at which the slots of a local system that ends at `end` can start,
+/// in rising order.
+fn local_system_starts(end: usize) -> impl Iterator<Item = usize> {
+    (0..end).rev().take(LOCAL_SYSTEM_SPAN).rev()
+}
+
 fn compact_cone_local_slots(body: &[u8], cache: &scalar::ScalarCache) -> Option<[f64; 12]> {
     if let Some(slots) = scalar::axis_unit_matrix_slots(body, cache) {
         return Some(slots.get());
@@ -6877,23 +6919,19 @@ fn decode_compact_matrix_cone_frame(
     body: &[u8],
     cache: &scalar::ScalarCache,
 ) -> Option<PositionalConeFrame> {
+    let start = body.len().checked_sub(CONE_HALF_ANGLE_BYTES)?;
+    let (signed_half_angle, _) = decode_cone_half_angle_scalar(body, start)?;
+    if signed_half_angle >= 0.0 {
+        return None;
+    }
     let mut frames = Vec::new();
-    for start in 0..body.len() {
-        let Some((signed_half_angle, angle_end)) = decode_cone_half_angle_scalar(body, start)
-        else {
+    for slot_start in local_system_starts(start) {
+        let Some(slots) = compact_cone_local_slots(&body[slot_start..start], cache) else {
             continue;
         };
-        if angle_end != body.len() || signed_half_angle >= 0.0 {
-            continue;
-        }
-        for slot_start in 0..start {
-            let Some(slots) = compact_cone_local_slots(&body[slot_start..start], cache) else {
-                continue;
-            };
-            if let Some(frame) = cone_frame_from_local_slots(slots, signed_half_angle) {
-                if !frames.contains(&frame) {
-                    frames.push(frame);
-                }
+        if let Some(frame) = cone_frame_from_local_slots(slots, signed_half_angle) {
+            if !frames.contains(&frame) {
+                frames.push(frame);
             }
         }
     }
@@ -8519,6 +8557,11 @@ pub(crate) fn complete_plane_local_system(
     Ok(reading.frame())
 }
 
+/// The most bytes of the linkage at the end of a plane frame: `e1 f7` and a
+/// reference of one or two bytes, as [`psb::reference_id`] reads it. With the
+/// three-byte form of [`psb::wide_reference_id`] the linkage takes five bytes.
+const PLANE_LINKAGE_MAX: usize = 4;
+
 pub(crate) fn plane_local_system_reading(
     ctx: &DecodeContext<'_>,
     body: &[u8],
@@ -8526,7 +8569,7 @@ pub(crate) fn plane_local_system_reading(
     losses: &mut Vec<cadmpeg_ir::report::loss::LossNote>,
 ) -> Result<PlaneLocalSystemReading, CodecError> {
     let mut linkage_view = cadmpeg_core::decode::View::over_retained(body);
-    for close in 0..body.len() {
+    for close in (0..body.len()).rev().take(PLANE_LINKAGE_MAX).rev() {
         if linkage_view.seek(close).is_none()
             || linkage_view.u8() != Some(0xe1)
             || linkage_view.u8() != Some(psb::token::ENTITY_REF)
