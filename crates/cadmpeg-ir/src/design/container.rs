@@ -254,22 +254,17 @@ impl Folder {
     /// Moves the run for the member removed at index `at` of the container,
     /// and reports whether it still holds a member.
     pub(crate) fn remove_member(&mut self, at: u32) -> bool {
-        match self.remap(|index| {
-            if index == at {
-                None
-            } else if index > at {
-                index.checked_sub(1_u32)
-            } else {
-                Some(index)
-            }
+        match self.remap(|index| match index.cmp(&at) {
+            std::cmp::Ordering::Equal => None,
+            std::cmp::Ordering::Greater => index.checked_sub(1_u32),
+            std::cmp::Ordering::Less => Some(index),
         }) {
             Remapped::Run(next) => {
                 self.first = next.first;
                 self.last = next.last;
                 true
             }
-            Remapped::Empty => false,
-            Remapped::Split => unreachable!("removing one member cannot split a run"),
+            Remapped::Empty | Remapped::Split => false,
         }
     }
 

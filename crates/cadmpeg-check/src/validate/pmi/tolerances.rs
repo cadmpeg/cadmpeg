@@ -16,7 +16,7 @@ use cadmpeg_ir::rule_name;
 use cadmpeg_ir::scalar::FiniteReal;
 
 pub(super) fn check_dimension_statements(
-    context: Option<&Context<'_>>,
+    context: Option<&Context<'_, '_>>,
     parameters: &BoundParameters<'_>,
     annotation: &PmiAnnotation,
     dimension: &PmiDimension,
@@ -127,7 +127,7 @@ fn dimension_rule(issue: ToleranceIssue) -> (Check, cadmpeg_ir::report::check::R
 }
 
 fn general_lookup<'a>(
-    context: Option<&'a Context<'_>>,
+    context: Option<&'a Context<'_, '_>>,
     record: &PmiAnnotation,
     dimension: &PmiDimension,
     nominal_number: Option<f64>,
