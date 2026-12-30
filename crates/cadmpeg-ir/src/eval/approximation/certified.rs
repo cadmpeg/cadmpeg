@@ -121,7 +121,7 @@ pub(super) fn fit(
             SolvedSurfaceGeometry::Cylinder(s) => {
                 let axis = *s.frame().axis().as_raw();
                 let delta = point.vector_from(s.origin().get());
-                let lower = (delta - axis.scale(delta.dot(axis))).norm() - reach;
+                let lower = delta.cross(axis).norm() - reach;
                 if lower <= 0.0 {
                     f64::INFINITY
                 } else {
@@ -186,8 +186,8 @@ pub(super) fn conic(
     let SolvedSurfaceGeometry::Plane(plane) = surface else {
         return None;
     };
-    let normal = *plane.frame().axis().as_raw();
-    let flatten = |v: Vector3| v - normal.scale(v.dot(normal));
+    let normal = *plane.frame().axis();
+    let flatten = |v: Vector3| normal.perpendicular_part(v);
     let u = flatten(frame.reference().as_raw().scale(major));
     let v = flatten(
         frame

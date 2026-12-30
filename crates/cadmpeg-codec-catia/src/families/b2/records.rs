@@ -6,6 +6,8 @@
 //! parameter-space packets, consolidated plane carriers, and consolidated UV
 //! pcurves.
 
+#![cfg_attr(not(test), deny(clippy::arithmetic_side_effects))]
+
 use cadmpeg_core::decode::View;
 use cadmpeg_core::CodecError;
 use cadmpeg_ir::geometry::{SolvedSurfaceGeometry, SurfaceGeometry};
@@ -125,13 +127,14 @@ pub(crate) enum B2ParameterPointPayload {
 
 impl B2ParameterPointPayload {
     pub(crate) const fn byte_len(&self, operand: CompactUnsigned) -> u8 {
-        let count = match self {
-            Self::Scalar { .. } => 1,
-            Self::TwoScalars { .. } => 2,
-            Self::ThreeScalars { .. } => 3,
-            Self::FiveScalars { .. } => 5,
+        let payload_len: u8 = match self {
+            Self::Scalar { .. } => 9,
+            Self::TwoScalars { .. } => 17,
+            Self::ThreeScalars { .. } => 25,
+            Self::FiveScalars { .. } => 41,
         };
-        operand.byte_len() + 1 + 8 * count
+        // wrapping-exception: CompactUnsigned::byte_len is in 1..=5 and payload_len is at most 41 (sum <= 46 <= u8::MAX).
+        operand.byte_len().wrapping_add(payload_len)
     }
 
     fn line(&self, control: u8) -> Option<LineRecord> {
@@ -531,17 +534,19 @@ pub(in crate::families) fn b2_use_metadata_from_records(
                         .and_then(|byte| byte.checked_sub(0x80)),
                 ) {
                     let count = usize::from(count);
-                    let mut at = frame.payload + 1;
+                    let mut at = frame.payload.checked_add(1_usize);
                     let mut parsed = [0u32; 127];
-                    let mut valid = true;
-                    for value in parsed.iter_mut().take(count) {
-                        let Some(reference) = compact_int(data, &mut at) else {
-                            valid = false;
-                            break;
-                        };
-                        *value = reference;
+                    let mut valid = at.is_some();
+                    if let Some(cursor) = &mut at {
+                        for value in parsed.iter_mut().take(count) {
+                            let Some(reference) = compact_int(data, cursor) else {
+                                valid = false;
+                                break;
+                            };
+                            *value = reference;
+                        }
                     }
-                    if valid && at == end {
+                    if valid && at == Some(end) {
                         Some(parsed[..count].to_vec())
                     } else {
                         None
@@ -621,7 +626,7 @@ fn edge_nodes<'a>(
         let tail = *data.get(terminal_at)?;
         let terminal = allocation_reference(data, &mut at)?;
         let terminal_allowed = at == frame.end
-            && at == terminal_at + 1
+            && Some(at) == terminal_at.checked_add(1_usize)
             && (matches!(
                 (terminal.encoding, terminal.value),
                 (
@@ -703,12 +708,17 @@ pub(crate) fn b2_reference_lists_from_records(
     let mut lists = Vec::new();
     for frame in family_frames_from_records(records, ConsolidatedFamily::B, 0x37) {
         if frame.header_token != 5
-            || !matches!(frame.end - frame.payload, 0x22 | 0x24 | 0x26)
+            || !matches!(
+                frame.end.checked_sub(frame.payload),
+                Some(0x22 | 0x24 | 0x26)
+            )
             || frame.end.checked_sub(8).and_then(|at| f64_le(data, at)) != Some(FiniteReal::ONE)
         {
             continue;
         }
-        let refs_end = frame.end - 8;
+        let Some(refs_end) = frame.end.checked_sub(8_usize) else {
+            continue;
+        };
         let mut at = frame.payload;
         let mut references = Vec::new();
         let mut valid = true;
@@ -831,7 +841,12 @@ pub(crate) fn b2_owner_identity_targets_from_records(
     let mut allocation = Vec::<usize>::new();
     let mut targets = Vec::new();
     for (index, record) in records.iter().enumerate() {
-        if index > 0 && !crate::wire::records::records_are_contiguous(&records[index - 1..=index]) {
+        if index > 0
+            && !index
+                .checked_sub(1_usize)
+                .and_then(|prev| records.get(prev..=index))
+                .is_some_and(crate::wire::records::records_are_contiguous)
+        {
             allocation.clear();
         }
         if ends_allocation_group(data, record) {
@@ -1065,7 +1080,7 @@ fn parse_owner_chart_bridge(
         0x88 => 8,
         _ => return None,
     };
-    let mut at = frame.payload + 1;
+    let mut at = frame.payload.checked_add(1_usize)?;
     let mut references = [None; 8];
     for slot in references.iter_mut().take(count) {
         let reference = allocation_reference(data, &mut at)?;
@@ -1090,7 +1105,7 @@ fn parse_owner_chart_bridge(
     if carrier_selector != expected_selector {
         return None;
     }
-    at += 1;
+    at = at.checked_add(1_usize)?;
     if count == 5 {
         let (construction_radius, middle_bytes, terminal_bytes) =
             read_count5_owner_chart_tail(data, &mut at)?;
@@ -1117,14 +1132,14 @@ fn parse_owner_chart_bridge(
             construction_radius,
         })
     } else {
-        let control_tokens: [u8; 3] = data.get(at..at + 3)?.try_into().ok()?;
-        let zeros = data.get(at + 3..at + 11)?;
-        let terminal_control = *data.get(at + 11)?;
+        let control_tokens: [u8; 3] = data.get(at..at.checked_add(3_usize)?)?.try_into().ok()?;
+        let zeros = data.get(at.checked_add(3_usize)?..at.checked_add(11_usize)?)?;
+        let terminal_control = *data.get(at.checked_add(11_usize)?)?;
         if control_tokens != [0x09, 0x05, 0x05]
             || zeros != [0; 8]
             || terminal_control != 0x01
-            || data.get(at + 12) != Some(&0x05)
-            || at + 13 != frame.end
+            || data.get(at.checked_add(12_usize)?) != Some(&0x05)
+            || at.checked_add(13_usize)? != frame.end
         {
             return None;
         }
@@ -1255,7 +1270,11 @@ fn is_chart_boundary(
     boundary: f64,
     range: [f64; 2],
 ) -> bool {
-    if is_constant_line(point, 1 - side_axis, [boundary, range[0], range[1]]) {
+    if is_constant_line(
+        point,
+        usize::from(side_axis == 0),
+        [boundary, range[0], range[1]],
+    ) {
         return true;
     }
     let half_span = range[1] * 0.5 - range[0] * 0.5;
@@ -1269,7 +1288,7 @@ fn is_chart_boundary(
             if axis == side_axis
                 && near(first, -half_span)
                 && near(origin[axis], midpoint)
-                && near(origin[1 - axis], boundary)
+                && near(origin[usize::from(axis == 0)], boundary)
     )
 }
 
@@ -1282,7 +1301,7 @@ fn b2_fixed_owner_packet(
     if data.get(frame.payload) != Some(&0x89) {
         return None;
     }
-    let mut at = frame.payload + 1;
+    let mut at = frame.payload.checked_add(1_usize)?;
     let mut references = [0u32; 9];
     let mut identity_encodings = [B2OwnerIdentityEncoding::RawU8; 9];
     for (index, (reference, identity_encoding)) in references
@@ -1301,7 +1320,7 @@ fn b2_fixed_owner_packet(
             }
             B2OwnerReferenceEncoding::WidthCodedStrong => {
                 let value = u32::from(*data.get(at)?);
-                at += 1;
+                at = at.checked_add(1_usize)?;
                 (value, B2OwnerIdentityEncoding::RawU8)
             }
             B2OwnerReferenceEncoding::AllCompact => compact_owner_identity(data, &mut at)?,
@@ -1393,7 +1412,7 @@ pub(in crate::families) fn b2_face_nodes_5f_from_records<'a>(
         if data.get(frame.payload) != Some(&0x82) {
             return None;
         }
-        let mut at = frame.payload + 1;
+        let mut at = frame.payload.checked_add(1_usize)?;
         let (target_encoding, target) = if data.get(at) == Some(&0x0a) {
             (
                 B2FaceNode5fTargetEncoding::TaggedU16Strong,
@@ -1495,9 +1514,14 @@ pub(crate) fn b2_adjacent_face_counted_owners_from_records(
     }
     let mut adjacent = Vec::new();
     for (&(source_index, _), &(face_index, face_node)) in &nodes {
-        if let Some(next_record) = records.get(face_index + 1) {
+        if let Some((next_index, next_record)) = face_index
+            .checked_add(1_usize)
+            .and_then(|next_index| Some((next_index, records.get(next_index)?)))
+        {
             if next_record.source_index() == source_index
-                && records_are_contiguous(&records[face_index..=face_index + 1])
+                && records
+                    .get(face_index..=next_index)
+                    .is_some_and(records_are_contiguous)
             {
                 let owner_pos = (source_index, next_record.byte_offset());
                 if let Some((_, owner)) = owners.get(&owner_pos) {
@@ -1521,7 +1545,10 @@ pub(crate) fn b2_adjacent_face_counted_owners_from_records(
             && face_node.terminal[1] == 0x03
         {
             let loop_ordinal = usize::from(face_node.terminal[0] >> 2);
-            if let Some(target_loop_idx) = face_index.checked_add(1 + loop_ordinal) {
+            if let Some(target_loop_idx) = loop_ordinal
+                .checked_add(1_usize)
+                .and_then(|offset| face_index.checked_add(offset))
+            {
                 if let Some(target_record) = records.get(target_loop_idx) {
                     let owner_pos = (source_index, target_record.byte_offset());
                     if target_record.source_index() != source_index
@@ -1538,8 +1565,11 @@ pub(crate) fn b2_adjacent_face_counted_owners_from_records(
                             continue;
                         }
                         let surf_ordinal = usize::try_from(face_node.target).ok();
-                        let target_surf_idx =
-                            surf_ordinal.and_then(|ordinal| face_index.checked_add(1 + ordinal));
+                        let target_surf_idx = surf_ordinal.and_then(|ordinal| {
+                            ordinal
+                                .checked_add(1_usize)
+                                .and_then(|offset| face_index.checked_add(offset))
+                        });
                         let owner_surf_dist = owner
                             .references
                             .last()
@@ -1585,11 +1615,11 @@ pub(crate) fn b2_parameter_points_from_records<'a>(
             return None;
         }
         let bytes = data.get(frame.payload..frame.end)?;
-        let mut at = 0;
+        let mut at = 0_usize;
         let operand = CompactUnsigned::read(bytes, &mut at)?;
         let control = *bytes.get(at)?;
-        at += 1;
-        let payload = match bytes.len() - at {
+        at = at.checked_add(1_usize)?;
+        let payload = match bytes.len().checked_sub(at)? {
             8 => B2ParameterPointPayload::Scalar {
                 value: f64_le(bytes, at)?,
             },
@@ -1640,18 +1670,22 @@ pub(crate) fn b2_plane_carriers_from_records(
         let Some(&marker) = data.get(range.start) else {
             continue;
         };
-        let Some(&selector) = data.get(range.start + 1) else {
+        let Some(&selector) = range.start.checked_add(1_usize).and_then(|at| data.get(at)) else {
             continue;
         };
         if marker != 0xb4 {
             continue;
         }
-        let Some(lane) = data.get(range.start + 2..range.end) else {
+        let Some(lane) = range
+            .start
+            .checked_add(2_usize)
+            .and_then(|start| data.get(start..range.end))
+        else {
             continue;
         };
         let payload = if let Ok(layout) = B2PlaneCarrierLayout::try_from(selector) {
             let count = layout.scalar_count();
-            if lane.len() != count * size_of::<f64>() {
+            if count.checked_mul(size_of::<f64>()) != Some(lane.len()) {
                 continue;
             }
             let Some(scalars) = finite_f64_lane(lane) else {
@@ -1758,7 +1792,7 @@ pub(in crate::families) fn b2_class25_descriptors_from_records(
             let mut at = frame.payload;
             let record_id = compact_int(data, &mut at)?;
             let control = *data.get(at)?;
-            at += 1;
+            at = at.checked_add(1_usize)?;
             if !matches!(control, 0x02 | 0x0a) {
                 return None;
             }
@@ -1902,7 +1936,7 @@ pub(in crate::families) fn b2_spatial_circles_from_records<'a>(
 
 fn parse_b2_spatial_circle(data: &[u8], frame: ConsolidatedFrame) -> Option<B2SpatialCircle> {
     let values = read_f64_array::<14>(data, frame.payload)?;
-    if frame.end.checked_sub(frame.payload)? != 14 * size_of::<f64>() {
+    if frame.end.checked_sub(frame.payload)? != 14_usize.checked_mul(size_of::<f64>())? {
         return None;
     }
     let center = FinitePoint3::from_coordinates(values[0], values[1], values[2]);
@@ -2015,28 +2049,41 @@ pub(crate) fn b2_revolutions_from_records<'a>(
         }) else {
             continue;
         };
-        if frame.end - p != 0xae
-            || data.get(p + 131..p + 133) != Some(&[0x05, 0x05])
-            || f64_le(data, p + 141) != Some(FiniteReal::ONE)
-            || f64_le(data, p + 149) != Some(FiniteReal::ONE)
-            || f64_le(data, p + 157) != Some(FiniteReal::ZERO)
-            || data.get(p + 165) != Some(&0x01)
+        if frame.end.checked_sub(p) != Some(0xae)
+            || p.checked_add(131_usize)
+                .zip(p.checked_add(133_usize))
+                .and_then(|(s, e)| data.get(s..e))
+                != Some(&[0x05, 0x05])
+            || p.checked_add(141_usize).and_then(|at| f64_le(data, at)) != Some(FiniteReal::ONE)
+            || p.checked_add(149_usize).and_then(|at| f64_le(data, at)) != Some(FiniteReal::ONE)
+            || p.checked_add(157_usize).and_then(|at| f64_le(data, at)) != Some(FiniteReal::ZERO)
+            || p.checked_add(165_usize).and_then(|at| data.get(at)) != Some(&0x01)
         {
             continue;
         }
-        let Some(profile_reference) = View::u16_le_at(data, p + 1) else {
+        let Some(profile_reference) = p
+            .checked_add(1_usize)
+            .and_then(|at| View::u16_le_at(data, at))
+        else {
             continue;
         };
-        let Some(axis_frame) = read_f64_array::<12>(data, p + 3) else {
+        let Some(axis_frame) = p
+            .checked_add(3_usize)
+            .and_then(|at| read_f64_array::<12>(data, at))
+        else {
             continue;
         };
-        let Some(bounds) = read_f64_array::<4>(data, p + 99) else {
+        let Some(bounds) = p
+            .checked_add(99_usize)
+            .and_then(|at| read_f64_array::<4>(data, at))
+        else {
             continue;
         };
-        let Some(angular_scale) = f64_le(data, p + 133) else {
+        let Some(angular_scale) = p.checked_add(133_usize).and_then(|at| f64_le(data, at)) else {
             continue;
         };
-        let Some(mean_angle_parameter) = f64_le(data, p + 166) else {
+        let Some(mean_angle_parameter) = p.checked_add(166_usize).and_then(|at| f64_le(data, at))
+        else {
             continue;
         };
         let origin = FinitePoint3::from_coordinates(axis_frame[0], axis_frame[1], axis_frame[2]);
@@ -2138,7 +2185,7 @@ pub(crate) fn b2_line_profiles_from_records<'a>(
     records: &'a [ConsolidatedRecord],
 ) -> impl Iterator<Item = B2LineProfile> + 'a {
     family_frames_from_records(records, ConsolidatedFamily::B, 0x0e).filter_map(|frame| {
-        if frame.end - frame.payload != 9 * 8 {
+        if frame.end.checked_sub(frame.payload) != Some(9 * 8) {
             return None;
         }
         let values = read_f64_array::<9>(data, frame.payload)?;
@@ -2242,8 +2289,10 @@ pub(crate) fn b2_circles_from_records<'a>(
     std::iter::from_fn(move || loop {
         let frame = frames.next()?;
         let pos = frame.pos;
-        let Some(layout) = u8::try_from(frame.end - frame.payload)
-            .ok()
+        let Some(layout) = frame
+            .end
+            .checked_sub(frame.payload)
+            .and_then(|len| u8::try_from(len).ok())
             .and_then(|layout| {
                 crate::families::b2::records::CatiaCircleLayout::try_from(layout).ok()
             })
@@ -2260,11 +2309,20 @@ pub(crate) fn b2_circles_from_records<'a>(
         let Some(values) = read_f64_array::<5>(data, at) else {
             continue;
         };
-        let values_end = at + 5 * size_of::<f64>();
-        if values_end + 9 != frame.end || data.get(values_end) != Some(&0x01) {
+        let Some(values_end) = 5_usize
+            .checked_mul(size_of::<f64>())
+            .and_then(|len| at.checked_add(len))
+        else {
+            continue;
+        };
+        if values_end.checked_add(9_usize) != Some(frame.end) || data.get(values_end) != Some(&0x01)
+        {
             continue;
         }
-        let Some(chart_shift) = f64_le(data, values_end + 1) else {
+        let Some(chart_shift) = values_end
+            .checked_add(1_usize)
+            .and_then(|at| f64_le(data, at))
+        else {
             continue;
         };
         let center_pair = FiniteVector::from([values[0], values[1]]);
@@ -2309,10 +2367,10 @@ pub(in crate::families) fn b2_edge_parameters_from_records<'a>(
 ) -> impl Iterator<Item = B2EdgeParameters> + 'a {
     family_frames_from_records(records, ConsolidatedFamily::B, 0x23).filter_map(move |frame| {
         let pos = frame.pos;
-        if frame.end - frame.payload != 0x4e {
+        if frame.end.checked_sub(frame.payload) != Some(0x4e) {
             return None;
         }
-        let values = read_f64_array::<9>(data, frame.payload + 6)?;
+        let values = read_f64_array::<9>(data, frame.payload.checked_add(6_usize)?)?;
         let tolerance = values[2];
         let values = values.map(FiniteReal::get);
         let range = IncreasingParameterInterval::new([values[0], values[1]])?;
@@ -2538,8 +2596,16 @@ impl PackedRoster<'_> {
     }
 
     pub(crate) fn member_bit(&self, index: usize) -> bool {
-        let bit = index + 4;
-        self.packed[bit / 8] & (1 << (bit % 8)) != 0
+        let Some(bit) = index.checked_add(4_usize) else {
+            return false;
+        };
+        let Some(&byte) = self.packed.get(bit / 8) else {
+            return false;
+        };
+        let Ok(shift) = u32::try_from(bit % 8) else {
+            return false;
+        };
+        1_u8.checked_shl(shift).is_some_and(|mask| byte & mask != 0)
     }
 }
 
@@ -2551,20 +2617,23 @@ pub(crate) fn packed_roster(payload: &[u8]) -> Option<PackedRoster<'_>> {
     if count == 0 {
         return None;
     }
-    let mut at = 1;
+    let mut at = 1_usize;
     for _ in 0..count {
         allocation_reference(payload, &mut at)?;
     }
-    let width = (count + 4).div_ceil(8);
+    let total_bits = count.checked_add(4_usize)?;
+    let width = total_bits.div_ceil(8);
     let tail = payload.get(at..)?;
-    let zero_prefix = tail.len() == width + 2 && tail.first() == Some(&0);
+    let zero_prefix = Some(tail.len()) == width.checked_add(2_usize) && tail.first() == Some(&0);
     let tail = if zero_prefix { tail.get(1..)? } else { tail };
     let (&terminal, packed) = tail.split_last()?;
-    let used_last_bits = (count + 4) % 8;
-    if terminal != 0x03
-        || packed.len() != width
-        || used_last_bits != 0 && packed.last()? >> used_last_bits != 0
-    {
+    let used_last_bits = u32::try_from(total_bits % 8).ok()?;
+    let has_trailing_bits = used_last_bits != 0
+        && packed
+            .last()?
+            .checked_shr(used_last_bits)
+            .is_none_or(|bits| bits != 0);
+    if terminal != 0x03 || packed.len() != width || has_trailing_bits {
         return None;
     }
     Some(PackedRoster {

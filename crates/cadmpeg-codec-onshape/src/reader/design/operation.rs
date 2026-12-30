@@ -1,6 +1,8 @@
 // SPDX-License-Identifier: Apache-2.0
 //! The design operation of one Part Studio feature (§6).
 
+#![cfg_attr(not(test), deny(clippy::arithmetic_side_effects))]
+
 use std::collections::BTreeSet;
 use std::rc::Rc;
 
@@ -1438,7 +1440,7 @@ fn loft(source: &Source<'_>, context: &Context<'_, '_>) -> Reading<FeatureOperat
         sections.push(Section {
             condition: if index == 0 {
                 loft_condition(source, "startCondition", "startMagnitude", "StartMagnitude")?
-            } else if index + 1 == items.len() {
+            } else if index.checked_add(1) == Some(items.len()) {
                 loft_condition(source, "endCondition", "endMagnitude", "EndMagnitude")?
             } else {
                 None

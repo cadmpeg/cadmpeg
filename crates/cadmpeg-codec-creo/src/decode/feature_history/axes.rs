@@ -370,13 +370,13 @@ mod tests {
         ));
         definition.segments = Some(FeatureSegmentTable {
             declared_count: u32::try_from(lines.len()).expect("a short table"),
-            has_elided_prototype: false,
             entity_ref: None,
             rows: (1..)
                 .step_by(2)
                 .take(lines.len())
                 .map(|point| {
                     SegmentRow::Ordinary(FeatureSegment {
+                        construction: false,
                         kind: FeatureSegmentKind::Line([point, point + 1]),
                         directions: [None; 3],
                         center_id: None,

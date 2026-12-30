@@ -1,5 +1,6 @@
 // SPDX-License-Identifier: Apache-2.0
 //! Decode and inspection reports assembled from F3D identity and transfer facts.
+#![cfg_attr(not(test), deny(clippy::arithmetic_side_effects))]
 
 use std::collections::BTreeMap;
 
@@ -72,7 +73,12 @@ pub(crate) fn classify_layers(scan: &ContainerScan<'_>) -> (DialectLayers, Vec<L
                 .push(F3dLossCode::DialectLayerCollision.note(duplicate.omission("the document")));
         }
     };
-    let instance = if scan.breps.len() + crate::container::text_brep_names(scan).count() > 1 {
+    let instance = if scan
+        .breps
+        .len()
+        .checked_add(crate::container::text_brep_names(scan).count())
+        .is_none_or(|total| total > 1)
+    {
         LayerInstance::Tagged
     } else {
         LayerInstance::Sole

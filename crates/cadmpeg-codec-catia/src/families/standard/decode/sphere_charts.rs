@@ -1,6 +1,8 @@
 // SPDX-License-Identifier: Apache-2.0
 //! Sphere charts and the parameter images of circular edges in them.
 
+#![cfg_attr(not(test), deny(clippy::arithmetic_side_effects))]
+
 use std::collections::HashMap;
 use std::f64::consts::TAU;
 
@@ -196,7 +198,7 @@ impl ArcLocus {
         [self.radius, -self.radius].into_iter().any(|height| {
             let pole = sum(Vector3::new(0.0, 0.0, height), self.center.scale(-1.0));
             let nearest = pole.dot(self.sine).atan2(pole.dot(self.cosine));
-            let progress = ((nearest - self.start) * self.sweep.signum()).rem_euclid(TAU);
+            let progress = f64::rem_euclid((nearest - self.start) * self.sweep.signum(), TAU);
             let on_arc = (progress <= self.sweep.abs()).then(|| progress / self.sweep.abs());
             on_arc.into_iter().chain([0.0, 1.0]).any(|fraction| {
                 let point = self.at(fraction);
@@ -260,7 +262,7 @@ impl ArcLocus {
         let azimuth_sweep = if self.sweep.abs() >= TAU {
             TAU
         } else {
-            ((azimuth(1.0) - start) * turn).rem_euclid(TAU)
+            f64::rem_euclid((azimuth(1.0) - start) * turn, TAU)
         };
         SphericalGreatCirclePcurve::try_new(
             start,
@@ -412,7 +414,7 @@ impl ArcLocus {
         if !angle_in_sweep(angle, self.start, self.start + self.sweep, slack) {
             return false;
         }
-        let progress = ((angle - self.start) * self.sweep.signum()).rem_euclid(TAU);
+        let progress = f64::rem_euclid((angle - self.start) * self.sweep.signum(), TAU);
         self.difference(point, self.at(progress / self.sweep.abs())) <= self.tolerance
     }
 }
@@ -435,7 +437,7 @@ impl ChartCost {
         sphere: &SphereSurface,
         frame: &OrthonormalFrame3,
         circles: &[(CircleCurve, Option<[f64; 2]>)],
-    ) -> Self {
+    ) -> Option<Self> {
         let mut cost = Self::STRAIGHT;
         for (circle, range) in circles {
             let locus = ArcLocus::new(sphere, frame, circle, range.unwrap_or([0.0, TAU]));
@@ -443,16 +445,16 @@ impl ChartCost {
                 continue;
             }
             if range.is_some() && locus.passes_pole() {
-                cost.absent += 1;
+                cost.absent = cost.absent.checked_add(1)?;
             } else if locus.great_circle().is_some() {
-                cost.great_circles += 1;
+                cost.great_circles = cost.great_circles.checked_add(1)?;
             } else if range.is_some() && locus.reaches_pole() {
-                cost.absent += 1;
+                cost.absent = cost.absent.checked_add(1)?;
             } else {
-                cost.interpolated += 1;
+                cost.interpolated = cost.interpolated.checked_add(1)?;
             }
         }
-        cost
+        Some(cost)
     }
 }
 
@@ -508,19 +510,21 @@ fn better_frame(
     sphere: &SphereSurface,
     circles: &[(CircleCurve, Option<[f64; 2]>)],
 ) -> Option<OrthonormalFrame3> {
-    let current = ChartCost::of(sphere, sphere.frame(), circles);
+    let current = ChartCost::of(sphere, sphere.frame(), circles)?;
     if current == ChartCost::STRAIGHT {
         return None;
     }
-    candidate_axes(sphere, circles)
-        .into_iter()
-        .filter_map(|axis| {
-            let frame = OrthonormalFrame3::from_units(axis, axis.derived_reference())?;
-            Some((ChartCost::of(sphere, &frame, circles), frame))
-        })
-        .min_by_key(|(cost, _)| *cost)
-        .filter(|(cost, _)| *cost < current)
-        .map(|(_, frame)| frame)
+    let mut best: Option<(ChartCost, OrthonormalFrame3)> = None;
+    for axis in candidate_axes(sphere, circles) {
+        let Some(frame) = OrthonormalFrame3::from_units(axis, axis.derived_reference()) else {
+            continue;
+        };
+        let cost = ChartCost::of(sphere, &frame, circles)?;
+        if cost < current && best.as_ref().is_none_or(|(best_cost, _)| cost < *best_cost) {
+            best = Some((cost, frame));
+        }
+    }
+    best.map(|(_, frame)| frame)
 }
 
 fn incident_circles(

@@ -3,6 +3,8 @@
 //! modifier-chain expansion, metadata extraction, and uncompressed base-mesh
 //! decoding.
 
+#![cfg_attr(not(test), deny(clippy::arithmetic_side_effects))]
+
 use std::collections::BTreeMap;
 
 use cadmpeg_core::decode::{index_from_u64, u64_from_index, ParseError, View, WorkBudget};
@@ -412,7 +414,8 @@ pub(crate) fn align4(len: usize) -> Option<usize> {
     if rem == 0 {
         Some(len)
     } else {
-        len.checked_add(4 - rem)
+        let pad = 4_usize.checked_sub(rem)?;
+        len.checked_add(pad)
     }
 }
 
@@ -452,7 +455,10 @@ pub(crate) fn looks_like_u3d_header(bytes: &[u8]) -> bool {
         if data_size < DEFINED_UNITS_HEADER_DATA_LEN {
             return false;
         }
-        if bytes.len() >= BLOCK_HEADER_LEN + DEFINED_UNITS_HEADER_DATA_LEN {
+        let Some(units_end) = BLOCK_HEADER_LEN.checked_add(DEFINED_UNITS_HEADER_DATA_LEN) else {
+            return false;
+        };
+        if bytes.len() >= units_end {
             let Some(units) = View::f64_le_at(bytes, 36) else {
                 return false;
             };
@@ -736,7 +742,11 @@ fn parse_block_with_ctx(
     }
 
     let kind = U3dBlockKind::from_raw(raw_type);
-    parsed.total_block_count += 1;
+    let Some(next_total) = parsed.total_block_count.checked_add(1) else {
+        losses.push(U3dLossCode::BlockScanCapped.note("U3D block count overflow".to_owned()));
+        return None;
+    };
+    parsed.total_block_count = next_total;
 
     if meta_len > 0 {
         if let Some(meta_view) = relative_child(ctx.root, meta_start, meta_end) {
@@ -760,6 +770,7 @@ fn parse_block_with_ctx(
 
     let data_view = relative_child(ctx.root, hdr_end, data_end)?;
     let summary_idx = if parsed.blocks.len() < MAX_RECORDED_BLOCKS {
+        let idx = parsed.blocks.len();
         parsed.blocks.push(U3dBlockSummary {
             kind,
             raw_type,
@@ -768,7 +779,7 @@ fn parse_block_with_ctx(
             in_modifier_chain: ctx.chain_name.map(str::to_owned),
             object_name: None,
         });
-        Some(parsed.blocks.len() - 1)
+        Some(idx)
     } else {
         None
     };
@@ -855,7 +866,9 @@ fn dispatch_block(
             }
         }
         U3dBlockKind::ClodProgressiveMeshContinuation => {
-            parsed.progressive_mesh_continuations += 1;
+            if let Some(next) = parsed.progressive_mesh_continuations.checked_add(1) {
+                parsed.progressive_mesh_continuations = next;
+            }
             let mut view = data_view;
             read_u3d_string(&mut view).ok()
         }
@@ -888,12 +901,16 @@ fn dispatch_block(
             }
         },
         U3dBlockKind::PointSetContinuation => {
-            parsed.point_set_continuations += 1;
+            if let Some(next) = parsed.point_set_continuations.checked_add(1) {
+                parsed.point_set_continuations = next;
+            }
             let mut view = data_view;
             read_u3d_string(&mut view).ok()
         }
         U3dBlockKind::LineSetContinuation => {
-            parsed.line_set_continuations += 1;
+            if let Some(next) = parsed.line_set_continuations.checked_add(1) {
+                parsed.line_set_continuations = next;
+            }
             let mut view = data_view;
             read_u3d_string(&mut view).ok()
         }
@@ -933,7 +950,12 @@ fn dispatch_block(
             let mut view = data_view;
             if let Ok(count) = view.req_u32_le() {
                 if let Ok(count_usize) = usize::try_from(count) {
-                    parsed.light_resource_count += count_usize.min(MAX_RESOURCES_PER_BLOCK);
+                    if let Some(next) = parsed
+                        .light_resource_count
+                        .checked_add(count_usize.min(MAX_RESOURCES_PER_BLOCK))
+                    {
+                        parsed.light_resource_count = next;
+                    }
                 }
             }
             None
@@ -942,7 +964,12 @@ fn dispatch_block(
             let mut view = data_view;
             if let Ok(count) = view.req_u32_le() {
                 if let Ok(count_usize) = usize::try_from(count) {
-                    parsed.view_resource_count += count_usize.min(MAX_RESOURCES_PER_BLOCK);
+                    if let Some(next) = parsed
+                        .view_resource_count
+                        .checked_add(count_usize.min(MAX_RESOURCES_PER_BLOCK))
+                    {
+                        parsed.view_resource_count = next;
+                    }
                 }
             }
             None
@@ -956,7 +983,9 @@ fn dispatch_block(
         | U3dBlockKind::AnimationModifier
         | U3dBlockKind::BoneWeightModifier
         | U3dBlockKind::ClodModifier => {
-            parsed.unsupported_modifier_count += 1;
+            if let Some(next) = parsed.unsupported_modifier_count.checked_add(1) {
+                parsed.unsupported_modifier_count = next;
+            }
             let mut view = data_view;
             read_u3d_string(&mut view).ok()
         }
@@ -967,7 +996,9 @@ fn dispatch_block(
         | U3dBlockKind::MotionResource
         | U3dBlockKind::TextureContinuation => None,
         U3dBlockKind::Extension(_) | U3dBlockKind::Unknown(_) => {
-            parsed.unsupported_block_count += 1;
+            if let Some(next) = parsed.unsupported_block_count.checked_add(1) {
+                parsed.unsupported_block_count = next;
+            }
             None
         }
     }
@@ -1019,7 +1050,9 @@ fn parse_modifier_chain(
     let consumed = view.read_len();
     let aligned = align4(consumed)
         .ok_or_else(|| U3dParseError("U3D modifier chain padding overflow".into()))?;
-    let pad = aligned - consumed;
+    let pad = aligned
+        .checked_sub(consumed)
+        .ok_or_else(|| U3dParseError("U3D modifier chain padding underflow".into()))?;
     if pad > 0 {
         let _pad = view.req_take(pad)?;
     }

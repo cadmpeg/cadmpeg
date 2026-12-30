@@ -572,9 +572,14 @@ struct OnAxis<'a> {
     along: bool,
 }
 
+fn sub_vec(a: Vector3, b: Vector3) -> Vector3 {
+    Vector3::new(a.x - b.x, a.y - b.y, a.z - b.z)
+}
+
 impl OnAxis<'_> {
     fn spans(&self, segment: [Vector3; 2]) -> bool {
-        let at = |point: Vector3, other: Vector3| (point - other).norm() <= LINEAR_RESOLUTION_MM;
+        let at =
+            |point: Vector3, other: Vector3| sub_vec(point, other).norm() <= LINEAR_RESOLUTION_MM;
         same_ends(self.ends, segment, at)
     }
 }
@@ -615,7 +620,7 @@ fn on_axis<'a>(
                 EntityDefinition::Defined { solved, .. } => solved.as_ref()?,
             };
             let ends = line_on_axis(&frame, curve, line)?;
-            let along = (ends[1] - ends[0]).dot(direction) > 0.0;
+            let along = sub_vec(ends[1], ends[0]).dot(direction) > 0.0;
             Some(OnAxis {
                 line: entity,
                 ends,
@@ -810,13 +815,21 @@ fn line_on_axis(
     };
     let origin = from_origin(frame.origin);
     let (u, v) = (Vector3::from(frame.x_axis), Vector3::from(frame.y_axis));
-    let place = |p: cadmpeg_ir::scalar::FinitePoint2| origin + u.scale(p.u) + v.scale(p.v);
+    let place = |p: cadmpeg_ir::scalar::FinitePoint2| {
+        let du = u.scale(p.u);
+        let dv = v.scale(p.v);
+        Vector3::new(
+            origin.x + du.x + dv.x,
+            origin.y + du.y + dv.y,
+            origin.z + du.z + dv.z,
+        )
+    };
     let dist = |p: Vector3| {
-        let offset = p - line_origin;
-        (offset - direction.scale(offset.dot(direction))).norm()
+        let offset = sub_vec(p, line_origin);
+        sub_vec(offset, direction.scale(offset.dot(direction))).norm()
     };
     let (start, end) = (place(*start), place(*end));
-    ((end - start).norm() > LINEAR_RESOLUTION_MM
+    (sub_vec(end, start).norm() > LINEAR_RESOLUTION_MM
         && dist(start) <= LINEAR_RESOLUTION_MM
         && dist(end) <= LINEAR_RESOLUTION_MM)
         .then_some([start, end])

@@ -1,6 +1,8 @@
 //! Loop direction and face sense from the stored display mesh, and the loop
 //! direction from the stored sense of planar faces where no mesh decides.
 
+#![cfg_attr(not(test), deny(clippy::arithmetic_side_effects))]
+
 use std::collections::{HashMap, HashSet};
 
 use cadmpeg_core::decode::index_from_u32;
@@ -26,7 +28,7 @@ const MIN_DISPLAY_NORMAL_DOT: f64 = 0.3;
 pub(crate) fn orient_shells<'ctx, 'arena: 'ctx>(
     admission: impl Into<EvaluationAdmission<'ctx, 'arena>>,
     ir: &mut CadIr,
-) -> Result<(), CodecError> {
+) -> Result<usize, CodecError> {
     let admission = admission.into();
     let index = Places::new(ir);
     let triangles = face_triangle_map(ir);
@@ -44,16 +46,20 @@ pub(crate) fn orient_shells<'ctx, 'arena: 'ctx>(
     let mut directed = HashSet::new();
     let mut undisplayed = Vec::new();
     let mut reverse = Vec::new();
+    let mut conflicted = 0_usize;
     for component in loop_components(ir, &index) {
         let mut total = LoopVotes::default();
         for vote in component.iter().filter_map(|loop_id| votes.get(loop_id)) {
-            total.add(vote);
+            total.add(vote)?;
         }
         if total.is_empty() {
             undisplayed.push(component);
             continue;
         }
         let Some(along) = total.along() else {
+            conflicted = conflicted
+                .checked_add(1)
+                .ok_or_else(|| CodecError::malformed("conflicted loop count overflow"))?;
             continue;
         };
         if !along {
@@ -64,11 +70,19 @@ pub(crate) fn orient_shells<'ctx, 'arena: 'ctx>(
     let wanted = undisplayed.iter().flatten().collect();
     let readings = planar_loop_readings(admission, ir, &index, &wanted)?;
     for component in undisplayed {
-        let mut follows = component
-            .iter()
-            .filter_map(|loop_id| readings.get(loop_id))
-            .peekable();
-        if follows.peek().is_some() && follows.all(|follows| !follows) {
+        let (mut saw_true, mut saw_false) = (false, false);
+        for &follows in component.iter().filter_map(|loop_id| readings.get(loop_id)) {
+            if follows {
+                saw_true = true;
+            } else {
+                saw_false = true;
+            }
+        }
+        if saw_true && saw_false {
+            conflicted = conflicted
+                .checked_add(1)
+                .ok_or_else(|| CodecError::malformed("conflicted loop count overflow"))?;
+        } else if saw_false {
             reverse.extend(component);
         }
     }
@@ -94,7 +108,7 @@ pub(crate) fn orient_shells<'ctx, 'arena: 'ctx>(
     for (face_index, sense) in senses {
         ir.geometry.faces[face_index].sense = sense;
     }
-    Ok(())
+    Ok(conflicted)
 }
 
 #[derive(Default)]
@@ -106,19 +120,32 @@ struct LoopVotes {
 }
 
 impl LoopVotes {
-    fn add(&mut self, other: &Self) {
-        self.with += other.with;
-        self.against += other.against;
-        self.near_with += other.near_with;
-        self.near_against += other.near_against;
+    fn add(&mut self, other: &Self) -> Result<(), CodecError> {
+        self.with = self
+            .with
+            .checked_add(other.with)
+            .ok_or_else(|| CodecError::malformed("loop vote count overflow"))?;
+        self.against = self
+            .against
+            .checked_add(other.against)
+            .ok_or_else(|| CodecError::malformed("loop vote count overflow"))?;
+        self.near_with = self
+            .near_with
+            .checked_add(other.near_with)
+            .ok_or_else(|| CodecError::malformed("loop vote count overflow"))?;
+        self.near_against = self
+            .near_against
+            .checked_add(other.near_against)
+            .ok_or_else(|| CodecError::malformed("loop vote count overflow"))?;
+        Ok(())
     }
 
     fn is_empty(&self) -> bool {
-        self.with + self.against + self.near_with + self.near_against == 0
+        self.with == 0 && self.against == 0 && self.near_with == 0 && self.near_against == 0
     }
 
     fn along(&self) -> Option<bool> {
-        let (with, against) = if self.with + self.against > 0 {
+        let (with, against) = if self.with != 0 || self.against != 0 {
             (self.with, self.against)
         } else {
             (self.near_with, self.near_against)
@@ -160,7 +187,10 @@ fn planar_loop_readings<'ctx, 'arena: 'ctx>(
         };
         let mut rings = Vec::new();
         for loop_id in face.loops.stated() {
-            let Some(ring) = index.loop_ring(admission, ir, loop_id)? else {
+            let Some(ring) = index
+                .loop_ring(admission, ir, loop_id)?
+                .filter(|ring| !ring.has_chord)
+            else {
                 rings.clear();
                 break;
             };
@@ -307,8 +337,18 @@ fn display_loop_votes<'ctx, 'arena: 'ctx>(
             boundary.runs.get(&(start, end)),
             boundary.runs.get(&(end, start)),
         ) {
-            (Some(_), None) => votes.with += 1,
-            (None, Some(_)) => votes.against += 1,
+            (Some(_), None) => {
+                votes.with = votes
+                    .with
+                    .checked_add(1)
+                    .ok_or_else(|| CodecError::malformed("display loop vote count overflow"))?;
+            }
+            (None, Some(_)) => {
+                votes.against = votes
+                    .against
+                    .checked_add(1)
+                    .ok_or_else(|| CodecError::malformed("display loop vote count overflow"))?;
+            }
             (None, None) => {}
             (Some(with), Some(against)) => {
                 let Some(&edge) = index.edges.get(&coedge.edge) else {
@@ -322,8 +362,17 @@ fn display_loop_votes<'ctx, 'arena: 'ctx>(
                     .distance(with, middle)
                     .total_cmp(&boundary.distance(against, middle))
                 {
-                    std::cmp::Ordering::Less => votes.near_with += 1,
-                    std::cmp::Ordering::Greater => votes.near_against += 1,
+                    std::cmp::Ordering::Less => {
+                        votes.near_with = votes.near_with.checked_add(1).ok_or_else(|| {
+                            CodecError::malformed("display loop vote count overflow")
+                        })?;
+                    }
+                    std::cmp::Ordering::Greater => {
+                        votes.near_against =
+                            votes.near_against.checked_add(1).ok_or_else(|| {
+                                CodecError::malformed("display loop vote count overflow")
+                            })?;
+                    }
                     std::cmp::Ordering::Equal => {}
                 }
             }
@@ -505,9 +554,7 @@ fn newell(ring: &[[f64; 3]]) -> [f64; 3] {
     if ring.len() < 3 {
         return normal;
     }
-    for index in 0..ring.len() {
-        let current = ring[index];
-        let next = ring[(index + 1) % ring.len()];
+    for (current, next) in ring.iter().zip(ring.iter().cycle().skip(1)) {
         normal[0] += (current[1] - next[1]) * (current[2] + next[2]);
         normal[1] += (current[2] - next[2]) * (current[0] + next[0]);
         normal[2] += (current[0] - next[0]) * (current[1] + next[1]);
@@ -1179,5 +1226,40 @@ mod tests {
         let lookup = Places::new(&ir);
         reverse_loop(&mut ir, &lookup, &loop_id).expect("reverse skipped");
         assert_eq!(coedge_senses(&ir), vec![Sense::Forward; 3]);
+    }
+
+    #[test]
+    fn a_planar_loop_with_a_chord_gives_no_reading() {
+        let outer = CircleCurve::try_new(
+            Point3::new(0.0, 0.0, 0.0),
+            Vector3::new(0.0, 0.0, 1.0),
+            Vector3::new(1.0, 0.0, 0.0),
+            10.0,
+        )
+        .expect("outer circle");
+        let inner = CircleCurve::try_new(
+            Point3::new(0.0, 0.0, 0.0),
+            Vector3::new(0.0, 0.0, 1.0),
+            Vector3::new(1.0, 0.0, 0.0),
+            2.0,
+        )
+        .expect("inner circle");
+        let mut ir = patch(
+            unit_plane(),
+            &[
+                Point3::new(10.0, 0.0, 0.0),
+                Point3::new(2.0, 0.0, 0.0),
+                Point3::new(0.0, 10.0, 0.0),
+            ],
+            &[&[(0, 0, Some(outer))], &[(1, 1, Some(inner))]],
+            vec![[0, 1, 2]],
+        );
+        ir.model.tessellations.clear();
+        ir.geometry.edges[0].carrier = EdgeCarrier::new(None, None).expect("no curve");
+        ir.geometry.coedges[0].sense = Sense::Forward;
+        ir.geometry.coedges[1].sense = Sense::Reversed;
+        let before = coedge_senses(&ir);
+        orient(&mut ir);
+        assert_eq!(coedge_senses(&ir), before);
     }
 }

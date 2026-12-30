@@ -1762,20 +1762,21 @@ WrongFormat."""
 # --------------------------------------------------------------------------
 
 [format.rvt]
-level = 0
+level = 3
+extras = { read_design = "partial" }
 scored = ["rvt:project", "rvt:family"]
 
 [[support]]
 dialect = "rvt:project"
 read = "detected"
 write = "none"
-reason = "Content detection, CFB container inspection, BasicFileInfo, ProjectInformation, TransmissionData, and RevitPreview4.0 metadata and preview extraction, and pending losses for global tables, partitions, and external references."
+reason = "Content detection, CFB container inspection, BasicFileInfo (versions 1, 2, 3, 6, 9, 10, 13, 14), ProjectInformation, TransmissionData, Contents (archive versions 0x16 through 0x1f), RevitPreview4.0 PNG extraction, page-stripped CRC-32/ISIZE-verified gzip streaming, Formats/Latest schema decoding (pre-2014 and 2014+), Global/* tables, Partitions/* headers 4 through 9 (32-bit and 64-bit element ids, live embedded family blocks), exact channel-103 B-rep solids/sheets and meshes with units and transforms, placement trees (levels, families, links, groups, coordinates, phases, design options, worksets), building system elements, parameters, units, materials, physical properties, appearance bindings, and views, sheets, schedules, grids, dimensions, tags, and text notes. Unread classes, unsupported carriers/formulas, and older-release gaps emit machine-readable losses. Code-built synthetic goldens cover inspect and decode without committed binary fixtures, so the dialect row remains detected."
 
 [[support]]
 dialect = "rvt:family"
 read = "detected"
 write = "none"
-reason = "Content detection, CFB container inspection, BasicFileInfo, PartAtom, TransmissionData, and RevitPreview4.0 metadata and preview extraction, and pending losses for global tables, partitions, and external references."
+reason = "Content detection, CFB container inspection, BasicFileInfo, PartAtom, TransmissionData, Contents, RevitPreview4.0 PNG extraction, page-stripped CRC-32/ISIZE-verified gzip streaming, Formats/Latest schema decoding, Global/* tables, Partitions/* headers 4 through 9, exact channel-103 B-rep solids/sheets and meshes, family parameters, type-table configurations, formula AST translation, sketches, datums, constraints, and form features (extrusions, revolutions, blends, sweeps, swept blends, Boolean combinations, connectors, arrays), materials, appearance assets, and views. Unread classes, unsupported formulas, and unverified form options emit machine-readable losses. Code-built synthetic goldens cover inspect and decode without committed binary fixtures, so the dialect row remains detected."
 
 [[support]]
 dialect = "rvt:unknown"
@@ -2715,8 +2716,8 @@ scored = [
 [[support]]
 dialect = "qif:3.0"
 read = "detected"
-write = "none"
-reason = "Content detection, Header/FileUnits metadata extraction, Product hierarchy and transforms, ASCII SurfaceMesh/FaceMesh tessellations, point clouds, PMI/GD&T and metrology inventories, and explicit pending losses for QIF 3.0. No committed fixtures exist, so the dialect row remains detected."
+write = "emitted"
+reason = "Content detection, Header/FileUnits metadata extraction, Product hierarchy/assembly paths/transforms, ASCII SurfaceMesh/FaceMesh tessellations, point clouds, typed QIF 3.0 inspection exchange arenas (datums, DRFs, features, characteristics, resources, rules, plans, results, statistics, external refs, signature metadata), offline validation diagnostics, and QIF 3.0 XML emission. No committed fixtures exist, so the dialect row remains detected."
 
 [[support]]
 dialect = "qif:2.1"

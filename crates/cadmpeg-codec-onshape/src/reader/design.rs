@@ -8,6 +8,8 @@
 //! operation (§6) from its stored controls and selections. A loss names
 //! each active input whose design field could not be stated.
 
+#![cfg_attr(not(test), deny(clippy::arithmetic_side_effects))]
+
 use std::collections::{BTreeMap, BTreeSet};
 
 use cadmpeg_core::decode::DecodeContext;
@@ -659,10 +661,10 @@ pub(super) fn project<'a>(
     if sources.features.is_empty() {
         return Ok(thin_refused);
     }
-    ctx.charge_entities(
-        cadmpeg_core::decode::u64_from_index(sources.features.len()) + 2,
-        "Onshape design timeline",
-    )?;
+    let charge = cadmpeg_core::decode::u64_from_index(sources.features.len())
+        .checked_add(2)
+        .ok_or_else(|| CodecError::malformed("design timeline entity charge overflows"))?;
+    ctx.charge_entities(charge, "Onshape design timeline")?;
     let malformed = |reason: String| CodecError::malformed(reason);
     super::reserve_history(&mut ir.design.features, sources.features.len())
         .map_err(CodecError::from)?;

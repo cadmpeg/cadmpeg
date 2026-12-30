@@ -2,6 +2,7 @@
 //! The saved views of a model. A saved view is a `MODEL_GEOMETRIC_VIEW`, or a
 //! draughting model that no such record names and that lists a camera of its
 //! own.
+#![cfg_attr(not(test), deny(clippy::arithmetic_side_effects))]
 
 use std::collections::{BTreeMap, BTreeSet};
 
@@ -80,10 +81,10 @@ impl<'a> Reader<'a> {
     pub(super) fn saved_views(&mut self, ir: &CadIr) -> Result<Vec<(usize, Drawing)>, CodecError> {
         let on_sheets = on_sheets(self.exchange);
         let statements = self.statements(&on_sheets);
-        let mut dimensions = BTreeMap::new();
+        let mut dimensions: BTreeMap<&str, usize> = BTreeMap::new();
         for annotation in &ir.model.pmi {
             if matches!(annotation.definition, PmiDefinition::Dimension(_)) {
-                dimensions.insert(annotation.id.as_str(), 0);
+                dimensions.insert(annotation.id.as_str(), 0_usize);
             }
         }
         let mut depicted = BTreeMap::new();
@@ -93,7 +94,9 @@ impl<'a> Reader<'a> {
             };
             for semantic in &presentation.semantics {
                 if let Some(count) = dimensions.get_mut(semantic.as_str()) {
-                    *count += 1;
+                    *count = count.checked_add(1).ok_or_else(|| {
+                        CodecError::malformed("saved view dimension count overflow")
+                    })?;
                 }
             }
             depicted.insert(annotation.id.as_str(), presentation.semantics.as_slice());
@@ -534,7 +537,7 @@ impl Context<'_> {
     /// annotations that no one dimension stands for.
     fn name(&self, annotations: &BTreeSet<u64>) -> (BTreeSet<PmiId>, usize) {
         let mut dimensions = BTreeSet::new();
-        let mut unnamed = 0;
+        let mut unnamed: usize = 0;
         for annotation in annotations {
             let id = pmi_id(*annotation);
             let depicted = self.depicted.get(id.as_str()).copied().unwrap_or_default();
@@ -547,7 +550,7 @@ impl Context<'_> {
                 _ => false,
             };
             if !stands {
-                unnamed += 1;
+                unnamed = unnamed.checked_add(1).unwrap_or(unnamed);
             }
         }
         (dimensions, unnamed)
@@ -613,7 +616,7 @@ fn view_attribute(record: &RawRecord, index: usize) -> Option<&Value> {
         _ => named_parameter(
             record,
             "CHARACTERIZED_ITEM_WITHIN_REPRESENTATION",
-            index - 2,
+            index.checked_sub(2)?,
         ),
     }
 }

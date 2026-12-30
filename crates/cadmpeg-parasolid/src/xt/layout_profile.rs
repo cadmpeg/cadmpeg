@@ -5,6 +5,7 @@
 //! streams declare. It implements [`FixedLayout`] over the generated
 //! `crate::layout` values so every host that carries those streams reads one
 //! profile.
+#![cfg_attr(not(test), deny(clippy::arithmetic_side_effects))]
 
 use crate::layout::analytic_common_header as analytic;
 use crate::layout::chart_s_preamble;
@@ -94,8 +95,10 @@ impl FixedLayout for ParasolidFixedLayout {
     }
 
     fn find_schema_declaration(&self, stream: &[u8], from: usize) -> Option<(usize, usize)> {
-        cadmpeg_core::bytes::find_from(stream, TYPE_38_SCHEMA_HEADER, from)
-            .map(|at| (at, at + TYPE_38_SCHEMA_HEADER.len()))
+        cadmpeg_core::bytes::find_from(stream, TYPE_38_SCHEMA_HEADER, from).and_then(|at| {
+            at.checked_add(TYPE_38_SCHEMA_HEADER.len())
+                .map(|end| (at, end))
+        })
     }
 
     fn nurbs(&self) -> NurbsLayout {
@@ -180,24 +183,28 @@ pub(crate) fn payload_shift(
     header_shift: usize,
 ) -> Option<usize> {
     if kind == NodeKind::Face {
-        let mut at = pos + face::ATTRIBUTES + header_shift;
+        let mut at = pos
+            .checked_add(face::ATTRIBUTES)?
+            .checked_add(header_shift)?;
         let start = at;
         pointer::read_at(stream, &mut at)?;
-        at += 8;
+        at = at.checked_add(8)?;
         skip_sequence_at(stream, &mut at, 5)?;
-        at += 1;
+        at = at.checked_add(1)?;
         skip_sequence_at(stream, &mut at, 5)?;
-        return Some(at - start - 31);
+        return at.checked_sub(start)?.checked_sub(31);
     }
     if kind == NodeKind::Edge {
-        let mut at = pos + edge::ATTRIBUTES + header_shift;
+        let mut at = pos
+            .checked_add(edge::ATTRIBUTES)?
+            .checked_add(header_shift)?;
         let start = at;
         pointer::read_at(stream, &mut at)?;
-        at += 8;
+        at = at.checked_add(8)?;
         skip_sequence_at(stream, &mut at, 7)?;
-        return Some(at - start - 24);
+        return at.checked_sub(start)?.checked_sub(24);
     }
-    let (offset, before, trailing_bytes, after) = match kind {
+    let (offset, before, trailing_bytes, after): (usize, usize, usize, usize) = match kind {
         NodeKind::Shell => (shell::ATTRIBUTES, 8, 0, 0),
         NodeKind::Loop => (loop_node::ATTRIBUTES, 4, 0, 0),
         NodeKind::Fin => (fin::ATTRIBUTES, 9, 1, 0),
@@ -206,13 +213,16 @@ pub(crate) fn payload_shift(
         _ => (0, 0, 0, 0),
     };
     if before != 0 {
-        let mut at = pos + offset + header_shift;
+        let mut at = pos.checked_add(offset)?.checked_add(header_shift)?;
         let start = at;
         skip_sequence_at(stream, &mut at, before)?;
-        at += trailing_bytes;
+        at = at.checked_add(trailing_bytes)?;
         skip_sequence_at(stream, &mut at, after)?;
-        let compact = before * 2 + trailing_bytes + after * 2;
-        return Some(at - start - compact);
+        let compact = before
+            .checked_mul(2)?
+            .checked_add(trailing_bytes)?
+            .checked_add(after.checked_mul(2)?)?;
+        return at.checked_sub(start)?.checked_sub(compact);
     }
     let compact_kind = matches!(
         kind,
@@ -237,32 +247,34 @@ pub(crate) fn payload_shift(
     if !compact_kind {
         return Some(0);
     }
-    let mut at = pos + analytic::ATTRIBUTES + header_shift;
+    let mut at = pos
+        .checked_add(analytic::ATTRIBUTES)?
+        .checked_add(header_shift)?;
     let start = at;
     skip_sequence_at(stream, &mut at, 5)?;
     matches!(stream.get(at), Some(b'+' | b'-')).then_some(())?;
-    at += 1;
-    let common_extra = at - start - 11;
+    at = at.checked_add(1)?;
+    let common_extra = at.checked_sub(start)?.checked_sub(11)?;
     let tail_start = at;
     match kind {
         NodeKind::Intersection => {
             skip_sequence_at(stream, &mut at, 6)?;
         }
         NodeKind::BlendSurface => {
-            at += 1;
+            at = at.checked_add(1)?;
             skip_sequence_at(stream, &mut at, 3)?;
         }
         NodeKind::OffsetSurface => {
-            at += 2;
+            at = at.checked_add(2)?;
             pointer::read_at(stream, &mut at)?;
         }
         NodeKind::SweptSurface => {
             pointer::read_at(stream, &mut at)?;
-            at += 32;
+            at = at.checked_add(32)?;
         }
         NodeKind::SpunSurface => {
             pointer::read_at(stream, &mut at)?;
-            at += 144;
+            at = at.checked_add(144)?;
         }
         NodeKind::BSurface | NodeKind::BCurve => {
             skip_sequence_at(stream, &mut at, 2)?;
@@ -286,7 +298,8 @@ pub(crate) fn payload_shift(
         NodeKind::SpCurve => 6,
         _ => 0,
     };
-    Some(common_extra + at - tail_start - compact_tail_len)
+    let tail_extra = at.checked_sub(tail_start)?.checked_sub(compact_tail_len)?;
+    common_extra.checked_add(tail_extra)
 }
 
 pub(crate) fn fixed_len(kind: NodeKind) -> usize {

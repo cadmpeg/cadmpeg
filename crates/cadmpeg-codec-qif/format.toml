@@ -4,3 +4,7 @@ name = "QIF"
 scopes = ["qif"]
 codec = "QifCodec"
 extensions = ["qif"]
+
+[write]
+extensions = ["qif"]
+binary = false

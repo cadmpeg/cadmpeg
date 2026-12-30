@@ -2,6 +2,8 @@
 //! Decode sketch derivation source selection groups and resolve their recipe
 //! members against the sketch's entering ASM history state.
 
+#![cfg_attr(not(test), deny(clippy::arithmetic_side_effects))]
+
 mod projection;
 
 use cadmpeg_f3d_native::history_records::fast_map::{FastMap, FastSet};
@@ -903,7 +905,11 @@ pub(super) fn finish_sketch_derivation_sources(
         }
         job.keep_component(&mut read);
         let read = read.into_iter().map(|(_, finding)| finding).collect();
-        let states = job.states_known.then_some(1 + job.siblings.len());
+        let states = if job.states_known {
+            job.siblings.len().checked_add(1)
+        } else {
+            None
+        };
         let findings = state_findings(read, states);
         let source = |hit: SourceHit, projected: bool| SketchDerivationResolvedSource {
             member_record_index: job.member_index,
@@ -1871,14 +1877,17 @@ fn is_compact_derivation_locator(
         3,
     )?;
     if end.checked_sub(start) != Some(62)
-        || bytes.get(start + 11..start + 21) != Some(&[0; 10])
-        || bytes.get(start + 21) != Some(&1)
-        || !matches!(bytes.get(start + 30..start + 34), Some([0, 0, 0 | 1, 0]))
+        || bytes.get(start.checked_add(11)?..start.checked_add(21)?) != Some(&[0; 10])
+        || bytes.get(start.checked_add(21)?) != Some(&1)
+        || !matches!(
+            bytes.get(start.checked_add(30)?..start.checked_add(34)?),
+            Some([0, 0, 0 | 1, 0])
+        )
     {
         return None;
     }
-    let entity_ref = u32::try_from(View::u64_le_at(bytes, start + 22)?).ok()?;
-    let mut cursor = start + 34;
+    let entity_ref = u32::try_from(View::u64_le_at(bytes, start.checked_add(22)?)?).ok()?;
+    let mut cursor = start.checked_add(34)?;
     let scope_ref = take_reference(bytes, &mut cursor)
         .and_then(cadmpeg_f3d_native::bytes::Reference::into_local)?;
     if scope_ref.0 != u64::from(expected_scope_record_index) {

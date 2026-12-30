@@ -6,6 +6,8 @@
 //! so incremental execution matches `decode_graph_with_workers(..., Purpose::Unit(bytes), ...)`
 //! bit-for-bit.
 
+#![cfg_attr(not(test), deny(clippy::arithmetic_side_effects))]
+
 use std::sync::Arc;
 
 use cadmpeg_core::decode::{u64_from_index, DecodeContext, DecodeTrace};
@@ -417,11 +419,17 @@ fn compute_raw_pcurve_unit_inner(
             |_, _| None,
         )?;
         if let Some((nurbs_pc, interval, fallback)) = normalized {
-            interval_fallbacks += usize::from(fallback);
+            if fallback {
+                interval_fallbacks = interval_fallbacks.checked_add(1).ok_or_else(|| {
+                    CodecError::malformed("ASM pcurve interval fallback count overflows usize")
+                })?;
+            }
             last_nurbs = Some(nurbs_pc);
             coedge_ranges.insert(coedge_slot, interval);
         } else {
-            undecoded_uses += 1;
+            undecoded_uses = undecoded_uses.checked_add(1).ok_or_else(|| {
+                CodecError::malformed("ASM undecoded pcurve use count overflows usize")
+            })?;
         }
     }
 
@@ -834,10 +842,13 @@ pub(super) fn compute_edge_unit(
     let Some(r) = graph.record(edge_slot) else {
         return Ok(empty);
     };
-    let curve_ref = r.ref_at(8);
+    let curve_ref = graph.ref_at_slot(edge_slot, 8);
     let dangling_curve_stat = curve_ref.is_some_and(|cv| graph.record(cv).is_none());
 
-    let (Some(start), Some(end)) = (r.ref_at(3), r.ref_at(5)) else {
+    let (Some(start), Some(end)) = (
+        graph.ref_at_slot(edge_slot, 3),
+        graph.ref_at_slot(edge_slot, 5),
+    ) else {
         return Ok(EdgeUnitResult {
             dangling_curve_stat,
             ..empty
@@ -951,9 +962,12 @@ pub(super) fn compute_coedge_unit(
     let Some(r) = graph.record(ce_slot) else {
         return Ok(empty);
     };
-    let (Some(next), Some(prev), Some(edge), Some(owner)) =
-        (r.ref_at(3), r.ref_at(4), r.ref_at(6), r.ref_at(8))
-    else {
+    let (Some(next), Some(prev), Some(edge), Some(owner)) = (
+        graph.ref_at_slot(ce_slot, 3),
+        r.ref_at(4),
+        graph.ref_at_slot(ce_slot, 6),
+        graph.ref_at_slot(ce_slot, 8),
+    ) else {
         return Ok(empty);
     };
     if !graph.has_reach(next, R_COEDGE)
@@ -964,7 +978,9 @@ pub(super) fn compute_coedge_unit(
         return Ok(empty);
     }
 
-    let partner = r.ref_at(5).filter(|&p| graph.has_reach(p, R_COEDGE));
+    let partner = graph
+        .ref_at_slot(ce_slot, 5)
+        .filter(|&p| graph.has_reach(p, R_COEDGE));
     let mut stats = Stats::default();
     let tolerant = entity::TolerantUse::read(inputs, graph, kind, r, &mut stats)?;
 
@@ -1093,7 +1109,10 @@ pub(super) fn compute_face_unit(
             name_retained_bytes: 0,
         });
     };
-    let (Some(surface), Some(owner)) = (r.ref_at(7), r.ref_at(5)) else {
+    let (Some(surface), Some(owner)) = (
+        graph.ref_at_slot(face_slot, 7),
+        graph.ref_at_slot(face_slot, 5),
+    ) else {
         return Ok(FaceUnitResult {
             emitted: None,
             shell_slot: None,
@@ -1332,8 +1351,8 @@ pub(super) fn compute_body_unit(
         None
     };
 
-    let transform = r
-        .ref_at(5)
+    let transform = graph
+        .ref_at_slot(body_slot, 5)
         .and_then(|tr| graph.record(tr))
         .and_then(decode_transform);
     let (color, name, name_retained_bytes) = read_entity_color_and_name(ctx, graph, r)?;

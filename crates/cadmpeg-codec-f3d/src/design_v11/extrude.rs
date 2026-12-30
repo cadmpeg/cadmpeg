@@ -1,6 +1,8 @@
 // SPDX-License-Identifier: Apache-2.0
 //! Extrusions in the v11 design layer (§6.3).
 
+#![cfg_attr(not(test), deny(clippy::arithmetic_side_effects))]
+
 pub(super) mod absent_limit;
 mod at_target;
 pub(super) mod cap_sketch;
@@ -424,7 +426,7 @@ fn thin_wall(
             ..ThinWall::new(wall(0)?)
         }),
         Sides::Ahead { last } if second => Some(ThinWall {
-            start: Some(wall(1 - last)?),
+            start: Some(wall(1_usize.checked_sub(last)?)?),
             ..ThinWall::new(wall(last)?)
         }),
         Sides::One

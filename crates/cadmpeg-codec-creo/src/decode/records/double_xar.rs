@@ -1,6 +1,8 @@
 // SPDX-License-Identifier: Apache-2.0
 //! Scalar dictionary wire projection with positional indices and derived extent.
 
+#![cfg_attr(not(test), deny(clippy::arithmetic_side_effects))]
+
 use cadmpeg_ir::native::bytes::NativeBytes;
 
 use serde::ser::{SerializeSeq, SerializeStruct};
@@ -52,7 +54,7 @@ impl Serialize for Entries<'_> {
         }
 
         let mut entries = serializer.serialize_seq(Some(self.slots.len()))?;
-        let mut index = 0;
+        let mut index = 0_usize;
         let mut offset = self.body_offset;
         for entry in self.slots {
             entries.serialize_element(&Entry {
@@ -63,8 +65,12 @@ impl Serialize for Entries<'_> {
                 value: entry.value(),
                 kind: entry.kind(),
             })?;
-            index += entry.logical_width();
-            offset += entry.raw().len();
+            index = index
+                .checked_add(entry.logical_width())
+                .ok_or_else(|| serde::ser::Error::custom("double_xar index overflow"))?;
+            offset = offset
+                .checked_add(entry.raw().len())
+                .ok_or_else(|| serde::ser::Error::custom("double_xar offset overflow"))?;
         }
         entries.end()
     }

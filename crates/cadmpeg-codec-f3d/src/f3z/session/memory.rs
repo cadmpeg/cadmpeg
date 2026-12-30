@@ -1,6 +1,8 @@
 // SPDX-License-Identifier: Apache-2.0
 //! Deterministic member payload estimates without a serialized output buffer.
 
+#![cfg_attr(not(test), deny(clippy::arithmetic_side_effects))]
+
 use std::io::{self, Write};
 
 use cadmpeg_core::decode::u64_from_index;

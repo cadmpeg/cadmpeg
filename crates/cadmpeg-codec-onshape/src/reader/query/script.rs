@@ -2,7 +2,13 @@
 //! The plain-text form of a stored query: `var` bindings of `sketchEntityQuery` and `makeQuery`
 //! calls (`dummyQuery` among them) that end in `query = <expression>;`. It states the value that the compressed form
 //! expands to, so both forms feed one region reader.
+
+#![cfg_attr(not(test), deny(clippy::arithmetic_side_effects))]
+
 use std::collections::BTreeMap;
+
+// resource-cap: MAX_TOKENS = 2
+const MAX_TOKENS: usize = crate::archive::ROWS * 16;
 
 use cadmpeg_core::serde_erase::json;
 use serde_json::{Map, Value};
@@ -88,7 +94,7 @@ fn tokens(source: &str) -> Reading<Vec<Token>> {
         } else {
             return Err(refused());
         }
-        if out.len() > crate::archive::ROWS * 16 {
+        if out.len() > MAX_TOKENS {
             return Err("the stored query exceeds the row limit".into());
         }
     }
@@ -121,11 +127,12 @@ impl Parser {
 
     fn punct(&mut self, c: char) -> bool {
         if self.peek() == Some(&Token::Punct(c)) {
-            self.at += 1;
-            true
-        } else {
-            false
+            if let Some(next) = self.at.checked_add(1) {
+                self.at = next;
+                return true;
+            }
         }
+        false
     }
 
     fn expect(&mut self, c: char) -> Reading<()> {
@@ -138,11 +145,12 @@ impl Parser {
 
     fn word(&mut self, word: &str) -> bool {
         if self.peek() == Some(&Token::Word(word.to_owned())) {
-            self.at += 1;
-            true
-        } else {
-            false
+            if let Some(next) = self.at.checked_add(1) {
+                self.at = next;
+                return true;
+            }
         }
+        false
     }
 
     fn program(&mut self) -> Reading<Value> {
@@ -153,7 +161,7 @@ impl Parser {
                 let Some(Token::Word(name)) = self.peek().cloned() else {
                     return Err(refused());
                 };
-                self.at += 1;
+                self.at = self.at.checked_add(1).ok_or_else(refused)?;
                 self.expect('=')?;
                 let value = self.expression(0)?;
                 self.expect(';')?;
@@ -182,12 +190,13 @@ impl Parser {
     }
 
     fn expression(&mut self, depth: usize) -> Reading<Value> {
-        self.nodes += 1;
+        self.nodes = self.nodes.checked_add(1).ok_or_else(refused)?;
         if depth > 64 || self.nodes > crate::archive::ROWS {
             return Err("the stored query exceeds the nesting or row limit".into());
         }
+        let next_depth = depth.checked_add(1).ok_or_else(refused)?;
         let token = self.peek().cloned().ok_or_else(refused)?;
-        self.at += 1;
+        self.at = self.at.checked_add(1).ok_or_else(refused)?;
         match token {
             Token::Text(text) => Ok(Value::String(text)),
             Token::Number(number) => {
@@ -206,7 +215,7 @@ impl Parser {
                     if !items.is_empty() {
                         self.expect(',')?;
                     }
-                    items.push(self.expression(depth + 1)?);
+                    items.push(self.expression(next_depth)?);
                 }
                 Ok(Value::Array(items))
             }
@@ -219,9 +228,9 @@ impl Parser {
                     let Some(Token::Text(key)) = self.peek().cloned() else {
                         return Err(refused());
                     };
-                    self.at += 1;
+                    self.at = self.at.checked_add(1).ok_or_else(refused)?;
                     self.expect(':')?;
-                    let value = self.expression(depth + 1)?;
+                    let value = self.expression(next_depth)?;
                     if map.insert(key, value).is_some() {
                         return Err("the stored query repeats a field".into());
                     }
@@ -241,7 +250,7 @@ impl Parser {
                 self.expect('+')?;
                 return match self.peek().cloned() {
                     Some(Token::Text(text)) => {
-                        self.at += 1;
+                        self.at = self.at.checked_add(1).ok_or_else(refused)?;
                         Ok(Value::String(text))
                     }
                     _ => Err(refused()),
@@ -260,12 +269,13 @@ impl Parser {
             }
             return Ok(value);
         }
+        let next_depth = depth.checked_add(1).ok_or_else(refused)?;
         let mut args = Vec::new();
         while !self.punct(')') {
             if !args.is_empty() {
                 self.expect(',')?;
             }
-            args.push(self.expression(depth + 1)?);
+            args.push(self.expression(next_depth)?);
         }
         call(word, &args)
     }

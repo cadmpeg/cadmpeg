@@ -1,5 +1,6 @@
 // SPDX-License-Identifier: Apache-2.0
 //! Geometry of the exact edge revisions selected by matching attributes.
+#![cfg_attr(not(test), deny(clippy::arithmetic_side_effects))]
 
 use std::collections::HashMap;
 
@@ -16,13 +17,13 @@ use cadmpeg_ir::eval::decode::{curve_tangent, nurbs_curve_point_at};
 use cadmpeg_ir::eval::finite_or_refusal;
 use cadmpeg_ir::geometry::nurbs::nurbs_curve_parameter_domain;
 use cadmpeg_ir::geometry::{CurveGeometry, SolvedCurveGeometry};
-use cadmpeg_ir::math::{Point3, Vector3};
+use cadmpeg_ir::math::Vector3;
 use cadmpeg_ir::scalar::FinitePoint3;
 use cadmpeg_ir::scalar::UnitVector3;
 
 use super::historical::EdgeKey;
 use super::{EdgeName, Selector};
-use crate::units::MM_PER_CM;
+use crate::units::{point_mm, MM_PER_CM};
 
 use crate::units::{EPS_COARSE, EPS_EXACT, EPS_POINT_MM};
 
@@ -55,7 +56,7 @@ fn position(record: &Record) -> Option<FinitePoint3> {
     let Token::Position([x, y, z]) = record.chunk(3)? else {
         return None;
     };
-    FinitePoint3::new(Point3::new(x * MM_PER_CM, y * MM_PER_CM, z * MM_PER_CM))
+    FinitePoint3::new(point_mm(&[*x, *y, *z]))
 }
 
 fn endpoints(
@@ -112,23 +113,23 @@ pub(super) fn revision(
 }
 
 fn ellipse_range(curve: &Record) -> Option<(Option<f64>, Option<f64>)> {
-    let mut slot = 7;
+    let mut slot: usize = 7;
     let mut ends = [None, None];
     if curve.chunk_len() == slot {
         return Some((None, None));
     }
     for end in &mut ends {
         match curve.chunk(slot)? {
-            Token::False => slot += 1,
+            Token::False => slot = slot.checked_add(1)?,
             Token::True => {
-                let Token::Double(value) = curve.chunk(slot + 1)? else {
+                let Token::Double(value) = curve.chunk(slot.checked_add(1)?)? else {
                     return None;
                 };
                 if !value.is_finite() {
                     return None;
                 }
                 *end = Some(*value);
-                slot += 2;
+                slot = slot.checked_add(2)?;
             }
             _ => return None,
         }
@@ -289,12 +290,18 @@ fn ellipse(edge: &Record, records: &HashMap<i64, &Record>) -> Option<EdgeGeometr
     }
     let at = |t: f64| {
         let u = sign * t;
-        let offset = major.scale(u.cos()) + minor.scale(u.sin());
-        FinitePoint3::new(Point3::new(
-            (center.x + offset.x) * MM_PER_CM,
-            (center.y + offset.y) * MM_PER_CM,
-            (center.z + offset.z) * MM_PER_CM,
-        ))
+        let major_part = major.scale(u.cos());
+        let minor_part = minor.scale(u.sin());
+        let offset = Vector3::new(
+            major_part.x + minor_part.x,
+            major_part.y + minor_part.y,
+            major_part.z + minor_part.z,
+        );
+        FinitePoint3::new(point_mm(&[
+            center.x + offset.x,
+            center.y + offset.y,
+            center.z + offset.z,
+        ]))
     };
     let near = |a: FinitePoint3, b: FinitePoint3, tolerance: f64| {
         a.as_raw().distance(*b.as_raw()) <= tolerance
@@ -306,7 +313,14 @@ fn ellipse(edge: &Record, records: &HashMap<i64, &Record>) -> Option<EdgeGeometr
     }
     let middle = first.midpoint(*last);
     let u = sign * middle;
-    let tangent = (major.scale(-u.sin()) + minor.scale(u.cos())).scale(sign);
+    let major_part = major.scale(-u.sin());
+    let minor_part = minor.scale(u.cos());
+    let tangent = Vector3::new(
+        major_part.x + minor_part.x,
+        major_part.y + minor_part.y,
+        major_part.z + minor_part.z,
+    )
+    .scale(sign);
     Some(EdgeGeometry {
         start,
         end,
@@ -340,11 +354,11 @@ pub(super) fn line(edge: &Record, records: &HashMap<i64, &Record>) -> Option<Edg
         return None;
     }
     let at = |t: f64| {
-        FinitePoint3::new(Point3::new(
-            (x + sign * t * dx) * MM_PER_CM,
-            (y + sign * t * dy) * MM_PER_CM,
-            (z + sign * t * dz) * MM_PER_CM,
-        ))
+        FinitePoint3::new(point_mm(&[
+            x + sign * t * dx,
+            y + sign * t * dy,
+            z + sign * t * dz,
+        ]))
     };
     let near = |a: FinitePoint3, b: FinitePoint3, tolerance: f64| {
         a.as_raw().distance(*b.as_raw()) <= tolerance

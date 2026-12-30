@@ -12,7 +12,7 @@
 
 **Question.** Which record of an edge treatment names the edges that it changes, and which value selects a blend of one radius, a blend of two radii, or a chamfer?
 
-**Known.** Item 13 of an edge treatment stores table 17. Slot `1` holds `3` for a blend and `4` for a chamfer, or no value. Where slot `1` has no value, slot `5` can hold `2`. Slots `3` and `4` hold two lengths (`ironcad.md` §6.2). An edge treatment has no kernel record. The decoder states the sizes and no edge.
+**Known.** Item 13 of an edge treatment stores table 17. Slot `1` holds `3` for a blend and `4` for a chamfer, or no value. Where slot `1` has no value, slot `5` can hold `2`. Slots `3` and `4` hold two lengths (`ironcad.md` §6.2). Slots `6` and `7` can hold length arrays whose stored `count` is smaller than the declared `elements` capacity. An edge treatment has no kernel record. The decoder states the sizes and no edge.
 
 **Need.** Save a block with a blend on one edge, then on two edges, then with two radii, then with a chamfer in its place. Compare table 17 and the items of the edge treatment with the edges of the part result.
 

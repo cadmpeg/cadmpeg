@@ -1,6 +1,8 @@
 // SPDX-License-Identifier: Apache-2.0
 //! Sketch reference counts and positions with a distinguished terminal reference.
 
+#![cfg_attr(not(test), deny(clippy::arithmetic_side_effects))]
+
 use super::operation_record::OperationPayload;
 use super::reference_index::ReferenceIndexToken;
 use super::PayloadObjectReference;
@@ -50,33 +52,38 @@ pub(crate) struct SketchReferenceField(References);
 impl SketchReferenceField {
     pub(super) fn read(record: OperationPayload<'_>, start: usize) -> Option<Self> {
         let bytes = record.payload().get(start..)?;
-        let source_offset = record.payload_offset() + start;
-        let (count, mut at) = match *bytes.get(2)? {
+        let source_offset = record.payload_offset().checked_add(start)?;
+        let (count, mut at): (_, usize) = match *bytes.get(2)? {
             0 => (None, 3),
             1 => (Some(NonZeroU8::new(*bytes.get(3)?)?), 4),
             _ => return None,
         };
-        let leading_count = count.map_or(0, |count| usize::from(count.get() - 1));
+        let leading_count = match count {
+            None => 0_usize,
+            Some(count) => usize::from(count.get().checked_sub(1_u8)?),
+        };
         let mut references = Vec::new();
         for _ in 0..leading_count {
             let token = ReferenceIndexToken::read_payload(bytes.get(at..)?)?;
             let width = token.raw().len();
             references.push(PayloadObjectReference {
-                offset: source_offset + at,
+                offset: source_offset.checked_add(at)?,
                 token,
             });
-            at += width;
+            at = at.checked_add(width)?;
         }
-        (bytes.get(at..at + 2) == Some(&[0, 0])).then_some(())?;
-        at += 2;
+        let sep_end = at.checked_add(2_usize)?;
+        (bytes.get(at..sep_end) == Some(&[0, 0])).then_some(())?;
+        at = sep_end;
         let token = ReferenceIndexToken::read_payload(bytes.get(at..)?)?;
         let width = token.raw().len();
         let terminal = PayloadObjectReference {
-            offset: source_offset + at,
+            offset: source_offset.checked_add(at)?,
             token,
         };
-        at += width;
-        (bytes.get(at..at + 4) == Some(&[1, 0, 0, 0])).then_some(())?;
+        at = at.checked_add(width)?;
+        let end = at.checked_add(4_usize)?;
+        (bytes.get(at..end) == Some(&[1, 0, 0, 0])).then_some(())?;
         Some(Self(match count {
             None => References::Implicit(terminal),
             Some(count) => {
@@ -149,7 +156,11 @@ impl SketchReferencePosition {
         self.declared_count
     }
     fn terminal(self) -> bool {
-        self.ordinal == self.declared_count.effective().get() - 1
+        self.declared_count
+            .effective()
+            .get()
+            .checked_sub(1_u8)
+            .is_some_and(|last| self.ordinal == last)
     }
 }
 

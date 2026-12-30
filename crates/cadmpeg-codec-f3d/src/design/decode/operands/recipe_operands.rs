@@ -1,5 +1,6 @@
 // SPDX-License-Identifier: Apache-2.0
 //! Vertex, recipe, and edge operand parse.
+#![cfg_attr(not(test), deny(clippy::arithmetic_side_effects))]
 
 use super::edge_operands::edge_recipe_terminal_delta;
 use super::entity_selections::parse_entity_selection_frame;

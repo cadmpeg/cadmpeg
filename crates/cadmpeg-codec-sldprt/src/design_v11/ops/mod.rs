@@ -1,6 +1,8 @@
 // SPDX-License-Identifier: Apache-2.0
 //! The operation of a feature, stated from its record.
 
+#![cfg_attr(not(test), deny(clippy::arithmetic_side_effects))]
+
 pub(super) mod agreement;
 mod body;
 mod body_move;
@@ -21,6 +23,7 @@ pub(super) mod revolve;
 mod sizes;
 mod sketch_chain;
 pub(super) mod source;
+pub(super) mod spatial_rows;
 mod surface;
 mod sweep_witness;
 mod swept;
@@ -58,6 +61,8 @@ pub(super) struct Out {
     deformations: Vec<FeatureId>,
     /// The sketches of the circular patterns whose center handle names no point at the center.
     pattern_centers: Vec<FeatureId>,
+    /// The structural members.
+    members: Vec<FeatureId>,
     datums: datum::Losses,
     extrudes: extrude::Losses,
     revolves: revolve::Losses,
@@ -691,6 +696,15 @@ impl Out {
                 NamedCount::of(features),
             )));
         }
+        if !self.members.is_empty() {
+            let features = self.members.iter();
+            notes.push(SldprtLossCode::DesignMemberLayoutNative.note(format!(
+                "{} structural members keep the placement of the profile, the words of the segments \
+                 and the trims as native options: {}",
+                self.members.len(),
+                NamedCount::of(features),
+            )));
+        }
         notes.extend(operand_note(&merge_unread(&self.unread, configured_unread)));
         notes
     }
@@ -912,7 +926,7 @@ pub(super) fn project(features: &mut [Feature], context: &Context<'_>) -> Out {
             .is_some_and(|class| class == super::swept::MODELED_THREAD_CLASS);
         let effect = if changes_body(feature, context.read)
             && (modeled_thread
-                || (!record.is_some_and(is_sheet_record)
+                || (record.is_none_or(|record| !is_sheet_record(record))
                     && makes_solid(&feature.definition.operation)))
         {
             if matches!(

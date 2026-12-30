@@ -771,7 +771,7 @@ note = "Offset derived by laying the stated ordered field list out from the reco
 
 [[record.code]]
 path = "crates/cadmpeg-codec-nx/src/container/extref_handles.rs"
-contains = "extrefstream_handle_set_record::LEN + self.0.len() * 5 + 1"
+contains = ".and_then(|bytes| bytes.checked_add(extrefstream_handle_set_record::LEN))"
 note = "The parser derives the same prefix, with the closing byte at +25 + 5 * handle_token_count."
 
 # --- Not tabulated ---------------------------------------------------------

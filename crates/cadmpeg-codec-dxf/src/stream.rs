@@ -1,6 +1,8 @@
 // SPDX-License-Identifier: Apache-2.0
 //! Bounded ASCII and binary `AutoCAD` `.dxf` detection and group-pair reader.
 
+#![cfg_attr(not(test), deny(clippy::arithmetic_side_effects))]
+
 use std::borrow::Cow;
 
 use cadmpeg_core::decode::{View, WorkBudget};
@@ -198,13 +200,16 @@ fn detect_ascii_encoding(bytes: &[u8]) -> bool {
     };
     // Skip leading ASCII whitespace lines/indentation.
     while pos < bytes.len() && matches!(bytes[pos], b' ' | b'\t' | b'\r' | b'\n') {
-        pos += 1;
+        let Some(next) = pos.checked_add(1) else {
+            return false;
+        };
+        pos = next;
     }
     if pos >= bytes.len() {
         return false;
     }
     // Reject obvious binary control bytes in the opening window.
-    let probe_end = bytes.len().min(pos + 64);
+    let probe_end = bytes.len().min(pos.checked_add(64).unwrap_or(bytes.len()));
     if bytes[pos..probe_end]
         .iter()
         .any(|&b| b < 0x09 || (0x0E..=0x1F).contains(&b))
@@ -272,21 +277,21 @@ fn read_ascii_line_slice<'a>(bytes: &'a [u8], pos: &mut usize, max_len: usize) -
     let window = &bytes[start..limit];
     for (idx, &b) in window.iter().enumerate() {
         if b == b'\n' {
-            *pos = start + idx + 1;
-            let end = if idx > 0 && window[idx - 1] == b'\r' {
-                idx - 1
-            } else {
-                idx
+            *pos = start.checked_add(idx)?.checked_add(1)?;
+            let end = match idx.checked_sub(1) {
+                Some(prev) if window.get(prev) == Some(&b'\r') => prev,
+                _ => idx,
             };
-            return Some(&window[..end]);
+            return window.get(..end);
         }
         if b == b'\r' {
-            if start + idx + 1 < bytes.len() && bytes[start + idx + 1] == b'\n' {
-                *pos = start + idx + 2;
+            let next = start.checked_add(idx)?.checked_add(1)?;
+            if bytes.get(next) == Some(&b'\n') {
+                *pos = next.checked_add(1)?;
             } else {
-                *pos = start + idx + 1;
+                *pos = next;
             }
-            return Some(&window[..idx]);
+            return window.get(..idx);
         }
     }
     // Accept final line without trailing newline only when we hit EOF.
@@ -321,7 +326,10 @@ impl<'a> PairReader<'a> {
                     0
                 };
                 while p < bytes.len() && matches!(bytes[p], b' ' | b'\t' | b'\r' | b'\n') {
-                    p += 1;
+                    let Some(next) = p.checked_add(1) else {
+                        break;
+                    };
+                    p = next;
                 }
                 p
             }
@@ -407,7 +415,7 @@ impl<'a> PairReader<'a> {
             }
             BinaryValueKind::Bytes => {
                 let len = usize::from(*self.bytes.get(self.pos).ok_or(PairError::Truncated)?);
-                self.pos += 1;
+                self.pos = self.pos.checked_add(1).ok_or(PairError::Truncated)?;
                 let end = self.pos.checked_add(len).ok_or(PairError::Truncated)?;
                 let slice = self.bytes.get(self.pos..end).ok_or(PairError::Truncated)?;
                 self.pos = end;
@@ -415,7 +423,7 @@ impl<'a> PairReader<'a> {
             }
             BinaryValueKind::I8 => {
                 let b = *self.bytes.get(self.pos).ok_or(PairError::Truncated)?;
-                self.pos += 1;
+                self.pos = self.pos.checked_add(1).ok_or(PairError::Truncated)?;
                 GroupValue::Int(i64::from(b))
             }
             BinaryValueKind::I16 => {

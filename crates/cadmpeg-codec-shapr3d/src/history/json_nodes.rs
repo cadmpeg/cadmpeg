@@ -1,5 +1,6 @@
 // SPDX-License-Identifier: Apache-2.0
 //! JSON decoder for `HistoryTreeNodes` rows and their base64 little-endian literals.
+#![cfg_attr(not(test), deny(clippy::arithmetic_side_effects))]
 
 use std::collections::BTreeMap;
 
@@ -128,10 +129,10 @@ impl LitReader<'_> {
     }
 
     fn consume_item(&mut self) -> Result<(), String> {
-        if self.budget == 0 {
-            return Err("JSON literal exceeded item cap".to_owned());
-        }
-        self.budget -= 1;
+        self.budget = self
+            .budget
+            .checked_sub(1)
+            .ok_or_else(|| "JSON literal exceeded item cap".to_owned())?;
         Ok(())
     }
 
@@ -139,6 +140,9 @@ impl LitReader<'_> {
         if depth > MAX_LITERAL_DEPTH {
             return Err("JSON literal exceeded nesting depth cap".to_owned());
         }
+        let next_depth = depth
+            .checked_add(1)
+            .ok_or_else(|| "JSON literal exceeded nesting depth cap".to_owned())?;
         self.consume_item()?;
         let tag = self.read_u32()?;
         match tag {
@@ -149,7 +153,7 @@ impl LitReader<'_> {
                 }
                 let mut items = Vec::with_capacity(count);
                 for _ in 0..count {
-                    items.push(self.read_value(depth + 1)?);
+                    items.push(self.read_value(next_depth)?);
                 }
                 Ok(TypedValue::List(items))
             }
@@ -188,7 +192,7 @@ impl LitReader<'_> {
                     let key = std::str::from_utf8(key_view)
                         .map_err(|_| "JSON literal map key is not valid UTF-8".to_owned())?
                         .to_owned();
-                    let val = self.read_value(depth + 1)?;
+                    let val = self.read_value(next_depth)?;
                     map.insert(key, val);
                 }
                 Ok(TypedValue::Map(map))
@@ -204,20 +208,25 @@ pub(crate) fn decode_base64(input: &str) -> Result<Vec<u8>, String> {
     if !bytes.len().is_multiple_of(4) {
         return Err("base64 length is not a multiple of 4".to_owned());
     }
-    let mut out = Vec::with_capacity((bytes.len() / 4) * 3);
-    let mut offset = 0;
-    while offset < bytes.len() {
-        let s0 = b64_val(bytes[offset])?;
-        let s1 = b64_val(bytes[offset + 1])?;
-        let c_byte = bytes[offset + 2];
-        let d_byte = bytes[offset + 3];
+    let cap = (bytes.len() / 4)
+        .checked_mul(3)
+        .ok_or_else(|| "base64 output length overflow".to_owned())?;
+    let mut out = Vec::with_capacity(cap);
+    let mut chunks = bytes.chunks_exact(4).peekable();
+    while let Some(chunk) = chunks.next() {
+        let is_last = chunks.peek().is_none();
+        let [a_byte, b_byte, c_byte, d_byte] = *chunk else {
+            return Err("base64 length is not a multiple of 4".to_owned());
+        };
+        let s0 = b64_val(a_byte)?;
+        let s1 = b64_val(b_byte)?;
         if c_byte == b'=' {
-            if d_byte != b'=' || offset + 4 != bytes.len() {
+            if d_byte != b'=' || !is_last {
                 return Err("invalid base64 padding".to_owned());
             }
             out.push((s0 << 2) | (s1 >> 4));
         } else if d_byte == b'=' {
-            if offset + 4 != bytes.len() {
+            if !is_last {
                 return Err("invalid base64 padding".to_owned());
             }
             let s2 = b64_val(c_byte)?;
@@ -230,16 +239,23 @@ pub(crate) fn decode_base64(input: &str) -> Result<Vec<u8>, String> {
             out.push((s1 << 4) | (s2 >> 2));
             out.push((s2 << 6) | s3);
         }
-        offset += 4;
     }
     Ok(out)
 }
 
 fn b64_val(byte: u8) -> Result<u8, String> {
     match byte {
-        b'A'..=b'Z' => Ok(byte - b'A'),
-        b'a'..=b'z' => Ok(byte - b'a' + 26),
-        b'0'..=b'9' => Ok(byte - b'0' + 52),
+        b'A'..=b'Z' => byte
+            .checked_sub(b'A')
+            .ok_or_else(|| format!("invalid base64 byte 0x{byte:02x}")),
+        b'a'..=b'z' => byte
+            .checked_sub(b'a')
+            .and_then(|v| v.checked_add(26))
+            .ok_or_else(|| format!("invalid base64 byte 0x{byte:02x}")),
+        b'0'..=b'9' => byte
+            .checked_sub(b'0')
+            .and_then(|v| v.checked_add(52))
+            .ok_or_else(|| format!("invalid base64 byte 0x{byte:02x}")),
         b'+' => Ok(62),
         b'/' => Ok(63),
         _ => Err(format!("invalid base64 byte 0x{byte:02x}")),

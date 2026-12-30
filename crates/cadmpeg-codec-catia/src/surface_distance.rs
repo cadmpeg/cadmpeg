@@ -2,6 +2,8 @@
 //! Distance of display-mesh vertices from decoded surfaces, and the binary32
 //! rounding of mesh coordinates.
 
+#![cfg_attr(not(test), deny(clippy::arithmetic_side_effects))]
+
 use cadmpeg_core::decode::{DecodeContext, ResourceLimit};
 use cadmpeg_ir::geometry::nurbs::NurbsSurface;
 use cadmpeg_ir::geometry::SolvedSurfaceGeometry;
@@ -74,13 +76,23 @@ pub(crate) fn binary32_spacing(value: f64) -> f64 {
     let Some(rounded) = cadmpeg_core::convert::f32_from_f64(value) else {
         return f64::INFINITY;
     };
-    let Ok(exponent) = u8::try_from((rounded.abs().to_bits() >> 23) & 0xff) else {
+    let Some(exponent) = rounded
+        .abs()
+        .to_bits()
+        .checked_shr(23)
+        .and_then(|bits| u8::try_from(bits & 0xff).ok())
+    else {
         return f64::INFINITY;
     };
     if exponent == 0 {
         f64::from(f32::from_bits(1))
     } else {
-        let unbiased = i32::from(exponent) - 127 - 23;
+        let Some(unbiased) = i32::from(exponent)
+            .checked_sub(127)
+            .and_then(|value| value.checked_sub(23))
+        else {
+            return f64::INFINITY;
+        };
         2.0_f64.powi(unbiased)
     }
 }

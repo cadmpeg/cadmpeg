@@ -1,5 +1,6 @@
 // SPDX-License-Identifier: Apache-2.0
 //! Feature output bodies, sweep kind, and native parameter maps.
+#![cfg_attr(not(test), deny(clippy::arithmetic_side_effects))]
 
 use super::dependencies::agreed_feature_record_ids;
 use super::draft::feature_is_sheet_extrusion;
@@ -142,7 +143,12 @@ impl<'a, 's> FeatureOutputIndex<'a, 's> {
         }
         let (scan, ir) = (self.scan, self.ir);
         let mut bodies = evaluated_sweep_output_bodies(ir, feature_id)?;
-        let edges = match feature_edge_selection(scan, ir, feature_id)? {
+        let edges = match feature_edge_selection(
+            scan,
+            ir,
+            feature_id,
+            crate::decode::sketch_transfer::recipe::FeatureSchemaClasses::new(scan).get(feature_id),
+        )? {
             Some(Edges::Current { entities, .. }) => {
                 EdgeOutputs::Current(bodies_containing_edges(&self.owners, &entities)?)
             }

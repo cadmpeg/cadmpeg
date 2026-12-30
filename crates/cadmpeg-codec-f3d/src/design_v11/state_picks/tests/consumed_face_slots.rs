@@ -1,5 +1,6 @@
 // SPDX-License-Identifier: Apache-2.0
-//! Face operands whose slots belong to several bodies, one of them consumed.
+//! Face operands whose slots belong to several bodies, one of them consumed or
+//! a working body of the modeling kernel.
 
 use cadmpeg_ir::ids::{RegionId, ShellId};
 use cadmpeg_ir::topology::{Region, Shell};
@@ -55,6 +56,17 @@ struct Outcome {
 }
 
 fn picked(first: &[i64], consumed: &[i64], owners: &[i64]) -> Outcome {
+    picked_from(&[15, 25], first, (consumed, &[]), owners)
+}
+
+/// The pick of an operand with the slots 15 and 25 where the states hold
+/// `faces` and omit the `working` bodies.
+fn picked_from(
+    faces: &[i64],
+    first: &[i64],
+    (consumed, working): (&[i64], &[&str]),
+    owners: &[i64],
+) -> Outcome {
     let owned_by = |owner: Option<&i64>| {
         let owner = owner.copied();
         move |face: i64| owner.map(|owner| if face == 15 { owner } else { KEPT })
@@ -94,7 +106,7 @@ fn picked(first: &[i64], consumed: &[i64], owners: &[i64]) -> Outcome {
     let later = [
         (
             creator.id.clone(),
-            topology(&[KEPT, CONSUMED], &[15, 25], owned_by(owners.last())),
+            topology(&[KEPT, CONSUMED], faces, owned_by(owners.last())),
         ),
         (
             join.id.clone(),
@@ -105,7 +117,7 @@ fn picked(first: &[i64], consumed: &[i64], owners: &[i64]) -> Outcome {
         vec![earlier, creator, join, moved],
         Some((
             &earlier_id,
-            topology(first, &[15], owned_by(owners.first())),
+            topology(first, &faces[..faces.len() - 1], owned_by(owners.first())),
         )),
     );
     for (ordinal, (after, records)) in (2..).zip(later) {
@@ -133,16 +145,24 @@ fn picked(first: &[i64], consumed: &[i64], owners: &[i64]) -> Outcome {
         .collect();
     let mut marks = Vec::new();
     let mut losses = Vec::new();
-    resolve_with_head_consumed(
+    let head_working = working
+        .iter()
+        .map(|id| BodyId::mint(*id).unwrap())
+        .collect();
+    resolve_request(
         &mut ir,
         &records,
-        &definition,
-        &Inputs {
-            scope_histories: &histories,
-            body_tails: &[],
-            bound_move_faces: &BTreeSet::new(),
+        &super::super::ScopePickRequest {
+            scope_definition: &definition,
+            inputs: Inputs {
+                scope_histories: &histories,
+                body_tails: &[],
+                bound_move_faces: &BTreeSet::new(),
+            },
+            head_consumed: &head_consumed,
+            head_working: &head_working,
+            placed_sources: &BTreeSet::new(),
         },
-        &head_consumed,
         &mut marks,
         &mut losses,
     )
@@ -161,7 +181,13 @@ fn picked(first: &[i64], consumed: &[i64], owners: &[i64]) -> Outcome {
             .map(|mark| mark.exactness),
         assumed: losses
             .into_iter()
-            .filter(|loss| loss.code == F3dLossCode::FeatureConsumedBodySlotAssumed.kind())
+            .filter(|loss| {
+                [
+                    F3dLossCode::FeatureConsumedBodySlotAssumed.kind(),
+                    F3dLossCode::FeatureWorkingBodySlotAssumed.kind(),
+                ]
+                .contains(&loss.code)
+            })
             .map(|loss| loss.message)
             .collect(),
     }
@@ -209,6 +235,31 @@ fn a_missing_face_without_one_owner_is_assumed_to_leave_with_the_consumed_body()
             "{message}"
         );
     }
+}
+
+#[test]
+fn a_face_that_no_state_holds_is_assumed_to_belong_to_a_working_body_of_the_same_brep() {
+    let working = "f3d:brep/a.smbh/brep:entity#3";
+    let outcome = picked_from(&[25], &[KEPT], (&[], &[working]), &[KEPT]);
+    assert_eq!(
+        outcome.resolved,
+        Some(vec![EntityRef::Face(FaceId::mint(KEPT_FACE).unwrap())])
+    );
+    assert_eq!(outcome.exactness, Some(Exactness::Inferred));
+    let [message] = outcome.assumed.as_slice() else {
+        panic!("one loss: {:?}", outcome.assumed);
+    };
+    assert!(
+        message.contains("omits the slots 15 of") && message.contains("a working body"),
+        "{message}"
+    );
+
+    for working in [&[][..], &["f3d:brep/b.smbh/brep:entity#3"][..]] {
+        let outcome = picked_from(&[25], &[KEPT], (&[], working), &[KEPT]);
+        assert_eq!(outcome, native());
+    }
+    let outcome = picked_from(&[15, 25], &[KEPT, CONSUMED], (&[], &[working]), &[KEPT]);
+    assert_eq!(outcome, native());
 }
 
 #[test]

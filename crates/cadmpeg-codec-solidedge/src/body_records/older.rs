@@ -1,6 +1,8 @@
 // SPDX-License-Identifier: Apache-2.0
 //! Body records of the older part owner (`docs/formats/solidedge.md` §12.3).
 
+#![cfg_attr(not(test), deny(clippy::arithmetic_side_effects))]
+
 use cadmpeg_core::decode::View;
 
 use super::{owner_entries, DesignBody, END, KIND_DESIGN, OWNER_CLASS};

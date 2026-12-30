@@ -1093,3 +1093,5 @@ fn a_protrusion_after_an_unreadable_feature_still_joins() {
         Some(Boolean::NewBody)
     );
 }
+
+mod second_extents;

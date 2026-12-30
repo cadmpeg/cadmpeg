@@ -1,6 +1,8 @@
 // SPDX-License-Identifier: Apache-2.0
 //! Parse the legacy class-397 symmetric-distance Extrude grammar.
 
+#![cfg_attr(not(test), deny(clippy::arithmetic_side_effects))]
+
 use super::extrude::frame_layouts::{ScopeFrame, CLASS_397_SYMMETRIC};
 use super::prologue_fields::{reference_slots_end, unit_normal_at};
 use crate::design::decode::text::fixed_guid_end;
@@ -23,11 +25,11 @@ pub(super) fn exact_symmetric_extrude_prologue(
     if View::u32_le_at(bytes, at(symmetric::PREFIX_CONSTANT)?)? != symmetric::PREFIX_CONSTANT_VALUE
         || !zeros_in(
             bytes,
-            at(symmetric::PREFIX_CONSTANT + 4)?..at(symmetric::OPERATION)?,
+            at(const { symmetric::PREFIX_CONSTANT + 4 })?..at(symmetric::OPERATION)?,
         )
         || !zeros_in(
             bytes,
-            at(symmetric::FIRST_SIDE_EXTENT + 4)?..at(symmetric::SECOND_SIDE_EXTENT)?,
+            at(const { symmetric::FIRST_SIDE_EXTENT + 4 })?..at(symmetric::SECOND_SIDE_EXTENT)?,
         )
         || View::u32_le_at(bytes, reference_count)? != symmetric::REFERENCE_COUNT_VALUE
     {

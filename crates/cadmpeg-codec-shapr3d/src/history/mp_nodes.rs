@@ -1,5 +1,6 @@
 // SPDX-License-Identifier: Apache-2.0
 //! `MessagePack` decoder for `HistoryTreeNodes` rows.
+#![cfg_attr(not(test), deny(clippy::arithmetic_side_effects))]
 
 use std::collections::BTreeMap;
 
@@ -117,13 +118,19 @@ fn decode_step_node(arr: &[MsgPackValue]) -> Result<HistoryNode, String> {
         .as_str()
         .ok_or_else(|| "MessagePack step node missing step name".to_owned())?
         .to_owned();
+    let op_name_idx = first_str
+        .checked_add(1)
+        .ok_or_else(|| "MessagePack step node index overflow".to_owned())?;
     let op_name = arr
-        .get(first_str + 1)
+        .get(op_name_idx)
         .and_then(MsgPackValue::as_str)
         .ok_or_else(|| "MessagePack step node missing operation name".to_owned())?
         .to_owned();
+    let params_idx = first_str
+        .checked_add(2)
+        .ok_or_else(|| "MessagePack step node index overflow".to_owned())?;
     let params_arr = arr
-        .get(first_str + 2)
+        .get(params_idx)
         .and_then(MsgPackValue::as_array)
         .ok_or_else(|| "MessagePack step node missing parameter id array".to_owned())?;
     Ok(HistoryNode::Step {
@@ -169,7 +176,10 @@ fn decode_wrapped_literal(value: &MsgPackValue, depth: usize) -> Result<TypedVal
         .first()
         .and_then(MsgPackValue::as_array)
         .ok_or_else(|| "MessagePack literal entry missing tagged array".to_owned())?;
-    decode_tagged_literal(tagged, depth + 1)
+    let next_depth = depth
+        .checked_add(1)
+        .ok_or_else(|| "MessagePack literal exceeded nesting depth cap".to_owned())?;
+    decode_tagged_literal(tagged, next_depth)
 }
 
 fn decode_tagged_literal(tagged: &[MsgPackValue], depth: usize) -> Result<TypedValue, String> {
@@ -206,15 +216,16 @@ fn decode_tagged_literal(tagged: &[MsgPackValue], depth: usize) -> Result<TypedV
                 return Err("MessagePack map literal has odd element count".to_owned());
             }
             let mut map = BTreeMap::new();
-            let mut i = 0;
-            while i < pairs.len() {
-                let key = pairs[i]
+            for pair in pairs.chunks_exact(2) {
+                let [key_val, val_node] = pair else {
+                    return Err("MessagePack map literal has odd element count".to_owned());
+                };
+                let key = key_val
                     .as_str()
                     .ok_or_else(|| "MessagePack map literal has non-string key".to_owned())?
                     .to_owned();
-                let val = decode_wrapped_literal(&pairs[i + 1], depth)?;
+                let val = decode_wrapped_literal(val_node, depth)?;
                 map.insert(key, val);
-                i += 2;
             }
             Ok(TypedValue::Map(map))
         }

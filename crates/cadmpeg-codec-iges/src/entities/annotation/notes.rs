@@ -2,6 +2,8 @@
 //! Type 212 General Notes and Type 213 New General Notes as note
 //! presentations, and the pass that states every annotation.
 
+#![cfg_attr(not(test), deny(clippy::arithmetic_side_effects))]
+
 use super::super::copious;
 use super::super::drawing::{
     listed_annotations, settle_annotations, sheet_spaces, PendingDrawing, SheetSpace,
@@ -234,11 +236,14 @@ fn owners(
 /// The index of the character count of string `index` of a note of type
 /// `entity_type`: the first of twelve parameters that Types 212 and 213 lay
 /// out alike.
-const fn string_start(entity_type: i64, index: usize) -> usize {
+fn string_start(entity_type: i64, index: usize) -> Option<usize> {
     if entity_type == 213 {
-        13 + index * NEW_STRING_WIDTH + NEW_STRING_PREFIX
+        index
+            .checked_mul(NEW_STRING_WIDTH)?
+            .checked_add(13_usize)?
+            .checked_add(NEW_STRING_PREFIX)
     } else {
-        2 + index * STRING_WIDTH
+        index.checked_mul(STRING_WIDTH)?.checked_add(2_usize)
     }
 }
 
@@ -263,9 +268,11 @@ fn string_bytes(
     index: usize,
     global_table: crate::global::GlobalTable,
 ) -> Option<&[u8]> {
-    let start = string_start(entity_type, index);
-    let bytes = record.string_or_empty(start + 11)?;
-    let code = record.integer_or(start + 3, 1).unwrap_or(1);
+    let start = string_start(entity_type, index)?;
+    let bytes = record.string_or_empty(start.checked_add(11_usize)?)?;
+    let code = record
+        .integer_or(start.checked_add(3_usize)?, 1)
+        .unwrap_or(1);
     let empty = bytes.is_empty()
         || (code == 2001 && bytes == b" ")
         || (entity_type == 212
@@ -339,7 +346,12 @@ impl Source<'_> {
     pub(super) fn dimension_text(&self, record: &ParameterRecord) -> DimensionText {
         let mut text = DimensionText::default();
         for index in 0..string_count_of(212, record) {
-            let Some(code) = record.integer_or(string_start(212, index) + 3, 1) else {
+            let Some(code_index) =
+                string_start(212, index).and_then(|start| start.checked_add(3_usize))
+            else {
+                continue;
+            };
+            let Some(code) = record.integer_or(code_index, 1) else {
                 continue;
             };
             let Some(bytes) = string_bytes(212, record, index, self.global.global_table()) else {
@@ -851,10 +863,13 @@ fn segment_curves(
             .map_err(|error| {
                 CodecError::malformed(format_args!("line display segment: {error}"))
             })?;
+        let Some(slot) = index.checked_add(1_usize) else {
+            return Err(CodecError::malformed("line display segment index overflow"));
+        };
         curves.push(Curve {
             source_object: Some(source_object(entry)?),
             ..Curve::new(
-                crate::ids::curve(&stem.slot(index + 1)),
+                crate::ids::curve(&stem.slot(slot)),
                 CurveGeometry::Solved(SolvedCurveGeometry::Nurbs(line)),
             )
         });
@@ -1017,11 +1032,11 @@ fn character_ranges(record: &ParameterRecord) -> Option<Vec<[i64; 3]>> {
     }
     (0..count)
         .map(|index| {
-            let start = 3 + 3 * index;
+            let start = index.checked_mul(3_usize)?.checked_add(3_usize)?;
             let range @ [string, first, last] = [
                 record.integer(start)?,
-                record.integer(start + 1)?,
-                record.integer(start + 2)?,
+                record.integer(start.checked_add(1_usize)?)?,
+                record.integer(start.checked_add(2_usize)?)?,
             ];
             (string > 0 && first > 0 && first <= last).then_some(range)
         })
@@ -1276,12 +1291,19 @@ impl Note<'_> {
         what: &str,
         losses: &mut Vec<LossNote>,
     ) -> Option<NativeOption> {
-        if !(index..index + 3).any(|index| stated(self.record, index)) {
+        let (Some(i1), Some(i2), Some(end)) = (
+            index.checked_add(1_usize),
+            index.checked_add(2_usize),
+            index.checked_add(3_usize),
+        ) else {
+            return None;
+        };
+        if !(index..end).any(|index| stated(self.record, index)) {
             return None;
         }
         let factor = self.space.factor?;
-        let [x, y, z] = [index, index + 1, index + 2]
-            .map(|index| self.record.number_or(index, 0.0).unwrap_or(0.0) * factor);
+        let [x, y, z] =
+            [index, i1, i2].map(|index| self.record.number_or(index, 0.0).unwrap_or(0.0) * factor);
         let option = FinitePoint3::new(Point3::new(x, y, z)).map(NativeOption::Point);
         if option.is_none() {
             self.loss(
@@ -1303,9 +1325,23 @@ impl Note<'_> {
         losses: &mut Vec<LossNote>,
     ) -> NativeOptions {
         let record = self.record;
-        let start = string_start(self.entry.entity_type, index);
-        let string = index + 1;
         let mut options = NativeOptions::new();
+        let (Some(start), Some(string)) = (
+            string_start(self.entry.entity_type, index),
+            index.checked_add(1_usize),
+        ) else {
+            return options;
+        };
+        let (Some(s1), Some(s2), Some(s3), Some(s4), Some(s6), Some(s7)) = (
+            start.checked_add(1_usize),
+            start.checked_add(2_usize),
+            start.checked_add(3_usize),
+            start.checked_add(4_usize),
+            start.checked_add(6_usize),
+            start.checked_add(7_usize),
+        ) else {
+            return options;
+        };
         let mut put = |name: CodecName, option: Option<NativeOption>| {
             if let Some(option) = option {
                 options.insert(name, option);
@@ -1327,9 +1363,9 @@ impl Note<'_> {
         }
         put(
             codec_name!("iges:box_width"),
-            self.length(start + 1, string, "box width", losses),
+            self.length(s1, string, "box width", losses),
         );
-        let code = record.integer_or(start + 3, 1).unwrap_or(1);
+        let code = record.integer_or(s3, 1).unwrap_or(1);
         let new_note = self.entry.entity_type == 213;
         if code >= 0 && code != 1 && (new_note || font.family.is_none()) {
             put(codec_name!("iges:font_code"), Some(integer_option(code)));
@@ -1358,22 +1394,22 @@ impl Note<'_> {
             None => {}
         }
         let slant = record
-            .number_or(start + 4, std::f64::consts::FRAC_PI_2)
+            .number_or(s4, std::f64::consts::FRAC_PI_2)
             .unwrap_or(std::f64::consts::FRAC_PI_2);
         let precision = self.source.global.real_precision();
         if (slant - std::f64::consts::FRAC_PI_2).abs()
-            > record.number_uncertainty(start + 4, slant, precision)
+            > record.number_uncertainty(s4, slant, precision)
         {
-            put(codec_name!("iges:slant_angle"), angle(start + 4));
+            put(codec_name!("iges:slant_angle"), angle(s4));
         }
         put(
             codec_name!("iges:mirror_flag"),
             record
-                .integer(start + 6)
+                .integer(s6)
                 .filter(|flag| *flag != 0)
                 .map(integer_option),
         );
-        if record.integer(start + 7) == Some(1) {
+        if record.integer(s7) == Some(1) {
             put(codec_name!("iges:vertical_text"), set());
         }
         put(
@@ -1415,11 +1451,22 @@ impl Note<'_> {
             codec_name!("iges:interline_spacing"),
             self.length(11, string, "normal interline spacing", losses),
         );
-        let prefix = start - NEW_STRING_PREFIX;
+        let Some(prefix) = start.checked_sub(NEW_STRING_PREFIX) else {
+            return options;
+        };
+        let (Some(p1), Some(p3), Some(p4), Some(p6), Some(p7)) = (
+            prefix.checked_add(1_usize),
+            prefix.checked_add(3_usize),
+            prefix.checked_add(4_usize),
+            prefix.checked_add(6_usize),
+            prefix.checked_add(7_usize),
+        ) else {
+            return options;
+        };
         put(codec_name!("iges:variable_width_flag"), flag(prefix));
         put(
             codec_name!("iges:character_width"),
-            self.length(prefix + 1, string, "character width", losses),
+            self.length(p1, string, "character width", losses),
         );
         // The spacing of fixed-width characters is a length bounded below by
         // the negative character width; that of variable-width characters is
@@ -1428,25 +1475,25 @@ impl Note<'_> {
             codec_name!("iges:character_spacing"),
             if record.integer_or(prefix, 0) == Some(1) {
                 record
-                    .number(prefix + 3)
+                    .number(p3)
                     .and_then(FiniteReal::new)
                     .map(|factor| NativeOption::Real(Dimension::Literal(factor)))
             } else {
-                self.length(prefix + 3, string, "character spacing", losses)
+                self.length(p3, string, "character spacing", losses)
             },
         );
         put(
             codec_name!("iges:line_spacing"),
-            self.length(prefix + 4, string, "line spacing", losses),
+            self.length(p4, string, "line spacing", losses),
         );
-        put(codec_name!("iges:character_angle"), angle(prefix + 6));
+        put(codec_name!("iges:character_angle"), angle(p6));
         put(
             codec_name!("iges:control_codes"),
-            record.string(prefix + 7).and_then(text_option),
+            record.string(p7).and_then(text_option),
         );
         put(
             codec_name!("iges:box_height"),
-            self.length(start + 2, string, "box height", losses),
+            self.length(s2, string, "box height", losses),
         );
         options
     }
@@ -1455,30 +1502,40 @@ impl Note<'_> {
     /// is at `start`, in file units. A flag note states them for the first
     /// string of its note in place of the note, and the others keep their
     /// places relative to the first.
-    fn start(&self, start: usize) -> ([f64; 3], f64) {
+    fn start(&self, start: usize) -> Option<([f64; 3], f64)> {
         let of = |record: &ParameterRecord, indexes: [usize; 4]| {
             let [x, y, z, rotation] =
                 indexes.map(|index| record.number_or(index, 0.0).unwrap_or(0.0));
             ([x, y, z], rotation)
         };
-        let own = |start: usize| of(self.record, [start + 8, start + 9, start + 10, start + 5]);
-        let (point, rotation) = own(start);
+        let own = |start: usize| -> Option<([f64; 3], f64)> {
+            Some(of(
+                self.record,
+                [
+                    start.checked_add(8_usize)?,
+                    start.checked_add(9_usize)?,
+                    start.checked_add(10_usize)?,
+                    start.checked_add(5_usize)?,
+                ],
+            ))
+        };
+        let (point, rotation) = own(start)?;
         let Some(flag) = self.flag else {
-            return (point, rotation);
+            return Some((point, rotation));
         };
         let (origin, flag_rotation) = of(flag, [1, 2, 3, 4]);
-        let (first, first_rotation) = own(string_start(self.entry.entity_type, 0));
+        let (first, first_rotation) = own(string_start(self.entry.entity_type, 0)?)?;
         let turn = flag_rotation - first_rotation;
         let (sine, cosine) = turn.sin_cos();
         let (x, y) = (point[0] - first[0], point[1] - first[1]);
-        (
+        Some((
             [
                 origin[0] + cosine * x - sine * y,
                 origin[1] + sine * x + cosine * y,
                 origin[2] + point[2] - first[2],
             ],
             rotation + turn,
-        )
+        ))
     }
 
     fn strings(
@@ -1491,7 +1548,12 @@ impl Note<'_> {
         let new_note = entry.entity_type == 213;
         let mut plane_unusable = false;
         for index in 0..string_count(entry, record) {
-            let start = string_start(entry.entity_type, index);
+            let (Some(start), Some(string)) = (
+                string_start(entry.entity_type, index),
+                index.checked_add(1_usize),
+            ) else {
+                continue;
+            };
             let Some(bytes) = string_bytes(
                 entry.entity_type,
                 record,
@@ -1500,18 +1562,27 @@ impl Note<'_> {
             ) else {
                 continue;
             };
-            let code = record.integer_or(start + 3, 1).unwrap_or(1);
-            let string = index + 1;
+            let Some(code_index) = start.checked_add(3_usize) else {
+                continue;
+            };
+            let code = record.integer_or(code_index, 1).unwrap_or(1);
             let mut font = self.font(string, code, losses);
             if new_note && font.family.is_none() {
                 // FONT names the style of the characters that CHRSET selects.
-                font.family = record
-                    .integer(start - NEW_STRING_PREFIX + 5)
+                font.family = start
+                    .checked_sub(NEW_STRING_PREFIX)
+                    .and_then(|prefix| prefix.checked_add(5_usize))
+                    .and_then(|field| record.integer(field))
                     .and_then(font_family)
                     .map(str::to_owned);
             }
             let text = self.text(string, bytes, font.characters, losses);
-            if !new_note && !font.widths && !stated(record, start + 1) {
+            if !new_note
+                && !font.widths
+                && !start
+                    .checked_add(1_usize)
+                    .is_some_and(|field| stated(record, field))
+            {
                 self.loss(
                     losses,
                     IgesLossCode::NoteWidthNotStated,
@@ -1524,11 +1595,13 @@ impl Note<'_> {
             // The character height of a New General Note, and the box height
             // of a General Note, which is the height of its characters.
             let height_index = if new_note {
-                start - NEW_STRING_PREFIX + 2
+                start
+                    .checked_sub(NEW_STRING_PREFIX)
+                    .and_then(|prefix| prefix.checked_add(2_usize))
             } else {
-                start + 2
+                start.checked_add(2_usize)
             };
-            let height = factor.and_then(|factor| {
+            let height = factor.zip(height_index).and_then(|(factor, height_index)| {
                 PositiveLength::new(record.number_or(height_index, 0.0).unwrap_or(0.0) * factor)
             });
             if height.is_none() && factor.is_some() {
@@ -1549,7 +1622,7 @@ impl Note<'_> {
                 .as_ref()
                 .zip(factor)
                 .and_then(|(frame, factor)| {
-                    let ([x, y, depth], rotation) = self.start(start);
+                    let ([x, y, depth], rotation) = self.start(start)?;
                     let [x, y, depth] = [x, y, depth].map(|value| value * factor);
                     if !depth.is_finite() {
                         self.loss(

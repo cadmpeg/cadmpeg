@@ -25,7 +25,7 @@ fn preamble_with(section: &str, line: &str) -> Vec<u8> {
 #[test]
 fn a_key_in_two_sections_keeps_the_value_of_each_section() {
     let bytes = preamble_with("**PART2;", "MC=second;");
-    let (attributes, _) = preamble_metadata(&read(&bytes).unwrap());
+    let (attributes, _) = preamble_metadata(&read(&bytes).unwrap()).unwrap();
     assert_eq!(
         attributes.get("preamble.1.MC").map(String::as_str),
         Some("fixture")
@@ -48,7 +48,7 @@ fn preamble_text_with_controls_or_foreign_bytes_is_repaired_with_a_loss() {
         .position(|window| window == b"pa\trt")
         .expect("the inserted line");
     bytes[at] = 0xe9;
-    let (attributes, losses) = preamble_metadata(&read(&bytes).unwrap());
+    let (attributes, losses) = preamble_metadata(&read(&bytes).unwrap()).unwrap();
     assert_eq!(
         attributes.get("preamble.2.FILE").map(String::as_str),
         Some("\u{fffd}art")

@@ -97,3 +97,21 @@ fn unreadable_owner_flag_keeps_its_readable_support_pointer() {
         );
     }
 }
+
+#[test]
+fn visit_fixed_items_rejects_zero_stride_without_panicking() {
+    use crate::parameter::{ParameterRecord, Token, TokenValue};
+    let values = [102, 2, 1, 3];
+    let tokens = values
+        .into_iter()
+        .enumerate()
+        .map(|(index, value)| Token::from_test(TokenValue::Integer(value), index..index + 1))
+        .collect();
+    let record =
+        ParameterRecord::from_test_tokens(5, 1..2, Vec::new(), values.len(), tokens, Vec::new());
+    let mut visited = Vec::new();
+    super::visit_fixed_items(&record, 1, 2, 0, &mut |index, _| visited.push(index));
+    assert!(visited.is_empty());
+    super::visit_fixed_items(&record, 1, 2, 1, &mut |index, _| visited.push(index));
+    assert_eq!(visited, [2, 3]);
+}

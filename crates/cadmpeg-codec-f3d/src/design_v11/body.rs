@@ -3,6 +3,8 @@
 //! a Fusion timeline in the v11 design layer (§6.2 to §6.5), read from the
 //! scope records and their operand records.
 
+#![cfg_attr(not(test), deny(clippy::arithmetic_side_effects))]
+
 use std::cell::RefCell;
 use std::collections::{BTreeMap, BTreeSet, HashMap};
 
@@ -183,7 +185,8 @@ impl<'a> Source<'a> {
             DesignDirectionFrame::Located { assumed, .. } => {
                 match frame.vector(vector).and_then(unit) {
                     Some(resolved) => {
-                        let turn = (Vector3::from(resolved) - Vector3::from(stored)).norm();
+                        let (rv, sv) = (Vector3::from(resolved), Vector3::from(stored));
+                        let turn = Vector3::new(rv.x - sv.x, rv.y - sv.y, rv.z - sv.z).norm();
                         if turn > self.read.tolerances.angular.get() {
                             (resolved, (split_face || *assumed).then_some(FRAME_TURNED))
                         } else {
@@ -1019,7 +1022,15 @@ pub(super) fn project<'s>(
     let mut committed_chunks = 0usize;
     let chunk_size = if workers >= 2 && eligible.len() >= 2 {
         let target = workers.checked_mul(4).unwrap_or(workers).max(1);
-        eligible.len().div_ceil(target).max(1)
+        match eligible
+            .len()
+            .abs_diff(1)
+            .checked_div(target)
+            .and_then(|q| q.checked_add(1))
+        {
+            Some(size) => size.max(1),
+            None => 0,
+        }
     } else {
         0
     };
@@ -1052,7 +1063,9 @@ pub(super) fn project<'s>(
             for outcome in fork.value {
                 apply_outcome(outcome, features, &mut projected, losses);
             }
-            committed_chunks += 1;
+            committed_chunks = committed_chunks
+                .checked_add(1_usize)
+                .ok_or_else(|| CodecError::malformed("chunk count overflow"))?;
         }
     }
     let start = committed_chunks
@@ -1865,7 +1878,12 @@ fn is_split_partition(
     });
     groups.len() == 2
         && tool.scope_reference_ordinal == 0
-        && u32::try_from(tool.members().len() + 1) == Ok(targets.scope_reference_ordinal)
+        && tool
+            .members()
+            .len()
+            .checked_add(1_usize)
+            .and_then(|n| u32::try_from(n).ok())
+            == Some(targets.scope_reference_ordinal)
         && !tool.members().is_empty()
         && !targets.members().is_empty()
         && matches!(

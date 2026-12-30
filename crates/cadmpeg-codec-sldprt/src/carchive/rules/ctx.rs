@@ -1,6 +1,8 @@
 //! In-context (assembly) references: `moContextChainComponent_c` and the
 //! chain it names, and the backed-up sketch geometry records.
 
+#![cfg_attr(not(test), deny(clippy::arithmetic_side_effects))]
+
 use std::sync::Arc;
 
 use super::super::reader::{bad, ComponentPath, Ptr, Reader, Res, V};
@@ -35,14 +37,19 @@ mod context_old {
     pub(super) fn reference_follows(r: &Reader<'_>) -> bool {
         ver_or(r, 99999) < WORD_VERSION
             && r.zeros(r.p, lead::ONE)
-            && r.eq(r.p + lead::ONE, &lead::ONE_VALUE.to_le_bytes())
-            && r.zeros(
-                r.p + lead::ZEROS_AFTER_ONE,
-                lead::FLAG - lead::ZEROS_AFTER_ONE,
-            )
-            && r.pu32(r.p + lead::FLAG).is_ok_and(|flag| flag <= 1)
-            && r.zeros(r.p + lead::TAIL, lead::LEN - lead::TAIL)
-            && objat(r, r.p + lead::LEN)
+            && r.p
+                .checked_add(lead::ONE)
+                .is_some_and(|at| r.eq(at, &lead::ONE_VALUE.to_le_bytes()))
+            && r.p
+                .checked_add(lead::ZEROS_AFTER_ONE)
+                .is_some_and(|at| r.zeros(at, lead::FLAG - lead::ZEROS_AFTER_ONE))
+            && r.p
+                .checked_add(lead::FLAG)
+                .is_some_and(|at| r.pu32(at).is_ok_and(|flag| flag <= 1))
+            && r.p
+                .checked_add(lead::TAIL)
+                .is_some_and(|at| r.zeros(at, lead::LEN - lead::TAIL))
+            && r.p.checked_add(lead::LEN).is_some_and(|at| objat(r, at))
     }
 }
 
@@ -71,7 +78,9 @@ pub(crate) fn faceted_tail(r: &mut Reader<'_>) -> Res<V> {
     }
     if version
         && !r.eq(r.p, &FACETED_END)
-        && (r.eq(r.p + 8, &[1, 0, 0, 0, 0, 0, 0, 0]) || super::feature::objat(r, r.p + 8))
+        && r.p
+            .checked_add(8)
+            .is_some_and(|at| r.eq(at, &[1, 0, 0, 0, 0, 0, 0, 0]) || super::feature::objat(r, at))
     {
         return Ok(name);
     }
@@ -95,7 +104,10 @@ pub(crate) fn faceted(r: &mut Reader<'_>) -> Res<V> {
             if count > FACETED_POINTS {
                 return Err(bad("faceted point count"));
             }
-            for _ in 0..3 * count {
+            let coords = count
+                .checked_mul(3)
+                .ok_or_else(|| bad("faceted point coordinate count"))?;
+            for _ in 0..coords {
                 points.push(V::from(r.f64()?));
             }
         }
@@ -173,8 +185,12 @@ fn bodied_selection(r: &mut Reader<'_>, mut head: MateSelectionHead, gap: usize)
     r.skip(gap);
     super::sketch::blob(r)?;
     if r.zeros(r.p, 2)
-        && r.zeros(r.p + BODY_WORDS_END, 16)
-        && r.eq(r.p + BODY_WORDS_END + 16, &STRING_MARKER)
+        && r.p
+            .checked_add(BODY_WORDS_END)
+            .is_some_and(|at| r.zeros(at, 16))
+        && r.p
+            .checked_add(BODY_WORDS_END + 16)
+            .is_some_and(|at| r.eq(at, &STRING_MARKER))
     {
         // u16 `0` and two little-endian u32 before the mate's tail.
         r.skip(2);
@@ -254,8 +270,9 @@ pub(crate) fn mateselection(
     r.expect_zeros(4, "mate selection u32 0")?;
     let mut words = vec![V::from(lead)];
     // Before 12000: three words, the version and eight zero bytes, with no marker.
-    let old =
-        super::feature::ver_or(r, 99999) < 12000 && isver(r, r.p + 12) && r.zeros(r.p + 16, 8);
+    let old = super::feature::ver_or(r, 99999) < 12000
+        && r.p.checked_add(12).is_some_and(|at| isver(r, at))
+        && r.p.checked_add(16).is_some_and(|at| r.zeros(at, 8));
     for _ in 0..if old { 3 } else { 4 } {
         words.push(V::from(r.u32()?));
     }
@@ -272,9 +289,16 @@ pub(crate) fn mateselection(
         marker
     } else {
         // A u32 `0` marker, where the direction or the plane frame follows it.
-        let cylinder = |at: usize| r.eq(at + 8 * (4 + 7), &[1, 0]);
-        let plane = |at: usize| frame_end(r, at + 8 * (4 + 6)).is_some();
-        let shifted = |fits: &dyn Fn(usize) -> bool| !fits(r.p) && fits(r.p + 4);
+        let cylinder = |at: usize| {
+            at.checked_add(8 * (4 + 7))
+                .is_some_and(|p| r.eq(p, &[1, 0]))
+        };
+        let plane = |at: usize| {
+            at.checked_add(8 * (4 + 6))
+                .is_some_and(|p| frame_end(r, p).is_some())
+        };
+        let shifted =
+            |fits: &dyn Fn(usize) -> bool| !fits(r.p) && r.p.checked_add(4).is_some_and(fits);
         let zero_marker = match class {
             "moCylinderRef_w" => shifted(&cylinder),
             "moPlaneRef_w" => shifted(&plane),
@@ -295,7 +319,12 @@ pub(crate) fn mateselection(
     if class == "moLineRef_w" {
         return line_selection(r, head);
     }
-    if class == "moEndPointRef_w" && r.zeros(r.p + 32, 4) && super::feature::objat(r, r.p + 36) {
+    if class == "moEndPointRef_w"
+        && r.p.checked_add(32).is_some_and(|at| r.zeros(at, 4))
+        && r.p
+            .checked_add(36)
+            .is_some_and(|at| super::feature::objat(r, at))
+    {
         // The point (three f64), an f64 and u32 `0`.
         let mut point = Vec::new();
         for _ in 0..3 {
@@ -317,17 +346,21 @@ pub(crate) fn mateselection(
     }
     if !matches!(class, "moPlaneRef_w" | "moConeRef_w") {
         if let Some(gap) = (0..=SELECTION_BODY_GAP).find(|&k| {
-            super::feature::isblob(r, r.p + k).unwrap_or(false)
-                && r.eq(r.p + k + 10, &super::feature::BLOB_MARK)
+            r.p.checked_add(k).is_some_and(|at| {
+                super::feature::isblob(r, at).unwrap_or(false)
+                    && at
+                        .checked_add(10)
+                        .is_some_and(|m| r.eq(m, &super::feature::BLOB_MARK))
+            })
         }) {
             return bodied_selection(r, head, gap);
         }
     }
     let mut range = Vec::new();
     let short_range = class == "moCircleRef_w"
-        && r.eq(r.p + 16, &[0])
-        && r.ffs(r.p + 17, 8)
-        && r.zeros(r.p + 25, 6);
+        && r.p.checked_add(16).is_some_and(|at| r.eq(at, &[0]))
+        && r.p.checked_add(17).is_some_and(|at| r.ffs(at, 8))
+        && r.p.checked_add(25).is_some_and(|at| r.zeros(at, 6));
     for _ in 0..if short_range { 2 } else { 4 } {
         range.push(V::from(r.f64()?));
     }
@@ -351,12 +384,13 @@ pub(crate) fn mateselection(
         // that end the mate.
         let tail = [0xff, 0xfe, 0xff, 0, 0xff, 0xfe, 0xff, 0];
         let Some(z) = (0..=TEMP_AXIS_SELECTION_TAIL).find_map(|z| {
+            let at = r.p.checked_add(z)?;
             if !r.zeros(r.p, z) {
                 None
-            } else if objat(r, r.p + z) {
+            } else if objat(r, at) {
                 Some(z)
-            } else if z >= 16 && r.eq(r.p + z, &tail) {
-                Some(z - 16)
+            } else if z >= 16 && r.eq(at, &tail) {
+                z.checked_sub(16)
             } else {
                 None
             }
@@ -372,18 +406,37 @@ pub(crate) fn mateselection(
         }
         // Values ending in f64 `1`, then eight or sixteen zero bytes before the next selection.
         if let Some(k) = (0..=PLANE_SELECTION_EXTRA).find(|&j| {
-            r.pf64(r.p + j).is_ok_and(|value| value == 1.0)
+            let Some(val_at) = r.p.checked_add(j) else {
+                return false;
+            };
+            let Some(z_at) = val_at.checked_add(8) else {
+                return false;
+            };
+            r.pf64(val_at).is_ok_and(|value| value == 1.0)
                 && !r.slice(r.p, j).contains(&0xff)
-                && [8, 16]
+                && [8_usize, 16]
                     .into_iter()
-                    .any(|z| r.zeros(r.p + j + 8, z) && objat(r, r.p + j + 8 + z))
+                    .any(|z| r.zeros(z_at, z) && z_at.checked_add(z).is_some_and(|at| objat(r, at)))
         }) {
-            let z = if objat(r, r.p + k + 16) && r.zeros(r.p + k + 8, 8) {
+            let z: usize = if r
+                .p
+                .checked_add(k)
+                .and_then(|at| at.checked_add(16))
+                .is_some_and(|at| objat(r, at))
+                && r.p
+                    .checked_add(k)
+                    .and_then(|at| at.checked_add(8))
+                    .is_some_and(|at| r.zeros(at, 8))
+            {
                 8
             } else {
                 16
             };
-            r.skip(k + 8 + z);
+            r.skip(
+                k.checked_add(8)
+                    .and_then(|n| n.checked_add(z))
+                    .ok_or_else(|| bad("mate plane skip overflow"))?,
+            );
         }
     } else {
         if short_range {
@@ -405,6 +458,8 @@ pub(crate) fn mateselection(
 /// f64), the line (a point and a direction, six f64), and a zero byte, or 21
 /// zero bytes, u16 `1`, six zero bytes and a direction (three f64).
 fn line_selection(r: &mut Reader<'_>, head: MateSelectionHead) -> Res<V> {
+    const LINE_SELECTION_BLOCK: usize = 8 * LINE_SELECTION_FRAME_VALUES;
+    const LINE_SELECTION_TRANSFORM: usize = 2 + 8 * 3;
     let mut range = Vec::new();
     for _ in 0..2 {
         range.push(V::from(r.f64()?));
@@ -414,18 +469,28 @@ fn line_selection(r: &mut Reader<'_>, head: MateSelectionHead) -> Res<V> {
         geometry.push(V::from(r.f64()?));
     }
     if r.eq(r.p, &[0])
-        && (super::feature::objat(r, r.p + 1)
-            || (r.zeros(r.p + 1, 16) && r.eq(r.p + 17, &STRING_MARKER))
-            || (r.zeros(r.p + 1, 8)
-                && super::feature::isclass(r, r.p + 9, &["moMateAnalysisData_c"])?))
+        && (r
+            .p
+            .checked_add(1)
+            .is_some_and(|at| super::feature::objat(r, at))
+            || (r.p.checked_add(1).is_some_and(|at| r.zeros(at, 16))
+                && r.p
+                    .checked_add(17)
+                    .is_some_and(|at| r.eq(at, &STRING_MARKER)))
+            || (r.p.checked_add(1).is_some_and(|at| r.zeros(at, 8))
+                && r.p.checked_add(9).is_some_and(|at| {
+                    super::feature::isclass(r, at, &["moMateAnalysisData_c"]).unwrap_or(false)
+                })))
     {
         r.skip(1);
         return Ok(head.into_value([("range", V::List(range)), ("geometry", V::List(geometry))]));
     }
-    let block = 8 * LINE_SELECTION_FRAME_VALUES;
-    let transform = 2 + 8 * 3;
-    if super::frame::transform_pair_at(r, r.p + block)
-        && r.eq(r.p + block + 2 * transform + 24, &[0, 1, 0, 0, 0])
+    if r.p
+        .checked_add(LINE_SELECTION_BLOCK)
+        .is_some_and(|at| super::frame::transform_pair_at(r, at))
+        && r.p
+            .checked_add(LINE_SELECTION_BLOCK + 2 * LINE_SELECTION_TRANSFORM + 24)
+            .is_some_and(|at| r.eq(at, &[0, 1, 0, 0, 0]))
     {
         // A box and a point and normal, then two transforms (u16 `0`, three f64 and a scale f64 `1`),
         // an f64, a zero byte, u32 `1` and a little-endian u32.
@@ -446,7 +511,9 @@ fn line_selection(r: &mut Reader<'_>, head: MateSelectionHead) -> Res<V> {
             ("word", V::from(word)),
         ]));
     }
-    let flagged = r.zeros(r.p, 1) && r.eq(r.p + 1, &[1]) && r.zeros(r.p + 2, 19);
+    let flagged = r.zeros(r.p, 1)
+        && r.p.checked_add(1).is_some_and(|at| r.eq(at, &[1]))
+        && r.p.checked_add(2).is_some_and(|at| r.zeros(at, 19));
     if flagged {
         r.skip(21);
     } else {
@@ -479,7 +546,9 @@ const CONTEXT_SHORT_REACH: usize = 64;
 const CONTEXT_FF_AT: usize = 32;
 
 pub(crate) fn contextcomp(r: &mut Reader<'_>) -> Res<V> {
-    let chain_at = r.p + 2;
+    let chain_at =
+        r.p.checked_add(2)
+            .ok_or_else(|| bad("context chain offset"))?;
     let value = contextcomp_body(r)?;
     if let V::Map(fields) = &value {
         if let (Some(V::Ptr(chain)), Some(V::Str(form))) = (fields.get("chain"), fields.get("form"))
@@ -498,7 +567,7 @@ fn contextcomp_body(r: &mut Reader<'_>) -> Res<V> {
     }
     let chain = r.ptr(None)?;
     let comp = r.ptr(None)?;
-    if !r.eq(r.p, &[0, 0]) || !r.eq(r.p + 4, &[1, 0, 0, 0]) {
+    if !r.eq(r.p, &[0, 0]) || r.p.checked_add(4).is_none_or(|at| !r.eq(at, &[1, 0, 0, 0])) {
         return Err(bad("context 0 4 1 0"));
     }
     r.skip(2);
@@ -507,24 +576,39 @@ fn contextcomp_body(r: &mut Reader<'_>) -> Res<V> {
     let _fl = r.u32()?;
     let cid = r.u32()?;
     if r.pu32(r.p)? == cid
-        && !r.eq(r.p + CONTEXT_FF_AT, &[0xff; 16])
-        && r.zeros(r.p + 4, 8)
-        && r.pu32(r.p + 12)? == 1
+        && r.p
+            .checked_add(CONTEXT_FF_AT)
+            .is_none_or(|at| !r.eq(at, &[0xff; 16]))
+        && r.p.checked_add(4).is_some_and(|at| r.zeros(at, 8))
+        && r.p
+            .checked_add(12)
+            .is_some_and(|at| r.pu32(at).is_ok_and(|w| w == 1))
     {
-        let z = 16 + r.zero_run(r.p + 16, CONTEXT_SHORT_REACH - 16);
-        if super::feature::objat(r, r.p + z) {
-            r.skip(z - 1);
-            return Ok(V::map([
-                ("chain", V::from(chain)),
-                ("comp", V::from(comp)),
-                ("id", V::from(cid)),
-                ("form", V::from("D")),
-                ("kind", V::from(kind)),
-            ]));
+        if let Some(tail_at) = r.p.checked_add(16) {
+            let z = 16_usize
+                .checked_add(r.zero_run(tail_at, CONTEXT_SHORT_REACH - 16))
+                .ok_or_else(|| bad("context short zero run overflow"))?;
+            if r.p
+                .checked_add(z)
+                .is_some_and(|at| super::feature::objat(r, at))
+            {
+                r.skip(z.checked_sub(1).ok_or_else(|| bad("context short skip"))?);
+                return Ok(V::map([
+                    ("chain", V::from(chain)),
+                    ("comp", V::from(comp)),
+                    ("id", V::from(cid)),
+                    ("form", V::from("D")),
+                    ("kind", V::from(kind)),
+                ]));
+            }
         }
     }
     let mut entity = Ptr::Null;
-    let form = if r.pu32(r.p)? == cid || r.eq(r.p + CONTEXT_FF_AT, &[0xff; 16]) {
+    let form = if r.pu32(r.p)? == cid
+        || r.p
+            .checked_add(CONTEXT_FF_AT)
+            .is_some_and(|at| r.eq(at, &[0xff; 16]))
+    {
         r.u32()?;
         r.u32()?;
         if context_old::reference_follows(r) {
@@ -545,7 +629,10 @@ fn contextcomp_body(r: &mut Reader<'_>) -> Res<V> {
         xform(r)?;
         let mut c = vec![0; 12];
         c.extend_from_slice(&[0xff; 4]);
-        if r.zeros(r.p, 10) && isver(r, r.p + 26) && r.eq(r.p + 30, &c) {
+        if r.zeros(r.p, 10)
+            && r.p.checked_add(26).is_some_and(|at| isver(r, at))
+            && r.p.checked_add(30).is_some_and(|at| r.eq(at, &c))
+        {
             r.skip(10);
             let mut v = Vec::new();
             for _ in 0..4 {
@@ -597,11 +684,14 @@ pub(crate) fn context_entity(r: &Reader<'_>, component: &Ptr) -> Option<Ptr> {
     } else {
         crate::layout::edge_context_lead::LEN
     };
-    let follows =
-        (r.zeros(r.p, 2) && r.pu16(r.p + 2).is_ok_and(|word| word <= 1) && context_at(r.p + 4))
-            || (entity.class() == Some("moEdgeRef_c")
-                && r.zeros(r.p, edge_lead)
-                && context_at(r.p + edge_lead));
+    let follows = (r.zeros(r.p, 2)
+        && r.p
+            .checked_add(2)
+            .is_some_and(|at| r.pu16(at).is_ok_and(|word| word <= 1))
+        && r.p.checked_add(4).is_some_and(context_at))
+        || (entity.class() == Some("moEdgeRef_c")
+            && r.zeros(r.p, edge_lead)
+            && r.p.checked_add(edge_lead).is_some_and(context_at));
     (entity.is_obj() && follows).then(|| (**entity).clone())
 }
 
@@ -611,13 +701,21 @@ pub(crate) fn chaincomp(r: &mut Reader<'_>) -> Res<V> {
     }
     let chain = r.ptr(None)?;
     let id = r.u32()?;
-    if r.p + 76 <= r.len() && r.eq(r.p + 40, &[0xff; 16]) {
+    if r.p.checked_add(76).is_some_and(|end| end <= r.len())
+        && r.p.checked_add(40).is_some_and(|at| r.eq(at, &[0xff; 16]))
+    {
         let short = CHAIN_COMPONENT_SHORT_TAIL;
-        let selection = r.p + short + 8;
+        let selection = r.p.checked_add(short + 8);
         if super::feature::ver_or(r, 99999) < 13000
-            && ((r.byte(r.p + short).is_ok_and(|byte| byte <= 1)
-                && super::feature::objat(r, r.p + short + 1))
-                || super::sketch::mate_selection_start(r, selection) == Some(selection))
+            && ((r
+                .p
+                .checked_add(short)
+                .is_some_and(|at| r.byte(at).is_ok_and(|byte| byte <= 1))
+                && r.p
+                    .checked_add(short + 1)
+                    .is_some_and(|at| super::feature::objat(r, at)))
+                || selection
+                    .is_some_and(|sel| super::sketch::mate_selection_start(r, sel) == Some(sel)))
         {
             // Eight bytes after the `ff` run, before a component's byte and
             // pointer, or before a feature number, a time stamp and a selection.
@@ -629,10 +727,9 @@ pub(crate) fn chaincomp(r: &mut Reader<'_>) -> Res<V> {
             }
         }
     } else if super::feature::ver_or(r, 99999) < 11000
-        && r.zeros(
-            r.p + CHAIN_COMPONENT_OLD_WORDS,
-            CHAIN_COMPONENT_OLD_LEAD - CHAIN_COMPONENT_OLD_WORDS,
-        )
+        && r.p
+            .checked_add(CHAIN_COMPONENT_OLD_WORDS)
+            .is_some_and(|at| r.zeros(at, CHAIN_COMPONENT_OLD_LEAD - CHAIN_COMPONENT_OLD_WORDS))
     {
         // Before 11000: three u32 and zero bytes, forty bytes with no `ff` run.
         r.skip(CHAIN_COMPONENT_OLD_LEAD);
@@ -672,7 +769,11 @@ pub(crate) fn extfeatlist(r: &mut Reader<'_>) -> Res<V> {
         r.note_component_path(Arc::new(path));
     }
     r.u32()?;
-    if r.zeros(r.p, 4) && r.pu16(r.p + 4)? != 0 {
+    if r.zeros(r.p, 4)
+        && r.p
+            .checked_add(4)
+            .is_some_and(|at| r.pu16(at).is_ok_and(|w| w != 0))
+    {
         r.skip(4);
     }
     Ok(V::map([("features", V::from(fs)), ("cfg", V::from(cfg))]))
@@ -731,7 +832,7 @@ fn extfeature_body(r: &mut Reader<'_>) -> Res<V> {
         r.u8()?;
         r.cstring()?;
     }
-    if r.zeros(r.p, 5) && !r.ffs(r.p, 4) && !r.ffs(r.p + 5, 4) {
+    if r.zeros(r.p, 5) && !r.ffs(r.p, 4) && r.p.checked_add(5).is_some_and(|at| !r.ffs(at, 4)) {
         // A zero byte, u32 `0`, a u32, the instance name, u16 `0` and i32 `-1` end the feature.
         r.skip(5);
         r.u32()?;
@@ -751,7 +852,11 @@ fn extfeature_body(r: &mut Reader<'_>) -> Res<V> {
     r.u8()?;
     r.u32()?;
     let inst = r.ptr(None)?;
-    if r.ffs(r.p, 4) && r.eq(r.p + 8, &STRING_MARKER) {
+    if r.ffs(r.p, 4)
+        && r.p
+            .checked_add(8)
+            .is_some_and(|at| r.eq(at, &STRING_MARKER))
+    {
         // i32 `-1` with no u16 `0` before it; the list's u32 and configuration name follow.
         let b0 = r.u32()?;
         return Ok(V::map([
@@ -876,10 +981,17 @@ pub(crate) fn in_place_mate(r: &mut Reader<'_>, mut n: V) -> Res<V> {
     let mut selections = Vec::new();
     // Zero bytes, or values of the previous selection and at least eight zero bytes, before
     // each selection.
-    while let Some(z) = (0..=IN_PLACE_GAP)
-        .find(|&z| (r.zeros(r.p, z) || (z >= 8 && r.zeros(r.p + z - 8, 8))) && objat(r, r.p + z))
-    {
-        let q = r.p + z;
+    while let Some(z) = (0..=IN_PLACE_GAP).find(|&z| {
+        (r.zeros(r.p, z)
+            || (z >= 8
+                && z.checked_sub(8)
+                    .and_then(|off| r.p.checked_add(off))
+                    .is_some_and(|at| r.zeros(at, 8))))
+            && r.p.checked_add(z).is_some_and(|at| objat(r, at))
+    }) {
+        let q =
+            r.p.checked_add(z)
+                .ok_or_else(|| bad("in-place mate offset"))?;
         let selection = class_ends_with(r, q, &["Ref_w"]);
         r.skip(z);
         if !selection {

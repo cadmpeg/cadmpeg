@@ -1587,3 +1587,14 @@ fn certified_piece_arc_clears_point_by_matches_exact_distance_at_large_scales() 
     );
     assert!(off_origin_arc.clears_point_by(Point2::new(off_first.u + 1.0, 0.0), margin));
 }
+
+#[test]
+fn crossing_loop_mask_limit_rejects_overflowing_shift_counts() {
+    assert_eq!(super::crossing_loop_mask_limit(0), Some(1));
+    assert_eq!(super::crossing_loop_mask_limit(2), Some(4));
+    assert_eq!(super::crossing_loop_mask_limit(16), Some(1_usize << 16));
+    let bits = usize::try_from(usize::BITS).expect("bits fit");
+    assert_eq!(super::crossing_loop_mask_limit(bits), None);
+    assert_eq!(super::crossing_loop_mask_limit(bits + 5), None);
+    assert_eq!(super::crossing_loop_mask_limit(usize::MAX), None);
+}

@@ -1,4 +1,5 @@
 // SPDX-License-Identifier: Apache-2.0
+#![cfg_attr(not(test), deny(clippy::arithmetic_side_effects))]
 
 use std::collections::HashMap;
 
@@ -67,8 +68,11 @@ pub(super) fn insert_positions<'a>(
         )?;
     }
     for (index, (owner, thread)) in insertions.into_iter().enumerate() {
+        let displacement = index
+            .checked_add(1_usize)
+            .ok_or_else(|| CodecError::Malformed("Design feature ordinal exceeds usize".into()))?;
         // discarded-value: each insertion names a previously unlisted scope.
-        let _ = ordinals.insert((stream, thread), shifted_ordinal(owner, index + 1)?);
+        let _ = ordinals.insert((stream, thread), shifted_ordinal(owner, displacement)?);
     }
     Ok(())
 }

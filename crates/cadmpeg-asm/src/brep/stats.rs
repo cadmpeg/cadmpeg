@@ -1,6 +1,8 @@
 // SPDX-License-Identifier: Apache-2.0
 //! Loss counts retained from ASM B-rep admission.
 
+#![cfg_attr(not(test), deny(clippy::arithmetic_side_effects))]
+
 use crate::nurbs::proc_surface::{DecodedProceduralSurface, DroppedFields};
 use serde::ser::SerializeStruct;
 use serde::{Deserialize, Deserializer, Serialize, Serializer};
@@ -172,21 +174,34 @@ impl Stats {
     }
 
     pub(crate) fn record_pcurve_interval_fallback(&mut self, fell_back: bool) {
-        self.pcurve_interval_fallbacks += usize::from(fell_back);
+        if fell_back {
+            if let Some(next) = self.pcurve_interval_fallbacks.checked_add(1) {
+                self.pcurve_interval_fallbacks = next;
+            }
+        }
     }
 
     pub(crate) fn record_pcurve_tail_flags_dropped(&mut self, dropped: bool) {
-        self.pcurve_tail_flags_dropped += usize::from(dropped);
+        if dropped {
+            if let Some(next) = self.pcurve_tail_flags_dropped.checked_add(1) {
+                self.pcurve_tail_flags_dropped = next;
+            }
+        }
     }
 
     pub(super) fn merge(&mut self, other: &Self) {
         let (plain, by_kind) = self.counts(other);
         for (total, count) in plain {
-            *total += count;
+            if let Some(next) = (*total).checked_add(count) {
+                *total = next;
+            }
         }
         for (totals, counts) in by_kind {
             for (kind, count) in counts {
-                *totals.entry(kind.clone()).or_default() += count;
+                let entry = totals.entry(kind.clone()).or_default();
+                if let Some(next) = (*entry).checked_add(*count) {
+                    *entry = next;
+                }
             }
         }
     }
@@ -194,7 +209,11 @@ impl Stats {
     pub(super) fn remove(&mut self, other: &Self) {
         let (plain, by_kind) = self.counts(other);
         for (total, count) in plain {
-            *total -= count;
+            *total = if *total >= count {
+                total.abs_diff(count)
+            } else {
+                0
+            };
         }
         for (totals, counts) in by_kind {
             for (kind, count) in counts {
@@ -202,7 +221,8 @@ impl Stats {
                     if *entry.get() <= *count {
                         entry.remove();
                     } else {
-                        *entry.get_mut() -= count;
+                        let next = entry.get().abs_diff(*count);
+                        *entry.get_mut() = next;
                     }
                 }
             }
@@ -307,10 +327,11 @@ impl schemars::JsonSchema for Stats {
 
 impl Serialize for Stats {
     fn serialize<S: Serializer>(&self, serializer: S) -> Result<S::Ok, S::Error> {
-        let field_count = 16
-            + usize::from(self.duplicate_record_indices > 0)
-            + usize::from(self.pcurve_tail_flags_dropped > 0)
-            + usize::from(self.pcurve_interval_fallbacks > 0);
+        let field_count = 16_usize
+            .checked_add(usize::from(self.duplicate_record_indices > 0))
+            .and_then(|n| n.checked_add(usize::from(self.pcurve_tail_flags_dropped > 0)))
+            .and_then(|n| n.checked_add(usize::from(self.pcurve_interval_fallbacks > 0)))
+            .ok_or_else(|| serde::ser::Error::custom("Stats field count overflow"))?;
         let mut wire = serializer.serialize_struct("Stats", field_count)?;
         wire.serialize_field("missing_face_surfaces", &self.missing_face_surfaces())?;
         wire.serialize_field(

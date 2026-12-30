@@ -1,5 +1,6 @@
 // SPDX-License-Identifier: Apache-2.0
 //! The entry table of a body recipe ([spec "Body recipe"](https://github.com/cadmpeg/cadmpeg/blob/main/docs/formats/f3d.md)).
+#![cfg_attr(not(test), deny(clippy::arithmetic_side_effects))]
 
 use std::ops::RangeInclusive;
 

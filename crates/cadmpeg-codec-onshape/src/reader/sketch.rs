@@ -1071,13 +1071,15 @@ fn dimension_record(
     let value = quantity(dimension, angular, history).ok();
     let id = quantities::mint(&format!("{}/{constraint}", scope.native))
         .map_err(|_| "the sketch dimension id is not an id")?;
+    let ordinal = history
+        .parameters
+        .len()
+        .checked_add(staged.parameters.len())
+        .ok_or("the sketch dimension ordinal overflows")?;
     Ok(Parameter {
         id,
         owner: Some(owner),
-        name: format!(
-            "dimension{}",
-            history.parameters.len() + staged.parameters.len()
-        ),
+        name: format!("dimension{ordinal}"),
         dimension: kind,
         value,
         definition: super::expression::definition(dimension, kind, history)?,

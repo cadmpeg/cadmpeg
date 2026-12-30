@@ -2,6 +2,8 @@
 //! Top-level orchestration for `AutoCAD` `.dwg` solids, regions, bodies,
 //! ACIS-backed surfaces, solid history, and associative surface definitions.
 
+#![cfg_attr(not(test), deny(clippy::arithmetic_side_effects))]
+
 pub(crate) mod decode_acis;
 pub(crate) mod history;
 pub(crate) mod parser;
@@ -122,13 +124,19 @@ pub(crate) fn map_solids(
                         stats.assoc_surface_records.checked_add(1).ok_or_else(|| {
                             CodecError::Malformed("assoc surface count overflow".to_owned())
                         })?;
-                    *assoc_counts.entry(hist.kind.label()).or_insert(0) += 1;
+                    let count = assoc_counts.entry(hist.kind.label()).or_insert(0);
+                    *count = count.checked_add(1).ok_or_else(|| {
+                        CodecError::Malformed("assoc surface kind count overflow".to_owned())
+                    })?;
                 } else {
                     stats.history_records =
                         stats.history_records.checked_add(1).ok_or_else(|| {
                             CodecError::Malformed("solid history count overflow".to_owned())
                         })?;
-                    *history_counts.entry(hist.kind.label()).or_insert(0) += 1;
+                    let count = history_counts.entry(hist.kind.label()).or_insert(0);
+                    *count = count.checked_add(1).ok_or_else(|| {
+                        CodecError::Malformed("solid history kind count overflow".to_owned())
+                    })?;
                 }
                 continue;
             }

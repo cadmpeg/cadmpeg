@@ -5,6 +5,7 @@
 //! stores its generator features and a key. The pair of the selector source
 //! index and the key joins the selector to a matching attribute that the
 //! construction-history archive attaches to one face revision.
+#![cfg_attr(not(test), deny(clippy::arithmetic_side_effects))]
 
 use std::collections::{HashMap, HashSet};
 
@@ -785,10 +786,12 @@ pub(crate) fn project(
             {
                 continue;
             }
-            ctx.charge_entities(
-                1 + cadmpeg_core::decode::u64_from_index(faces.len()),
-                "project Inventor historical faces",
-            )?;
+            let charge = 1_u64
+                .checked_add(cadmpeg_core::decode::u64_from_index(faces.len()))
+                .ok_or_else(|| {
+                    CodecError::malformed("Inventor historical face entity charge overflow")
+                })?;
+            ctx.charge_entities(charge, "project Inventor historical faces")?;
             *operand = FaceRead::Historical {
                 faces,
                 unresolved,

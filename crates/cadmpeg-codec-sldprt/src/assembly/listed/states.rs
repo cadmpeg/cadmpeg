@@ -1,5 +1,6 @@
 // SPDX-License-Identifier: Apache-2.0
 //! The component states of the configuration manager `Contents/CMgr`.
+#![cfg_attr(not(test), deny(clippy::arithmetic_side_effects))]
 
 use std::collections::BTreeMap;
 
@@ -79,8 +80,13 @@ pub(super) fn read(
     let mut holder = Holder::new(assembly);
     let mut at = 0;
     while let Some(marker) = manager.get(at..).and_then(|rest| find(rest, &MARKER)) {
-        let display = at + marker;
-        at = display + 1;
+        let Some(display) = at.checked_add(marker) else {
+            break;
+        };
+        let Some(next) = display.checked_add(1) else {
+            break;
+        };
+        at = next;
         let Some(mut state) = state_before(manager, display) else {
             continue;
         };
@@ -113,7 +119,11 @@ fn state_before(manager: &[u8], end: usize) -> Option<State> {
     if class & CLASS_TAG_BIT == 0 && !manager.get(..start)?.ends_with(STATE_CLASS) {
         return None;
     }
-    let word = |offset: usize| View::u32_le_at(manager, start + offset);
+    let word = |offset: usize| {
+        start
+            .checked_add(offset)
+            .and_then(|at| View::u32_le_at(manager, at))
+    };
     let ends = word(stored_state::ZERO)? == stored_state::ZERO_VALUE
         && word(stored_state::SIX)? == stored_state::SIX_VALUE
         && word(stored_state::ONE)? == stored_state::ONE_VALUE
@@ -183,8 +193,9 @@ impl Holder {
             (path.tag, &path.string, title.tag, &title.string)
         {
             self.strings = class
-                .checked_add(2)
-                .map(|number| [(number - 1, path.clone()), (number, title.clone())]);
+                .checked_add(1)
+                .zip(class.checked_add(2))
+                .map(|(first, second)| [(first, path.clone()), (second, title.clone())]);
         }
     }
 
@@ -238,21 +249,34 @@ fn component<'a>(
     let Some((_, end)) = text(ctx, manager, display)? else {
         return Ok(None);
     };
-    let chain = end
-        + match version {
-            WIDE_STATE_VERSION.. => display_tail::COMPONENT,
-            SHORT_STATE_VERSION..WIDE_STATE_VERSION => short_display_tail::COMPONENT,
-            BARE_STATE_VERSION => bare_display_tail::COMPONENT,
-            _ => return Ok(None),
-        };
+    let gap = match version {
+        WIDE_STATE_VERSION.. => display_tail::COMPONENT,
+        SHORT_STATE_VERSION..WIDE_STATE_VERSION => short_display_tail::COMPONENT,
+        BARE_STATE_VERSION => bare_display_tail::COMPONENT,
+        _ => return Ok(None),
+    };
+    let Some(chain) = end.checked_add(gap) else {
+        return Ok(None);
+    };
     let Some(features) = opened(manager, chain, COMPONENT_CLASS)
-        .and_then(|component| opened(manager, component + size_of::<u16>(), CHAIN_CLASS))
-        .and_then(|chain| opened(manager, chain + size_of::<u16>(), FEATURES_CLASS))
+        .and_then(|component| {
+            component
+                .checked_add(size_of::<u16>())
+                .and_then(|at| opened(manager, at, CHAIN_CLASS))
+        })
+        .and_then(|chain| {
+            chain
+                .checked_add(size_of::<u16>())
+                .and_then(|at| opened(manager, at, FEATURES_CLASS))
+        })
         .filter(|features| View::u32_le_at(manager, *features) == Some(1))
     else {
         return Ok(None);
     };
-    let Some(feature) = opened(manager, features + size_of::<u32>(), FEATURE_CLASS) else {
+    let Some(feature) = features
+        .checked_add(size_of::<u32>())
+        .and_then(|at| opened(manager, at, FEATURE_CLASS))
+    else {
         return Ok(None);
     };
     let Some((path, at)) = handle(ctx, manager, feature)? else {
@@ -261,16 +285,29 @@ fn component<'a>(
     let Some((title, at)) = handle(ctx, manager, at)? else {
         return Ok(None);
     };
-    if View::u16_le_at(manager, at + assembly_tail::KIND) != Some(assembly_tail::KIND_VALUE) {
+    if at
+        .checked_add(assembly_tail::KIND)
+        .and_then(|offset| View::u16_le_at(manager, offset))
+        != Some(assembly_tail::KIND_VALUE)
+    {
         return Ok(None);
     }
-    let Some((_, end)) = text(ctx, manager, at + assembly_tail::LEN)? else {
+    let Some(text_at) = at.checked_add(assembly_tail::LEN) else {
         return Ok(None);
     };
-    let Some(id) = View::u32_le_at(manager, end + feature_tail::SOURCE_ID) else {
+    let Some((_, end)) = text(ctx, manager, text_at)? else {
         return Ok(None);
     };
-    let name = handle(ctx, manager, end + feature_tail::LEN)?.and_then(|(name, _)| name.string);
+    let Some(id) = end
+        .checked_add(feature_tail::SOURCE_ID)
+        .and_then(|offset| View::u32_le_at(manager, offset))
+    else {
+        return Ok(None);
+    };
+    let Some(name_at) = end.checked_add(feature_tail::LEN) else {
+        return Ok(None);
+    };
+    let name = handle(ctx, manager, name_at)?.and_then(|(name, _)| name.string);
     Ok(name.map(|name| Component {
         id,
         name,

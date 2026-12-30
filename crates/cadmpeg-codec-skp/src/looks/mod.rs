@@ -3,6 +3,8 @@
 //! bindings, per-face UV placements, tag colours/line styles, and viewport
 //! styles from [`SkpModel`] into CADIR.
 
+#![cfg_attr(not(test), deny(clippy::arithmetic_side_effects))]
+
 mod materials;
 mod styles;
 
