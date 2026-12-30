@@ -487,7 +487,7 @@ fn completed_pcurve_departure_samples_interior_nurbs_knot_breaks() {
             &index,
             (&curve, &surface),
             &wrapped,
-            ([0.0, 10.0], false),
+            ([0.0, 10.0], true),
             &budget,
         )
         .unwrap()
