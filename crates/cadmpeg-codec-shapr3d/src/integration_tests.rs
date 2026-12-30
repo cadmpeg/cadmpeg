@@ -1900,7 +1900,7 @@ fn reuses_history_names_across_items_and_history_without_capping_sketches() {
 
 #[test]
 fn a_suppressed_step_list_that_is_not_readable_is_reported() {
-    for text in ["not json", r#"{}"#, r#"{"nodes":[10,"x"]}"#] {
+    for text in ["not json", r"{}", r#"{"nodes":[10,"x"]}"#] {
         let root = br#"{"children":[10]}"#.to_vec();
         let step = br#"{"version":16,"stepName":"Step","functionName":"OtherOp","parameters":[]}"#
             .to_vec();
