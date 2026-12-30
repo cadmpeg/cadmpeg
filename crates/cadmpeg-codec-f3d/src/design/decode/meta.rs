@@ -835,7 +835,7 @@ pub(super) fn scan_cached_primary_frames(
     })
 }
 
-pub(super) fn scan_design_primary_frames<'a>(
+pub(crate) fn scan_design_primary_frames<'a>(
     scan: &ContainerScan,
     bulk_entry_name: &str,
     meta: &'a crate::metastream::MetaStream,

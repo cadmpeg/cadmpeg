@@ -2106,7 +2106,7 @@ impl StateDecoder<'_> {
         (head, item, wave_step): (
             &HeadState<'_>,
             &PlannedPhysicalState,
-            &cadmpeg_asm::brep::incremental::AsmWaveStepOutput,
+            &cadmpeg_asm::brep::incremental::WaveStepResult,
         ),
         want_start: usize,
         step_accepted: &mut bool,

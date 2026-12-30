@@ -343,7 +343,7 @@ fn parse_canvas_layout(
 
 #[cfg(test)]
 pub(crate) mod tests {
-    use super::parse_canvas_image_checked;
+    use super::{parse_canvas_image_checked, DesignCanvasImage, DesignParameterScope};
     fn parse_canvas_image(
         bytes: &[u8],
         offsets: &IndexedRecordOffsets,

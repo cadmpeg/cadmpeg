@@ -355,7 +355,7 @@ mod tests {
                 "physmat_aspects".into(),
                 DecodedProperty {
                     value_offset: 0,
-                    content: cadmpeg_protein::property::PropertyContent::Connections(vec![
+                    content: cadmpeg_protein::property::PropertyContent::Reference(vec![
                         "aspect-1".into(),
                     ]),
                 },
