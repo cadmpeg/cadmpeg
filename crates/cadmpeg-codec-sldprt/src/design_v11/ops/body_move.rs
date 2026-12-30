@@ -186,9 +186,7 @@ fn maker(pick: &Picked) -> Option<&FeatureId> {
 fn kind(class: &str) -> Option<JointKind> {
     Some(match class {
         "moMateCoincident" => JointKind::Coincident { offset: None },
-        "moMateConcentric" => JointKind::Concentric {
-            lock_rotation: None,
-        },
+        "moMateConcentric" => JointKind::Concentric,
         "moMateParallel" => JointKind::Parallel,
         "moMatePerpendicular" => JointKind::Perpendicular,
         "moMateTangent" => JointKind::Tangent { contact: None },

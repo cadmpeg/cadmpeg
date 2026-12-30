@@ -702,8 +702,9 @@ fn feature(record: &MateRecord, mate: Option<&V>, tree: &Tree, joints: &mut Join
             .unwrap_or_else(|| component_connector(record, index, tree)),
         None => JointConnector::Entity(unread()),
     };
-    let concentric = JointKind::Concentric {
-        lock_rotation: record.lock_rotation.map(Dimension::Literal),
+    let concentric = match record.lock_rotation {
+        Some(true) => JointKind::ConcentricLocked,
+        Some(false) | None => JointKind::Concentric,
     };
     let mut native_options = NativeOptions::new();
     let extra = |options: &mut NativeOptions, from: usize| {

@@ -651,12 +651,7 @@ fn an_inactive_coincidence_of_lines_is_a_suppressed_concentric_joint() {
     let ir = transfer_data(&test_constraint::product(2, &stored, &families), None, &[]);
     let (feature, joint) = only_joint(&ir);
     assert_eq!(feature.suppressed, Some(Dimension::Literal(true)));
-    assert_eq!(
-        joint.kind,
-        JointKind::Concentric {
-            lock_rotation: None
-        }
-    );
+    assert_eq!(joint.kind, JointKind::Concentric);
     assert_eq!(joint.alignment, Some(Alignment::Nearest));
 }
 

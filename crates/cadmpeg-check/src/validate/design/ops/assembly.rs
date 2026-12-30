@@ -425,7 +425,7 @@ pub(super) fn check_connectors(
         JointKind::Motion { motion, .. } if !matches!(motion, JointMotion::Rigid) => connectors
             .iter()
             .all(|connector| matches!(connector, JointConnector::Frame(_))),
-        JointKind::Concentric { .. } => connectors.iter().all(|connector| {
+        JointKind::Concentric | JointKind::ConcentricLocked => connectors.iter().all(|connector| {
             matches!(
                 connector,
                 JointConnector::Axis(_) | JointConnector::Frame(_) | JointConnector::Entity(_)

@@ -3,7 +3,7 @@
 //! the document, and each expected joint follows from it.
 
 use cadmpeg_ir::design::construction::{AxisValue, Construction, PlaneValue, Relation};
-use cadmpeg_ir::design::ops::shared::AxisLimits;
+use cadmpeg_ir::design::ops::shared::{AxisLimits, TangentContact};
 use cadmpeg_ir::design::selection::{PickContext, Picks, Witness};
 use cadmpeg_ir::geometry::analytic::{ConeSurface, CylinderSurface, SphereSurface};
 use cadmpeg_ir::geometry::InlineSurface;
@@ -12,6 +12,8 @@ use cadmpeg_ir::scalar::{
     Angle, Length, NonNegativeLength, NonZeroLength, OrthonormalFrame3, PositiveLength,
     PositiveReal, UnitVector3,
 };
+
+use cadmpeg_test_support::design::push_length;
 
 use super::*;
 
@@ -38,8 +40,10 @@ enum Shape {
     /// The axis of a cone of 45 degrees with its apex at a point, whose face
     /// starts this far from the apex.
     Cone(Triple, f64),
+    /// The axis of a cone of 0 degrees.
+    Straight(Triple),
 }
-use Shape::{Axis, Bore, Cone, Globe, Plane, Point, Round, Vague};
+use Shape::{Axis, Bore, Cone, Globe, Plane, Point, Round, Straight, Vague};
 
 fn point(at: Triple) -> Point3 {
     Point3::new(at[0], at[1], at[2])
@@ -69,21 +73,26 @@ fn connector(ir: &CadIr, key: &str, shape: Shape) -> JointConnector {
         | Vague(at, along) => (at, Some(way(along))),
         Point(at) | Globe(at) => (at, None),
         Cone([x, y, z], from) => ([x, y, z + from], Some(way(Z))),
+        Straight(at) => (at, Some(way(Z))),
     };
     let framed =
         |axis: UnitVector3| OrthonormalFrame3::from_units(axis, axis.derived_reference()).unwrap();
+    let cone = |axis, radius, half_angle| {
+        InlineSurface::Cone(ConeSurface::new(
+            at(origin),
+            framed(axis),
+            NonNegativeLength::new(radius).unwrap(),
+            PositiveReal::ONE,
+            Angle::new(half_angle).unwrap(),
+        ))
+    };
     let surface =
         match (shape, direction) {
             (Round(..) | Bore(..), Some(axis)) => Some(InlineSurface::Cylinder(
                 CylinderSurface::new(at(origin), framed(axis), PositiveLength::new(2.0).unwrap()),
             )),
-            (Cone(_, radius), Some(axis)) => Some(InlineSurface::Cone(ConeSurface::new(
-                at(origin),
-                framed(axis),
-                NonNegativeLength::new(radius).unwrap(),
-                PositiveReal::ONE,
-                Angle::new(std::f64::consts::FRAC_PI_4).unwrap(),
-            ))),
+            (Cone(_, radius), Some(axis)) => Some(cone(axis, radius, std::f64::consts::FRAC_PI_4)),
+            (Straight(_), Some(axis)) => Some(cone(axis, 1.0, 0.0)),
             (Globe(_), _) => Some(InlineSurface::Sphere(SphereSurface::new(
                 at(origin),
                 framed(UnitVector3::Z_AXIS),
@@ -113,7 +122,7 @@ fn connector(ir: &CadIr, key: &str, shape: Shape) -> JointConnector {
             };
             JointConnector::Plane(Construction::on_pick(on, pick, Some(plane)))
         }
-        (Axis(..) | Bore(..) | Cone(..), Some(direction)) => {
+        (Axis(..) | Bore(..) | Cone(..) | Straight(..), Some(direction)) => {
             let axis = AxisValue { origin, direction };
             JointConnector::Axis(Construction::on_pick(on, pick, Some(axis)))
         }
@@ -133,9 +142,7 @@ fn coincident() -> JointKind {
 }
 
 fn concentric() -> JointKind {
-    JointKind::Concentric {
-        lock_rotation: None,
-    }
+    JointKind::Concentric
 }
 
 fn distance(value: Option<f64>) -> JointKind {
@@ -298,9 +305,7 @@ fn an_insert_is_a_hinge() {
 #[test]
 fn a_pin_that_cannot_turn_slides() {
     let slider = JointMotion::Slider { axis: FrameAxis::Z };
-    let locked = JointKind::Concentric {
-        lock_rotation: Some(Dimension::Literal(true)),
-    };
+    let locked = JointKind::ConcentricLocked;
     let second = [28.0, 5.0, 0.0];
     let side = Plane(PIN, X);
     let turned = Plane(PIN, [0.5, 0.75_f64.sqrt(), 0.0]);
@@ -358,8 +363,16 @@ fn a_seat_with_a_parallel_side_slides_without_a_turn() {
 #[test]
 fn a_pin_between_two_walls_is_a_pin_in_a_slot_of_the_part_with_the_walls() {
     let walls = |ir: &CadIr| [2.0, 8.0].map(|y| connector(ir, "a", Plane([PIN[0], y, PIN[2]], Y)));
-    for exchanged in [false, true] {
+    for (exchanged, seated) in [(false, false), (true, false), (false, true)] {
         let mut ir = pair();
+        let (kind, base, top) = seat();
+        let mut sides = [("a", base), ("b", top)];
+        if exchanged {
+            sides.reverse();
+        }
+        if seated {
+            mate(&mut ir, "seat", kind.clone(), sides);
+        }
         let width = JointKind::Width {
             pair: Box::new(walls(&ir)),
             mode: None,
@@ -373,12 +386,9 @@ fn a_pin_between_two_walls_is_a_pin_in_a_slot_of_the_part_with_the_walls() {
             "width",
             FeatureOperation::Joint(Box::new(joint)),
         );
-        let (kind, base, top) = seat();
-        let mut sides = [("a", base), ("b", top)];
-        if exchanged {
-            sides.reverse();
+        if !seated {
+            mate(&mut ir, "seat", kind, sides);
         }
-        mate(&mut ir, "seat", kind, sides);
         assert!(codes(&complete(&mut ir, Some(1000.0))).is_empty());
         let found = found(&ir);
         let [joint] = found.as_slice() else {
@@ -687,17 +697,22 @@ fn a_distance_to_a_round_face_is_that_of_its_axis_or_of_a_side() {
     }
 }
 
-/// The reports on a tab of `b` at `at` between a wall of `a` at y = 2 and one
-/// of `other` at y = 8.
-fn width(other: &str, at: f64) -> Vec<String> {
+/// The reports on a tab of `b` at `at` between a wall of `on` at y = 2 and one
+/// of `other` at y = 8. Walls of the definition itself have a first connector
+/// that is not read.
+fn width([on, other]: [&str; 2], at: f64) -> Vec<String> {
     let mut ir = assembly(&[
         ("", "a", "cube", translation(0.0, 0.0, 0.0)),
         ("", "b", "spare", translation(20.0, 0.0, 0.0)),
         ("", "c", "spare", translation(40.0, 0.0, 0.0)),
     ]);
-    let walls = [("a", 2.0), (other, 8.0)];
+    let walls = [(on, 2.0), (other, 8.0)];
     let walls = walls.map(|(on, y)| connector(&ir, on, Plane([PIN[0], y, PIN[2]], Y)));
-    let first = connector(&ir, "a", Round([PIN[0], 2.0, PIN[2]], Y));
+    let first = if on.is_empty() {
+        JointConnector::Entity(OrderedSelection::new(Anchor::Current, Picks::Unread))
+    } else {
+        connector(&ir, on, Round([PIN[0], 2.0, PIN[2]], Y))
+    };
     let tab = connector(&ir, "b", Round([PIN[0], at, PIN[2]], Z));
     let kind = JointKind::Width {
         pair: Box::new(walls),
@@ -706,16 +721,18 @@ fn width(other: &str, at: f64) -> Vec<String> {
     let joint = Box::new(Joint::new([first, tab], kind));
     relate(&mut ir, "", "width", FeatureOperation::Joint(joint));
     let (kind, base, top) = seat();
-    mate(&mut ir, "seat", kind, [("a", base), ("b", top)]);
+    mate(&mut ir, "seat", kind, [(on, base), ("b", top)]);
     codes(&complete(&mut ir, Some(1000.0)))
 }
 
 #[test]
 fn a_tab_that_is_not_midway_or_between_walls_of_two_components_is_reported() {
     let unread = ["mechanism/joint.without-motion"];
-    assert!(width("a", 5.0).is_empty());
-    assert_eq!(width("a", 5.4), unread);
-    assert_eq!(width("c", 5.0), unread);
+    for on in ["a", ""] {
+        assert!(width([on, on], 5.0).is_empty());
+        assert_eq!(width([on, on], 5.4), unread);
+    }
+    assert_eq!(width(["a", "c"], 5.0), unread);
 }
 
 #[test]
@@ -726,4 +743,100 @@ fn a_mate_that_names_no_component_is_reported() {
     relate(&mut ir, "", "lost", FeatureOperation::Joint(joint));
     let losses = complete(&mut ir, Some(1000.0));
     assert_eq!(codes(&losses), ["mechanism/joint.without-motion"]);
+}
+
+/// The reports on one mate between `a` and `b`, or the definition itself for
+/// `""`.
+fn reports(ir: &mut CadIr, kind: JointKind, sides: [(&str, Shape); 2]) -> Vec<String> {
+    mate(ir, "mate", kind, sides);
+    codes(&complete(ir, Some(1000.0)))
+}
+
+const UNREAD: [&str; 1] = ["mechanism/joint.without-motion"];
+
+#[test]
+fn a_point_at_a_distance_from_an_axis_is_at_that_distance() {
+    let beside = Point([24.0, 5.0, 30.0]);
+    for (value, holds) in [(4.0, true), (-4.0, true), (3.0, false)] {
+        let kind = JointKind::PointOnAxis {
+            distance: Some(Dimension::Literal(Length::new(value).unwrap())),
+        };
+        let losses = reports(&mut pair(), kind, [("a", Axis(PIN, Z)), ("b", beside)]);
+        assert_eq!(losses != UNREAD, holds, "{value}: {losses:?}");
+    }
+}
+
+#[test]
+fn a_value_that_a_parameter_drives_is_compared() {
+    let above = Plane([20.0, 5.0, 8.0], Z);
+    for (value, holds) in [(5.0, true), (4.0, false)] {
+        let mut ir = pair();
+        let sides = [("a", Plane(PIN, Z)), ("b", above)];
+        mate(&mut ir, "side", JointKind::Parallel, sides);
+        let kind = JointKind::Distance {
+            distance: Some(push_length(&mut ir, "side", "height", value)),
+            limits: None,
+        };
+        let losses = reports(&mut ir, kind, sides);
+        assert_eq!(losses.is_empty(), holds, "{value}: {losses:?}");
+        let unread = losses.iter().any(|code| code == UNREAD[0]);
+        assert_eq!(unread, !holds, "{value}: {losses:?}");
+    }
+}
+
+#[test]
+fn a_length_in_a_scaled_subassembly_is_one_of_that_subassembly() {
+    let above = Plane([20.0, 5.0, 8.0], Z);
+    for (value, holds) in [(5.0, true), (10.0, false)] {
+        let mut ir = assembly(&[
+            ("", "sub", "frame", scale_xyz(2.0, 2.0, 2.0)),
+            ("frame", "a", "cube", translation(0.0, 0.0, 0.0)),
+            ("frame", "b", "spare", translation(20.0, 0.0, 0.0)),
+        ]);
+        let sides = [("a", Plane(PIN, Z)), ("b", above)];
+        let sides = sides.map(|(on, shape)| connector(&ir, on, shape));
+        let joint = Box::new(Joint::new(sides, distance(Some(value))));
+        relate(&mut ir, "frame", "mate", FeatureOperation::Joint(joint));
+        let losses = codes(&complete(&mut ir, Some(1000.0)));
+        assert_eq!(losses != UNREAD, holds, "{value}: {losses:?}");
+    }
+}
+
+#[test]
+fn a_part_that_touches_a_face_of_the_definition_itself_is_read() {
+    let floor = Plane([0.0, 0.0, 1.0], Z);
+    for sides in [
+        [("a", floor), ("", Round(PIN, X))],
+        [("", floor), ("b", Round(PIN, X))],
+    ] {
+        let losses = reports(&mut pair(), tangent(), sides);
+        assert_ne!(losses, UNREAD);
+    }
+}
+
+#[test]
+fn a_cone_that_does_not_narrow_has_no_apex_that_stops_a_slide() {
+    let joint = sole(&[(coincident(), Straight(PIN), Straight(PIN))]);
+    let motion = JointMotion::Cylindrical { axis: FrameAxis::Z };
+    assert_eq!(joint.motion, motion);
+}
+
+#[test]
+fn round_faces_touch_from_the_side_that_the_source_states() {
+    // The radii are 2, so the axes are 4 apart from outside and at one place
+    // from inside.
+    let beside = [20.0, 9.0, 3.0];
+    let (outside, inside) = (TangentContact::Outside, TangentContact::Inside);
+    for (contact, at, holds) in [
+        (Some(outside), beside, true),
+        (Some(inside), beside, false),
+        (Some(outside), PIN, false),
+        (Some(inside), PIN, true),
+        (None, beside, true),
+        (None, PIN, true),
+    ] {
+        let sides = [("a", Round(PIN, X)), ("b", Round(at, X))];
+        let losses = reports(&mut pair(), JointKind::Tangent { contact }, sides);
+        assert_eq!(losses != UNREAD, holds, "{contact:?} {at:?}: {losses:?}");
+    }
 }

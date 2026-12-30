@@ -1348,7 +1348,7 @@ fn check_transformation(
                     | JointKind::Parallel
                     | JointKind::Perpendicular
                     | JointKind::Tangent { .. }
-                    | JointKind::Concentric { .. }
+                    | JointKind::Concentric
                     | JointKind::Distance { .. }
                     | JointKind::Angle { .. }
             ) {

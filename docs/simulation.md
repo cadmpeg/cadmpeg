@@ -59,7 +59,7 @@ A mate relates a plane, a line, or a point of two components, such as two faces 
 - A pair of parts that a motion joint of the source connects keeps that joint alone.
 - The first side of the joint is the one nearer to a grounded part.
 - Parts that nothing moves apart count as one: grounded parts and the world, rigid groups, and parts that their mates hold in all directions. A part whose mates are on two of them has one joint.
-- A mate counts only where it holds in the document, within 0.001 mm and 0.0001 radians. This includes a stated distance, offset, or angle, faces that are tangent, and a tab in the middle between two walls. A distance to a round face counts from its axis or from either side. It is not compared where the source does not state the radius.
+- A mate counts only where it holds in the document, within 0.001 mm and 0.0001 radians. This includes a stated distance, offset, or angle, faces that are tangent on the side that the source states, and a tab in the middle between two walls. A value that a parameter drives is the value of the parameter. A distance to a round face counts from its axis or from either side. It is not compared where the source does not state the radius.
 - A joint counts only where finite steps of its motion keep each mate. A roller on another roller, for example, moves as no joint does.
 - An angle of 0 or 180 degrees holds two directions parallel.
 - A distance or an angle without a value, or with limits, holds no distance and no angle. The planes and lines of such a distance stay parallel.
@@ -103,7 +103,7 @@ The mass properties of a part are the sum over its bodies. The volume, the centr
 | `mechanism/mesh.without-body` | A definition has a mesh that is no body. The mesh takes no collider. |
 | `mechanism/component.repeated` | A joint names a component of a subassembly with more than one placement. The joint holds no placement. |
 | `mechanism/joint.without-motion` | A joint states no motion with a frame on each side, and it is no mate that is read and holds where the document places the components. It holds neither of them. |
-| `mechanism/mate.open` | A mate states limits, or a distance or an angle without a value. The parts move further than the source lets them. |
+| `mechanism/mate.open` | A mate states limits, or a distance or an angle whose value is not known. The parts move further than the source lets them. |
 | `mechanism/mates.without-joint` | The mates between two parts leave a motion that no joint states. No joint holds the parts to each other. |
 | `mechanism/joint.outside-tree` | A joint names the component that it must hold first, and its motion does not reverse. No tree takes it. |
 | `mechanism/mass.of-several-parts` | The stated mass of a component covers parts that move apart. |

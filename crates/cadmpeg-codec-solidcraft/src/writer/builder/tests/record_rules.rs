@@ -523,11 +523,7 @@ fn a_refused_joint_names_its_cause() {
             "a": {"occurrence": 1, "snap": snap}, "b": {"occurrence": 2, "snap": snap}}]}
     }));
     let edits: [fn(&mut Joint); 3] = [
-        |joint| {
-            joint.kind = JointKind::Concentric {
-                lock_rotation: None,
-            }
-        },
+        |joint| joint.kind = JointKind::Concentric,
         |joint| {
             let JointKind::Motion { motion, .. } = &mut joint.kind else {
                 panic!("a motion")

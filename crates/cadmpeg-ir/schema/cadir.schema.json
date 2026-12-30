@@ -28049,21 +28049,10 @@
             "kind": {
               "type": "string",
               "const": "concentric"
-            },
-            "value": {
-              "type": "object",
-              "properties": {
-                "lock_rotation": {
-                  "description": "Whether the components are stopped from turning about the axis.",
-                  "$ref": "#/$defs/Dimension_Boolean_ParameterId"
-                }
-              },
-              "additionalProperties": false
             }
           },
           "required": [
-            "kind",
-            "value"
+            "kind"
           ],
           "additionalProperties": false
         },
@@ -28402,6 +28391,20 @@
           "required": [
             "kind",
             "value"
+          ],
+          "additionalProperties": false
+        },
+        {
+          "description": "Two axes coincide, and neither component turns about them against the\nother.",
+          "type": "object",
+          "properties": {
+            "kind": {
+              "type": "string",
+              "const": "concentric_locked"
+            }
+          },
+          "required": [
+            "kind"
           ],
           "additionalProperties": false
         }

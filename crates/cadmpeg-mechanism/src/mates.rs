@@ -14,7 +14,8 @@ use cadmpeg_ir::design::dimension::Dimension;
 use cadmpeg_ir::design::feature::{Feature, FeatureDefinition, FeatureOperation};
 use cadmpeg_ir::design::ids::FeatureId;
 use cadmpeg_ir::design::ops::shared::{
-    Alignment, Joint, JointConnector, JointKind, JointMotion, JointOffset, WidthMode,
+    Alignment, Joint, JointConnector, JointKind, JointMotion, JointOffset, TangentContact,
+    WidthMode,
 };
 use cadmpeg_ir::design::selection::{Anchor, Picks, Witness};
 use cadmpeg_ir::disjoint_set::{root, union_to_least};
@@ -24,7 +25,7 @@ use cadmpeg_ir::math::portable::Portable;
 use cadmpeg_ir::math::{Point3, Vector3};
 use cadmpeg_ir::queries::joint_sides::{Attached, JointSides, ROTATION_TOLERANCE};
 use cadmpeg_ir::queries::joint_trees::applied_motion;
-use cadmpeg_ir::scalar::UnitVector3;
+use cadmpeg_ir::scalar::{Length, UnitVector3};
 use cadmpeg_ir::transform::Transform;
 use cadmpeg_ir::CadIr;
 
@@ -149,21 +150,32 @@ pub(crate) fn solve(ir: &CadIr, assembly: &mut Assembly) -> Solved {
         let lost = |connector: &JointConnector| {
             connector.component_path().is_none() && place(connector).is_none()
         };
-        // Walls of two components hold the tab between them, not to one.
+        // Walls of two components hold the tab between them, not to one. The
+        // first connector picks both, and the walls themselves say where.
         let parted = match &joint.kind {
             JointKind::Width { pair, .. } => pair
                 .iter()
                 .any(|wall| sides.attached(owner, wall.component_path()) != attached[0]),
             _ => false,
         };
-        if parted || joint.connectors.iter().any(lost) {
+        let [on, tab] = &joint.connectors;
+        let unplaced = match &joint.kind {
+            JointKind::Width { pair, .. } => pair.iter().any(lost),
+            _ => lost(on),
+        };
+        if parted || unplaced || lost(tab) {
             solved.unread.push(feature.id.clone());
             continue;
         }
         if first == second {
             continue;
         }
-        let Some(hold) = Hold::of(joint, place) else {
+        // A stated length is one of the definition that owns the joint.
+        let scale = sides
+            .coordinates(owner, None)
+            .and_then(|placement| placement.scaled_rigid(ROTATION_TOLERANCE))
+            .map_or(1.0, |(_, scale)| scale.get());
+        let Some(hold) = Hold::of(ir, joint, scale, place) else {
             solved.unread.push(feature.id.clone());
             continue;
         };
@@ -390,8 +402,6 @@ impl Side {
                 (Element::Point(point.resolved.as_ref()?.get()), face)
             }
             JointConnector::Entity(selection) => {
-                // A witness without a component says not where it is.
-                connector.component_path()?;
                 let Picks::Named(picks) = &selection.picks else {
                     return None;
                 };
@@ -432,31 +442,43 @@ impl Side {
         Some(Self { element, face })
     }
 
-    /// Whether the two sides are `distance` apart, each counted from its
-    /// element with its radius times one of `senses`. `None` where a side does
-    /// not state its radius.
-    fn are_apart(self, other: Self, distance: f64, senses: &[f64]) -> Option<bool> {
-        let radius = |face| match face {
+    /// The radius of the side about its element, where the source states it.
+    fn radius(self) -> Option<f64> {
+        match self.face {
             Face::Bare => Some(0.0),
             Face::Round(radius) => Some(radius),
             Face::Cone { .. } | Face::Unstated => None,
-        };
-        let [first, second] = [radius(self.face)?, radius(other.face)?];
+        }
+    }
+
+    /// Whether the two sides touch from `contact`, or from any side where the
+    /// source does not state it. `None` where a side states no radius.
+    fn touch(self, other: Self, contact: Option<TangentContact>) -> Option<bool> {
+        let [first, second] = [self.radius()?, other.radius()?];
         let gap = gap(self.element, other.element);
-        Some(senses.iter().any(|one| {
-            senses.iter().any(|two| {
-                let apart = (gap + one * first + two * second).abs();
-                (apart - distance.abs()).abs() <= TOUCHING
-            })
-        }))
+        let outside = (gap - (first + second)).abs() <= TOUCHING;
+        let inside = (gap - (first - second).abs()).abs() <= TOUCHING;
+        Some(match contact {
+            Some(TangentContact::Outside) => outside,
+            Some(TangentContact::Inside) => inside,
+            None => outside || inside,
+        })
     }
 
     /// Whether the two sides are at a stated `distance`. Sources measure from
     /// a round face to its axis, to its near side, or to its far side. One that
     /// states no radius is not compared.
     fn measured(self, other: Self, distance: f64) -> Option<()> {
-        let apart = self.are_apart(other, distance, &[0.0, 1.0, -1.0]);
-        apart.unwrap_or(true).then_some(())
+        let [Some(first), Some(second)] = [self.radius(), other.radius()] else {
+            return Some(());
+        };
+        let gap = gap(self.element, other.element);
+        let senses = [0.0, 1.0, -1.0];
+        senses
+            .iter()
+            .flat_map(|one| senses.map(|two| gap + one * first + two * second))
+            .any(|apart| (apart.abs() - distance.abs()).abs() <= TOUCHING)
+            .then_some(())
     }
 }
 
@@ -488,6 +510,10 @@ impl Face {
                 let half_angle = cone.half_angle().get();
                 let (sin, cos) = half_angle.portable_sin_cos();
                 let along = -cone.radius().get() * cos / sin;
+                // A cone that does not narrow has no apex.
+                if !along.is_finite() {
+                    return Self::Unstated;
+                }
                 let axis = *cone.frame().axis().as_raw();
                 Self::Cone {
                     apex: cone.origin().get().translated(axis, along),
@@ -546,12 +572,22 @@ impl Element {
 
 impl Hold {
     /// What `joint` holds, with the elements that `place` gives for a
-    /// connector. `None` where an element is not read, no equation states the
-    /// relation, or it does not hold where the document places the elements.
-    fn of(joint: &Joint, place: impl Fn(&JointConnector) -> Option<Vec<Side>>) -> Option<Self> {
+    /// connector and its lengths times `scale`. `None` where an element is not
+    /// read, no equation states the relation, or it does not hold where the
+    /// document places the elements.
+    fn of(
+        ir: &CadIr,
+        joint: &Joint,
+        scale: f64,
+        place: impl Fn(&JointConnector) -> Option<Vec<Side>>,
+    ) -> Option<Self> {
+        let length = |length: &Dimension<Length>| {
+            let length = ir.dimension_value(length).ok().flatten()?;
+            Some(length.get() * scale)
+        };
         let picked = matches!(
             joint.kind,
-            JointKind::Tangent { .. } | JointKind::Concentric { .. }
+            JointKind::Tangent { .. } | JointKind::Concentric | JointKind::ConcentricLocked
         );
         let one = |connector: &JointConnector| {
             if matches!(connector, JointConnector::Entity(_)) && !picked {
@@ -574,31 +610,32 @@ impl Hold {
         let [first, second] = sides.map(|side| side.element);
         match &joint.kind {
             JointKind::Coincident { offset } => {
-                if let Some(Dimension::Literal(offset)) = offset {
-                    sides[0].measured(sides[1], offset.get())?;
+                if let Some(offset) = offset {
+                    match length(offset) {
+                        Some(offset) => sides[0].measured(sides[1], offset)?,
+                        None => hold.open = true,
+                    }
                 }
                 hold.together(first, second, offset.is_none())?;
                 hold.seated(sides)?;
             }
-            JointKind::Concentric { lock_rotation } => {
+            JointKind::Concentric => hold.together(first, second, true)?,
+            JointKind::ConcentricLocked => {
                 hold.together(first, second, true)?;
-                match (lock_rotation, first.direction()) {
-                    (None | Some(Dimension::Literal(false)), _) | (_, None) => {}
-                    (Some(Dimension::Literal(true)), Some(axis)) => {
-                        hold.equations.push(Equation::Angle(axis.derived_basis()));
-                    }
-                    (Some(_), Some(_)) => hold.open = true,
-                }
+                let axis = first.direction()?;
+                hold.equations.push(Equation::Angle(axis.derived_basis()));
             }
             JointKind::Insert { offset } => {
                 hold.together(first, second, true)?;
                 let (Element::Line(from, normal), Element::Line(point, _)) = (first, second) else {
                     return None;
                 };
-                if let Some(Dimension::Literal(offset)) = offset {
+                if let Some(offset) = offset {
                     let apart = point.vector_from(from).dot(*normal.as_raw());
-                    if (apart - offset.get()).abs() > TOUCHING {
-                        return None;
+                    match length(offset) {
+                        Some(offset) if (apart - offset).abs() > TOUCHING => return None,
+                        Some(_) => {}
+                        None => hold.open = true,
                     }
                 }
                 hold.equations.push(Equation::InPlane {
@@ -608,31 +645,36 @@ impl Hold {
                 });
             }
             JointKind::Distance { distance, limits } => {
+                let distance = distance.as_ref().and_then(length);
                 hold.open = distance.is_none() || limits.is_some();
-                if let (Some(Dimension::Literal(distance)), None) = (distance, limits) {
-                    sides[0].measured(sides[1], distance.get())?;
+                if let (Some(distance), false) = (distance, hold.open) {
+                    sides[0].measured(sides[1], distance)?;
                 }
                 hold.apart(first, second)?;
             }
-            JointKind::Tangent { .. } => {
-                if !sides[0].are_apart(sides[1], 0.0, &[1.0, -1.0])? {
+            JointKind::Tangent { contact } => {
+                if !sides[0].touch(sides[1], *contact)? {
                     return None;
                 }
                 hold.apart(first, second)?;
             }
             JointKind::PointOnAxis { distance } => {
+                let distance = distance.as_ref().and_then(length);
                 hold.open = distance.is_none();
+                if distance.is_some_and(|far| (gap(first, second) - far.abs()).abs() > TOUCHING) {
+                    return None;
+                }
                 hold.apart(first, second)?;
             }
             JointKind::Angle { angle, limits } => {
                 let ways = [first.direction()?, second.direction()?];
-                if angle.is_none() || limits.is_some() {
+                let angle = angle.as_ref();
+                let angle = angle.and_then(|angle| ir.dimension_value(angle).ok().flatten());
+                let (Some(angle), None) = (angle, limits) else {
                     hold.open = true;
                     return Some(hold);
-                }
-                if let Some(Dimension::Literal(angle)) = angle {
-                    turned(ways, angle.get())?;
-                }
+                };
+                turned(ways, angle.get())?;
                 if hold.parallel(ways).is_none() {
                     hold.equations.push(Equation::Angle(ways));
                 }

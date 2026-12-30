@@ -745,9 +745,7 @@ fn a_refused_joint_of_a_component_freezes_only_that_component() {
     let names = ["First", "Second"];
     for name in names {
         let mut joint = joint_from_source();
-        joint.kind = cadmpeg_ir::design::ops::shared::JointKind::Concentric {
-            lock_rotation: None,
-        };
+        joint.kind = cadmpeg_ir::design::ops::shared::JointKind::Concentric;
         design::push_feature(&mut ir, name, FeatureOperation::Joint(Box::new(joint)));
         design::feature(&mut ir, name).component = Some(part.clone());
     }
@@ -778,9 +776,7 @@ fn a_refused_joint_of_a_component_freezes_only_that_component() {
 fn an_assembly_joint_without_a_record_imports_the_bodies() {
     let (mut ir, _) = assembly_cube(false);
     let mut joint = joint_from_source();
-    joint.kind = cadmpeg_ir::design::ops::shared::JointKind::Concentric {
-        lock_rotation: None,
-    };
+    joint.kind = cadmpeg_ir::design::ops::shared::JointKind::Concentric;
     design::push_feature(&mut ir, "Joint", FeatureOperation::Joint(Box::new(joint)));
     assert!(matches!(
         document(&ir, Encoding::Json, None),
@@ -804,9 +800,7 @@ fn each_refused_joint_of_an_assembly_has_one_loss() {
     let names = ["First", "Second", "Third"];
     for name in names {
         let mut joint = joint_from_source();
-        joint.kind = cadmpeg_ir::design::ops::shared::JointKind::Concentric {
-            lock_rotation: None,
-        };
+        joint.kind = cadmpeg_ir::design::ops::shared::JointKind::Concentric;
         design::push_feature(&mut ir, name, FeatureOperation::Joint(Box::new(joint)));
     }
     let (_, _, imported, _, losses) =

@@ -105,12 +105,7 @@ fn a_concentric_constraint_on_datum_axes_is_an_axis_coincidence() {
     let [joint] = pairs.as_slice() else {
         panic!("one joint, found {pairs:?}");
     };
-    assert_eq!(
-        joint.kind,
-        JointKind::Concentric {
-            lock_rotation: None
-        }
-    );
+    assert_eq!(joint.kind, JointKind::Concentric);
     assert_eq!(joint.alignment, None);
     for (connector, name, guid) in [
         (
@@ -389,7 +384,7 @@ fn an_insert_is_a_coincident_joint_and_a_concentric_joint_of_two_faces() {
     };
     let [axis] = all
         .iter()
-        .filter(|joint| matches!(joint.kind, JointKind::Concentric { .. }))
+        .filter(|joint| matches!(joint.kind, JointKind::Concentric))
         .collect::<Vec<_>>()[..]
     else {
         panic!("one concentric joint, found {all:?}");
@@ -720,12 +715,7 @@ fn the_logicals_of_a_concentric_mate_do_not_state_the_sense_of_its_axes() {
         }
         let concentric = joints(result)
             .into_iter()
-            .find(|joint| {
-                joint.kind
-                    == JointKind::Concentric {
-                        lock_rotation: None,
-                    }
-            })
+            .find(|joint| joint.kind == JointKind::Concentric)
             .expect("a concentric joint");
         assert_eq!(retained_logicals(concentric), "TTTFT");
         assert_eq!(concentric.alignment, None);

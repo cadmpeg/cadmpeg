@@ -358,3 +358,29 @@ fn a_chain_that_states_more_than_one_joint_does_is_read_as_its_parts() {
         assert_eq!(parts(read.ir()), (2, true), "{line}");
     }
 }
+
+#[test]
+fn a_chain_far_from_the_origin_is_read_as_one_joint() {
+    // 100 m, where single precision rounds to more than the resolution of a
+    // stated position.
+    let far = source(&CYLINDRICAL, "")
+        .replace("(3, 0, 5)", "(100003.0123, 0.0457, 100005.0789)")
+        .replace(
+            "rel physics:body1 = </A/Arm>",
+            "rel physics:body1 = </A/Arm>\n        point3f physics:localPos0 = (100003.0123, 0.0457, 0)",
+        );
+    let (text, _) = encode(&document(&far));
+    assert_eq!(parts(decode(&text).ir()), (1, false), "{text}");
+}
+
+#[test]
+fn a_turn_is_compared_in_degrees_in_a_layer_of_metres() {
+    let (text, _) = encode(&document(&source(&CYLINDRICAL, "")));
+    assert!(text.contains("metersPerUnit = 1\n"), "{text}");
+    let turned = "float state:angular:physics:position = 30";
+    for (stated, joints) in [("30.0001", 1), ("30.5", 2), ("390", 2)] {
+        let edited = text.replacen(turned, &turned.replace("30", stated), 1);
+        assert_ne!(edited, text);
+        assert_eq!(parts(decode(&edited).ir()).0, joints, "{stated}");
+    }
+}

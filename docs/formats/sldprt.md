@@ -4998,7 +4998,7 @@ The feature takes its name from the mate name, its suppression from the suppress
 | Class | Joint kind | Connectors |
 |---|---|---|
 | `moMateCoincident` | `Coincident`, no offset | constructions |
-| `moMateConcentric` | `Concentric` with its rotation lock | axes; an entity without an axis is an `Entity` connector |
+| `moMateConcentric` | `ConcentricLocked` where the rotation lock is 1, else `Concentric` | axes; an entity without an axis is an `Entity` connector |
 | `moMateDistanceDim_c` | `Distance` with the `D1` value in millimetres | constructions |
 | `moMateLimitDistanceDim_c` | `Distance`; the stored bounds are open item AS-15 | constructions |
 | `moMatePlanarAngleDim_c` | `Angle` with the `D1` value in radians | constructions |

@@ -49,11 +49,12 @@ walk_fields! {
         Angle { angle, limits },
         PointOnAxis { distance },
         Slot { position: _, lock_rotation },
-        Concentric { lock_rotation },
+        Concentric,
         Parallel,
         Perpendicular,
         Tangent { contact: _ },
         Native(_),
+        ConcentricLocked,
     }
     enum Limit<Q> where Q: Bound {
         ToGeometry { offset, extend, far, target },

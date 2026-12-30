@@ -901,12 +901,7 @@ fn a_joint_that_states_no_motion_is_reported() {
             Transform::identity(),
         )
     };
-    let joint = Joint::new(
-        [side("a"), side("b")],
-        JointKind::Concentric {
-            lock_rotation: None,
-        },
-    );
+    let joint = Joint::new([side("a"), side("b")], JointKind::Concentric);
     relate(
         &mut ir,
         "",

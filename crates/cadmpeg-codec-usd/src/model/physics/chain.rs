@@ -8,6 +8,7 @@
 use std::collections::{BTreeMap, BTreeSet};
 
 use cadmpeg_ir::design::construction::FrameAxis;
+use cadmpeg_ir::design::ops::joint::turn_within;
 use cadmpeg_ir::design::ops::shared::DriveAxis;
 use cadmpeg_ir::queries::joint_sides::ROTATION_TOLERANCE;
 use cadmpeg_ir::transform::Transform;
@@ -283,14 +284,21 @@ fn stands(stage: &Stage<'_>, chain: &[(&Prim<'_>, &JointData)], scale: f64) -> O
         };
         let state = format!("state:{sole}:physics:position");
         let stated = real(prim, &state, &mut Issues::default()).unwrap_or(0.0);
-        let off = if freedom.is_rotation() {
-            let off = (at.to_degrees() - stated).rem_euclid(360.0);
-            off.min(360.0 - off)
-        } else {
-            (at - stated).abs() * scale
-        };
+        let far = first.translation().get().norm() + second.translation().get().norm();
         // The writer leaves out a position below `STILL`.
-        if off > 2.0 * STILL + stated.abs() * scale.max(1.0) * SINGLE_PRECISION {
+        let still = if freedom.is_rotation() {
+            let limits = data.limit.range();
+            let is_at = |turn: f64| {
+                let off = (turn_within(turn, limits, 360.0) - stated).abs();
+                off <= 2.0 * STILL + stated.abs() * SINGLE_PRECISION
+            };
+            // A half turn is the same one in either sense.
+            let at = at.to_degrees();
+            is_at(at) || at.abs() > 180.0 - STILL && is_at(at - 360.0_f64.copysign(at))
+        } else {
+            (at - stated).abs() <= 2.0 * STILL / scale + (far + stated.abs()) * SINGLE_PRECISION
+        };
+        if !still {
             return Some(false);
         }
         // A link is on the axis of its joint. The second body of the chain is
@@ -299,7 +307,6 @@ fn stands(stage: &Stage<'_>, chain: &[(&Prim<'_>, &JointData)], scale: f64) -> O
             let DriveAxis::Translation { axis } = freedom else {
                 return Some(false);
             };
-            let far = first.translation().get().norm() + second.translation().get().norm();
             let near = STILL / scale + far * SINGLE_PRECISION;
             if !apart.agrees_with(slid(axis, at)?, near, ROTATION_TOLERANCE) {
                 return Some(false);

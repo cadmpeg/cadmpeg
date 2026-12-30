@@ -400,12 +400,7 @@ fn cylindrical_zero_nonzero_code6_and_angular_geometric_relationships_project_as
     let FeatureOperation::Joint(cyl_zero) = &features[0].definition.operation else {
         panic!("expected Joint");
     };
-    assert_eq!(
-        cyl_zero.kind,
-        JointKind::Concentric {
-            lock_rotation: None
-        }
-    );
+    assert_eq!(cyl_zero.kind, JointKind::Concentric);
 
     let FeatureOperation::Joint(cyl_nz) = &features[1].definition.operation else {
         panic!("expected Joint");
@@ -671,9 +666,7 @@ fn a_cylindrical_zero_offset_that_names_a_joint_operand_parameter_stays_native()
     assert_eq!(
         kind(&[relationship.clone(), origin]),
         (
-            JointKind::Concentric {
-                lock_rotation: None
-            },
+            JointKind::Concentric,
             None,
             vec![
                 F3dLossCode::AssemblyGeometricAlignmentNative.kind(),

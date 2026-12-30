@@ -446,9 +446,7 @@ fn typed_joint(typed: &TypedRelation) -> Result<Joint, CodecError> {
         }
         TypedRelation::Axial { occurrences, axes } => Ok(Joint::new(
             axial_connectors(occurrences, axes)?,
-            JointKind::Concentric {
-                lock_rotation: None,
-            },
+            JointKind::Concentric,
         )),
         TypedRelation::AxialDistance {
             occurrences,

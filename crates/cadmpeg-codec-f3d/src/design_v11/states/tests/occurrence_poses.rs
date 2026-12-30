@@ -458,9 +458,7 @@ fn a_joint_moves_the_occurrence_from_its_item_on() {
     let pick = || JointConnector::Entity(Selection::new(Anchor::Input, Picks::Unread));
     assert_moves(FeatureOperation::Joint(Box::new(Joint::new(
         [pick(), pick()],
-        JointKind::Concentric {
-            lock_rotation: None,
-        },
+        JointKind::Concentric,
     ))));
 }
 

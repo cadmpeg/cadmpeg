@@ -4630,7 +4630,7 @@ pub enum Alignment { Aligned, Opposed, Nearest, Native(NonBlankString) }
 pub enum JointKind {
     Motion { motion: JointMotion, axes: Option<Construction<Frame>>, offset: JointOffset, limits: Vec<AxisLimits>, drives: Vec<JointDrive> },
     Coincident { offset: Option<Dimension<Length>> },
-    Concentric { lock_rotation: Option<Dimension<bool>> },
+    Concentric,
     Insert { offset: Option<Dimension<Length>> },
     Distance { distance: Option<Dimension<Length>>, limits: Option<Bounds<Length>> },
     Angle { angle: Option<Dimension<Angle>>, limits: Option<Bounds<Angle>> },
@@ -4644,6 +4644,7 @@ pub enum JointKind {
     Path { position: Option<PathPosition>, pitch_yaw: Option<PathAxisControl>, roll: Option<PathRollControl> },
     Coupling { coupling: Coupling, joints: Option<OrderedSelection> },
     Native(NonBlankString),
+    ConcentricLocked,
 }
 pub enum JointMotion {
     Rigid,
@@ -4717,7 +4718,7 @@ A joint is a design feature: a SolidWorks mate, an Inventor, CATIA, or NX constr
 - **Kinds:**
   - **`Motion`**: degrees of freedom (`Rigid` none, `Revolute`, `Slider`, `Cylindrical`, `Planar`, `Ball`, `PinSlot` with `axis` and `slide`). `Rigid` accepts any connector variant (SolidWorks lock/in-place use `Entity`, lowered to occurrence origins when targets require joint origins); all other `Motion` kinds use `Frame` connectors. `AxisLimits.rest` holds active rest positions (disabled Fusion rest values → `f3d:rest_value_disabled` case (b)); Fusion as-built mode `f3d:joint_mode` stays in `native_options` (Part 11).
   - **`Slot`**: pin axis on centre path between slot faces (`Entity` connectors; `Free`, `Centered`, or `SlotPosition::Native("sldprt:slot_position")` with distance/percent in `native_options` [Part 11]; `lock_rotation`).
-  - **Mating and distance joints**: `Coincident` (with signed `offset` along first normal), `Distance` (unsigned), `Concentric` (coaxial; `lock_rotation` stops the turn about the axis), `Insert` (coaxial + `offset` along first axis), `PointOnAxis`, `Symmetric` (about `plane`), `Parallel`, `Perpendicular`, `Tangent` (`TangentContact`), `Angle` (`cos(angle)` = axis dot product), and `Screw` (positive `pitch` right-handed).
+  - **Mating and distance joints**: `Coincident` (with signed `offset` along first normal), `Distance` (unsigned), `Concentric` (coaxial), `ConcentricLocked` (coaxial, without a turn of one component against the other about the axis), `Insert` (coaxial + `offset` along first axis), `PointOnAxis`, `Symmetric` (about `plane`), `Parallel`, `Perpendicular`, `Tangent` (`TangentContact`), `Angle` (`cos(angle)` = axis dot product), and `Screw` (positive `pitch` right-handed).
   - **`Width`**: holds second element between `pair`: `Centered` (or `None`), `Free`, or `Gap { distance, from }` (SolidWorks dimension-mode gap leaves `from: None` with flip native [Part 11]; angle stays native; percent → `WidthMode::Native("sldprt:percent")` [Part 11]). SolidWorks stores kind twice (record class and `swMateType_e` in `moBCMate_c`).
   - **`Path`**: keeps second-element point on first-connector chain: `Free`, `Distance`, or `Percent` (`from_end` unportable if `None`, §2.4, Part 11), with `pitch_yaw` (`FollowPath`) and `roll` (`UpVector`, orthogonal axis). Writers lacking path joints lower solved placements to `Rigid` with a loss.
 - **Alignment** states the relative sense of the connectors' z axes or normals: `Opposed` is `z₁ = −z₀`. `Nearest` states that the source fixes no sense and the solver keeps the nearer one (CATIA undefined orientation, SolidWorks closest); the solved sense is in the connectors' resolved frames. It is the only home of the sense (SolidWorks mate alignment, Inventor mate versus flush, CATIA `CstAttr_Orientation`, Fusion's frame-sense byte).
@@ -6573,7 +6574,7 @@ Validation uses reference lookup and in-IR arithmetic and never refuses a decode
 - In a scope that spans one definition, every `Feature.component` is `None`; in a scope that spans several, it names a definition the scope spans or is `None` (not established).
 - No definition is spanned by two scopes (§5.1).
 - A `Joint`'s connectors resolve; a world connector has no inputs and a resolved value.
-- `Motion` joints other than `Rigid` have `Frame` connectors; a `Rigid` motion's connectors may be any variant. `Coincident`, `Distance`, `Parallel`, `Perpendicular`, and `Angle` connectors are `Plane`, `Axis`, `Point`, `Frame`, or `Entity`; `Concentric` connectors are `Axis`, `Frame`, or `Entity`; `Tangent` has an `Entity` connector.
+- `Motion` joints other than `Rigid` have `Frame` connectors; a `Rigid` motion's connectors may be any variant. `Coincident`, `Distance`, `Parallel`, `Perpendicular`, and `Angle` connectors are `Plane`, `Axis`, `Point`, `Frame`, or `Entity`; `Concentric` and `ConcentricLocked` connectors are `Axis`, `Frame`, or `Entity`; `Tangent` has an `Entity` connector.
 - A `PinSlot`'s `slide` is another axis than its `axis`. `AxisLimits` names an axis the motion leaves free by its `axis` (§6.7), at most once per axis. `Bounds` holds at least one bound; two literal bounds satisfy `min ≤ max`.
 - `Coupling.joints` picks exactly two `Joint` features as `Feature` targets, and neither is the coupling itself. In a `Coupling` whose `joints` is absent, every connector that is a construction holds at least one input.
 - `ComponentPattern.seeds` and `MirrorComponents.seeds` pick only `Component` targets. Every `ComponentInstance.occurrences` has the length of `seeds`; no instance index repeats; no occurrence repeats across instances. `MirrorComponents.results` has the length of `seeds`.

@@ -1103,15 +1103,8 @@ pub enum JointKind {
         offset: Option<Dimension<Length>>,
     },
     /// Two axes coincide.
-    Concentric {
-        /// Whether the components are stopped from turning about the axis.
-        #[serde(
-            default,
-            skip_serializing_if = "Option::is_none",
-            deserialize_with = "deserialize_lock_rotation"
-        )]
-        lock_rotation: Option<Dimension<bool>>,
-    },
+    #[serde(deserialize_with = "cadmpeg_core::tag_only::refuse_value")]
+    Concentric,
     /// Two circles are coaxial, with coincident or offset planes.
     Insert {
         /// The second plane's offset from the first, positive along the first axis.
@@ -1260,6 +1253,10 @@ pub enum JointKind {
     },
     /// A source joint kind whose meaning is not established.
     Native(NonBlankString),
+    /// Two axes coincide, and neither component turns about them against the
+    /// other.
+    #[serde(deserialize_with = "cadmpeg_core::tag_only::refuse_value")]
+    ConcentricLocked,
 }
 
 /// The degrees of freedom a motion joint leaves. An axis is an axis of the

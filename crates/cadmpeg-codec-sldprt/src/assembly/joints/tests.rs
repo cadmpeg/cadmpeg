@@ -320,12 +320,7 @@ fn a_concentric_mate_relates_the_axes_of_its_cylinders_and_keeps_its_rotation_lo
     )];
     let joints = joints(&record, Some(&walked));
     let (_, joint) = only(&joints);
-    assert_eq!(
-        joint.kind,
-        JointKind::Concentric {
-            lock_rotation: Some(Dimension::Literal(true))
-        }
-    );
+    assert_eq!(joint.kind, JointKind::ConcentricLocked);
     let [JointConnector::Axis(shaft), JointConnector::Axis(bush)] = &joint.connectors else {
         panic!("two axis connectors");
     };
@@ -745,12 +740,7 @@ fn a_concentric_mate_with_a_third_entity_relates_its_two_axial_entities() {
     let joints = joints(&record, Some(&walked));
     assert!(joints.unresolved.is_empty());
     let (_, joint) = only(&joints);
-    assert_eq!(
-        joint.kind,
-        JointKind::Concentric {
-            lock_rotation: None
-        }
-    );
+    assert_eq!(joint.kind, JointKind::Concentric);
     assert_eq!(occurrence_path(pick(&joint.connectors[0])), [SHAFT]);
     assert_eq!(occurrence_path(pick(&joint.connectors[1])), [BUSH]);
 }

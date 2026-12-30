@@ -426,9 +426,7 @@ fn a_component_that_is_left_out_adds_no_body_to_the_count() {
 fn a_component_with_a_refused_joint_keeps_its_bodies_in_the_count() {
     let (mut ir, part) = assembly_cube(false);
     let mut joint = joint_from_source();
-    joint.kind = cadmpeg_ir::design::ops::shared::JointKind::Concentric {
-        lock_rotation: None,
-    };
+    joint.kind = cadmpeg_ir::design::ops::shared::JointKind::Concentric;
     design::push_feature(&mut ir, "Joint", FeatureOperation::Joint(Box::new(joint)));
     design::feature(&mut ir, "Joint").component = Some(part);
     add_root_cube(&mut ir);

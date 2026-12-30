@@ -1,6 +1,6 @@
 ### Breaking
 
-- CADIR 11: a concentric joint can hold `lock_rotation`, which a SolidWorks decode writes. An earlier build does not know the key. The native option `sldprt:lock_rotation` is gone.
+- CADIR 11: the joint kind `concentric_locked` is a concentric joint that does not turn. A SolidWorks decode writes it for a concentric mate with a rotation lock. An earlier build does not read a document with this kind. The native option `sldprt:lock_rotation` is gone.
 
 ### Added
 

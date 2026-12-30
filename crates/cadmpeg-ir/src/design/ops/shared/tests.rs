@@ -80,9 +80,7 @@ pub(in crate::design::ops) fn joint_kind_samples() -> Vec<JointKind> {
             offset: Some(lit(length(-1.5))),
         },
         JointKind::Coincident { offset: None },
-        JointKind::Concentric {
-            lock_rotation: None,
-        },
+        JointKind::Concentric,
         JointKind::Insert {
             offset: Some(lit(length(-1.5))),
         },
@@ -155,6 +153,7 @@ pub(in crate::design::ops) fn joint_kind_samples() -> Vec<JointKind> {
             joints: None,
         },
         JointKind::Native(text("codec:native")),
+        JointKind::ConcentricLocked,
     ]
 }
 

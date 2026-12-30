@@ -188,7 +188,7 @@ impl<'a> Probe<'_, 'a> {
                         | JointKind::Parallel
                         | JointKind::Perpendicular
                         | JointKind::Tangent { .. }
-                        | JointKind::Concentric { .. }
+                        | JointKind::Concentric
                         | JointKind::Distance { .. }
                         | JointKind::Angle { .. }
                 ) {
