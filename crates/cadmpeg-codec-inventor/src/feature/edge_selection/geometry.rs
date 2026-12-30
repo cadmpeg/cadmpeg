@@ -257,7 +257,7 @@ fn ellipse(edge: &Record, records: &HashMap<i64, &Record>) -> Option<EdgeGeometr
     if !ratio.is_finite()
         || *ratio == 0.0
         || !(major_length.is_finite() && major_length > 0.0)
-        || (normal.norm() - 1.0).abs() > EPS_COARSE
+        || !normal.is_unit_within(EPS_COARSE)
         || (normal.dot(major) / major_length).abs() > EPS_COARSE
     {
         return None;

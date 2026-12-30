@@ -97,7 +97,8 @@ impl Sheet {
         let point = |point: Point3| placement.apply_point(point).map(FinitePoint3::get);
         let direction = |vector: UnitVector3| {
             let moved = *placement.apply_vector(Vector3::from(vector))?.as_raw();
-            ((moved.norm() - 1.0).abs() <= DIRECTION_TOLERANCE)
+            moved
+                .is_unit_within(DIRECTION_TOLERANCE)
                 .then(|| UnitVector3::normalized(moved))
                 .flatten()
         };

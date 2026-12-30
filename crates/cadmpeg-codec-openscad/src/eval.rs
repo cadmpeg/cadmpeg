@@ -588,11 +588,8 @@ impl Mat4 {
         let cy = Vector3::new(m[0][1], m[1][1], m[2][1]);
         let cz = Vector3::new(m[0][2], m[1][2], m[2][2]);
 
-        if (cx.norm() - 1.0).abs() > FRAME_ORTHO_TOL
-            || (cy.norm() - 1.0).abs() > FRAME_ORTHO_TOL
-            || (cz.norm() - 1.0).abs() > FRAME_ORTHO_TOL
-            || cx.dot(cy).abs() > FRAME_ORTHO_TOL
-            || cy.dot(cz).abs() > FRAME_ORTHO_TOL
+        if !cx.is_orthonormal_with(cy, FRAME_ORTHO_TOL, FRAME_ORTHO_TOL)
+            || !cy.is_orthonormal_with(cz, FRAME_ORTHO_TOL, FRAME_ORTHO_TOL)
             || cz.dot(cx).abs() > FRAME_ORTHO_TOL
             || (self.det3() - 1.0).abs() > FRAME_ORTHO_TOL
         {
