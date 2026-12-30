@@ -432,7 +432,7 @@ pub(crate) fn decode(
     ir.tolerances = precision::part_tolerances(precisions);
     body.losses
         .extend(container::deviation_losses(&snapshot, &unopened));
-    body.transfer = DecodeTransfer::at(ctx.depth(), ir.has_transferred_geometry());
+    body.transfer = DecodeTransfer::at(ctx.depth(), ir.geometry.has_transferred_geometry());
     Ok(Decoded {
         ir,
         body,

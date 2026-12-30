@@ -45,13 +45,13 @@ pub enum DecodeTransfer {
     /// The decoder transferred the model and left every design and process arena empty,
     /// with the recorded B-rep geometry outcome.
     Geometry {
-        /// Whether any geometry carrier, tessellation, or point cloud was transferred.
+        /// Whether B-rep geometry was transferred into the IR.
         geometry_transferred: bool,
     },
     /// The decoder transferred the model and its design, with the recorded
     /// B-rep geometry outcome. `process` is a separate class (§2.1).
     Design {
-        /// Whether any geometry carrier, tessellation, or point cloud was transferred.
+        /// Whether B-rep geometry was transferred into the IR.
         geometry_transferred: bool,
     },
 }
@@ -88,8 +88,7 @@ impl DecodeTransfer {
         matches!(self, Self::ContainerOnly {})
     }
 
-    /// Returns whether any geometry carrier, tessellation, or point cloud was
-    /// transferred into the IR.
+    /// Returns whether B-rep geometry was transferred into the IR.
     #[must_use]
     pub const fn geometry_transferred(self) -> bool {
         matches!(
@@ -494,8 +493,7 @@ impl DecodeReport {
         self.transfer.depth()
     }
 
-    /// Returns whether any geometry carrier, tessellation, or point cloud was
-    /// transferred into the IR.
+    /// Returns whether B-rep geometry was transferred into the IR.
     #[must_use]
     pub const fn geometry_transferred(&self) -> bool {
         self.transfer.geometry_transferred()

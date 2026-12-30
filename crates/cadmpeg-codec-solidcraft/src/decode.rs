@@ -331,7 +331,7 @@ pub(crate) fn decode_source<'a>(
     }
     let mut body = DecodeBody::new(DecodeTransfer::at(
         ctx.depth(),
-        ir.has_transferred_geometry(),
+        ir.geometry.has_transferred_geometry(),
     ));
     body.losses = losses;
     Ok(Decoded {

@@ -1733,10 +1733,6 @@ fn decode_result(
         &mut source_fidelity,
         &mut body.losses,
     )?;
-    body.transfer = cadmpeg_ir::report::decode::DecodeTransfer::at(
-        body.transfer.depth(),
-        ir.has_transferred_geometry(),
-    );
     Ok(Decoded {
         ir,
         body,
