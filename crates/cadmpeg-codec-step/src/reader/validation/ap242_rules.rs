@@ -92,6 +92,10 @@ impl Ap242Edition {
         !matches!(self, Self::E4)
     }
 
+    pub(crate) const fn supports_locally_refined_splines(self) -> bool {
+        !matches!(self, Self::E1)
+    }
+
     pub(crate) const fn writer_status_note(self) -> &'static str {
         match self {
             Self::E1 | Self::E2 | Self::E3 => "supported writer target",
@@ -658,6 +662,7 @@ fn validate_exchange(
     edition_checks::check_geometric_links(exchange, edition, &mut emitter);
     edition_checks::check_datum_modifier_shared_measures(exchange, &mut emitter);
     edition_checks::check_e4_non_uniform_zone_definition(exchange, edition, &mut emitter);
+    edition_checks::check_locally_refined_splines(exchange, edition, &mut emitter);
 
     // Seven grouped application-level relationship checks on MIM populations.
     relationship_checks::check_id_uniqueness_and_effectivity(exchange, &mut emitter);
