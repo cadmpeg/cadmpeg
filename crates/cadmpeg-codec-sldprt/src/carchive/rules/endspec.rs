@@ -254,7 +254,7 @@ const UP_TO_BODY_REACH: usize = 160;
 /// block and a box of four f64 and u32 `0`.
 pub(crate) fn up_to_body(r: &mut Reader<'_>) -> Res<V> {
     r.skip(9);
-    skip_counted_ptrs(r, u16::MAX, "up-to-body count")?;
+    let n = skip_counted_ptrs(r, u16::MAX, "up-to-body count")?;
     let reach =
         r.p.checked_add(UP_TO_BODY_REACH)
             .ok_or_else(|| bad("up-to-body reach"))?;
