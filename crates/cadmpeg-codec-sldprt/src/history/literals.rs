@@ -600,6 +600,34 @@ mod literal_tests {
     }
 
     #[test]
+    fn every_length_unit_reads_as_a_length_and_as_a_literal() {
+        for (text, mm) in [
+            ("2yd", 1828.8),
+            ("1mi", 1_609_344.0),
+            ("5mil", 0.127),
+            ("5uin", 0.000_127),
+            ("5\u{b5}m", 0.005),
+            ("5\u{3bc}m", 0.005),
+            ("5\u{c5}", 0.000_000_5),
+            ("5A", 0.000_000_5),
+        ] {
+            let read = parse_length_mm(text).map(|length| length.get());
+            assert!(
+                read.is_some_and(|read| (read - mm).abs() <= mm * 1e-12),
+                "{text}: {read:?}"
+            );
+            let literal = super::literal(text, false).and_then(|(_, _, value)| match value {
+                cadmpeg_ir::design::parameter::ParameterValue::Number(number) => Some(number.get()),
+                _ => None,
+            });
+            assert!(
+                literal.is_some_and(|read| (read - mm).abs() <= mm * 1e-12),
+                "{text}: {literal:?}"
+            );
+        }
+    }
+
+    #[test]
     fn length_literal_keeps_decimal_and_scientific_boundaries() {
         for (value, expected) in [
             (0.0, "0mm"),

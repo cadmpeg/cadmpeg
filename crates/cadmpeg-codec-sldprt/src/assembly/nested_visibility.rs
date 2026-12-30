@@ -14,13 +14,11 @@ use cadmpeg_core::CodecError;
 use cadmpeg_ir::design::nested_override::NestedOverride;
 use cadmpeg_ir::design::selection::{OccurrencePath, PathStep, StepRef};
 
-use crate::framed_string::read_framed_string;
+use crate::framed_string::{read_framed_string, MARKER as STRING_MARKER};
 use crate::loss::SldprtLossCode;
 
 use super::AssemblyProjection;
 
-/// Marker that opens a framed string.
-const STRING_MARKER: [u8; 3] = [0xff, 0xfe, 0xff];
 /// Marker that opens a class declaration, and one that ends a reference.
 const NEW_CLASS: [u8; 2] = [0xff, 0xff];
 const FOUR_SET: [u8; 4] = [0xff; 4];

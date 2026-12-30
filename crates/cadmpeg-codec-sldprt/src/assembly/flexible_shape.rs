@@ -18,7 +18,7 @@ use cadmpeg_ir::scalar::{FinitePoint3, FiniteVector3, UnitVector3};
 use memchr::memmem;
 use serde::Serialize;
 
-use crate::framed_string::read_framed_string;
+use crate::framed_string::{read_framed_string, MARKER as STRING_MARKER};
 
 use crate::stored::NATIVE_TO_IR;
 
@@ -33,8 +33,6 @@ const MESH_DIRECTORY: &str = "Directory";
 /// What stands between the configuration name and the ordinal in the name of a
 /// shape that an assembly keeps.
 const SHAPE_NAME_INFIX: &str = "-_flexible";
-/// Marker that opens a framed string.
-const STRING_MARKER: [u8; 3] = [0xff, 0xfe, 0xff];
 /// Marker that opens a class declaration.
 const NEW_CLASS: [u8; 2] = [0xff, 0xff];
 /// The bit of an object tag that marks a reference to a declared class.
