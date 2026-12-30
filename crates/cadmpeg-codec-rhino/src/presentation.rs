@@ -22,7 +22,7 @@ use serde::Serialize;
 
 use crate::chunks::{
     checksum_note, chunk_at, kept, long_chunk_at, open_long_chunk, open_versioned_anonymous,
-    warn_checksum, ArchiveVersion, BoundedReader, Chunk, FramingError,
+    require_long, warn_checksum, ArchiveVersion, BoundedReader, Chunk, FramingError,
 };
 use crate::class_wrapper::{
     parse_class_wrapper, parse_class_wrapper_with_userdata, userdata_records,
@@ -1360,12 +1360,13 @@ fn component(
     warnings: &mut Diagnostics,
 ) -> Result<(Component, Range<usize>), FramingError> {
     let chunk = chunk_at(data, reader.position(), reader.end(), archive, false)?;
-    if !matches!(chunk.typecode, MODEL_ATTRIBUTES | ANONYMOUS) || chunk.short() {
+    if !matches!(chunk.typecode, MODEL_ATTRIBUTES | ANONYMOUS) {
         return Err(FramingError::structural(
             reader.position(),
             "model-component attributes are missing",
         ));
     }
+    require_long(&chunk, chunk.typecode)?;
     let mut value = BoundedReader::new(data, chunk.body().start, chunk.body().end)?;
     let version = (value.i32()?, value.i32()?);
     if version.0 != 1 || version.1 < 0 {
@@ -1786,15 +1787,16 @@ fn parse_light_record_attributes(
         .map(|range| parse_attribute_userdata(data, range.clone(), archive, &mut warnings))
         .transpose()?
         .unwrap_or_default();
-    let mut userdata_requires_opaque = false;
-    for descriptor in &attributes_userdata {
-        let Some(descriptor) = descriptor.known() else {
-            userdata_requires_opaque = true;
-            break;
-        };
-        let is_user_string =
-            descriptor.class_uuid == USER_STRING_LIST && descriptor.item_uuid == USER_STRING_LIST;
-        if is_user_string {
+    let mut userdata_requires_opaque = attributes_userdata
+        .iter()
+        .any(|descriptor| descriptor.known().is_none());
+    if !userdata_requires_opaque {
+        for descriptor in userdata_records(
+            &attributes_userdata,
+            USER_STRING_LIST,
+            USER_STRING_LIST,
+            UserdataSource::Any,
+        ) {
             let warnings_before = warnings.len();
             match parse_user_string_list(
                 ctx,
@@ -2076,12 +2078,7 @@ fn texture_array(
     let mut item_ranges = Vec::new();
     for _ in 0..count {
         let object = chunk_at(data, values.position(), values.end(), archive, false)?;
-        if object.short() {
-            return Err(FramingError::structural(
-                values.position(),
-                "texture object is short-framed",
-            ));
-        }
+        require_long(&object, object.typecode)?;
         let class = parse_class_wrapper(
             data,
             object.header_start..object.next_offset(),

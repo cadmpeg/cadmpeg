@@ -3274,7 +3274,11 @@ fn crc_chunk(typecode: u32, body: &[u8]) -> Result<Vec<u8>, CodecError> {
     crc_chunk_with_direct(typecode, body, body)
 }
 
-fn crc_chunk_with_direct(typecode: u32, body: &[u8], direct: &[u8]) -> Result<Vec<u8>, CodecError> {
+pub(crate) fn crc_chunk_with_direct(
+    typecode: u32,
+    body: &[u8],
+    direct: &[u8],
+) -> Result<Vec<u8>, CodecError> {
     let mut payload = body.to_vec();
     payload.extend(crc32fast::hash(direct).to_le_bytes());
     long_chunk(typecode, &payload)

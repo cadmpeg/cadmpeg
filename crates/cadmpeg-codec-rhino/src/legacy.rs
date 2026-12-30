@@ -42,7 +42,9 @@ use crate::brep::{
     LegacyEdgeCurve, RawBrep, RawBrepCarrier, RawBrepFace, RawBrepLoop, RawBrepTrim, RawLoopKind,
     RawTrimIso, RawTrimKind, ValidatedRawBrep,
 };
-use crate::chunks::{chunk_at, parse_header, ArchiveVersion, BoundedReader, FramingError};
+use crate::chunks::{
+    chunk_at, parse_header, require_long, ArchiveVersion, BoundedReader, FramingError,
+};
 use crate::container::{framing_error, give_up_part, V1_RECORD_PART};
 use crate::curves::DecodedGeometry;
 use crate::decode::unplaced::{object_body_ids, push_wire_body, Wire};
@@ -2524,9 +2526,7 @@ pub(crate) fn decode_v1(
         .map_err(|error| malformed(&error))?;
     let comment_missing = comment.typecode != TCODE_COMMENT;
     if !comment_missing {
-        if comment.short() {
-            return Err(CodecError::Malformed("V1 comment chunk is short".into()));
-        }
+        require_long(&comment, TCODE_COMMENT).map_err(|error| malformed(&error))?;
         offset = comment.next_offset();
     }
 

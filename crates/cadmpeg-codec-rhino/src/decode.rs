@@ -86,11 +86,9 @@ impl From<cadmpeg_core::CodecError> for CandidateError {
 
 impl From<crate::geometry_error::GeometryError> for CandidateError {
     fn from(error: crate::geometry_error::GeometryError) -> Self {
-        match error {
-            crate::geometry_error::GeometryError::Codec(error @ CodecError::ResourceLimit(_)) => {
-                Self::Codec(error)
-            }
-            error => Self::Admission(error.to_string()),
+        match error.unless_limit() {
+            Err(error) => Self::Codec(error),
+            Ok(error) => Self::Admission(error.to_string()),
         }
     }
 }
@@ -1027,12 +1025,7 @@ impl<'a> DecodeContext<'a> {
             &mut hatch,
         ) {
             for error in errors {
-                if let crate::geometry_error::GeometryError::Codec(
-                    error @ CodecError::ResourceLimit(_),
-                ) = error
-                {
-                    return Err(error);
-                }
+                let error = error.unless_limit()?;
                 self.scan_coded_warning(
                     source_order,
                     Some(RhinoLossCode::ObjectDecodeDiagnostic),
@@ -1133,10 +1126,8 @@ impl<'a> DecodeContext<'a> {
     ) -> Result<Option<T>, cadmpeg_core::CodecError> {
         match decoded {
             Ok(value) => return Ok(Some(value)),
-            Err(crate::geometry_error::GeometryError::Codec(
-                error @ CodecError::ResourceLimit(_),
-            )) => return Err(error),
             Err(error) => {
+                let error = error.unless_limit()?;
                 self.mark_failed(
                     source_order,
                     error.cause(),
@@ -3349,10 +3340,8 @@ impl<'a> DecodeContext<'a> {
                     }
                 }
             }
-            Err(crate::geometry_error::GeometryError::Codec(
-                error @ CodecError::ResourceLimit(_),
-            )) => return Err(error),
             Err(error) => {
+                let error = error.unless_limit()?;
                 self.mark_failed(
                     source_order,
                     error.cause(),

@@ -2585,9 +2585,12 @@ fn parse_layer(
                 RenderingAttributesKind::Layer,
                 warnings,
             )
-            .map_err(|error| match error {
-                FramingError::Resource(_) => error,
-                other => FramingError::structural(reader.position(), format!("rendering: {other}")),
+            .map_err(|error| {
+                if crate::loss::PartError::is_limit(&error) {
+                    error
+                } else {
+                    FramingError::structural(reader.position(), format!("rendering: {error}"))
+                }
             })?,
         )
     } else {

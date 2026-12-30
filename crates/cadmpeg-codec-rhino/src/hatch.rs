@@ -17,7 +17,7 @@ use crate::class_wrapper::{
 use crate::curves::DecodedGeometry;
 use crate::decoded_curve::DecodedCurve;
 use crate::geometry_error::GeometryError;
-use crate::settings::{scaled_coordinate, MillimeterScale, Plane};
+use crate::settings::{scaled_framing_coordinate, MillimeterScale, Plane};
 use crate::wire::Uuid;
 use cadmpeg_core::decode::collect::ExactVec;
 use cadmpeg_ir::scalar::{FiniteReal, PositiveReal};
@@ -234,21 +234,11 @@ pub(crate) fn decode(
         warnings.append(&mut loop_warnings);
     }
     let basepoint = if minor >= 2 {
-        let offset = body.position();
-        Some([
-            scaled_coordinate(body.req_f64_le()?, scale).map_err(|unscaled| {
-                unscaled.charge(GeometryError::malformed(
-                    offset,
-                    "scaled hatch basepoint is invalid",
-                ))
-            })?,
-            scaled_coordinate(body.req_f64_le()?, scale).map_err(|unscaled| {
-                unscaled.charge(GeometryError::malformed(
-                    offset,
-                    "scaled hatch basepoint is invalid",
-                ))
-            })?,
-        ])
+        let x_offset = body.position();
+        let x = scaled_framing_coordinate(body.req_f64_le()?, scale, x_offset, "hatch basepoint")?;
+        let y_offset = body.position();
+        let y = scaled_framing_coordinate(body.req_f64_le()?, scale, y_offset, "hatch basepoint")?;
+        Some([x, y])
     } else {
         None
     };

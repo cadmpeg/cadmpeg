@@ -13,8 +13,8 @@ use cadmpeg_ir::transform::Transform;
 use serde::{ser::SerializeStruct, Serialize};
 
 use crate::chunks::{
-    chunk_at, kept, long_chunk_at, open_versioned_anonymous, warn_checksum, ArchiveVersion,
-    BoundedReader, FramingError,
+    chunk_at, kept, long_chunk_at, open_versioned_anonymous, require_long, warn_checksum,
+    ArchiveVersion, BoundedReader, FramingError,
 };
 use crate::class_wrapper::{
     parse_class_wrapper_with_userdata, userdata_records, ClassUserdata, UserdataDescriptor,
@@ -570,12 +570,7 @@ fn skip_object_array(
 
     for _ in 0..count {
         let chunk = chunk_at(data, reader.position(), reader.end(), archive, false)?;
-        if chunk.short() {
-            return Err(FramingError::structural(
-                reader.position(),
-                "object array item is short-framed",
-            ));
-        }
+        require_long(&chunk, chunk.typecode)?;
         ranges.push(chunk.range());
         reader.advance_past(&chunk)?;
     }
@@ -624,12 +619,7 @@ fn reference_settings<'a>(
                 archive,
                 false,
             )?;
-            if parent.short() {
-                return Err(FramingError::structural(
-                    implementation_payload.position(),
-                    "reference parent layer is short-framed",
-                ));
-            }
+            require_long(&parent, parent.typecode)?;
 
             children.push(parent.range());
             implementation_payload.advance_past(&parent)?;

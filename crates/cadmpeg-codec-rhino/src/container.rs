@@ -22,9 +22,10 @@ use cadmpeg_ir::ContainerSummary;
 use cadmpeg_ir::SourceMeta;
 
 use crate::chunks::{
-    checksum_note, checksum_note_ranges, chunk_at, long_chunk_at, parse_header, require_short_zero,
-    validate_eof, visit_children_through_class_end, ArchiveVersion, BoundedReader, FramingError,
-    CHECKSUM_CHILD_CAP, TCODE_CRC, TCODE_ENDOFFILE, TCODE_ENDOFTABLE, TCODE_SHORT,
+    checksum_note, checksum_note_ranges, chunk_at, long_chunk_at, parse_header, require_long,
+    require_short_zero, validate_eof, visit_children_through_class_end, ArchiveVersion,
+    BoundedReader, FramingError, CHECKSUM_CHILD_CAP, TCODE_CRC, TCODE_ENDOFFILE, TCODE_ENDOFTABLE,
+    TCODE_SHORT,
 };
 use crate::instances::{parse_definitions, DefinitionScan};
 use crate::layout::file_header;
@@ -619,12 +620,7 @@ fn user_table_uuid_checksum_children(
 
     let start = reader.position();
     let child = chunk_at(data, start, reader.end(), archive, false)?;
-    if child.short() {
-        return Err(FramingError::structural(
-            start,
-            "user-table record header must be a long chunk",
-        ));
-    }
+    require_long(&child, child.typecode)?;
     Ok(vec![child.range()])
 }
 
@@ -850,11 +846,7 @@ fn first_writer_version(
             return Ok(None);
         }
         if table_base(chunk.typecode) == TCODE_PROPERTIES {
-            if chunk.short() {
-                return Err(CodecError::malformed(
-                    "properties table must use long framing",
-                ));
-            }
+            require_long(&chunk, chunk.typecode).map_err(framing_error)?;
             let mut value = None;
             let mut child_offset = chunk.body().start;
             while child_offset < chunk.body().end {
@@ -968,11 +960,7 @@ fn scan_with_record_limit<'a>(
             TCODE_OBJECTS => saw_objects = true,
             _ => {}
         }
-        if chunk.short() {
-            return Err(CodecError::Malformed(
-                "table chunks must use long framing".to_string(),
-            ));
-        }
+        require_long(&chunk, chunk.typecode).map_err(framing_error)?;
         if matches!(
             table_base(chunk.typecode),
             TCODE_PROPERTIES | TCODE_SETTINGS
