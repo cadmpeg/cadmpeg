@@ -6,12 +6,15 @@
 use std::f64::consts::TAU;
 
 use cadmpeg_ir::design::regions::chains::Link;
+use cadmpeg_ir::geometry::nurbs::crossings::MAX_PAIR_EVALS;
 use cadmpeg_ir::math::portable::Portable;
+use cadmpeg_ir::numeric::planar::segment::counterclockwise_sweep;
 use cadmpeg_ir::report::loss::LossNote;
+use cadmpeg_ir::scalar::{Angle, FinitePoint2};
 
 use super::open_side::OpenProfile;
 use super::{
-    chord_points, height_gap, limit_height, FrameValue, Length, Limit, LinearForm, PlanarCurve,
+    height_gap, limit_height, FrameValue, Length, Limit, LinearForm, PlanarCurve, PlanarSpans,
     Point2, Profile, Span, Vector3, EPS_LIMIT_DISTANCE, EPS_LIMIT_PARALLEL,
 };
 use crate::loss::SolidEdgeLossCode;
@@ -61,16 +64,43 @@ impl Ray {
         [dot(self.along, to), cross(self.along, to)]
     }
 
+    /// Whether the ray meets `curve` past its own start. A curve that does not
+    /// settle this counts as met.
     fn meets_curve(&self, curve: &PlanarCurve) -> bool {
-        let places = chord_points(curve)
-            .into_iter()
-            .map(|point| self.place(point))
-            .collect::<Vec<_>>();
-        let touches = places
-            .iter()
-            .any(|[along, left]| *along > EPS_LIMIT_DISTANCE && left.abs() <= EPS_LIMIT_DISTANCE);
-        let mut chords = places.iter().zip(places.iter().skip(1));
-        touches || chords.any(|(from, to)| crosses_ahead(*from, *to))
+        let start = [self.from.u, self.from.v];
+        let along = LinearForm {
+            constant: -dot(self.along, start),
+            slope: self.along,
+        };
+        let left = LinearForm::left_of(self.from, self.along);
+        let (Some([_, reach]), Some([low, high])) = (along.range(curve), left.range(curve)) else {
+            return true;
+        };
+        if reach <= EPS_LIMIT_DISTANCE || low > EPS_LIMIT_DISTANCE || high < -EPS_LIMIT_DISTANCE {
+            return false;
+        }
+        if let PlanarCurve::Line { start, end } = curve {
+            let [from, to] = [start, end].map(|end| self.place(end.get()));
+            return is_ahead(from) || is_ahead(to) || crosses_ahead(from, to);
+        }
+        // Past `reach` no point of the curve remains; the margin keeps a
+        // contact there inside the segment.
+        let far = 2.0 * reach;
+        let ahead = Point2::new(
+            self.from.u + far * self.along[0],
+            self.from.v + far * self.along[1],
+        );
+        let mut work = MAX_PAIR_EVALS;
+        curve_spans(curve)
+            .zip(PlanarSpans::of_line(self.from, ahead))
+            .and_then(|(curve, ray)| {
+                curve.crossings(None, &ray, None, EPS_LIMIT_DISTANCE, &mut work)
+            })
+            .is_none_or(|points| {
+                points
+                    .into_iter()
+                    .any(|point| self.place(point)[0] > EPS_LIMIT_DISTANCE)
+            })
     }
 
     fn meets(&self, other: &Self) -> bool {
@@ -85,6 +115,34 @@ impl Ray {
     }
 }
 
+/// Whether a [`Ray::place`] value lies on the ray past its start.
+fn is_ahead([along, left]: [f64; 2]) -> bool {
+    along > EPS_LIMIT_DISTANCE && left.abs() <= EPS_LIMIT_DISTANCE
+}
+
+/// The exact Bezier pieces of an arc, an elliptical arc or a spline.
+fn curve_spans(curve: &PlanarCurve) -> Option<PlanarSpans> {
+    let (center, [start, end]) = match curve {
+        PlanarCurve::Nurbs(spline) => return PlanarSpans::build(spline),
+        PlanarCurve::Arc {
+            center, start, end, ..
+        } => (center, [*start, *end]),
+        PlanarCurve::Ellipse {
+            center,
+            range: Some(range),
+            ..
+        } => (center, *range),
+        _ => return None,
+    };
+    let [start, end] = [start, end].map(Angle::get);
+    let turn = [start, start + counterclockwise_sweep(start, end)];
+    PlanarSpans::of_ellipse(center.get(), turn, |angle| {
+        curve
+            .conic_point(angle)
+            .map_or(Point2::new(f64::NAN, f64::NAN), FinitePoint2::get)
+    })
+}
+
 /// Whether a chord between two [`Ray::place`] values crosses the ray.
 fn crosses_ahead([along, left]: [f64; 2], [next_along, next_left]: [f64; 2]) -> bool {
     left * next_left < 0.0
@@ -96,7 +154,7 @@ fn crosses_ahead([along, left]: [f64; 2], [next_along, next_left]: [f64; 2]) -> 
 pub(super) struct OpenChain {
     pub(super) frame: Option<FrameValue>,
     /// The extensions past the start and the end of the walk. `None` where one
-    /// is not settled, or where the extended chain meets itself.
+    /// is not settled, or where one meets the chain or the other extension.
     rays: Option<[Ray; 2]>,
 }
 
@@ -128,10 +186,13 @@ impl OpenChain {
     /// enters it, it lies on one side of the chain, the side that holds the
     /// direction `down` far from the chain.
     fn keeps_sign(&self, gap: LinearForm, right: bool) -> bool {
+        let rate = steepness(gap);
+        if rate <= EPS_LIMIT_PARALLEL {
+            return true;
+        }
         let Some([start, end]) = self.rays else {
             return false;
         };
-        let rate = steepness(gap);
         let down = gap.slope.map(|slope| -slope / rate);
         if [start, end]
             .iter()
@@ -202,3 +263,6 @@ pub(super) fn assumed_over_region(
         ))
     })
 }
+
+#[cfg(test)]
+mod tests;

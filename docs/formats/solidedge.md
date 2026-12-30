@@ -1622,11 +1622,14 @@ conditions are true for each open chain:
 
 - The two ends of the chain are lines. A line extends along itself. The
   extension of an arc, an elliptical arc or a spline is not settled (DR-4247).
-- The extended chain does not meet itself.
+- Neither extension meets the chain or the other extension.
 - Neither extension enters the half-plane.
 - The half-plane is not on the side of the chain that the feature uses. A side
   that does not read, or that charges
   `feature.open-profile-side-assumed`, counts as both sides.
+
+Each chain uses the line in its own profile plane. Planes whose height
+difference does not change in that plane do not cross in it.
 
 When a condition is false, the decoder keeps the order of the curves as an
 assumption and charges `feature.limit-order-assumed`.
