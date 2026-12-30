@@ -1325,6 +1325,8 @@ pub(crate) mod paramesh_operation_member_prefix {
 ///
 /// Spec §3.1. Record length 36 B.
 pub(crate) mod inline_mesh_scope {
+    /// Offset of `prefix_flag` (`u8`). Spec §3.1.
+    pub(crate) const PREFIX_FLAG: usize = 20;
     /// Offset of `mesh_count` (`u32`, little-endian). Spec §3.1.
     pub(crate) const MESH_COUNT: usize = 21;
     /// Offset of `mesh_reference` (`bytes[11]`). Spec §3.1.
@@ -1339,6 +1341,8 @@ pub(crate) mod inline_mesh_record {
     pub(crate) const LEN: usize = 113;
     /// Offset of `scope_reference` (`bytes[11]`). Spec §3.1.
     pub(crate) const SCOPE_REFERENCE: usize = 77;
+    /// Offset of `placement_is_identity` (`u8`). Spec §3.1.
+    pub(crate) const PLACEMENT_IS_IDENTITY: usize = 88;
     /// Offset of `coordinate_count` (`u32`, little-endian). Spec §3.1.
     pub(crate) const COORDINATE_COUNT: usize = 109;
 }
