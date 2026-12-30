@@ -27,20 +27,6 @@ pub(super) fn check_drawings(ids: &ModelIndex<'_>, findings: &mut Vec<Finding>) 
     let cyclic: BTreeSet<&str> = cyclic.members().collect();
     for drawing in &ir.model.drawings {
         let id = drawing.id.as_str();
-        for asset in &drawing.assets {
-            if ids.assets(asset.as_str(), StandardIndex).is_none() {
-                super::record_missing(
-                    findings,
-                    Check::ReferentialIntegrity,
-                    id,
-                    asset.as_str(),
-                    cadmpeg_ir::rule!(
-                        "drawings.asset-unresolved",
-                        "drawing asset {asset} names no asset"
-                    ),
-                );
-            }
-        }
         let mut error = |message: cadmpeg_ir::report::check::Ruled<'_>| {
             record_finding(
                 findings,
