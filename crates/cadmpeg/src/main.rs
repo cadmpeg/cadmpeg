@@ -310,9 +310,10 @@ struct WriteArgs {
     missing_states: MissingStates,
     /// Add the physical records that a simulation needs and the source does
     /// not state: a rigid body with its mass and inertia for each part, a
-    /// convex collider for each body, a joint to the world for each grounded
-    /// part, an articulation for the parts that joints connect, and a
-    /// physics scene. The decode then reads the whole source.
+    /// convex collider for each body, the joint that the mates between two
+    /// parts leave, a joint to the world for each grounded part, an
+    /// articulation for the parts that joints connect, and a physics scene.
+    /// The decode then reads the whole source.
     #[arg(long, help_heading = "Simulation")]
     simulation: bool,
     /// The density in kg/m³ of a body that states none, finite and positive.

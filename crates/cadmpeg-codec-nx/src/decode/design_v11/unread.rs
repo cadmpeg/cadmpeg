@@ -46,7 +46,8 @@ pub(super) struct Unread<'a> {
     unresolved: Labels<'a>,
     incomplete: Labels<'a>,
     sketch_entities: usize,
-    sketches: usize,
+    sketches_without_constraints: usize,
+    sketches_partly_read: usize,
 }
 
 impl<'a> Unread<'a> {
@@ -62,8 +63,16 @@ impl<'a> Unread<'a> {
             _ => {}
         }
         if let Definition::Sketch(sketch) = &operation.definition {
-            if let Some(next) = self.sketches.checked_add(1_usize) {
-                self.sketches = next;
+            let has_unread = !sketch.constraint_list_decoded || sketch.unread_constraint_count != 0;
+            if has_unread {
+                let target = if sketch.constraints.is_empty() {
+                    &mut self.sketches_without_constraints
+                } else {
+                    &mut self.sketches_partly_read
+                };
+                if let Some(next) = target.checked_add(1_usize) {
+                    *target = next;
+                }
             }
             let entity_count = sketch
                 .entities
@@ -148,11 +157,23 @@ impl<'a> Unread<'a> {
                 self.sketch_entities
             )));
         }
-        if self.sketches != 0 {
-            losses.push(NxLossCode::SketchConstraintsUnread.note(format!(
-                "The decoder reads no constraint and no dimension of the {} NX sketch(es).",
-                self.sketches
-            )));
+        match (self.sketches_without_constraints, self.sketches_partly_read) {
+            (0, 0) => {}
+            (unread, 0) => {
+                losses.push(NxLossCode::SketchConstraintsUnread.note(format!(
+                    "The decoder reads no constraint and no dimension of the {unread} NX sketch(es)."
+                )));
+            }
+            (0, partial) => {
+                losses.push(NxLossCode::SketchConstraintsUnread.note(format!(
+                    "The decoder does not read every constraint or dimension of the {partial} NX sketch(es)."
+                )));
+            }
+            (unread, partial) => {
+                losses.push(NxLossCode::SketchConstraintsUnread.note(format!(
+                    "The decoder reads no constraint and no dimension of {unread} NX sketch(es) and does not read every constraint or dimension of {partial} NX sketch(es)."
+                )));
+            }
         }
     }
 }

@@ -23,10 +23,13 @@
 //! a slice of one findings allowance; an item whose slice runs out gives no finding, and
 //! one [`Check::MeasurementIncomplete`] info finding states how many faces
 //! and bodies the pass did not check.
+
 //!
 //! A body that a declared measure covers is measured first, under a second
 //! allowance, for its row. The pass reads those results and measures only
 //! what that work did not finish.
+
+#![cfg_attr(not(test), deny(clippy::arithmetic_side_effects))]
 
 use crate::FastMap;
 use std::collections::{BTreeMap, BTreeSet};
@@ -147,7 +150,9 @@ impl<'ir> MeasureSession<'_, 'ir> {
                 continue;
             }
             if !measured.finished(owners, id) {
-                unchecked_bodies += 1;
+                if let Some(next) = unchecked_bodies.checked_add(1_usize) {
+                    unchecked_bodies = next;
+                }
                 continue;
             }
             if let Some(conflict) = bodies.volume_conflict(body) {
@@ -224,7 +229,7 @@ impl<'ir> MeasureSession<'_, 'ir> {
                 },
             },
             |start, end| {
-                let mut out = Vec::with_capacity(end - start);
+                let mut out = Vec::with_capacity(end.checked_sub(start)?);
                 for face in &faces[start..end] {
                     let local_pass = PassAllowance::with_limits(face_limit, face_limit, edge_limit);
                     let slice = local_pass.face_slice();

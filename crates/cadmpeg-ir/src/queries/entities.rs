@@ -2,6 +2,7 @@
 //! States as records: the extent of a current state, an evaluation's state
 //! resolved through its chain of bases, and a delta composed with its base's
 //! (§5.4, §5.5).
+#![cfg_attr(not(test), deny(clippy::arithmetic_side_effects))]
 
 use std::borrow::Cow;
 use std::collections::{BTreeMap, BTreeSet, HashSet};
@@ -431,7 +432,10 @@ pub(super) fn walk_reach<E>(
     let mut visited: Vec<u64> = std::iter::repeat_n(0_u64, count.div_ceil(64)).collect();
     let mut stack = Vec::new();
     let mark_and_push = |slot: u32, visited: &mut [u64], stack: &mut Vec<u32>| {
-        let local = cadmpeg_core::decode::index_from_u32(slot - base);
+        let Some(delta) = slot.checked_sub(base) else {
+            return;
+        };
+        let local = cadmpeg_core::decode::index_from_u32(delta);
         let word = local >> 6;
         let mask = 1_u64 << (local & 63);
         if (visited[word] & mask) == 0 {
@@ -493,7 +497,9 @@ fn build_reach_index<'t>(
         let mut replaced_raw: Vec<(u32, &'t str)> = Vec::new();
         let mut hashed = 0_usize;
         let mut index = |id: &'t str, record: &'t (dyn Reaching + Sync)| -> Result<(), EditError> {
-            hashed += 1;
+            hashed = hashed
+                .checked_add(1_usize)
+                .ok_or_else(|| malformed("topology hash count overflow"))?;
             let entry = Indexed {
                 record,
                 parent: record.parent(),
@@ -542,16 +548,29 @@ fn build_reach_index<'t>(
     topology_arenas!(collect_raw);
     let raw_len = raw.len();
     let chunk_count = workers.min(raw_len.div_ceil(4_096)).max(1);
-    let chunk_len = raw_len.div_ceil(chunk_count);
+    let chunk_len = if raw_len == 0 {
+        1_usize
+    } else {
+        raw_len
+            .checked_sub(1_usize)
+            .and_then(|n| n.checked_div(chunk_count))
+            .and_then(|n| n.checked_add(1_usize))
+            .ok_or_else(|| malformed("topology chunk size overflow"))?
+    };
     let schedule = Schedule::at_once(workers);
     let hashed_chunks = schedule.map(chunk_count, |c| {
-        let start = c * chunk_len;
-        let end = (start + chunk_len).min(raw_len);
+        let start = c.checked_mul(chunk_len).unwrap_or(raw_len);
+        let end = start
+            .checked_add(chunk_len)
+            .map_or(raw_len, |end| end.min(raw_len));
         let mut buckets: [Vec<ReachHashedEntry<'t>>; INDEX_SHARDS] =
             std::array::from_fn(|_| Vec::new());
         if start < end {
             for (offset, &(id, _)) in raw[start..end].iter().enumerate() {
-                if let Ok(rec_idx) = u32::try_from(start + offset) {
+                if let Some(rec_idx) = start
+                    .checked_add(offset)
+                    .and_then(|n| u32::try_from(n).ok())
+                {
                     let hash = crate::index::identities::hash_str(id);
                     buckets[index_shard(hash)].push((rec_idx, id, hash));
                 }
@@ -665,10 +684,12 @@ fn build_reach_index<'t>(
 
 impl<'t> ReachGraph<'t> {
     fn new(topology: &'t Topology) -> Result<Self, EditError> {
-        let mut count = 0usize;
+        let mut count = 0_usize;
         macro_rules! count {
             ($($field:ident $arm:ident),*) => {
-                $(count += topology.$field.len();)*
+                $(count = count
+                    .checked_add(topology.$field.len())
+                    .ok_or_else(|| malformed("topology exceeds dense index capacity"))?;)*
             };
         }
         topology_arenas!(count);
@@ -689,37 +710,61 @@ impl<'t> ReachGraph<'t> {
             }
         }
 
-        let child_total = topology.regions.len()
-            + topology.shells.len()
-            + topology.faces.len()
-            + topology.loops.len()
-            + topology.coedges.len();
+        let child_total = topology
+            .regions
+            .len()
+            .checked_add(topology.shells.len())
+            .and_then(|n| n.checked_add(topology.faces.len()))
+            .and_then(|n| n.checked_add(topology.loops.len()))
+            .and_then(|n| n.checked_add(topology.coedges.len()))
+            .ok_or_else(|| malformed("topology child count overflow"))?;
         let mut head: Vec<u32> = std::iter::repeat_n(u32::MAX, num_slots).collect();
         let mut next = Vec::with_capacity(child_total);
         let mut child_slots = Vec::with_capacity(child_total);
         let regions_start = topology.bodies.len();
-        let shells_start = regions_start + topology.regions.len();
-        let faces_start = shells_start + topology.shells.len();
-        let loops_start = faces_start + topology.faces.len();
-        let coedges_start = loops_start + topology.loops.len();
+        let shells_start = regions_start
+            .checked_add(topology.regions.len())
+            .ok_or_else(|| malformed("topology shell offset overflow"))?;
+        let faces_start = shells_start
+            .checked_add(topology.shells.len())
+            .ok_or_else(|| malformed("topology face offset overflow"))?;
+        let loops_start = faces_start
+            .checked_add(topology.faces.len())
+            .ok_or_else(|| malformed("topology loop offset overflow"))?;
+        let coedges_start = loops_start
+            .checked_add(topology.loops.len())
+            .ok_or_else(|| malformed("topology coedge offset overflow"))?;
         macro_rules! adopt {
             ($arena:ident, $parent:ident, $start:expr) => {
                 let len = topology.$arena.len();
                 let start = $start;
-                hashed += len;
+                hashed = hashed
+                    .checked_add(len)
+                    .ok_or_else(|| malformed("topology hash count overflow"))?;
                 if workers >= 2 && len >= 8_192 {
-                    let chunk_len = len.div_ceil(workers);
+                    let chunk_len = len
+                        .checked_sub(1_usize)
+                        .and_then(|last| last.checked_div(workers))
+                        .and_then(|q| q.checked_add(1_usize))
+                        .ok_or_else(|| malformed("topology chunk length overflow"))?;
                     let pairs = Schedule::at_once(workers).map(workers, |w| {
-                        let c_start = w * chunk_len;
-                        let c_end = (c_start + chunk_len).min(len);
+                        let c_start = w.checked_mul(chunk_len).map_or(len, |s| s);
+                        let c_end = c_start
+                            .checked_add(chunk_len)
+                            .map_or(len, |end| end.min(len));
                         let mut local = Vec::new();
-                        if c_start < c_end {
-                            local.reserve(c_end - c_start);
+                        if let Some(cap) = c_end.checked_sub(c_start).filter(|&cap| cap > 0) {
+                            local.reserve(cap);
                             for (offset, record) in
                                 topology.$arena[c_start..c_end].iter().enumerate()
                             {
                                 if let Some(&p_slot) = slots.get(record.$parent.as_str()) {
-                                    local.push((record_slots[start + c_start + offset], p_slot));
+                                    if let Some(slot_idx) = start
+                                        .checked_add(c_start)
+                                        .and_then(|base| base.checked_add(offset))
+                                    {
+                                        local.push((record_slots[slot_idx], p_slot));
+                                    }
                                 }
                             }
                         }
@@ -738,7 +783,10 @@ impl<'t> ReachGraph<'t> {
                     }
                 } else {
                     for (offset, record) in topology.$arena.iter().enumerate() {
-                        let c_slot = record_slots[start + offset];
+                        let slot_idx = start
+                            .checked_add(offset)
+                            .ok_or_else(|| malformed("topology slot offset overflow"))?;
+                        let c_slot = record_slots[slot_idx];
                         if let Some(&p_slot) = slots.get(record.$parent.as_str()) {
                             let p_idx = usize::try_from(p_slot)
                                 .map_err(|_| malformed("dense index out of range"))?;
@@ -790,7 +838,9 @@ impl<'t> ReachGraph<'t> {
             let mut frontier: Vec<u32> = Vec::new();
             let mut reached: Vec<u32> = Vec::new();
             for body in bodies {
-                hashed += 1;
+                hashed = hashed
+                    .checked_add(1_usize)
+                    .ok_or_else(|| malformed("topology hash count overflow"))?;
                 if let Some(&slot) = slots.get(body.as_str()) {
                     let idx =
                         usize::try_from(slot).map_err(|_| malformed("dense index out of range"))?;
@@ -846,12 +896,26 @@ impl<'t> ReachGraph<'t> {
                     reached.extend_from_slice(&next_frontier);
                     frontier = next_frontier;
                 } else {
-                    let chunk_len = frontier.len().div_ceil(workers);
-                    let active_workers = frontier.len().div_ceil(chunk_len);
+                    let chunk_len = frontier
+                        .len()
+                        .checked_sub(1_usize)
+                        .and_then(|last| last.checked_div(workers))
+                        .and_then(|q| q.checked_add(1_usize))
+                        .ok_or_else(|| malformed("frontier chunk length overflow"))?;
+                    let active_workers = frontier
+                        .len()
+                        .checked_sub(1_usize)
+                        .and_then(|last| last.checked_div(chunk_len))
+                        .and_then(|q| q.checked_add(1_usize))
+                        .ok_or_else(|| malformed("active worker count overflow"))?;
                     let chunks: Vec<Result<Vec<u32>, EditError>> =
                         Schedule::at_once(workers).map(active_workers, |w| {
-                            let start = w * chunk_len;
-                            let end = (start + chunk_len).min(frontier.len());
+                            let start = w
+                                .checked_mul(chunk_len)
+                                .ok_or_else(|| malformed("frontier chunk start overflow"))?;
+                            let end = start
+                                .checked_add(chunk_len)
+                                .map_or(frontier.len(), |end| end.min(frontier.len()));
                             let arena = cadmpeg_core::decode::DecodeArena::new();
                             let policy = cadmpeg_core::decode::DecodePolicy::default();
                             let (ctx, _) = DecodeContext::from_root_bytes(&[], &arena, &policy)
@@ -914,7 +978,9 @@ impl<'t> ReachGraph<'t> {
         let mut hashed = 0_usize;
         let mut seeds = Vec::new();
         for body in bodies {
-            hashed += 1;
+            hashed = hashed
+                .checked_add(1_usize)
+                .ok_or_else(|| malformed("topology hash count overflow"))?;
             if let Some(&slot) = slots.get(body.as_str()) {
                 seeds.push(slot);
             }
@@ -960,10 +1026,12 @@ fn reach_in_blocks<'t>(
     block: usize,
 ) -> Result<Reach<'t>, EditError> {
     if bodies.is_empty() {
-        let mut count = 0usize;
+        let mut count = 0_usize;
         macro_rules! count {
             ($($field:ident $arm:ident),*) => {
-                $(count += topology.$field.len();)*
+                $(count = count
+                    .checked_add(topology.$field.len())
+                    .ok_or_else(|| malformed("topology exceeds dense index capacity"))?;)*
             };
         }
         topology_arenas!(count);
@@ -980,7 +1048,10 @@ fn reach_in_blocks<'t>(
         return Ok(Reach {
             whole: walked.reached.len() == num_slots,
             visited: walked.visited,
-            hashed: graph.hashed + walked.hashed,
+            hashed: graph
+                .hashed
+                .checked_add(walked.hashed)
+                .ok_or_else(|| malformed("topology hash count overflow"))?,
             slots: graph.slots,
             ids: graph.ids,
             record_slots: graph.record_slots,
@@ -1002,7 +1073,9 @@ fn reach_in_blocks<'t>(
     let mut visited: Vec<u64> = std::iter::repeat_n(0_u64, num_slots.div_ceil(64)).collect();
     let mut stack: Vec<u32> = Vec::with_capacity(bodies.len());
     for body in bodies {
-        hashed += 1;
+        hashed = hashed
+            .checked_add(1_usize)
+            .ok_or_else(|| malformed("topology hash count overflow"))?;
         if let Some(&slot) = slots.get(body.as_str()) {
             stack.push(slot);
         }
@@ -1012,8 +1085,13 @@ fn reach_in_blocks<'t>(
     let blocks = indexed
         .chunks(block)
         .enumerate()
-        .map(|(chunk_idx, slice)| (chunk_idx * block, slice))
-        .collect::<Vec<_>>();
+        .map(|(chunk_idx, slice)| {
+            chunk_idx
+                .checked_mul(block)
+                .map(|start| (start, slice))
+                .ok_or_else(|| malformed("block start offset overflow"))
+        })
+        .collect::<Result<Vec<_>, _>>()?;
     let named = |(block_start, slice): (usize, &[Indexed<'t>])| -> Named {
         let arena = cadmpeg_core::decode::DecodeArena::new();
         let policy = cadmpeg_core::decode::DecodePolicy::default();
@@ -1023,7 +1101,10 @@ fn reach_in_blocks<'t>(
         let mut names = Vec::new();
         let mut failed = Vec::new();
         for (at, Indexed { record, parent }) in slice.iter().enumerate() {
-            let my_slot = cadmpeg_core::decode::id_from_index(block_start + at)
+            let slot_index = block_start
+                .checked_add(at)
+                .ok_or_else(|| CodecError::malformed("dense index exceeds u32"))?;
+            let my_slot = cadmpeg_core::decode::id_from_index(slot_index)
                 .ok_or_else(|| CodecError::malformed("dense index exceeds u32"))?;
             let visited = record.names(&ctx, &mut |text| {
                 if *parent == Some(text) {
@@ -1067,9 +1148,16 @@ fn reach_in_blocks<'t>(
             continue;
         }
         visited[word] |= mask;
-        reached_count += 1;
-        let blk = &named[idx / block];
-        let at = idx % block;
+        reached_count = reached_count
+            .checked_add(1_usize)
+            .ok_or_else(|| malformed("reached record count overflow"))?;
+        let blk_idx = idx
+            .checked_div(block)
+            .ok_or_else(|| malformed("dense block size is zero"))?;
+        let at = idx
+            .checked_rem(block)
+            .ok_or_else(|| malformed("dense block size is zero"))?;
+        let blk = &named[blk_idx];
         if !blk.failed.is_empty() {
             if let Some((_, error)) = blk.failed.iter().find(|(failed, _)| *failed == at) {
                 return Err(malformed(error));
@@ -1106,15 +1194,18 @@ type Named = Result<NamedBlock, CodecError>;
 
 fn select_records(topology: &Topology, record_slots: &[u32], visited: &[u64]) -> Topology {
     let mut selected = Topology::default();
-    let mut offset = 0usize;
+    let mut offset = 0_usize;
     macro_rules! copy {
         ($($field:ident $arm:ident),*) => {
             $(
                 let len = topology.$field.len();
-                let Some(arena_slots) = record_slots.get(offset..offset + len) else {
+                let Some(end) = offset.checked_add(len) else {
                     return selected;
                 };
-                offset += len;
+                let Some(arena_slots) = record_slots.get(offset..end) else {
+                    return selected;
+                };
+                offset = end;
                 selected.$field = topology.$field
                     .iter()
                     .zip(arena_slots)
@@ -1361,18 +1452,24 @@ fn select_records_with_map(
 ) -> (Topology, Box<[Vec<usize>; TopologyArena::COUNT]>) {
     let mut selected = Topology::default();
     let mut map = empty_local_to_global();
-    let mut offset = 0usize;
-    let mut arena_idx = 0usize;
+    let mut offset = 0_usize;
+    let mut arena_idx = 0_usize;
     macro_rules! copy {
         ($($field:ident $arm:ident),*) => {
             $(
                 let len = topology.$field.len();
-                let Some(arena_slots) = record_slots.get(offset..offset + len) else {
+                let Some(end) = offset.checked_add(len) else {
                     return (selected, map);
                 };
-                offset += len;
+                let Some(arena_slots) = record_slots.get(offset..end) else {
+                    return (selected, map);
+                };
+                offset = end;
                 let arena_map = &mut map[arena_idx];
-                arena_idx += 1;
+                let Some(next_arena_idx) = arena_idx.checked_add(1_usize) else {
+                    return (selected, map);
+                };
+                arena_idx = next_arena_idx;
                 selected.$field = topology.$field
                     .iter()
                     .enumerate()
@@ -1473,12 +1570,22 @@ impl<'t> Reach<'t> {
         for (word_idx, &word) in self.visited.iter().enumerate() {
             let mut bits = word;
             while bits != 0 {
-                let tz = usize::try_from(bits.trailing_zeros()).unwrap_or(0);
-                let idx = (word_idx << 6) + tz;
+                let Ok(tz) = usize::try_from(bits.trailing_zeros()) else {
+                    break;
+                };
+                let Some(idx) = word_idx
+                    .checked_shl(6_u32)
+                    .and_then(|base| base.checked_add(tz))
+                else {
+                    break;
+                };
                 if let Some(&id) = self.ids.get(idx) {
                     visit(id);
                 }
-                bits &= bits - 1;
+                let Some(next_bits) = bits.checked_sub(1_u64) else {
+                    break;
+                };
+                bits &= next_bits;
             }
         }
     }
@@ -1739,7 +1846,11 @@ impl CadIr {
                 poses: current.poses.clone(),
                 ..State::default()
             },
-            hashed: reached.hashed + entries.len() + current.bodies.len(),
+            hashed: reached
+                .hashed
+                .checked_add(entries.len())
+                .and_then(|n| n.checked_add(current.bodies.len()))
+                .ok_or_else(|| malformed("extent hash count overflow"))?,
         })
     }
 

@@ -4,9 +4,8 @@
 use cadmpeg_ir::design::dimension::Dimension;
 use cadmpeg_ir::design::feature::FeatureOperation;
 use cadmpeg_ir::design::ops::dressup::{Emboss, EmbossEffect};
-use cadmpeg_ir::design::options::{NativeOption, Targets};
+use cadmpeg_ir::design::options::NativeOption;
 use cadmpeg_ir::design::parameter::{DesignParameter, ParameterValue};
-use cadmpeg_ir::design::selection::Anchor;
 use cadmpeg_ir::design::units::{Quantity, ValueKind};
 
 use super::body::Source;
@@ -140,7 +139,11 @@ pub(super) fn emboss(
     let profile = group(stored.map(|stored| stored.profile_group.value), source)
         .and_then(|group| {
             let sketch = stored.and_then(|stored| stored.sketch_profile.as_ref());
-            source.read.profile(source.scope, group, sketch)
+            let profile = source.read.profile(source.scope, group, sketch)?;
+            if super::sheet_metal::selection_has_sketch_native_pick(&profile) {
+                source.unread.push("the regions of the profile selection");
+            }
+            Some(profile)
         })
         .unwrap_or_else(|| source.unread("the profile"));
     let face = group(stored.map(|stored| stored.face_group.value), source);
@@ -207,10 +210,10 @@ pub(super) fn emboss(
     .filter_map(|(name, value)| Some((name, value?)))
     .collect();
     source.unstated("the mapping");
-    source.unread.push("the target bodies");
+    let targets = source.unread_targets();
     FeatureOperation::Emboss(Box::new(Emboss {
         face: Some(face),
-        targets: Some(Targets::unread(Anchor::Input)),
+        targets: Some(targets),
         native_options,
         ..Emboss::new(profile, effect)
     }))

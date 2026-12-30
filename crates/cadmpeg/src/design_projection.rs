@@ -10,6 +10,8 @@
 //! Numbers print in the parameter's stated unit, rounded to
 //! twelve significant digits.
 
+#![cfg_attr(not(test), deny(clippy::arithmetic_side_effects))]
+
 use std::cell::OnceCell;
 use std::collections::HashMap;
 
@@ -487,7 +489,7 @@ pub(crate) fn expression_text(
 
 fn substitute(text: &str, refs: &[ParameterRef], design_index: &DesignIndex<'_>) -> String {
     let mut out = String::new();
-    let mut index = 0;
+    let mut index = 0_usize;
     while index < text.len() {
         if text.as_bytes()[index] == b'"' {
             let end = quoted_end(text, index);
@@ -498,16 +500,21 @@ fn substitute(text: &str, refs: &[ParameterRef], design_index: &DesignIndex<'_>)
         let rest = &text[index..];
         let special = rest.find(['$', '"']).unwrap_or(rest.len());
         if special > 0 {
-            let end = index.checked_add(special).unwrap_or(text.len());
+            let Some(end) = index.checked_add(special) else {
+                break;
+            };
             out.push_str(&text[index..end]);
             index = end;
             continue;
         }
-        let tail = &text[index + 1..];
+        let Some(after_dollar) = index.checked_add(1_usize) else {
+            break;
+        };
+        let tail = &text[after_dollar..];
         let digits = tail.bytes().take_while(u8::is_ascii_digit).count();
         if digits == 0 {
             out.push('$');
-            index = index.checked_add(1).unwrap_or(text.len());
+            index = after_dollar;
             continue;
         }
         let number = &tail[..digits];
@@ -523,24 +530,24 @@ fn substitute(text: &str, refs: &[ParameterRef], design_index: &DesignIndex<'_>)
                 out.push_str(number);
             }
         }
-        index = index
-            .checked_add(1)
-            .and_then(|next| next.checked_add(digits))
-            .unwrap_or(text.len());
+        let Some(next) = after_dollar.checked_add(digits) else {
+            break;
+        };
+        index = next;
     }
     out
 }
 
 fn quoted_end(text: &str, open: usize) -> usize {
-    let Some(body) = open.checked_add(1).and_then(|start| text.get(start..)) else {
+    let Some(body_start) = open.checked_add(1_usize) else {
+        return text.len();
+    };
+    let Some(body) = text.get(body_start..) else {
         return text.len();
     };
     let mut chars = body.char_indices();
     while let Some((offset, character)) = chars.next() {
-        let Some(at) = open
-            .checked_add(1)
-            .and_then(|start| start.checked_add(offset))
-        else {
+        let Some(at) = body_start.checked_add(offset) else {
             return text.len();
         };
         if character == '\\' {
@@ -550,7 +557,10 @@ fn quoted_end(text: &str, open: usize) -> usize {
             continue;
         }
         if character == '"' {
-            return at.checked_add(character.len_utf8()).unwrap_or(text.len());
+            let Some(end) = at.checked_add(character.len_utf8()) else {
+                return text.len();
+            };
+            return end;
         }
     }
     text.len()

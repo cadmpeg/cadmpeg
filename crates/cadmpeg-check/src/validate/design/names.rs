@@ -6,6 +6,8 @@
 //! evaluation's state. The rules on what an `Instance` name or a hole role
 //! names apply to every name, those of picks included.
 
+#![cfg_attr(not(test), deny(clippy::arithmetic_side_effects))]
+
 use std::collections::{HashMap, HashSet};
 
 use cadmpeg_core::decode::DecodeContext;
@@ -435,7 +437,7 @@ impl LayoutCoordinates<'_> {
             .count
             .as_ref()
             .and_then(Dimension::literal)
-            .map(|count| i64::from(count) - 1);
+            .and_then(|count| i64::from(count).checked_sub(1_i64));
         self.coordinates.push(Coordinate::Range(Some(0), last));
     }
 }
@@ -468,9 +470,8 @@ pub(super) fn layout_coordinates<'l, 'a: 'l>(
                 run.count
                     .as_ref()
                     .and_then(Dimension::literal)
-                    .map_or(Coordinate::ANY, |count| {
-                        Coordinate::between(0, i64::from(count) - 1)
-                    })
+                    .and_then(|count| i64::from(count).checked_sub(1_i64))
+                    .map_or(Coordinate::ANY, |last| Coordinate::between(0, last))
             }));
         }
         PatternLayout::Table(table) => found.coordinates.push(Coordinate::Row(table)),
@@ -551,27 +552,47 @@ fn sided_coordinate<'a, Q>(
     sides: Option<&RunSides<Q>>,
     seed: Option<i64>,
 ) -> Coordinate<'a> {
-    let Some(last) = literal_count(spacing).map(|count| i64::from(count) - 1) else {
+    let Some(last) = literal_count(spacing).and_then(|count| i64::from(count).checked_sub(1_i64))
+    else {
         return Coordinate::ANY;
     };
     match sides {
         Some(RunSides::One) => seed.map_or(Coordinate::ANY, |seed| {
-            Coordinate::between(-seed, last - seed)
+            let (Some(low), Some(high)) = (seed.checked_neg(), last.checked_sub(seed)) else {
+                return Coordinate::ANY;
+            };
+            Coordinate::between(low, high)
         }),
         Some(RunSides::Against) => seed.map_or(Coordinate::ANY, |seed| {
-            Coordinate::between(seed - last, seed)
+            let Some(low) = seed.checked_sub(last) else {
+                return Coordinate::ANY;
+            };
+            Coordinate::between(low, seed)
         }),
         Some(RunSides::Symmetric {
             count: Some(SymmetricMeasure::Total),
             ..
         }) => {
             let reverse = last.div_euclid(2);
-            Coordinate::between(-reverse, last - reverse)
+            let (Some(low), Some(high)) = (reverse.checked_neg(), last.checked_sub(reverse)) else {
+                return Coordinate::ANY;
+            };
+            Coordinate::between(low, high)
         }
-        Some(RunSides::Symmetric { .. }) => Coordinate::between(-last, last),
+        Some(RunSides::Symmetric { .. }) => {
+            let Some(low) = last.checked_neg() else {
+                return Coordinate::ANY;
+            };
+            Coordinate::between(low, last)
+        }
         Some(RunSides::Reverse(reverse)) => seed.map_or(Coordinate::ANY, |seed| {
-            let low = literal_count(reverse).map(|count| (1 - i64::from(count)).min(-seed));
-            Coordinate::Range(low, Some(last - seed))
+            let (Some(neg_seed), Some(high)) = (seed.checked_neg(), last.checked_sub(seed)) else {
+                return Coordinate::ANY;
+            };
+            let low = literal_count(reverse)
+                .and_then(|count| 1_i64.checked_sub(i64::from(count)))
+                .map(|rev_low| rev_low.min(neg_seed));
+            Coordinate::Range(low, Some(high))
         }),
         None => Coordinate::Range(None, Some(last)),
     }

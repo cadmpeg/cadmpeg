@@ -1,6 +1,8 @@
 // SPDX-License-Identifier: Apache-2.0
 //! Public read/write capability types and TOML cell conversion.
 
+#![cfg_attr(not(test), deny(clippy::arithmetic_side_effects))]
+
 use std::fmt;
 
 use serde::Deserialize;
@@ -102,7 +104,9 @@ impl TryFrom<String> for ReadDisposition {
             _ => {}
         }
         if let [b'L', digit @ b'0'..=b'9'] = word.as_bytes() {
-            return Ok(Self::Level(LadderLevel(*digit - b'0')));
+            if let Some(level) = digit.checked_sub(b'0') {
+                return Ok(Self::Level(LadderLevel(level)));
+            }
         }
         Err(UnknownDisposition {
             column: Column::Read,

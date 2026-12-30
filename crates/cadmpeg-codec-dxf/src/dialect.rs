@@ -91,6 +91,15 @@ impl DxfVersion {
         }
     }
 
+    /// Returns `true` for `AC1021` (`AutoCAD` 2007) and newer drawings whose text
+    /// is encoded as UTF-8 rather than `$DWGCODEPAGE`.
+    pub(crate) const fn uses_utf8(self) -> bool {
+        matches!(
+            self,
+            Self::Ac1021 | Self::Ac1024 | Self::Ac1027 | Self::Ac1032
+        )
+    }
+
     pub(crate) const fn dialect_id(self) -> DialectId {
         match self {
             Self::Ac1006 => DXF_AC1006,
