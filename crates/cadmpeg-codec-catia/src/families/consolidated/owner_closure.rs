@@ -7,7 +7,7 @@ use std::ops::Range;
 use crate::families::b2::records::{b2_counted_owners_from_records, B2CountedOwner};
 use crate::wire::bytes::{allocation_reference, AllocationReference};
 use crate::wire::compact_unsigned::CompactUnsigned;
-use crate::wire::records::{ConsolidatedFamily, ConsolidatedRecord};
+use crate::wire::records::{ConsolidatedFamily, ConsolidatedRecord, SourceExtent};
 
 use super::allocation::AllocationJournal;
 
@@ -33,8 +33,18 @@ pub(crate) struct CountedFaceReferences {
 }
 
 impl OwnerClosureIndex {
+    #[cfg(test)]
     pub(crate) fn new(
         data: &[u8],
+        records: &[ConsolidatedRecord],
+        journal: &AllocationJournal<'_>,
+    ) -> Self {
+        Self::with_sources(data, &[], records, journal)
+    }
+
+    pub(crate) fn with_sources(
+        data: &[u8],
+        sources: &[Vec<SourceExtent>],
         records: &[ConsolidatedRecord],
         journal: &AllocationJournal<'_>,
     ) -> Self {
@@ -43,10 +53,10 @@ impl OwnerClosureIndex {
             if face_record.family() != ConsolidatedFamily::B || face_record.class() != 0x5f {
                 continue;
             }
-            let Some(payload) = face_record.payload().and_then(|range| data.get(range)) else {
+            let Some(payload) = face_record.payload_bytes(data, sources) else {
                 continue;
             };
-            let Some(references) = counted_face_references(payload) else {
+            let Some(references) = counted_face_references(&payload) else {
                 continue;
             };
             let Some(face_index) =
@@ -73,7 +83,7 @@ impl OwnerClosureIndex {
             let mut at = references.owner_lane.start;
             let mut complete = true;
             for _ in 0..usize::from(references.owner_count) {
-                let Some(reference) = allocation_reference(payload, &mut at) else {
+                let Some(reference) = allocation_reference(&payload, &mut at) else {
                     complete = false;
                     break;
                 };
@@ -169,18 +179,17 @@ impl OwnerClosureIndex {
                     else {
                         continue;
                     };
-                    let Some(payload) = representation.payload().and_then(|range| data.get(range))
-                    else {
+                    let Some(payload) = representation.payload_bytes(data, sources) else {
                         continue;
                     };
                     let mut at = 0;
                     let support_match =
-                        if let Some(support) = CompactUnsigned::read(payload, &mut at) {
+                        if let Some(support) = CompactUnsigned::read(&payload, &mut at) {
                             journal.resolve_weighted_distance(representation_index, support.value())
                                 == Some(carrier)
                         } else {
                             let mut ref_at = 0;
-                            allocation_reference(payload, &mut ref_at).is_some_and(|reference| {
+                            allocation_reference(&payload, &mut ref_at).is_some_and(|reference| {
                                 journal.resolve_reference(representation_index, reference)
                                     == Some(carrier)
                             })

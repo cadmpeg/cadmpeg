@@ -115,6 +115,20 @@ pub(crate) fn owned_pcurve_from_record(
     parse_consolidated_pcurve(data, frame.pos, frame.payload, frame.end, true)
 }
 
+/// Decode one class-`0x20` UV jet from a contiguous or spanning record.
+pub(crate) fn family_pcurve_from_record_in_sources(
+    data: &[u8],
+    sources: &[Vec<SourceExtent>],
+    record: &ConsolidatedRecord,
+    family: ConsolidatedFamily,
+) -> Option<ConsolidatedPcurve> {
+    if record.family() != family || record.class() != 0x20 {
+        return None;
+    }
+    let payload = record.payload_bytes(data, sources)?;
+    parse_consolidated_pcurve(&payload, record.byte_offset(), 0, payload.len(), false)
+}
+
 impl ConsolidatedPcurve {
     pub(crate) const DEGREE: u32 = 5;
 
