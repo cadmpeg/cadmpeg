@@ -797,9 +797,7 @@ mod tests {
         }
     }
 
-    #[test]
-    fn a_turn_within_the_full_turn_allowance_has_a_chart() {
-        let span = std::f64::consts::TAU + 5.0e-7;
+    fn revolution(span: f64, ordinals: [u8; 2]) -> Vec<u8> {
         let mut rev = vec![0x05];
         #[rustfmt::skip]
         let frame = [
@@ -810,12 +808,24 @@ mod tests {
         for value in frame {
             rev.extend(f64::to_le_bytes(value));
         }
-        rev.extend([0x05, 0x05]);
+        rev.extend(ordinals);
         for value in [1.0, 1.0, 1.0, 0.0] {
             rev.extend(f64::to_le_bytes(value));
         }
         rev.push(0x01);
         rev.extend((0.5 * span).to_le_bytes());
+        rev
+    }
+
+    #[test]
+    fn a_turn_within_the_full_turn_allowance_has_a_chart() {
+        let rev = revolution(std::f64::consts::TAU + 5.0e-7, [0x05, 0x05]);
+        assert!(RevolvedArc::read_revolution(&rev).is_some());
+    }
+
+    #[test]
+    fn profile_limit_ordinals_other_than_the_first_have_a_chart() {
+        let rev = revolution(1.0, [0x09, 0x05]);
         assert!(RevolvedArc::read_revolution(&rev).is_some());
     }
 }
