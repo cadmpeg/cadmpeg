@@ -43,6 +43,9 @@ pub(super) fn sketch(key: &str) -> Operation {
         native_ref: format!("nx:feature-history:operation-label#{key}"),
         entities: Vec::new(),
         entities_unprojected: true,
+        constraints: Vec::new(),
+        constraint_list_decoded: false,
+        unread_constraint_count: 0,
         frame: None,
     };
     operation(key, "SKETCH", Definition::Sketch(record))

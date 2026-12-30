@@ -797,6 +797,12 @@ pub(crate) fn configuration_object_classes(
         let declarations = super::names::class_declarations(source.payload(), &parent)?;
         let names = super::names::object_names(ctx, source.payload(), &parent)?;
         for (object, class, _) in super::classes::declared_objects(&declarations, &names) {
+            if classes
+                .get(&object)
+                .is_some_and(|existing| existing.is_none() || existing.as_deref() == Some(class))
+            {
+                continue;
+            }
             insert_consistent(&mut classes, object, class.to_owned());
         }
     }

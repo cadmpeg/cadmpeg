@@ -591,6 +591,7 @@ fn t25_pass2_pressure_spill_preserves_committed_walks_and_memo_overwrite_clean()
                 target: StoredTargetMeta::default(),
             }],
             stops_at: None,
+            stops_chain: false,
         });
         let da = DecodeArena::new();
         let pol = DecodePolicy::default();

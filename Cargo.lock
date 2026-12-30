@@ -463,6 +463,8 @@ dependencies = [
 name = "cadmpeg-codec-dxf"
 version = "0.7.19"
 dependencies = [
+ "cadmpeg-asm",
+ "cadmpeg-check",
  "cadmpeg-core",
  "cadmpeg-ir",
  "cadmpeg-test-features",

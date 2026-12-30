@@ -11,6 +11,8 @@
 //! The check findings pass draws the same allowance and slices. An item
 //! whose slice runs out is not checked.
 
+#![cfg_attr(not(test), deny(clippy::arithmetic_side_effects))]
+
 use std::cell::{Cell, RefCell};
 use std::sync::atomic::{AtomicUsize, Ordering};
 use std::sync::{Arc, PoisonError, RwLock, RwLockReadGuard, RwLockWriteGuard};
@@ -411,8 +413,9 @@ impl ReusedColumns {
         let known = self.canals.iter().position(|known| *known == canal);
         known.or_else(|| {
             (self.canals.len() < MAX_REUSED_CANALS).then(|| {
+                let index = self.canals.len();
                 self.canals.push(canal);
-                self.canals.len() - 1
+                index
             })
         })
     }
@@ -497,12 +500,22 @@ impl<'pass> ItemBudget<'pass> {
                 canals.push(canal);
             }
         }
-        reused.len() + count(|insert| matches!(insert, Insert::Reused(..)))
-            <= MAX_REUSED_EVALUATIONS
-            && columns.columns.len()
-                + count(|insert| matches!(insert, Insert::Column(..) | Insert::Frame(..)))
-                <= MAX_REUSED_CANAL_COLUMNS
-            && columns.canals.len() + canals.len() <= MAX_REUSED_CANALS
+        reused
+            .len()
+            .checked_add(count(|insert| matches!(insert, Insert::Reused(..))))
+            .is_some_and(|total| total <= MAX_REUSED_EVALUATIONS)
+            && columns
+                .columns
+                .len()
+                .checked_add(count(|insert| {
+                    matches!(insert, Insert::Column(..) | Insert::Frame(..))
+                }))
+                .is_some_and(|total| total <= MAX_REUSED_CANAL_COLUMNS)
+            && columns
+                .canals
+                .len()
+                .checked_add(canals.len())
+                .is_some_and(|total| total <= MAX_REUSED_CANALS)
     }
 
     pub(crate) fn commit(&self, record: Record) {
@@ -647,7 +660,9 @@ impl<'pass> ItemBudget<'pass> {
             if overwrite || !present {
                 if !present && reused.columns.len() >= MAX_REUSED_CANAL_COLUMNS {
                     reused.columns.clear();
-                    self.clears.set(self.clears.get() + 1);
+                    if let Some(next) = self.clears.get().checked_add(1_usize) {
+                        self.clears.set(next);
+                    }
                     kept = false;
                 }
                 reused.columns.insert(key, entry);

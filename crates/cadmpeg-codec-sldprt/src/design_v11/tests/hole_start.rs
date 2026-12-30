@@ -318,7 +318,7 @@ fn project_hole<'a>(
         &[],
         histories,
         &lanes,
-        (None, None),
+        (None, None, None),
         witnessed,
         &mut StreamVotes::default(),
     )

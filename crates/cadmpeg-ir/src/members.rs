@@ -1,6 +1,8 @@
 // SPDX-License-Identifier: Apache-2.0
 //! Ordered member sequences and their distinct-membership checks.
 
+#![cfg_attr(not(test), deny(clippy::arithmetic_side_effects))]
+
 #[cfg(feature = "schema")]
 use schemars::JsonSchema;
 use serde::{Deserialize, Serialize};
@@ -187,7 +189,11 @@ impl<T: Eq + Hash> Extend<T> for DistinctMembers<T> {
             return;
         };
         let (lower, _) = iter.size_hint();
-        let capacity = self.0.len().checked_add(lower).unwrap_or(self.0.len());
+        let capacity = if let Some(total) = self.0.len().checked_add(lower) {
+            total
+        } else {
+            self.0.len()
+        };
         let mut seen: std::collections::HashMap<T, usize, crate::identity_hash::FastBuildHasher> =
             std::collections::HashMap::with_capacity_and_hasher(
                 capacity,

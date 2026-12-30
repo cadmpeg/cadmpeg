@@ -10,9 +10,16 @@ cadmpeg_ir::loss_codes! {
 pub(crate) enum DxfLossCode {
     ContainerNoncanonical,
     MetadataUnreadable,
+    CodepageUnsupported,
     BodyScanCapped,
     EntitiesPending,
+    EntityDegenerate,
+    BlockReferenceInvalid,
     AcisPending,
+    AcisDecodeFailed,
+    AcisDecodePartial,
+    HatchFillNotTransferred,
+    CurveUnbounded,
 }
 }
 
@@ -26,12 +33,29 @@ impl DxfLossCode {
             Self::MetadataUnreadable => {
                 ("metadata.unreadable", LossTaxonomy::MetadataNotTransferred)
             }
+            Self::CodepageUnsupported => {
+                ("codepage.unsupported", LossTaxonomy::MetadataNotTransferred)
+            }
             Self::BodyScanCapped => ("body.scan-capped", LossTaxonomy::DecodeDiagnostic),
             Self::EntitiesPending => (
                 "entities.decode-pending",
                 LossTaxonomy::ObjectRecordsUntransferred,
             ),
+            Self::EntityDegenerate => ("entity.degenerate", LossTaxonomy::GeometryNotTransferred),
+            Self::BlockReferenceInvalid => (
+                "block.reference-invalid",
+                LossTaxonomy::GeometryNotTransferred,
+            ),
             Self::AcisPending => ("acis.decode-pending", LossTaxonomy::GeometryNotTransferred),
+            Self::AcisDecodeFailed => ("acis.decode-failed", LossTaxonomy::GeometryNotTransferred),
+            Self::AcisDecodePartial => {
+                ("acis.decode-partial", LossTaxonomy::GeometryNotTransferred)
+            }
+            Self::HatchFillNotTransferred => (
+                "hatch.fill-not-transferred",
+                LossTaxonomy::MetadataNotTransferred,
+            ),
+            Self::CurveUnbounded => ("curve.unbounded", LossTaxonomy::GeometryNotTransferred),
         }
     }
 
@@ -58,9 +82,22 @@ mod tests {
         let expected = [
             (DxfLossCode::ContainerNoncanonical, "container.noncanonical"),
             (DxfLossCode::MetadataUnreadable, "metadata.unreadable"),
+            (DxfLossCode::CodepageUnsupported, "codepage.unsupported"),
             (DxfLossCode::BodyScanCapped, "body.scan-capped"),
             (DxfLossCode::EntitiesPending, "entities.decode-pending"),
+            (DxfLossCode::EntityDegenerate, "entity.degenerate"),
+            (
+                DxfLossCode::BlockReferenceInvalid,
+                "block.reference-invalid",
+            ),
             (DxfLossCode::AcisPending, "acis.decode-pending"),
+            (DxfLossCode::AcisDecodeFailed, "acis.decode-failed"),
+            (DxfLossCode::AcisDecodePartial, "acis.decode-partial"),
+            (
+                DxfLossCode::HatchFillNotTransferred,
+                "hatch.fill-not-transferred",
+            ),
+            (DxfLossCode::CurveUnbounded, "curve.unbounded"),
         ];
         assert_eq!(DxfLossCode::ALL.len(), expected.len());
         let mut seen = BTreeSet::new();
