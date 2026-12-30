@@ -12,7 +12,7 @@
 use cadmpeg_ir::physics::material_data::{
     MaterialConditions, MaterialValue, TemperatureApplicability,
 };
-use cadmpeg_ir::physics::{PhysicsTarget, KG_PER_M3_TO_KG_PER_MM3};
+use cadmpeg_ir::physics::{PhysicsTarget, G_PER_CM3_TO_KG_PER_MM3, KG_PER_M3_TO_KG_PER_MM3};
 
 use crate::report::BodyMeasures;
 use crate::value::Quantity;
@@ -139,8 +139,6 @@ pub enum DensityUnit {
     LbPerIn3,
 }
 
-/// Conversion factor from `g/cm3` to `kg/mm3`.
-const G_PER_CM3_TO_KG_PER_MM3: f64 = 1.0e-6;
 /// Minimum positional tolerance when comparing inertia reference points (`mm`).
 const MIN_REFERENCE_POINT_TOLERANCE_MM: f64 = 1.0e-9;
 

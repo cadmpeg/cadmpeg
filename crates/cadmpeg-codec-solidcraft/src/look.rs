@@ -20,14 +20,14 @@ use cadmpeg_core::CodecError;
 use cadmpeg_ir::annotations::AnnotationBuilder;
 use cadmpeg_ir::document::CadIr;
 use cadmpeg_ir::ids::{BodyId, Identity, IdentityKey, MassPropertiesId};
-use cadmpeg_ir::physics::{MassProperties, PhysicalMaterial, PhysicsTarget};
+use cadmpeg_ir::physics::{
+    MassProperties, PhysicalMaterial, PhysicsTarget, G_PER_CM3_TO_KG_PER_MM3,
+};
 use cadmpeg_ir::report::loss::LossNote;
 use cadmpeg_ir::topology::{Body, Color};
 use serde_json::{Map, Value};
 
 use crate::loss::SolidcraftLossCode;
-
-const KG_PER_MM3_PER_G_PER_CM3: f64 = 1.0e-6;
 
 fn id(kind: &'static str, key: &str) -> String {
     let namespace = match kind {
@@ -343,7 +343,7 @@ impl<'a> Looks<'a> {
                 .and_then(Value::as_f64)
                 .filter(|density| *density > 0.0)
             {
-                record["density"] = json!(density * KG_PER_MM3_PER_G_PER_CM3);
+                record["density"] = json!(density * G_PER_CM3_TO_KG_PER_MM3);
             }
             let mut material: PhysicalMaterial =
                 cadmpeg_core::serde_erase::json::from_value(record).map_err(malformed)?;

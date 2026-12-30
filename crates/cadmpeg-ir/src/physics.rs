@@ -29,6 +29,14 @@ pub mod solver;
 /// kilograms per cubic millimetre (`kg/mm^3`).
 pub const KG_PER_M3_TO_KG_PER_MM3: f64 = 1.0e-9;
 
+/// Conversion factor from grams per cubic centimetre (`g/cm^3`) to CADIR's
+/// kilograms per cubic millimetre (`kg/mm^3`).
+pub const G_PER_CM3_TO_KG_PER_MM3: f64 = 1.0e-6;
+
+/// Conversion factor from CADIR's kilograms per cubic millimetre (`kg/mm^3`)
+/// to grams per cubic centimetre (`g/cm^3`).
+pub const KG_PER_MM3_TO_G_PER_CM3: f64 = 1.0e6;
+
 /// Conversion factor from square metres (`m^2`) to CADIR's square millimetres
 /// (`mm^2`).
 pub const SQUARE_MM_PER_SQUARE_M: f64 = 1.0e6;

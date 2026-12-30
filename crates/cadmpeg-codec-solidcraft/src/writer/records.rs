@@ -292,7 +292,7 @@ pub(super) fn write<'f>(
     (coverage, links)
 }
 
-const G_PER_CM3_PER_KG_PER_MM3: f64 = 1.0e6;
+use cadmpeg_ir::physics::KG_PER_MM3_TO_G_PER_CM3;
 
 /// Writes the materials. A material names itself in the document, so a name
 /// stands once.
@@ -318,7 +318,7 @@ fn materials(written: &Written<'_>, document: &mut Value, left: &mut Left) {
                 return Err("repeats the name of a material".to_owned());
             }
             let mut record =
-                json!({"name": name, "density": density.get() * G_PER_CM3_PER_KG_PER_MM3});
+                json!({"name": name, "density": density.get() * KG_PER_MM3_TO_G_PER_CM3});
             let mut parts = Vec::new();
             if let Some(data) = &material.data {
                 let (card, unwritten) = crate::materials::card(data, name);
