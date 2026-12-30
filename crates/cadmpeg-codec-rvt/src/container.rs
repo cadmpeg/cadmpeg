@@ -145,7 +145,19 @@ pub(crate) fn read_basic_file_info(
         }
     };
     match basic_file_info::parse(view) {
-        Ok(info) => Ok(Some(info)),
+        Ok(info) => {
+            let replaced = info
+                .properties
+                .iter()
+                .filter(|(_, value)| value.contains(char::REPLACEMENT_CHARACTER))
+                .count();
+            if replaced != 0 {
+                losses.push(RvtLossCode::BasicFileInfoUnreadable.note(format!(
+                    "{replaced} `BasicFileInfo` value(s) are not valid UTF-16; each bad unit is replaced"
+                )));
+            }
+            Ok(Some(info))
+        }
         Err(error) => {
             losses.push(
                 RvtLossCode::BasicFileInfoUnreadable

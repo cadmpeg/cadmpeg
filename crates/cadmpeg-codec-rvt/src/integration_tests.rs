@@ -245,6 +245,30 @@ fn emits_unreadable_losses_for_every_malformed_metadata_and_preview_stream() {
 }
 
 #[test]
+fn a_basic_file_info_value_that_is_no_text_is_reported() {
+    let mut info = 99_u32.to_le_bytes().to_vec();
+    let units = "Worksharing: Central\r\nFormat: 2025\r\nAuthor: a"
+        .encode_utf16()
+        .chain([0xd800])
+        .chain("b\r\n".encode_utf16());
+    info.extend(units.flat_map(u16::to_le_bytes));
+    let file = build_cfb(&[
+        CfbNode::stream("BasicFileInfo", &info),
+        CfbNode::stream(
+            "RevitPreview4.0",
+            &build_revit_preview_stream(&minimal_png(16, 16)),
+        ),
+        CfbNode::storage("Partitions", vec![CfbNode::stream("0", &[0x09_u8; 64])]),
+    ]);
+    let decoded = decode_bytes(&file, DecodeDepth::Design);
+    assert!(decoded
+        .report()
+        .losses
+        .iter()
+        .any(|note| RvtLossCode::BasicFileInfoUnreadable.matches(note)));
+}
+
+#[test]
 fn emits_container_noncanonical_loss_for_unterminated_stream_chain() {
     let bfi = build_basic_file_info_v14(crate::test_support::BasicFileInfoV14 {
         format_year: "2023",
