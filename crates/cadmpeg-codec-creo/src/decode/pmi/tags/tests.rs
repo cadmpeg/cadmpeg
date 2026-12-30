@@ -19,6 +19,8 @@ fn face(id: &str) -> PmiTarget {
 
 fn tag_with_leader(reference_type: u32, id: u32) -> DatumTagIdentity {
     DatumTagIdentity {
+        additional_text: None,
+        unread_additional_text: false,
         source_offset: 0,
         definition_id: Some(14),
         definition_slot: Some(14),

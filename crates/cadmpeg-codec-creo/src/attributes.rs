@@ -243,19 +243,12 @@ pub(crate) fn real(view: &mut View<'_>) -> Option<Value<'static>> {
 }
 
 fn constant(head: u8) -> Option<f64> {
-    match head {
-        0x04 => Some(f64::from_bits(0x3fef_ffff_ffff_ffff)),
-        0x07 => Some(0.001),
-        0x09 => Some(0.005),
-        0x0a => Some(0.01),
-        0x0b => Some(0.06),
-        0x0c => Some(0.1),
-        0x0d => Some(0.25),
-        0x0e => Some(0.5),
-        0x0f => Some(1.0),
-        0x10 => Some(-1.0),
-        _ => None,
-    }
+    matches!(
+        head,
+        0x04 | 0x07 | 0x09 | 0x0a | 0x0b | 0x0c | 0x0d | 0x0e | 0x0f | 0x10
+    )
+    .then(|| crate::scalar::named_constant(head))
+    .flatten()
 }
 
 /// Read an integer that is not null.

@@ -11,9 +11,7 @@ use cadmpeg_ir::pmi::{PmiDefinition, PmiTarget};
 use cadmpeg_ir::references::InstanceTarget;
 use cadmpeg_ir::report::loss::LossNote;
 
-use super::super::{
-    decode_text, named_parameter, representation, string_text, RecordExt, ValueExt,
-};
+use super::super::{named_parameter, representation, string_text, RecordExt, ValueExt};
 use super::annotations::{AnnotationDraft, Annotations};
 use super::aspects::{unresolved, Aspects};
 use super::shape_aspect_parameter;
@@ -223,18 +221,7 @@ impl Reader<'_, '_> {
     }
 
     fn item_name(&mut self, record: &RawRecord, id: u64) -> String {
-        named_parameter(record, "REPRESENTATION_ITEM", 0)
-            .or_else(|| record.simple_name().and_then(|_| record.parameter(0)))
-            .and_then(|name| {
-                decode_text(
-                    self.exchange,
-                    name,
-                    self.losses,
-                    id,
-                    "note name",
-                    StepLossCode::MetadataStringInvalid,
-                )
-            })
+        super::super::decode_metadata_name(self.exchange, record, id, &[], "note name", self.losses)
             .unwrap_or_default()
     }
 

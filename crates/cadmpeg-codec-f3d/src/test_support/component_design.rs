@@ -13,9 +13,8 @@ use crate::test_support::remove_instance::{
 };
 use crate::test_support::streams_fixture::design_metastream_with_magic;
 use crate::test_support::timeline_fixture::{append_timeline, TIMELINE_TYPE};
-use crate::test_support::{
-    indexed_header, local_reference, lp_ascii, lp_utf16, push_reference_u64,
-};
+use crate::test_support::{indexed_header, local_reference, lp_utf16, push_reference_u64};
+use cadmpeg_test_support::bytes::push_lp;
 
 /// The owner collection of a Remove and its occurrence relation.
 const OWNER_COLLECTION: u64 = 700;
@@ -132,7 +131,7 @@ fn component_design(
         records.push((400, u64_from_index(bulk.len())));
         indexed_header(&mut bulk, *b"257", 400);
         bulk.extend_from_slice(&0_u32.to_le_bytes());
-        lp_ascii(&mut bulk, "rootInstance");
+        push_lp(&mut bulk, "rootInstance");
         bulk.push(1);
         bulk.extend_from_slice(&1_u32.to_le_bytes());
         bulk.push(1);
@@ -167,8 +166,8 @@ fn component_design(
             bulk.extend_from_slice(&0_u32.to_le_bytes());
             bulk.push(1);
             bulk.extend_from_slice(&1_u32.to_le_bytes());
-            lp_ascii(&mut bulk, "SelfGated");
-            lp_ascii(&mut bulk, "IntrinsicMetaTypebool");
+            push_lp(&mut bulk, "SelfGated");
+            push_lp(&mut bulk, "IntrinsicMetaTypebool");
             bulk.push(0);
             bulk.extend_from_slice(&[0; 2]);
             bulk.extend_from_slice(&ordinal.to_le_bytes());
@@ -203,7 +202,7 @@ fn component_design(
             bulk.extend_from_slice(&[0; crate::design::body::GENERATED_BODY_MAP_ZERO_PREFIX_LEN]);
         }
         BodyMapForm::Snapshot => {
-            lp_ascii(&mut bulk, "258");
+            push_lp(&mut bulk, "258");
             bulk.extend_from_slice(&carrier_entity.to_le_bytes());
             bulk.extend_from_slice(&[0; 6]);
             push_reference_u64(&mut bulk, carrier_entity + 1);

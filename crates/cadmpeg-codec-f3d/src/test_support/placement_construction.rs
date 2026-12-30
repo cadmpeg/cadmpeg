@@ -33,26 +33,26 @@ pub(crate) fn metadata(
     with_secondary: bool,
 ) -> Vec<u8> {
     let mut bytes = Vec::new();
-    super::lp_ascii(&mut bytes, "Design");
+    cadmpeg_test_support::bytes::push_lp(&mut bytes, "Design");
     bytes.extend_from_slice(&0u32.to_le_bytes());
     super::lp_utf16(&mut bytes, "11111111-2222-3333-4444-555555555555");
     for value in [1234u32, 0, 0, 0] {
         bytes.extend_from_slice(&value.to_le_bytes());
     }
-    super::lp_ascii(&mut bytes, "Design");
-    super::lp_ascii(&mut bytes, "");
+    cadmpeg_test_support::bytes::push_lp(&mut bytes, "Design");
+    cadmpeg_test_support::bytes::push_lp(&mut bytes, "");
     bytes.extend_from_slice(&0u64.to_le_bytes());
     bytes.extend_from_slice(&2u32.to_le_bytes());
-    super::lp_ascii(&mut bytes, type_guid);
-    super::lp_ascii(&mut bytes, base_guid);
+    cadmpeg_test_support::bytes::push_lp(&mut bytes, type_guid);
+    cadmpeg_test_support::bytes::push_lp(&mut bytes, base_guid);
     bytes.extend_from_slice(&version.to_le_bytes());
-    super::lp_ascii(&mut bytes, "Fusion");
+    cadmpeg_test_support::bytes::push_lp(&mut bytes, "Fusion");
     bytes.extend_from_slice(&1u32.to_le_bytes());
     bytes.extend_from_slice(&frame.entity_id.to_le_bytes());
-    super::lp_ascii(&mut bytes, base_guid);
-    super::lp_ascii(&mut bytes, "");
+    cadmpeg_test_support::bytes::push_lp(&mut bytes, base_guid);
+    cadmpeg_test_support::bytes::push_lp(&mut bytes, "");
     bytes.extend_from_slice(&0u32.to_le_bytes());
-    super::lp_ascii(&mut bytes, "Fusion");
+    cadmpeg_test_support::bytes::push_lp(&mut bytes, "Fusion");
     bytes.extend_from_slice(&0u32.to_le_bytes());
     bytes.extend_from_slice(&0u32.to_le_bytes());
     bytes.extend_from_slice(&1u32.to_le_bytes());

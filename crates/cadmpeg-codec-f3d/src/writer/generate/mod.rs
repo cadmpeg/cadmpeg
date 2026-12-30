@@ -81,16 +81,13 @@ pub(super) fn write_new(
         None => rebased_features(target),
     };
     let target = features.as_ref().unwrap_or(target);
-    let staged = match missing_states {
+    let (staged, staged_loss) = match missing_states {
         MissingStateForm::HistoryTrue => {
             design::state_at_marker(token, target, &ctx.policy().limits)?
         }
-        MissingStateForm::GeometryTrue => None,
+        MissingStateForm::GeometryTrue => (None, None),
     };
-    let (target, staged_loss) = match &staged {
-        Some((staged, loss)) => (staged, loss.clone()),
-        None => (target, None),
-    };
+    let target = staged.as_ref().unwrap_or(target);
     let displayed = cadmpeg_ir::display::with_own_display(target);
     let target = displayed.as_ref().unwrap_or(target);
     let configuration_source = design::configurations::Source::new(ctx, token, target)?;

@@ -106,6 +106,7 @@ fn cycle_back_to_ancestor_with_later_flexible_child_still_holds_flexible() {
                 super::super::Model {
                     file: None,
                     configuration: None,
+                    configuration_id: None,
                     references,
                 },
             )

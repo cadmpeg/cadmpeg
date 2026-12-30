@@ -139,11 +139,9 @@ fn run(body: &[u8], view: &mut View<'_>, previous: Option<f64>) -> Option<(f64, 
     }
     let value = match head {
         0x00..=0x02 => {
-            let mut raw = scalar::constant_bits(view.u8()?)?.to_be_bytes();
-            let low = usize::from(head).checked_add(1)?;
-            raw.get_mut(8usize.checked_sub(low)?..)?
-                .copy_from_slice(view.take(low)?);
-            View::f64_be_at(&raw, 0)?
+            let base = f64::from_bits(scalar::constant_bits(view.u8()?)?);
+            scalar::replace_constant_tail(base, view, usize::from(head).checked_add(1)?)
+                .filter(|value| value.is_finite())?
         }
         0x19..=0x4a => lattice(head, view)?,
         0xe4..=0xe7 => {

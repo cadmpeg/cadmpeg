@@ -7,13 +7,13 @@ use crate::design::decode::operands::body_recipes::body_recipe_prologue_end;
 use crate::design::decode::operands::body_recipes::parse_body_recipe_operand;
 use crate::design::decode::operands::body_recipes::unique_body_recipe;
 use crate::test_support::indexed_header;
-use crate::test_support::lp_ascii;
 use crate::test_support::lp_utf16;
 use cadmpeg_f3d_native::records::decal::DesignRecordHeader;
 use cadmpeg_f3d_native::records::recipes::ConstructionRecipe;
 use cadmpeg_f3d_native::records::recipes::ConstructionRecipeKind;
 use cadmpeg_f3d_native::records::topology::construction::DesignConstructionOperandGroup;
 use cadmpeg_f3d_native::records::topology::extrude_selection::DesignOperandRole;
+use cadmpeg_test_support::bytes::push_lp;
 
 #[test]
 fn class_367_body_recipe_operand_decodes_scale_member_frame() {
@@ -216,7 +216,7 @@ fn a_recipe_with_a_further_item_closes_at_its_end_without_a_successor_record() {
     for word in [1_u32, 3, 1, 1] {
         bytes.extend_from_slice(&word.to_le_bytes());
     }
-    lp_ascii(&mut bytes, "1592");
+    push_lp(&mut bytes, "1592");
     let item = [1_u32, 0, 0, 1, 9000, 0];
     for word in [11, 0, 0, 1].into_iter().chain(item).chain([16]) {
         bytes.extend_from_slice(&word.to_le_bytes());

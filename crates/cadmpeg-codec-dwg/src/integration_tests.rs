@@ -852,6 +852,7 @@ fn block_and_layout_tessellations_media_and_pmi_get_owners_at_birth() {
                 plot_paper_units: Some(1),
                 block_header_handle: Some(0x11),
                 active_viewport_handle: None,
+                viewport_handles: Vec::new(),
             })),
             unconsumed_bits: 0,
         },
