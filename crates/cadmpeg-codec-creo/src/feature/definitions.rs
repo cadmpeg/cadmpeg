@@ -4348,7 +4348,10 @@ fn feature_skamps(payload: &[u8], start: usize, end: usize) -> (Vec<FeatureSkamp
             items,
             offset: row_offset,
         });
-        seen_rows = seen_rows.saturating_add(1);
+        let Some(next_seen) = seen_rows.checked_add(1) else {
+            break;
+        };
+        seen_rows = next_seen;
         rows_end = cursor;
     }
     (rows, Some(rows_end))
@@ -4764,7 +4767,10 @@ fn feature_relation_triples(
             cursor = next;
         }
         rows.push(row);
-        seen_rows = seen_rows.saturating_add(1);
+        let Some(next_seen) = seen_rows.checked_add(1) else {
+            break;
+        };
+        seen_rows = next_seen;
         rows_end = cursor;
     }
     (rows, Some(rows_end))
