@@ -1856,7 +1856,7 @@ fn raise_cache_tolerances_within_lane_work(
     }
     let mut checks = Vec::new();
     let mut positions = Vec::new();
-    let mut found = Vec::new();
+    let found;
     {
         let index = cadmpeg_ir::index::ModelIndex::new_model_only(ir);
         let owners = ir.geometry.procedural_curve_owners();
@@ -1888,66 +1888,26 @@ fn raise_cache_tolerances_within_lane_work(
             });
         }
 
-        let mut cursor = 0_usize;
-        let workers = workers.max(1);
-        let batch_cap = (workers * 2).max(16);
-        if workers > 1 && tasks.len() >= 8 {
-            let projections = Projections::current();
-            while cursor < tasks.len() && geometry_budget.remaining() >= lane_work {
-                let end = cursor
-                    .checked_add(batch_cap)
-                    .map_or(tasks.len(), |end| end.min(tasks.len()));
-                let batch = &tasks[cursor..end];
-                if batch.len() < 4 {
-                    break;
-                }
-                let Some(frozen) = geometry_budget.frozen_blend_frame_cache() else {
-                    break;
-                };
-                let batch_workers = workers.min(batch.len()).max(1);
-                let mut fork_iter = geometry_budget
-                    .ctx
-                    .fork_each(batch_workers, batch, |fork, task| {
-                        let (tolerances, context, owner) = task;
-                        let work = GeometryWorkBudget::forked(fork, lane_work, &frozen);
-                        let ends = Projections::scoped(projections.as_ref(), || {
-                            check_cache_raise_lane(&index, owner, context, *tolerances, &work)
-                        })
-                        .ok()?;
-                        Some((ends, work.consumed(), work.into_blend_frame_fork()?))
-                    })
-                    .into_iter();
-                for task in batch {
-                    let &(tolerances, context, owner) = task;
-                    let accepted =
-                        geometry_budget.accept_fork(fork_iter.next(), lane_work, |_| true);
-                    if let Some(ends) = accepted {
-                        found.push(ends);
-                    } else {
-                        let lane_budget = geometry_budget.charging_slice(lane_work);
-                        found.push(check_cache_raise_lane(
-                            &index,
-                            owner,
-                            context,
-                            tolerances,
-                            &lane_budget,
-                        )?);
-                    }
-                }
-                cursor = end;
-            }
-        }
-        for task in &tasks[cursor..] {
-            let &(tolerances, context, owner) = task;
-            let lane_budget = geometry_budget.charging_slice(lane_work);
-            found.push(check_cache_raise_lane(
-                &index,
-                owner,
-                context,
-                tolerances,
-                &lane_budget,
-            )?);
-        }
+        found = evaluate_in_order(
+            (&tasks, workers),
+            geometry_budget,
+            |&(_, context, _)| {
+                context.sides().each_ref().map(|side| {
+                    side.surface
+                        .as_ref()
+                        .filter(|surface| is_blend_surface(&index, surface))
+                })
+            },
+            |&(tolerances, context, owner), budget| {
+                Ok(check_cache_raise_lane(
+                    &index,
+                    owner,
+                    context,
+                    tolerances,
+                    &budget.charging_slice(lane_work),
+                )?)
+            },
+        )?;
     }
     for ((check, found), position) in checks.iter_mut().zip(found).zip(positions) {
         check.found = found;
