@@ -246,3 +246,86 @@ fn a_malformed_registered_derive_record_is_reported() {
         1
     );
 }
+
+#[test]
+fn a_derived_unplaced_member_keeps_its_cam_records_and_links() {
+    const CAM_XML: &str = r#"<document><model><docObjects><tool guid="g" id="1" type="flat end mill" unit="millimeters" version="1.5"><Parameters><Parameter name="tool_number" value="1" expression="1"/><Parameter name="tool_diameter" value="6" expression="6."/></Parameters></tool><object id="job" displayName="Setup1" strategy="setup"><Parameters><Parameter name="job_stockMode" value="default" expression="'default'"/></Parameters></object><object id="op1" parent="job" strategy="face" toolId="1" valid="true"/></docObjects></model></document>"#;
+
+    let root = body_derive("Bracket.f3d");
+    let mut member =
+        crate::test_support::zip_fixture::f3d_with_smbh(&super::synthetic_geometry_smbh());
+    {
+        let mut source = zip::ZipArchive::new(Cursor::new(&member)).unwrap();
+        let mut zip = zip::ZipWriter::new(Cursor::new(Vec::new()));
+        let options = cadmpeg_container::member_options(zip::CompressionMethod::Stored);
+        for index in 0..source.len() {
+            let mut entry = source.by_index(index).unwrap();
+            let name = entry.name().unwrap().into_owned();
+            let mut content = Vec::new();
+            entry.read_to_end(&mut content).unwrap();
+            zip.start_file(name, options).unwrap();
+            zip.write_all(&content).unwrap();
+        }
+        zip.start_file("Toolpath/Iron.Document/doc.irondoc", options)
+            .unwrap();
+        zip.write_all(CAM_XML.as_bytes()).unwrap();
+        member = zip.finish().unwrap().into_inner();
+    }
+    let archive = crate::test_support::assembly_fixture::f3z_archive(
+        "root.f3d",
+        &[
+            ("root.f3d", root.as_slice()),
+            ("Bracket.f3d", member.as_slice()),
+        ],
+    );
+    let result = F3dCodec
+        .decode(
+            &mut Cursor::new(archive),
+            &DecodeOptions {
+                demand: DecodeDemand::everything(),
+                ..DecodeOptions::default()
+            },
+        )
+        .unwrap();
+    let namespace = result
+        .ir()
+        .native
+        .namespace_any("f3d")
+        .expect("f3d namespace");
+    let setups = namespace
+        .arenas()
+        .get("cam_setups")
+        .map(Vec::as_slice)
+        .unwrap_or(&[]);
+    let tools = namespace
+        .arenas()
+        .get("cam_tools")
+        .map(Vec::as_slice)
+        .unwrap_or(&[]);
+    let operations = namespace
+        .arenas()
+        .get("cam_operations")
+        .map(Vec::as_slice)
+        .unwrap_or(&[]);
+    assert_eq!(setups.len(), 1, "derived member setup missing");
+    assert_eq!(tools.len(), 1, "derived member tool missing");
+    assert_eq!(operations.len(), 1, "derived member operation missing");
+    let operation = &operations[0];
+    assert_eq!(
+        operation.field("setup").and_then(serde_json::Value::as_str),
+        Some(setups[0].id()),
+        "operation setup link does not match setup id"
+    );
+    assert_eq!(
+        operation.field("tool").and_then(serde_json::Value::as_str),
+        Some(tools[0].id()),
+        "operation tool link does not match tool id"
+    );
+    let validation = cadmpeg_check::validate::validate_neutral(result.ir()).unwrap();
+    let cam_findings = validation
+        .findings
+        .iter()
+        .filter(|finding| finding.message.contains("CAM operation"))
+        .collect::<Vec<_>>();
+    assert!(cam_findings.is_empty(), "{cam_findings:#?}");
+}
