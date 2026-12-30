@@ -1976,24 +1976,10 @@ fn claim_trivia(
                 format_args!("print control directive at byte {at}"),
             )?;
             at = after_print_control;
-        } else if input
-            .get(at..end)
-            .is_some_and(|rest| rest.starts_with(b"/*") || (draft && rest.starts_with(b"!*")))
-        {
-            let close = if byte == b'/' { b"*/" } else { b"*!" };
-            let body_start = at
-                .checked_add(2)
-                .ok_or_else(|| CodecError::malformed("STEP trivia comment offset overflow"))?;
-            let Some(relative_end) = input
-                .get(body_start..end)
-                .and_then(|rest| rest.windows(2).position(|window| window == close))
-            else {
+        } else if let Some(comment) = cadmpeg_ir::part21::lex::comment_end(input, at, end, draft) {
+            let Ok(comment_end) = comment else {
                 return Ok(());
             };
-            let comment_end = body_start
-                .checked_add(relative_end)
-                .and_then(|pos| pos.checked_add(2))
-                .ok_or_else(|| CodecError::malformed("STEP trivia comment end overflow"))?;
             claim_range(
                 classes,
                 &(at..comment_end),
