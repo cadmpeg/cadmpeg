@@ -11,6 +11,7 @@
 use std::cell::OnceCell;
 
 use cadmpeg_ir::design::container::{Container, Rollback, UnorderedKind};
+use cadmpeg_ir::design::evaluation::EvaluationStatus;
 use cadmpeg_ir::design::feature::{BesideOperation, Feature, FeatureOperation};
 use cadmpeg_ir::design::ids::FeatureId;
 use cadmpeg_ir::design::ids::SketchId;
@@ -23,7 +24,7 @@ use cadmpeg_ir::design::refs::{EntityRef, Member, Position};
 use cadmpeg_ir::design::scope::DesignScope;
 use cadmpeg_ir::document::CadIr;
 use cadmpeg_ir::ids::BodyId;
-use cadmpeg_ir::queries::state_view::CurrentResult;
+use cadmpeg_ir::queries::state_view::{is_usable_root, CurrentResult};
 
 use super::extrude::profile::{profile, ProfileRegion};
 use super::extrude::{self, ExtrudePlan};
@@ -578,8 +579,22 @@ impl<'a, 'p> Rows<'a, 'p> {
             .map(|&feature| Position::After(Member::Feature(feature.clone())))
             .collect::<Vec<_>>();
         let mut results = self.target.current_results_at(self.scope, &positions);
+        // Writable-with-loss (not usable-only): F3D stores no stale or failure
+        // mark, so it writes a stale `Stated` state as current bodies and names
+        // it with `ListedExportLoss::EvaluationStale` in `writer/generate/design/mod.rs`.
+        // `is_usable_root` distinguishes usable states from stale-but-writable ones.
+        let configuration = self.scope.active_configuration.as_ref();
         let state = match (self.scope.current.len(), results.next()) {
-            (1, Some(CurrentResult::Stated(state))) => state,
+            (1, Some(CurrentResult::Stated(state)))
+                if is_usable_root(
+                    &self.target.design,
+                    &self.scope.definition,
+                    configuration,
+                    state,
+                ) || state.status != EvaluationStatus::Current =>
+            {
+                state
+            }
             // §3.4: the current geometry is the result of the last feature.
             (1, Some(CurrentResult::RollbackUnstated(state))) if !self.ends => state,
             _ => return Err(NOT_ITS_RESULT),

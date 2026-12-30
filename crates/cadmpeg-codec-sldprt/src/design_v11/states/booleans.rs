@@ -193,14 +193,16 @@ fn states_after<'a>(
     );
     let mut chains = StateChains::new(states.evaluations.iter().copied(), [(states.scope, at, ())]);
     let mut after = HashMap::new();
-    if let Some(feature) = at.feature() {
-        after.insert(
-            feature,
-            After {
-                bodies: current.iter().map(BodyId::as_str).collect(),
-                evaluation: None,
-            },
-        );
+    if states.current_status == EvaluationStatus::Current {
+        if let Some(feature) = at.feature() {
+            after.insert(
+                feature,
+                After {
+                    bodies: current.iter().map(BodyId::as_str).collect(),
+                    evaluation: None,
+                },
+            );
+        }
     }
     for (index, &evaluation) in states.evaluations.iter().enumerate() {
         if !evaluation_holds(states.scope, states.configuration, evaluation) {
@@ -212,13 +214,11 @@ fn states_after<'a>(
         let Some(feature) = position.feature() else {
             continue;
         };
-        if !chains.is_current(index)
-            || !chains.chain(index, limits).is_ok_and(|chain| {
-                is_usable_chain(states.scope, states.configuration, &chain, |()| {
-                    states.current_status == EvaluationStatus::Current
-                })
+        if !chains.chain(index, limits).is_ok_and(|chain| {
+            is_usable_chain(states.scope, states.configuration, &chain, |()| {
+                states.current_status == EvaluationStatus::Current
             })
-        {
+        }) {
             continue;
         }
         if let Ok(held) = bodies.at(index, limits) {

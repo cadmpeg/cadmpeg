@@ -484,3 +484,21 @@ fn a_current_evaluation_on_a_stale_root_is_not_used_for_boolean() {
     let limits = ResourceLimits::default();
     assert!(!super::states_after(&states, &limits).contains_key(&id("Second")));
 }
+
+#[test]
+fn a_stale_root_current_state_gives_no_bodies_to_states_after() {
+    let scope = super::super::super::root_definition();
+    let at = after("First");
+    let bodies = [body("a")];
+    let states = Settled {
+        scope: &scope,
+        evaluations: Vec::new(),
+        configuration: None,
+        current: (&at, &bodies),
+        current_status: EvaluationStatus::Stale,
+        faces: &[],
+        alone: HashSet::new(),
+    };
+    let limits = ResourceLimits::default();
+    assert!(super::states_after(&states, &limits).is_empty());
+}

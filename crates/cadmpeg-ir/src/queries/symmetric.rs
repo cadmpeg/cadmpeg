@@ -821,22 +821,21 @@ impl<'a> StateSources<'a> {
         if let Some(&evaluation) = self.evaluations.get(&state) {
             return match evaluation {
                 Some(at)
-                    if self.chains.is_current(at)
-                        && self.chains.chain(at, self.limits).is_ok_and(|chain| {
-                            crate::queries::state_view::is_usable_chain(
-                                &scope.definition,
-                                configuration,
-                                &chain,
-                                |(root_scope, root_state)| {
-                                    is_usable_root(
-                                        &self.ir.design,
-                                        &scope.definition,
-                                        configuration,
-                                        &self.ir.design.scopes[root_scope].current[root_state],
-                                    )
-                                },
-                            )
-                        }) =>
+                    if self.chains.chain(at, self.limits).is_ok_and(|chain| {
+                        crate::queries::state_view::is_usable_chain(
+                            &scope.definition,
+                            configuration,
+                            &chain,
+                            |(root_scope, root_state)| {
+                                is_usable_root(
+                                    &self.ir.design,
+                                    &scope.definition,
+                                    configuration,
+                                    &self.ir.design.scopes[root_scope].current[root_state],
+                                )
+                            },
+                        )
+                    }) =>
                 {
                     StateSourceLookup::Found(StateSource::Eval(at))
                 }
