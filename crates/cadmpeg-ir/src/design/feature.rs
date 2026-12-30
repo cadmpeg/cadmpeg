@@ -36,7 +36,7 @@ use super::ops::surface::{
     UnsewFaces,
 };
 use super::ops::swept::{Extrude, HelicalSweep, Loft, Primitive, Revolve, Rib, Sweep};
-use super::options::{Boolean, NativeOptions, SolidOutput};
+use super::options::{Boolean, BooleanOp, NativeOptions, SolidOutput};
 use super::selection::{DefinitionRef, SetSelection};
 use crate::design::ids::SpreadsheetId;
 use crate::design::ids::{FeatureId, ParameterId};
@@ -1094,6 +1094,31 @@ impl FeatureOperation {
     /// The output that [`Self::solid_output`] gives, to change it.
     pub fn solid_output_mut(&mut self) -> Option<&mut SolidOutput> {
         built!(self, &mut).solid()
+    }
+
+    /// Promote a leading `Boolean::Apply { op: BooleanOp::Join, .. }` on a
+    /// solid, thicken, or boundary-fill output to `Boolean::NewBody`, returning
+    /// the exactness field path to mark `Exactness::Inferred`.
+    pub fn promote_leading_new_body(&mut self) -> Option<&'static str> {
+        const OUTPUT: &str = "definition.operation.value.output.boolean";
+        const BOOLEAN: &str = "definition.operation.value.boolean";
+        let (boolean, field) = match self {
+            Self::Thicken(op) => (&mut op.boolean, BOOLEAN),
+            Self::BoundaryFill(op) => (&mut op.boolean, BOOLEAN),
+            _ => (&mut self.solid_output_mut()?.boolean, OUTPUT),
+        };
+        if matches!(
+            boolean,
+            Some(Boolean::Apply {
+                op: BooleanOp::Join,
+                ..
+            })
+        ) {
+            *boolean = Some(Boolean::NewBody);
+            Some(field)
+        } else {
+            None
+        }
     }
 
     /// The `Boolean` field of the operation's result.

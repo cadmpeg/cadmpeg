@@ -13,6 +13,7 @@
 //! Support: L0 ([ladder](https://github.com/cadmpeg/cadmpeg/blob/main/docs/format-support.md#universal-3d-and-3d-pdf-u3d-and-pdf)).
 //! <!-- /generated: capability u3d -->
 
+mod bitstream;
 mod container;
 mod decode;
 mod dialect;
@@ -74,3 +75,5 @@ impl CodecBackend for U3dCodec {
 mod integration_tests;
 #[cfg(test)]
 mod test_support;
+#[cfg(test)]
+mod wave1_tests;
