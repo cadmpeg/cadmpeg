@@ -808,9 +808,6 @@ fn exact_circular_pattern(
         let per_gap = per_instance - 1.0;
         let found_before = candidates.len();
         for seed_index in 0..slots.len() {
-            if seed_index != 0 && candidates.len() > found_before {
-                break;
-            }
             let Some(Some(seed)) = slots.get(seed_index).copied() else {
                 continue;
             };
@@ -859,6 +856,9 @@ fn exact_circular_pattern(
                     let center = center.id().clone();
                     candidates.push((center, step, seed_entities, instances));
                 }
+            }
+            if seed_index == 0 && candidates.len() > found_before {
+                break;
             }
         }
     }
