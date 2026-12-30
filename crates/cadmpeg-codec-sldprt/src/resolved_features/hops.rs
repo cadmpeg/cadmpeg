@@ -101,8 +101,8 @@ pub(crate) fn listed_class(class: &str) -> bool {
 pub(crate) fn wrapper_words(code: u32) -> Option<usize> {
     let mut classes = WRAPPING_CLASSES.iter();
     classes
-        .find(|(_, known, _)| *known == code)
-        .map(|(_, _, words)| *words)
+        .find(|(_, known)| *known == code)
+        .and_then(|(name, _)| crate::word::wrapper_identity_words(name).map(|(_, list)| list))
 }
 
 /// A `FACE_ID_2001` list of a wrapping class.

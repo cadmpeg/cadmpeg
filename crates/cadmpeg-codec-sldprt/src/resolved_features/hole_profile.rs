@@ -456,16 +456,18 @@ mod tests {
 
     #[test]
     fn a_flat_bottom_counterbore_accepts_any_order_ending_in_diameter() {
-        let mut parameters = BTreeMap::new();
-        for (name, value) in [
-            ("D1", "Ø12mm"),
-            ("D2", "4mm"),
-            ("D3", "10mm"),
-            ("D4", "Ø6mm"),
-            ("D5", "180°"),
-        ] {
-            parameters.insert(nonblank(name), value.into());
-        }
+        use super::ProfileSizes;
+        use crate::history::literals::parse_positive_dimension_length_mm;
+        use crate::records::Feature;
+        use std::collections::BTreeMap;
+
+        let parameters = BTreeMap::from([
+            (cadmpeg_core::nonblank_literal!("D1"), "Ø12mm".into()),
+            (cadmpeg_core::nonblank_literal!("D2"), "4mm".into()),
+            (cadmpeg_core::nonblank_literal!("D3"), "10mm".into()),
+            (cadmpeg_core::nonblank_literal!("D4"), "Ø6mm".into()),
+            (cadmpeg_core::nonblank_literal!("D5"), "180deg".into()),
+        ]);
         let feature = Feature {
             id: "profile".into(),
             parent: "history".into(),

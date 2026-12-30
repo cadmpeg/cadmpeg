@@ -2954,7 +2954,7 @@ fn legacy_linked_coordinates(payload: &[u8], offset: usize) -> Option<FiniteVect
                     == Some(&[0x00, 0x00, 0xfe, 0xff, 0xff, 0xff])
                 && slice_at(payload, offset, 116, 158) == Some(&[0; 42])
                 && identity_at(payload, offset, 158).is_some()
-                && sketch_marker_prefix_at(payload, offset.checked_add(162)?)
+                && sketch_marker_follows(payload, offset, 162)
         }) {
         (
             point,
@@ -2970,7 +2970,7 @@ fn legacy_linked_coordinates(payload: &[u8], offset: usize) -> Option<FiniteVect
                 && slice_at(payload, offset, 102, 108)
                     == Some(&[0x00, 0x00, 0xfe, 0xff, 0xff, 0xff])
                 && slice_at(payload, offset, 108, 150) == Some(&[0; 42])
-                && sketch_marker_prefix_at(payload, offset.checked_add(154)?)
+                && sketch_marker_follows(payload, offset, 154)
         })
     {
         (
@@ -2986,7 +2986,7 @@ fn legacy_linked_coordinates(payload: &[u8], offset: usize) -> Option<FiniteVect
                 && slice_at(payload, offset, 76, 78) == Some(&2u16.to_le_bytes())
                 && slice_at(payload, offset, 94, 100) == Some(&[0x00, 0x00, 0xfe, 0xff, 0xff, 0xff])
                 && slice_at(payload, offset, 100, 138) == Some(&[0; 38])
-                && sketch_marker_prefix_at(payload, offset.checked_add(146)?)
+                && sketch_marker_follows(payload, offset, 146)
         })
     {
         (
