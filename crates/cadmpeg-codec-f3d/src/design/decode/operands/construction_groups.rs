@@ -635,14 +635,7 @@ pub(super) fn parse_construction_operand_group_in_stream(
             };
             let separate_marker = repeats_ordinal
                 && close.status > nested_index
-                && offsets.is_some_and(|offsets| {
-                    is_following_tail_marker(
-                        bytes,
-                        offsets.get_or_init(|| IndexedRecordOffsets::build(bytes)),
-                        close.status,
-                        marker_after,
-                    )
-                });
+                && is_following_tail_marker(bytes, offsets, close.status, marker_after);
             if !separate_marker {
                 continue;
             }
