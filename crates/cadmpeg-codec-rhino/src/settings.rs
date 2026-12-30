@@ -2155,15 +2155,11 @@ pub(crate) fn parse_rendering_attributes(
     }
     if object {
         for _ in 0..rendering_count(&mut payload)? {
-            let mapping = rendering_chunk(&payload, archive, "rendering mapping reference")?;
-            let mut mapping_payload =
-                BoundedReader::new(data, mapping.body().start, mapping.body().end)?;
-            let mapping_major = mapping_payload.i32()?;
-            let mapping_minor_offset = mapping_payload.position();
-            let mapping_minor = mapping_payload.i32()?;
+            let (mapping, mut mapping_payload, (mapping_major, mapping_minor)) =
+                rendering_chunk(data, &payload, archive, "rendering mapping reference")?;
             if mapping_major != 1 || mapping_minor < 0 {
                 return Err(FramingError::unsupported(
-                    mapping_minor_offset,
+                    mapping.body().start,
                     "unsupported rendering mapping reference version",
                 ));
             }

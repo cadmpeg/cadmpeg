@@ -2874,12 +2874,13 @@ fn finite_tolerances(values: [f64; 2], label: &str) -> Result<[BrepTolerance; 2]
 }
 
 fn point(reader: &mut BoundedReader<'_>) -> Result<Point3, GeometryError> {
+    let offset = reader.position();
     let values =
         crate::wire::read_finite_array::<3, cadmpeg_ir::scalar::FiniteReal>(reader, "Brep point")?
             .map(cadmpeg_ir::scalar::FiniteReal::get);
-    Ok(Point3(
-        FiniteVector::new(values).unwrap_or(FiniteVector::ZERO),
-    ))
+    FiniteVector::new(values)
+        .map(Point3)
+        .ok_or_else(|| error(offset, "Brep point is not finite"))
 }
 
 fn supported_mesh(uuid: Uuid) -> bool {
@@ -3669,7 +3670,7 @@ mod tests {
         let bytes = anonymous_mixed(&presence, &[&good, &bad_length]);
         let mut reader = BoundedReader::new(&bytes, 0, bytes.len()).expect("reader");
         let mut warnings = Diagnostics::new();
-        let (slots, _) = cadmpeg_core::decode::with_test_context(
+        let (slots, _) = cadmpeg_core::decode::test_support::with_decode_context(
             &bytes,
             &cadmpeg_core::decode::DecodePolicy::service(),
             |ctx| {

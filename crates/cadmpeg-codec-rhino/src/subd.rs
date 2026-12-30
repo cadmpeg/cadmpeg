@@ -18,8 +18,8 @@ use cadmpeg_ir::subd::{
 use cadmpeg_ir::transform::Transform;
 
 use crate::chunks::{
-    finish_anonymous_direct_chunk, open_versioned_anonymous, warn_checksum, warn_unread_bytes,
-    ArchiveVersion, BoundedReader, FramingError,
+    finish_anonymous_direct_chunk, open_versioned_anonymous, warn_checksum, ArchiveVersion,
+    BoundedReader, FramingError,
 };
 use crate::class_wrapper::ClassUserdata;
 use crate::settings::MillimeterScale;

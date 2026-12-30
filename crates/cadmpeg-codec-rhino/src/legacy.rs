@@ -4323,18 +4323,19 @@ mod tests {
         // Two faces with swapped stated indices [1, 0] and loops correct by position
         // must still decode as on main with the repaired-index warning.
         let mut swapped = super::v1_nurbs_brep(&brep_chunk, &parsed).expect("parse preclass brep");
-        let first_face = swapped.faces[0].clone();
+        let first_reversed = swapped.faces[0].reversed;
         swapped.faces[0].index = 1;
         swapped.faces.push(super::V1BrepFace {
             index: 0,
             loop_indices: vec![1],
             surface_index: 0,
-            reversed: first_face.reversed,
+            reversed: first_reversed,
         });
-        let first_loop = swapped.loops[0].clone();
+        let first_trim_indices = swapped.loops[0].trim_indices.clone();
+        let first_loop_type = swapped.loops[0].loop_type;
         let trim_base = swapped.trims.len();
         let mut second_trims = Vec::new();
-        for (i, trim_idx) in first_loop.trim_indices.iter().enumerate() {
+        for (i, trim_idx) in first_trim_indices.iter().enumerate() {
             let mut trim = swapped.trims[*trim_idx as usize].clone();
             let new_idx = i32::try_from(trim_base + i).expect("trim index fits i32");
             trim.index = new_idx;
@@ -4346,7 +4347,7 @@ mod tests {
         swapped.loops.push(super::V1BrepLoop {
             index: 1,
             trim_indices: second_trims,
-            loop_type: first_loop.loop_type,
+            loop_type: first_loop_type,
             face_index: 1,
         });
         let validated_swapped =
@@ -4483,7 +4484,7 @@ mod tests {
         ]
         .concat();
         let result = sealed_v1(&data, "a V1 file with duplicate unit records");
-        let point = result.ir().geometry.points[0].point.get();
+        let point = result.ir().geometry.points[0].position().get();
         assert_eq!(point.x, 1000.0, "last unit record (metres) must win");
         assert!(
             result

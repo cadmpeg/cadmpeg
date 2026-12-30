@@ -14,6 +14,7 @@ use crate::settings::MillimeterScale;
 use crate::wire::Uuid;
 use cadmpeg_core::decode::collect::ExactVec;
 
+const ANONYMOUS: u32 = 0x4000_8000;
 // resource-cap: MAX_DIMENSION = 2
 const MAX_DIMENSION: usize = 10_000;
 // resource-cap: MAX_CONTROL_POINTS = 2

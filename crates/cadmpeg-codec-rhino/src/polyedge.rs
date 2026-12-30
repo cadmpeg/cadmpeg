@@ -17,6 +17,7 @@ use crate::class_wrapper::parse_class_wrapper;
 use crate::wire::Uuid;
 use cadmpeg_core::decode::collect::ExactVec;
 
+const ANONYMOUS: u32 = 0x4000_8000;
 const ITEM_CAP: usize = 1 << 20;
 
 const MIN_SEGMENT_BYTES: usize = 97;

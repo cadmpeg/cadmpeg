@@ -2364,7 +2364,7 @@ fn parse_material(
                 "legacy material outer version is unsupported",
             ));
         }
-        let (chunk, mut reader, version) =
+        let (_chunk, mut reader, version) =
             crate::chunks::open_versioned_chunk(data, outer.position(), outer.end(), archive)?;
         if version.0 != 1 || version.1 < 0 {
             return Err(FramingError::unsupported(
