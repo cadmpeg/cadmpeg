@@ -856,9 +856,10 @@ fn parse_model_spline(bytes: &[u8], length_scale: f64) -> Option<ModelSpline> {
     let order = read_list_len(bytes, &mut hat)?;
     let form = *bytes.get(hat)?;
     hat += 1;
-    // Forms 5 (open) and 8 (periodic/closed) encode polynomial B-splines whose
-    // homogeneous weights are all 1.0.
-    if !matches!(form, 5 | 8) || order < 2 || num_poles < order {
+    // Forms 3 (clamped piecewise-polynomial), 5 (open), 7 (piecewise-linear),
+    // and 8 (periodic/closed) encode polynomial B-splines whose homogeneous
+    // weights are all 1.0.
+    if !matches!(form, 3 | 5 | 7 | 8) || order < 2 || num_poles < order {
         return None;
     }
     let degree = u32::try_from(order - 1).ok()?;

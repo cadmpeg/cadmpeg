@@ -369,6 +369,16 @@ fn close(spine: &Spine, mut planes: Vec<Plane>) -> Option<ClosedSolid> {
         incident.push(common_planes(row, &planes)?);
         ends.push((start, end));
     }
+    let components = cadmpeg_ir::disjoint_set::labels(
+        planes.len(),
+        incident
+            .iter()
+            .enumerate()
+            .flat_map(|(edge, faces)| [(faces[0], edge), (faces[1], edge)]),
+    );
+    if components.iter().any(|&group| group != 0) {
+        return None;
+    }
     orient_outward(&spine.vertices, &mut planes)?;
     let rings = face_rings(&ends, &incident, &spine.vertices, &planes)?;
     if !endpoint_box_matches(&spine.vertices, &ends) {
@@ -1007,5 +1017,63 @@ mod tests {
         }
         let (main, surfaces) = store(&trims, 6, false);
         assert!(decode_tables(&main, &surfaces).expect("decode").is_none());
+    }
+
+    #[test]
+    fn a_cube_with_a_closed_void_does_not_close_as_one_shell() {
+        let cube_vertices = |lo: f64, hi: f64| -> Vec<[f64; 3]> {
+            vec![
+                [lo, lo, lo],
+                [hi, lo, lo],
+                [hi, hi, lo],
+                [lo, hi, lo],
+                [lo, lo, hi],
+                [hi, lo, hi],
+                [hi, hi, hi],
+                [lo, hi, hi],
+            ]
+        };
+        let cube_edges = [
+            (0, 1),
+            (1, 2),
+            (2, 3),
+            (3, 0),
+            (4, 5),
+            (5, 6),
+            (6, 7),
+            (7, 4),
+            (0, 4),
+            (1, 5),
+            (2, 6),
+            (3, 7),
+        ];
+        let cube_planes = [
+            ([0.0, 0.0, 0.0], [0.0, 0.0, -1.0]),
+            ([0.0, 0.0, 1.0], [0.0, 0.0, 1.0]),
+            ([0.0, 0.0, 0.0], [0.0, -1.0, 0.0]),
+            ([1.0, 0.0, 0.0], [1.0, 0.0, 0.0]),
+            ([0.0, 1.0, 0.0], [0.0, 1.0, 0.0]),
+            ([0.0, 0.0, 0.0], [-1.0, 0.0, 0.0]),
+        ];
+        let mut vertices = cube_vertices(0.0, 10.0);
+        vertices.extend(cube_vertices(3.0, 7.0));
+        let mut rows = Vec::new();
+        let mut planes = Vec::new();
+        for (base, (lo, hi)) in [(0usize, (0.0, 10.0)), (8usize, (3.0, 7.0))] {
+            for (a, b) in cube_edges {
+                rows.push(vec![vertices[base + a], vertices[base + b]]);
+            }
+            for (unit_origin, normal) in cube_planes {
+                let origin = unit_origin.map(|c| if c == 0.0 { lo } else { hi });
+                planes.push(super::Plane { origin, normal });
+            }
+        }
+        let spine = super::Spine {
+            face_start: 0,
+            face_count: planes.len(),
+            rows,
+            vertices,
+        };
+        assert!(super::close(&spine, planes).is_none());
     }
 }

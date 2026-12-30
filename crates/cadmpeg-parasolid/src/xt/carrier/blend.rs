@@ -6288,7 +6288,7 @@ pub fn state_blend_supports_in_rail_order_with_solves(
         .chain(&swapped)
         .collect();
     let mut checks = completed.cache_checks.clone();
-    super::pcurves::repeat_cache_checks(ctx, ir, &mut checks, &blends)?;
+    super::pcurves::repeat_cache_checks(ctx, ir, &mut checks, &blends, solves)?;
     Ok(RailOrders {
         reordered: reordered.len(),
         unconfirmed_pcurves,

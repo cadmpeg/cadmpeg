@@ -282,8 +282,8 @@ impl<'r, 'a> Names<'r, 'a> {
         stated: Stated,
     ) -> Self {
         let mut recorded = elements(sketches, entities, stored_elements);
-        let elements_by_number = numbered(named, graph, sketches, &recorded);
         recorded.extend(elements(sketches, entities, projected_elements));
+        let elements_by_number = numbered(named, graph, sketches, &recorded);
         let (shm_owners, projected_sets) = indexed_children(named, graph, &recorded);
         let mut names = Self {
             ctx,
@@ -1310,7 +1310,7 @@ impl<'r, 'a> Names<'r, 'a> {
                 | Operation::Curve(_)
         );
         makes_faces.then_some(())?;
-        if matches!(class, "Rib" | "Slot") && key == "0" && sources.len() == 2 {
+        if matches!(class, "Rib" | "Slot") && key == "0" && sources.len() >= 2 {
             if let Some(cell) = self.swept_side(made_by, sources, room) {
                 return Some(cell);
             }
@@ -1497,9 +1497,9 @@ impl<'r, 'a> Names<'r, 'a> {
             })
     }
 
-    /// A `Rib` or `Slot` side face (`key = "0"`) generated from its profile
-    /// sketch element and one path curve or element. The path is omitted from
-    /// the neutral name, so the result is marked partial.
+    /// A `Rib` or `Slot` side face (`key = "0"`) generated from its unique
+    /// profile sketch element and one or more path curves or elements. The
+    /// paths are omitted from the neutral name, so the result is marked partial.
     fn swept_side(
         &self,
         made_by: &Making<'_, 'a>,
@@ -1512,15 +1512,32 @@ impl<'r, 'a> Names<'r, 'a> {
             key,
             ..
         } = *made_by;
-        let [first, second] = sources else {
-            return None;
-        };
         let profile = self.profile_sketch(record);
-        let ((Some(element), None) | (None, Some(element))) = (
-            swept_profile(first, second, profile),
-            swept_profile(second, first, profile),
-        ) else {
-            return None;
+        let element = match sources {
+            [first, second] => match (
+                swept_profile(first, second, profile),
+                swept_profile(second, first, profile),
+            ) {
+                (Some(element), None) | (None, Some(element)) => element,
+                _ => return None,
+            },
+            _ if sources.len() >= 3 => {
+                let profile_sketch = profile?;
+                let mut found = None;
+                for source in sources {
+                    match source {
+                        Cell::Element(Some(element)) if element.sketch == profile_sketch => {
+                            if found.replace(element).is_some() {
+                                return None;
+                            }
+                        }
+                        other if swept_path(other, profile_sketch) => {}
+                        _ => return None,
+                    }
+                }
+                found?
+            }
+            _ => return None,
         };
         let role = role(record.class(), key, true)?;
         of_element(NameKind::Face, feature, Some(role), Some(element), room)
@@ -1945,10 +1962,15 @@ fn generates(class: &str) -> bool {
                 | Operation::Shell
                 | Operation::OffsetSurface
                 | Operation::ThickSurface
+                | Operation::Extrapolate
                 | Operation::Wall
                 | Operation::SheetMetal
                 | Operation::Curve(
-                    Curve::Helix | Curve::Intersection | Curve::Projection | Curve::Combined
+                    Curve::Helix
+                        | Curve::Spiral
+                        | Curve::Intersection
+                        | Curve::Projection
+                        | Curve::Combined
                 )
                 | Operation::Shape(_)
         )
@@ -2108,19 +2130,22 @@ fn sketched(element: Option<&Element>) -> Option<Generator> {
     }
 }
 
+fn swept_path(cell: &Cell, profile_sketch: u32) -> bool {
+    match cell {
+        Cell::Entity(entity) => {
+            !entity.assumed && matches!(entity.kind, Some(NameKind::Edge | NameKind::Face))
+        }
+        Cell::Element(Some(other_element)) => other_element.sketch != profile_sketch,
+        _ => false,
+    }
+}
+
 fn swept_profile<'c>(cand: &'c Cell, other: &Cell, profile: Option<u32>) -> Option<&'c Element> {
     let Cell::Element(Some(element)) = cand else {
         return None;
     };
     let matches_profile = profile.is_some_and(|sketch| element.sketch == sketch);
-    let other_is_path = match other {
-        Cell::Entity(entity) => {
-            !entity.assumed && matches!(entity.kind, Some(NameKind::Edge | NameKind::Face))
-        }
-        Cell::Element(Some(other_element)) => other_element.sketch != element.sketch,
-        _ => false,
-    };
-    (other_is_path
+    (swept_path(other, element.sketch)
         && (matches_profile || (profile.is_none() && !matches!(other, Cell::Element(_)))))
     .then_some(element)
 }

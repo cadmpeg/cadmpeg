@@ -1657,6 +1657,7 @@ pub(super) fn repeat_cache_checks(
     ir: &mut CadIr,
     checks: &mut [CacheCheck],
     blends: &BTreeSet<&SurfaceId>,
+    solves: Option<&crate::xt::emitted::replay_solves::ReplaySolves>,
 ) -> Result<(), cadmpeg_core::decode::ResourceLimit> {
     if checks.is_empty() || blends.is_empty() {
         return Ok(());
@@ -1664,10 +1665,6 @@ pub(super) fn repeat_cache_checks(
     let mut changed = BTreeMap::new();
     {
         let index = cadmpeg_ir::index::ModelIndex::new_model_only(ir);
-        let workers = cadmpeg_core::parallelism();
-        if workers > 1 && checks.len() >= 2 {
-            index.warm_procedural();
-        }
         let owners = ir.geometry.procedural_curve_owners();
         let mut jobs = Vec::new();
         for (slot, check) in checks.iter().enumerate() {
@@ -1694,6 +1691,17 @@ pub(super) fn repeat_cache_checks(
             };
             jobs.push((slot, owner, context, (check.held, check.bound), before));
         }
+        let max_workers = cadmpeg_core::parallelism();
+        let permit = (jobs.len() >= 2 && max_workers > 1)
+            .then(|| solves.map(|shared| shared.fit_workers(max_workers)))
+            .flatten();
+        let workers = permit
+            .as_ref()
+            .map_or(max_workers, cadmpeg_core::parallelism::WorkerLease::count)
+            .max(1);
+        if workers > 1 && jobs.len() >= 2 {
+            index.warm_procedural();
+        }
         let results = ctx.try_map_ordered_with(
             cadmpeg_core::parallelism::Schedule::at_once(workers).when(jobs.len() >= 2),
             &jobs,
@@ -1703,6 +1711,7 @@ pub(super) fn repeat_cache_checks(
                 check_cache_raise_lane(&index, owner, context, (held, bound), &budget)
             },
         )?;
+        drop(permit);
         for ((slot, _, _, _, before), found) in jobs.into_iter().zip(results) {
             let check = &mut checks[slot];
             check.found = found;

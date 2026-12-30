@@ -662,6 +662,16 @@ impl<'ctx, D: BorrowMut<CadIr>> CommitSession<'ctx, D> {
         self.state.commit_draft(draft, self.ctx, || ())
     }
 
+    /// Validate and commit one model draft under this session's context,
+    /// returning the draft on validation failure so a caller can retry without
+    /// cloning up front.
+    pub fn commit_model_or_return(
+        &mut self,
+        draft: ModelDraft,
+    ) -> Result<Result<(), (ModelDraft, DraftError)>, CodecError> {
+        self.state.commit_draft_or_return(draft, self.ctx, || ())
+    }
+
     /// Admit an accounted draft and its annotation transfer before either is applied.
     pub fn commit(
         &mut self,
@@ -1219,10 +1229,21 @@ impl<D: BorrowMut<CadIr>> CommitState<'_, D> {
 
     fn commit_draft<T>(
         &mut self,
-        mut draft: ModelDraft,
+        draft: ModelDraft,
         ctx: &DecodeContext<'_>,
         before_apply: impl FnOnce() -> T,
     ) -> Result<Result<T, DraftError>, CodecError> {
+        Ok(self
+            .commit_draft_or_return(draft, ctx, before_apply)?
+            .map_err(|(_, error)| error))
+    }
+
+    fn commit_draft_or_return<T>(
+        &mut self,
+        mut draft: ModelDraft,
+        ctx: &DecodeContext<'_>,
+        before_apply: impl FnOnce() -> T,
+    ) -> Result<Result<T, (ModelDraft, DraftError)>, CodecError> {
         self.ensure_identities()?;
         let base = self.base.borrow_mut();
         let identities = self
@@ -1236,7 +1257,7 @@ impl<D: BorrowMut<CadIr>> CommitState<'_, D> {
             ctx,
         )? {
             Ok(staged) => staged,
-            Err(error) => return Ok(Err(error)),
+            Err(error) => return Ok(Err((draft, error))),
         };
         let lengths = ModelCheckpoint::capture(base).lengths;
         let transferred = before_apply();

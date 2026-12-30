@@ -13,6 +13,7 @@ members = [
   "crates/cadmpeg-ir",
   "crates/cadmpeg-jt",
   "crates/cadmpeg-lower",
+  "crates/cadmpeg-mechanism",
   "crates/cadmpeg-measure",
   "crates/cadmpeg-parasolid",
   "crates/cadmpeg-registry",
@@ -112,6 +113,7 @@ cadmpeg-container = { path = "crates/cadmpeg-container", version = "=0.7.19" }
 cadmpeg-ir = { path = "crates/cadmpeg-ir", version = "=0.7.19" }
 cadmpeg-jt = { path = "crates/cadmpeg-jt", version = "=0.7.19" }
 cadmpeg-lower = { path = "crates/cadmpeg-lower", version = "=0.7.19" }
+cadmpeg-mechanism = { path = "crates/cadmpeg-mechanism", version = "=0.7.19" }
 cadmpeg-measure = { path = "crates/cadmpeg-measure", version = "=0.7.19" }
 cadmpeg-parasolid = { path = "crates/cadmpeg-parasolid", version = "=0.7.19" }
 cadmpeg-registry = { path = "crates/cadmpeg-registry", version = "=0.7.19", default-features = false }

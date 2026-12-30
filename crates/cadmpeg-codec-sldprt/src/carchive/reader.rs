@@ -820,6 +820,18 @@ pub(crate) struct WalkedSketch {
     pub(crate) dimensions: Vec<WalkedDimension>,
 }
 
+impl WalkedSketch {
+    /// The bytes from the start of the object to its last record, relation or dimension.
+    pub(crate) fn span(&self) -> std::ops::RangeInclusive<usize> {
+        let records = self.records.iter().map(|(at, _)| *at);
+        let members = self.groups.iter().flat_map(|group| &group.members);
+        let rows = self.rows.iter().chain(members.map(|member| &member.row));
+        let dimensions = self.dimensions.iter().map(|dimension| dimension.end);
+        let ends = records.chain(rows.map(|row| row.at)).chain(dimensions);
+        self.at..=ends.max().unwrap_or(self.at)
+    }
+}
+
 /// A dimension of a sketch.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub(crate) struct WalkedDimension {
@@ -1162,6 +1174,7 @@ const CONTACT_CLASSES: &[&str] = &[
     "moCompReferenceCurve_c",
 ];
 const BODY_CLASSES: &[&str] = &["moCompSolidBody_c", "moCompSurfaceBody_c"];
+const SKETCH_CLASS: &str = "sgSketch";
 /// The classes of a component that names a sketch or another curve feature.
 const CURVE_CLASSES: &[&str] = &[
     "moCompProfile_c",
@@ -2786,7 +2799,7 @@ impl<'b> Reader<'b> {
                 },
             );
         }
-        if BODY_CLASSES.contains(&&*class) {
+        if BODY_CLASSES.contains(&&*class) || &*class == SKETCH_CLASS {
             self.ends.insert(at, self.p);
         }
         if ENTITY_CLASSES.contains(&&*class) {
@@ -3051,10 +3064,12 @@ impl<'b> Reader<'b> {
     }
 
     /// Keep that the profile feature `name` has the sketch object that `sketch` points to, where an
-    /// earlier stream holds that object.
+    /// earlier stream or another object of this one holds it.
     pub(crate) fn note_shared_sketch(&mut self, name: &V, sketch: &Ptr) {
         if let (V::Str(name), Ptr::Ref { index, .. }) = (name, sketch) {
-            if !self.positions.contains_key(index) {
+            let class = self.objs.get(index);
+            let here = class.is_some_and(|class| &**class == SKETCH_CLASS);
+            if here || !self.positions.contains_key(index) {
                 self.shared_sketches.push((name.clone(), *index));
             }
         }
@@ -3127,18 +3142,41 @@ impl<'b> Reader<'b> {
         })
     }
 
+    /// The span of the earlier sketch object in this stream that the profile feature `name` names.
+    fn named_sketch(&self, name: &str) -> Option<std::ops::Range<usize>> {
+        let mut shared = self.shared_sketches.iter().rev();
+        let (_, index) = shared.find(|(feature, _)| feature == name)?;
+        let start = *self.positions.get(index)?;
+        Some(start..*self.ends.get(&start)?)
+    }
+
     /// Keep the contours and the chains that the profile feature read from `at` takes of its
-    /// sketch: those of its contour chooser, or those of the sketch where it has none.
+    /// sketch: those that it holds, or those of the sketch object before it that it names.
     fn note_selection(&mut self, at: usize, value: &V) {
         let V::Str(name) = value.get("name") else {
             return;
         };
-        let held = self.contour_holders.iter().rev();
-        let held = held.take_while(|(_, span)| span.end > at);
+        let own = at..self.p;
+        let mut holders = self.contour_holders.iter();
+        let chosen = holders
+            .any(|(holder, span)| *holder == ContourHolder::Chooser && own.contains(&span.start));
+        // A feature without a chooser and parts takes those of the sketch before it that it names.
+        let selection = self.selection_in(name, &own).or_else(|| {
+            let sketch = self.named_sketch(name).filter(|_| !chosen)?;
+            self.selection_in(name, &sketch)
+        });
+        self.selections.extend(selection);
+    }
+
+    /// The contours and the chains in the bytes `within` that the profile feature `name` takes:
+    /// those of a contour chooser there, or else all outside the regions.
+    fn selection_in(&self, name: &str, within: &std::ops::Range<usize>) -> Option<WalkedSelection> {
+        let held = self.contour_holders.iter();
+        let held = held.filter(|(_, span)| within.contains(&span.start));
         let (choosers, regions): (Vec<_>, Vec<_>) =
             held.partition(|(holder, _)| *holder == ContourHolder::Chooser);
         let taken = |position: usize| {
-            position >= at
+            within.contains(&position)
                 && !regions.iter().any(|(_, span)| span.contains(&position))
                 && (choosers.is_empty()
                     || choosers.iter().any(|(_, span)| span.contains(&position)))
@@ -3163,14 +3201,13 @@ impl<'b> Reader<'b> {
             .iter()
             .filter(|chain| taken(chain.end - 1));
         let selection = WalkedSelection {
-            name: name.clone(),
+            name: name.to_owned(),
             regions: regions.collect(),
             chains: chains.map(|chain| chain.curves.clone()).collect(),
             chosen: !choosers.is_empty(),
         };
-        if !(selection.regions.is_empty() && selection.chains.is_empty()) {
-            self.selections.push(selection);
-        }
+        let empty = selection.regions.is_empty() && selection.chains.is_empty();
+        (!empty).then_some(selection)
     }
 
     /// Keep the number of the contour that the component profile being read takes.

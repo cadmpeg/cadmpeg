@@ -8,6 +8,8 @@
 //! through `M` exactly, because every pcurve type is closed under affine
 //! maps. The surface-type sections below derive `M` from §8.4 to §8.8.
 
+#![cfg_attr(not(test), deny(clippy::arithmetic_side_effects))]
+
 use cadmpeg_ir::math::array::{cross, dot, norm, scale, sub};
 use std::f64::consts::{PI, TAU};
 

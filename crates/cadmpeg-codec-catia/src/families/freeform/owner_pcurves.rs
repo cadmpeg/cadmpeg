@@ -458,44 +458,63 @@ pub(in crate::families) fn attach_in_sources_with_journal(
                 if already_exact(coedge, annotations.annotations()) {
                     continue;
                 }
-                if carrier.class() == 0x27 {
-                    result.unresolved_source_uses += 1;
-                    continue;
-                }
-                let one = std::slice::from_ref(carrier);
-                let Some((expected_geometry, chart)) = (match carrier.class() {
-                    0x28 => b2_cylinders_from_records(data, one).next().map(|cylinder| {
-                        (
-                            SurfaceGeometry::Solved(SolvedSurfaceGeometry::Cylinder(
-                                cylinder.carrier.surface,
-                            )),
-                            cylinder.carrier.chart,
-                        )
-                    }),
-                    0x29 => b2_cones_from_records(data, one)
-                        .next()
-                        .map(|cone| (b2_cone_geometry(&cone), cone.chart())),
-                    0x2a => b2_spheres_from_records(data, one)
-                        .next()
-                        .map(|sphere| (b2_sphere_geometry(&sphere), sphere.chart())),
-                    0x2b => b2_torus_charts(data, one)
-                        .next()
-                        .map(|torus| (b2_torus_geometry(&torus), torus.chart())),
-                    _ => None,
-                }) else {
-                    result.unresolved_source_uses += 1;
-                    continue;
-                };
                 let surface = if side == 0 {
                     first_surface
                 } else {
                     second_surface
                 };
+                let one = std::slice::from_ref(carrier);
+                let chart = if carrier.class() == 0x27 {
+                    let Some(SurfaceGeometry::Solved(SolvedSurfaceGeometry::Plane(face_plane))) =
+                        Some(&surface.geometry)
+                    else {
+                        result.unresolved_source_uses += 1;
+                        continue;
+                    };
+                    let Some((source_plane, _)) =
+                        carrier.payload_bytes(data, &[]).and_then(|payload| {
+                            crate::families::consolidated::plane_record::plane_record(&payload)
+                        })
+                    else {
+                        result.unresolved_source_uses += 1;
+                        continue;
+                    };
+                    let Some(chart) = super::plane_rigid_chart(&source_plane, face_plane) else {
+                        result.unresolved_source_uses += 1;
+                        continue;
+                    };
+                    chart
+                } else {
+                    let Some((expected_geometry, chart)) = (match carrier.class() {
+                        0x28 => b2_cylinders_from_records(data, one).next().map(|cylinder| {
+                            (
+                                SurfaceGeometry::Solved(SolvedSurfaceGeometry::Cylinder(
+                                    cylinder.carrier.surface,
+                                )),
+                                cylinder.carrier.chart,
+                            )
+                        }),
+                        0x29 => b2_cones_from_records(data, one)
+                            .next()
+                            .map(|cone| (b2_cone_geometry(&cone), cone.chart())),
+                        0x2a => b2_spheres_from_records(data, one)
+                            .next()
+                            .map(|sphere| (b2_sphere_geometry(&sphere), sphere.chart())),
+                        0x2b => b2_torus_charts(data, one)
+                            .next()
+                            .map(|torus| (b2_torus_geometry(&torus), torus.chart())),
+                        _ => None,
+                    }) else {
+                        result.unresolved_source_uses += 1;
+                        continue;
+                    };
 
-                if surface.geometry != expected_geometry {
-                    result.unresolved_source_uses += 1;
-                    continue;
-                }
+                    if surface.geometry != expected_geometry {
+                        result.unresolved_source_uses += 1;
+                        continue;
+                    }
+                    super::ConsolidatedCarrierChart::Scaled(chart)
+                };
                 let Some(jet) = family_pcurves_from_records(
                     data,
                     std::slice::from_ref(representation),
@@ -506,11 +525,7 @@ pub(in crate::families) fn attach_in_sources_with_journal(
                     result.unresolved_source_uses += 1;
                     continue;
                 };
-                let Some(geometry) = super::consolidated_jet_pcurve(
-                    &jet,
-                    &super::ConsolidatedCarrierChart::Scaled(chart),
-                    refusal,
-                ) else {
+                let Some(geometry) = super::consolidated_jet_pcurve(&jet, &chart, refusal) else {
                     result.unresolved_source_uses += 1;
                     continue;
                 };

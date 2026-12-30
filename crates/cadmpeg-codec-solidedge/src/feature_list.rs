@@ -2,6 +2,8 @@
 //! The listed features of a document (`docs/formats/solidedge.md` §4): their
 //! kinds, their identities, and the function names of their part objects.
 
+#![cfg_attr(not(test), deny(clippy::arithmetic_side_effects))]
+
 use std::collections::{BTreeMap, BTreeSet};
 
 use cadmpeg_core::decode::View;

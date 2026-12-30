@@ -1,5 +1,8 @@
 // SPDX-License-Identifier: Apache-2.0
 //! Pinned Part Studio references. Only neutral geometry crosses the writer seam.
+
+#![cfg_attr(not(test), deny(clippy::arithmetic_side_effects))]
+
 use std::collections::{BTreeMap, BTreeSet};
 use std::rc::Rc;
 
@@ -159,7 +162,10 @@ pub(super) fn frozen_insert(
     if made.is_empty() {
         return Err("the derived rollback contains no inserted solid bodies".into());
     }
-    let mut snapshot = inputs.frozen(ordinal + 1)?;
+    let after_ordinal = ordinal
+        .checked_add(1)
+        .ok_or("the derived rollback index overflows")?;
+    let mut snapshot = inputs.frozen(after_ordinal)?;
     let bodies = snapshot
         .get_mut("bodies")
         .and_then(Value::as_array_mut)
@@ -486,20 +492,25 @@ pub(super) fn map(
     }
     let source = match session.studios.get(&prefix) {
         Some(cached) => cached.clone()?,
-        None => match super::read_studio(session, manifest, &prefix, depth + 1, report) {
-            Ok(read) => {
-                let read = Rc::new(read);
-                session.studios.insert(prefix.clone(), Ok(Rc::clone(&read)));
-                read
-            }
-            Err(error) => match Failure::from(error) {
-                Failure::Fatal(error) => return Err(Failure::Fatal(error)),
-                Failure::Local(reason) | Failure::MissingStudio(reason) => {
-                    session.studios.insert(prefix.clone(), Err(reason.clone()));
-                    return Err(Failure::Local(reason));
+        None => {
+            let next_depth = depth
+                .checked_add(1)
+                .ok_or_else(|| Failure::Local("derived studio nesting depth overflow".into()))?;
+            match super::read_studio(session, manifest, &prefix, next_depth, report) {
+                Ok(read) => {
+                    let read = Rc::new(read);
+                    session.studios.insert(prefix.clone(), Ok(Rc::clone(&read)));
+                    read
                 }
-            },
-        },
+                Err(error) => match Failure::from(error) {
+                    Failure::Fatal(error) => return Err(Failure::Fatal(error)),
+                    Failure::Local(reason) | Failure::MissingStudio(reason) => {
+                        session.studios.insert(prefix.clone(), Err(reason.clone()));
+                        return Err(Failure::Local(reason));
+                    }
+                },
+            }
+        }
     };
     if !source.final_step {
         return Err("the derived Part Studio has no solid bodies".into());

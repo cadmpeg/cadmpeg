@@ -1,6 +1,8 @@
 // SPDX-License-Identifier: Apache-2.0
 //! Surface operations: stitch, extend, offset, trim, rule and patch.
 
+#![cfg_attr(not(test), deny(clippy::arithmetic_side_effects))]
+
 use crate::records::{
     feature::direction_frame::DesignDirectionFrame, feature::scope::DesignWorkPlaneInputSelection,
     feature::work_geometry::POINT_DIRECTION_TYPE_GUID, identity::NonEmptyVec,
@@ -487,8 +489,13 @@ pub struct DesignRuledSurfaceOperation {
 
 impl DesignRuledSurfaceOperation {
     pub fn controls_offset(&self) -> usize {
-        let property_block = if self.property_block { 4 } else { 0 };
-        crate::layout::surface_ruled_scope_header::LEN + property_block
+        const WITHOUT_PROPERTY_BLOCK: usize = crate::layout::surface_ruled_scope_header::LEN;
+        const WITH_PROPERTY_BLOCK: usize = crate::layout::surface_ruled_scope_header::LEN + 4;
+        if self.property_block {
+            WITH_PROPERTY_BLOCK
+        } else {
+            WITHOUT_PROPERTY_BLOCK
+        }
     }
 
     pub fn header_holds(&self) -> bool {
@@ -551,7 +558,7 @@ impl DesignRuledSurfaceOperation {
             .iter()
             .enumerate()
             .filter(|(ordinal, input)| {
-                let last = ordinal + 1 == self.input_record_indices.len();
+                let last = ordinal.checked_add(1) == Some(self.input_record_indices.len());
                 let direction = last && Some(**input) == carrier;
                 let repeated = *ordinal == 0 && repeats_first_edge(**input);
                 !(direction || repeated)

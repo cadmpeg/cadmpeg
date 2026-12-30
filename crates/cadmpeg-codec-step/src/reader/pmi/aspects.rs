@@ -1,5 +1,6 @@
 // SPDX-License-Identifier: Apache-2.0
 //! The geometry that shape aspects identify.
+#![cfg_attr(not(test), deny(clippy::arithmetic_side_effects))]
 
 use std::collections::{BTreeMap, BTreeSet, HashMap, HashSet};
 
@@ -332,12 +333,24 @@ impl<'a> Aspects<'a> {
             self.claims.insert(link.id);
             return self.collect(link.aspect, place, found, ctx);
         }
-        let stated = found.targets.len() + found.unresolved.len();
+        let stated = found
+            .targets
+            .len()
+            .checked_add(found.unresolved.len())
+            .ok_or_else(|| CodecError::malformed("shape aspect target count overflow"))?;
         self.own_items(aspect, place, found);
         if place.is_some() {
-            let added = found.targets.len() + found.unresolved.len() - stated;
+            let after = found
+                .targets
+                .len()
+                .checked_add(found.unresolved.len())
+                .ok_or_else(|| CodecError::malformed("shape aspect target count overflow"))?;
+            let added = after
+                .checked_sub(stated)
+                .and_then(|count| count.checked_add(1))
+                .ok_or_else(|| CodecError::malformed("shape aspect charge count overflow"))?;
             ctx.charge_entities(
-                cadmpeg_core::decode::u64_from_index(added + 1),
+                cadmpeg_core::decode::u64_from_index(added),
                 "STEP shape aspect of a component",
             )?;
         }
@@ -369,7 +382,7 @@ impl<'a> Aspects<'a> {
                 by_targets |= self.collect(link.aspect, place, found, ctx)?;
             }
         }
-        if !by_targets && found.targets.len() + found.unresolved.len() == stated {
+        if !by_targets && found.targets.len().checked_add(found.unresolved.len()) == Some(stated) {
             found.unresolved.push(aspect);
         } else {
             self.claims.insert(aspect);

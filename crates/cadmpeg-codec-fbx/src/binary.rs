@@ -1,6 +1,8 @@
 // SPDX-License-Identifier: Apache-2.0
 //! Bounded Autodesk FBX binary (v7.1–v7.4 32-bit and v7.5+ 64-bit) node-tree parser.
 
+#![cfg_attr(not(test), deny(clippy::arithmetic_side_effects))]
+
 use cadmpeg_container::compression::inflate_zlib_member_owned;
 use cadmpeg_core::decode::{
     index_from_u32, index_from_u64, u64_from_index, DecodeContext, ExpandSpec, View, WorkBudget,
@@ -264,13 +266,19 @@ impl<'a> BinaryParser<'a, '_> {
                 break;
             }
 
-            self.node_count += 1;
+            self.node_count = self
+                .node_count
+                .checked_add(1)
+                .ok_or_else(|| CodecError::malformed("FBX binary node count overflowed"))?;
             let name = String::from_utf8_lossy(name_bytes).into_owned();
             let properties =
                 self.parse_properties(props_start, props_end, header.num_properties, &name)?;
 
             let children = if props_end < end_offset {
-                self.parse_node_list(props_end, end_offset, depth + 1)?
+                let next_depth = depth.checked_add(1).ok_or_else(|| {
+                    CodecError::malformed("FBX binary node nesting depth overflowed")
+                })?;
+                self.parse_node_list(props_end, end_offset, next_depth)?
             } else {
                 Vec::new()
             };

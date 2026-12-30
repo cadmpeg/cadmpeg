@@ -290,6 +290,7 @@ struct ResolvedPcurve {
 }
 
 type BodyPcurves = BTreeMap<(u32, u32), Option<ResolvedPcurve>>;
+type PrecomputedPcurves = std::collections::HashMap<(u32, u32), Option<ResolvedPcurve>>;
 
 struct BodyPcurveIndexes<'a> {
     model: Option<cadmpeg_ir::index::ModelIndex<'a>>,
@@ -437,6 +438,11 @@ fn missing_pcurve(ir: &CadIr, uses: &[(bool, u32)]) -> Option<u32> {
     })
 }
 
+struct PcurveCache<'p> {
+    seen: &'p mut BodyPcurves,
+    precomputed: Option<&'p PrecomputedPcurves>,
+}
+
 fn resolve_pcurve_uses<'a>(
     shared: &BrepSharedContext<'a, '_>,
     uses: &[(bool, u32)],
@@ -444,7 +450,7 @@ fn resolve_pcurve_uses<'a>(
     endpoints: PcurveEndpointCheck,
     ctx: &DecodeContext<'_>,
     indexes: &mut BrepPcurveLookup<'a, '_>,
-    body_pcurves: &mut BodyPcurves,
+    cache: &mut PcurveCache<'_>,
 ) -> Result<Option<(ResolvedPcurveUses, Sense, bool)>, super::composite::CompositeCurveError> {
     let source = shared.ir;
     let PcurveEndpointCheck {
@@ -484,17 +490,24 @@ fn resolve_pcurve_uses<'a>(
     let mut outside_support = false;
     for (_, sequence) in uses {
         let key = (*sequence, support.sequence);
-        let pcurve = match body_pcurves.get(&key) {
-            Some(Some(pcurve)) => pcurve.clone(),
-            seen => {
-                let repeated = seen.is_some();
-                let Some(pcurve) =
-                    resolve_pcurve(index, *sequence, support, shared, ctx, composite_index)?
-                else {
-                    return Ok(None);
-                };
-                body_pcurves.insert(key, repeated.then(|| pcurve.clone()));
-                pcurve
+        let pcurve = if let Some(pre) = cache.precomputed.and_then(|map| map.get(&key)) {
+            let Some(pcurve) = pre.as_ref() else {
+                return Ok(None);
+            };
+            pcurve.clone()
+        } else {
+            match cache.seen.get(&key) {
+                Some(Some(pcurve)) => pcurve.clone(),
+                seen => {
+                    let repeated = seen.is_some();
+                    let Some(pcurve) =
+                        resolve_pcurve(index, *sequence, support, shared, ctx, composite_index)?
+                    else {
+                        return Ok(None);
+                    };
+                    cache.seen.insert(key, repeated.then(|| pcurve.clone()));
+                    pcurve
+                }
             }
         };
         outside_support |= pcurve.outside_support;
@@ -553,6 +566,24 @@ fn stage_brep_body<'a, 'entry>(
     shared: &BrepSharedContext<'a, 'entry>,
     edges_by_curve: &mut BrepEdgesLookup<'_>,
     pcurve_indexes: &mut BrepPcurveLookup<'a, '_>,
+    ctx: &DecodeContext<'_>,
+) -> Result<StagedBrepBody<'entry>, CodecError> {
+    stage_brep_body_with_precomputed(
+        definition,
+        shared,
+        edges_by_curve,
+        pcurve_indexes,
+        None,
+        ctx,
+    )
+}
+
+fn stage_brep_body_with_precomputed<'a, 'entry>(
+    definition: &BodyDefinition<'entry>,
+    shared: &BrepSharedContext<'a, 'entry>,
+    edges_by_curve: &mut BrepEdgesLookup<'_>,
+    pcurve_indexes: &mut BrepPcurveLookup<'a, '_>,
+    precomputed: Option<&PrecomputedPcurves>,
     ctx: &DecodeContext<'_>,
 ) -> Result<StagedBrepBody<'entry>, CodecError> {
     let ir = shared.ir;
@@ -722,7 +753,10 @@ fn stage_brep_body<'a, 'entry>(
                             },
                             ctx,
                             pcurve_indexes,
-                            &mut body_pcurves,
+                            &mut PcurveCache {
+                                seen: &mut body_pcurves,
+                                precomputed,
+                            },
                         ) {
                             Ok(resolved) => resolved,
                             Err(error) => {
@@ -848,7 +882,10 @@ fn stage_brep_body<'a, 'entry>(
                         },
                         ctx,
                         pcurve_indexes,
-                        &mut body_pcurves,
+                        &mut PcurveCache {
+                            seen: &mut body_pcurves,
+                            precomputed,
+                        },
                     ) {
                         Ok(resolved) => resolved,
                         Err(error) => {
@@ -2093,7 +2130,102 @@ pub(super) fn project(
     let schedule = cadmpeg_core::parallelism::Schedule::default();
     let mut pre_staged = Vec::new();
     let mut committed_bodies = 0_usize;
-    if body_definitions.len() >= 2 && !schedule.runs_serially() {
+    let mut single_body_precomputed: Option<PrecomputedPcurves> = None;
+    let body_face_count = |definition: &BodyDefinition<'_>| -> usize {
+        definition
+            .shells
+            .iter()
+            .filter_map(|(sequence, _)| shell_definitions.get(sequence))
+            .map(|shell| shell.faces.len())
+            .sum()
+    };
+    if body_definitions.len() == 1
+        && body_face_count(&body_definitions[0]) >= 64
+        && !schedule.runs_serially()
+    {
+        let definition = &body_definitions[0];
+        let shared = BrepSharedContext {
+            ir,
+            surface_positions: &surface_positions,
+            curve_positions: &curve_positions,
+            shell_definitions: &shell_definitions,
+            faces: &faces,
+            loops: &loops,
+            vertex_lists: &vertex_lists,
+            edge_lists: &edge_lists,
+            entries: &entries,
+            records: &records,
+            precision: global.real_precision(),
+            factor,
+            tolerance,
+            _marker: std::marker::PhantomData,
+        };
+        let mut seen_keys = BTreeSet::<(u32, u32)>::new();
+        let mut face_pcurve_jobs: Vec<(u32, u32)> = Vec::new();
+        for &(shell_sequence, _) in &definition.shells {
+            let Some(shell_def) = shell_definitions.get(&shell_sequence) else {
+                continue;
+            };
+            for &(face_sequence, _) in &shell_def.faces {
+                let face_def = &faces[&face_sequence];
+                for loop_sequence in face_def.loops.iter() {
+                    for use_ in &loops[&loop_sequence] {
+                        let pcurves = match use_ {
+                            LoopUse::Edge { pcurves, .. } | LoopUse::Vertex { pcurves, .. } => {
+                                pcurves
+                            }
+                        };
+                        for &(_, pc_seq) in pcurves {
+                            let key = (pc_seq, face_def.surface);
+                            if seen_keys.insert(key) {
+                                face_pcurve_jobs.push(key);
+                            }
+                        }
+                    }
+                }
+            }
+        }
+        if !face_pcurve_jobs.is_empty() {
+            let model_index = cadmpeg_ir::index::ModelIndex::new_model_only(ir);
+            let composite_index = CompositeIndex::from_ir(ir);
+            let computed =
+                ctx.try_map_chunks(&face_pcurve_jobs, 32, |fork_ctx, &(pc_seq, surface_seq)| {
+                    let surface_id = crate::ids::surface(&crate::ids::Stem::directory(surface_seq));
+                    let Some(support_geometry) = surface_positions
+                        .get(surface_id.as_str())
+                        .and_then(|position| ir.geometry.surfaces.get(*position))
+                        .map(|surface| &surface.geometry)
+                    else {
+                        return Ok::<_, CodecError>(None);
+                    };
+                    let support = SurfaceSupport {
+                        sequence: surface_seq,
+                        id: &surface_id,
+                        geometry: support_geometry,
+                        factor,
+                    };
+                    match resolve_pcurve(
+                        &model_index,
+                        pc_seq,
+                        &support,
+                        &shared,
+                        fork_ctx,
+                        Some(&composite_index),
+                    ) {
+                        Ok(resolved) => Ok(Some(((pc_seq, surface_seq), resolved))),
+                        Err(error) => {
+                            error.non_resource()?;
+                            Ok(None)
+                        }
+                    }
+                })?;
+            let mut map = PrecomputedPcurves::with_capacity(face_pcurve_jobs.len());
+            for (key, value) in computed.flatten() {
+                map.insert(key, value);
+            }
+            single_body_precomputed = Some(map);
+        }
+    } else if body_definitions.len() >= 2 && !schedule.runs_serially() {
         let base_edges_by_curve = EdgesByCurve::from_edges(&ir.geometry.edges);
         let pcurve_cache = std::sync::OnceLock::new();
         let shared = BrepSharedContext {
@@ -2111,14 +2243,6 @@ pub(super) fn project(
             factor,
             tolerance,
             _marker: std::marker::PhantomData,
-        };
-        let body_face_count = |definition: &BodyDefinition<'_>| -> usize {
-            definition
-                .shells
-                .iter()
-                .filter_map(|(sequence, _)| shell_definitions.get(sequence))
-                .map(|shell| shell.faces.len())
-                .sum()
         };
         let mut order: Vec<usize> = (0..body_definitions.len()).collect();
         order.sort_by(|&left, &right| {
@@ -2206,11 +2330,12 @@ pub(super) fn project(
         };
         let mut edges_lookup = BrepEdgesLookup::Owned(&mut edges_by_curve);
         let mut pcurve_lookup = BrepPcurveLookup::Owned(&mut pcurve_indexes);
-        let staged = stage_brep_body(
+        let staged = stage_brep_body_with_precomputed(
             definition,
             &shared,
             &mut edges_lookup,
             &mut pcurve_lookup,
+            single_body_precomputed.as_ref(),
             ctx,
         )?;
         drop(pcurve_indexes);

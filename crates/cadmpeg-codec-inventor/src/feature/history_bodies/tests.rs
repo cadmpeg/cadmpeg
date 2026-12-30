@@ -692,3 +692,59 @@ fn absent_key_in_decoded_state_records_give_up() {
     assert_eq!(built.unbuilt.len(), 1);
     assert_eq!(built.unbuilt[0].1, Unbuilt::Undecoded);
 }
+
+#[test]
+fn a_body_that_closes_after_vertex_tolerance_widening_is_admitted() {
+    let mut geometry = cube();
+    let target = geometry.edges[0].ends.as_ref().expect("ends").start.clone();
+    let vertex = geometry
+        .vertices
+        .iter_mut()
+        .find(|vertex| vertex.id == target)
+        .expect("start vertex");
+    let point_id = vertex.point.clone();
+    let original_tolerance = vertex.tolerance;
+    vertex.tolerance = Some(cadmpeg_ir::scalar::PositiveLength::new(1e-6).expect("tiny tol"));
+    let point = geometry
+        .points
+        .iter_mut()
+        .find(|point| point.id == point_id)
+        .expect("vertex point");
+    let shifted = point.position().get();
+    point.set_position(
+        cadmpeg_ir::scalar::FinitePoint3::new(cadmpeg_ir::math::Point3::new(
+            shifted.x + 0.1,
+            shifted.y + 0.1,
+            shifted.z + 0.1,
+        ))
+        .expect("finite"),
+    );
+    let ctx = cadmpeg_core::decode::test_support::service_decode_context();
+    assert!(
+        !cadmpeg_check::validate::admit::admit_closed_topology(&ctx, geometry.clone())
+            .expect("raw admission runs")
+    );
+    assert!(matches!(measure_cube(&geometry), Ok(Some(_))));
+
+    let vertex = geometry
+        .vertices
+        .iter_mut()
+        .find(|vertex| vertex.id == target)
+        .expect("start vertex");
+    vertex.tolerance = original_tolerance;
+    let point = geometry
+        .points
+        .iter_mut()
+        .find(|point| point.id == point_id)
+        .expect("vertex point");
+    point.set_position(cadmpeg_ir::scalar::FinitePoint3::new(shifted).expect("finite"));
+    let curve = geometry.edges[0].carrier.curve().cloned();
+    let range = geometry.edges[0]
+        .carrier
+        .param_range()
+        .expect("range")
+        .get();
+    geometry.edges[0].carrier =
+        EdgeCarrier::new(curve, Some([range[0] + 0.5, range[1]])).expect("shifted range");
+    assert_eq!(measure_cube(&geometry), Err(Unbuilt::NotClosed(Open::Rule)));
+}

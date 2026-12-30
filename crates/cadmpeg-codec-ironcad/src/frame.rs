@@ -1,6 +1,8 @@
 // SPDX-License-Identifier: Apache-2.0
 //! Compressed stream frame.
 
+#![cfg_attr(not(test), deny(clippy::arithmetic_side_effects))]
+
 use cadmpeg_container::compression::inflate_zlib_exact;
 use cadmpeg_core::decode::{u64_from_index, DecodeContext, ExpandSpec, View};
 use cadmpeg_core::CodecError;
@@ -55,8 +57,12 @@ pub(crate) fn payload<'a>(
         .ok_or_else(|| CodecError::Malformed("frame inflated length overflows memory".into()))?;
     let available = length.min(inflated);
     if let [only] = blocks.as_slice() {
+        let end = only
+            .start()
+            .checked_add(available)
+            .ok_or_else(|| CodecError::Malformed("frame payload end overflows memory".into()))?;
         let payload = only
-            .child(only.start(), only.start() + available)
+            .child(only.start(), end)
             .ok_or_else(|| CodecError::Malformed("frame payload escapes its block".into()))?;
         return Ok(Frame {
             payload,
@@ -69,7 +75,9 @@ pub(crate) fn payload<'a>(
     for block in &blocks {
         let take = remaining.min(block.window().len());
         writer.write(&block.window()[..take])?;
-        remaining -= take;
+        remaining = remaining
+            .checked_sub(take)
+            .ok_or_else(|| CodecError::Malformed("frame write exceeded remaining bytes".into()))?;
     }
     Ok(Frame {
         payload: writer.finalize()?,
@@ -79,10 +87,19 @@ pub(crate) fn payload<'a>(
 }
 
 fn block_count(length: usize, block_bytes: usize) -> Result<usize, CodecError> {
-    if block_bytes == 0 {
-        return Err(CodecError::Malformed("frame block size is zero".into()));
-    }
-    Ok(length.div_ceil(block_bytes).max(1))
+    let full = length
+        .checked_div(block_bytes)
+        .ok_or_else(|| CodecError::Malformed("frame block size is zero".into()))?;
+    let rem = length
+        .checked_rem(block_bytes)
+        .ok_or_else(|| CodecError::Malformed("frame block size is zero".into()))?;
+    let count = if rem == 0 {
+        full
+    } else {
+        full.checked_add(1)
+            .ok_or_else(|| CodecError::Malformed("frame block count overflows memory".into()))?
+    };
+    Ok(count.max(1))
 }
 
 fn block<'a>(

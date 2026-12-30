@@ -2,6 +2,7 @@
 //! The centimetre model unit, the quantity of a parameter, the display units
 //! of the document, and the literal of a parameter that states no equation
 //! (`alibre.md` §4.8).
+#![cfg_attr(not(test), deny(clippy::arithmetic_side_effects))]
 
 use cadmpeg_ir::design::expr::{Expression, Neutral, Node};
 use cadmpeg_ir::design::units::{Unit, UnitSymbol, UnitSystem};

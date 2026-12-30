@@ -2,6 +2,7 @@
 //! Seven grouped application-level relationship checks from `#5800`, mapped
 //! explicitly onto MIM Part 21 populations. ARM rules are never executed
 //! directly against Part 21 instances.
+#![cfg_attr(not(test), deny(clippy::arithmetic_side_effects))]
 
 use std::collections::{BTreeMap, BTreeSet};
 
@@ -643,7 +644,8 @@ pub(super) fn check_occurrence_defining_view_and_usage(
             .or_else(|| ref_param(record, "PRODUCT_DEFINITION_RELATIONSHIP", 4));
 
         if let Some(rel_id) = related {
-            *incoming_usage_count.entry(rel_id).or_default() += 1;
+            let count = incoming_usage_count.entry(rel_id).or_default();
+            *count = count.checked_add(1).unwrap_or(*count);
         }
 
         let relating_ok = relating
@@ -898,11 +900,19 @@ fn check_acyclic_graph(
                 truncated = true;
                 break;
             }
-            visits += 1;
+            visits = match visits.checked_add(1) {
+                Some(next) => next,
+                None => {
+                    truncated = true;
+                    break;
+                }
+            };
             let neighbors = adjacency.get(&node).map_or(&[][..], Vec::as_slice);
             if next_idx < neighbors.len() {
                 let target = neighbors[next_idx];
-                stack.push((node, next_idx + 1, depth));
+                if let Some(next_sibling) = next_idx.checked_add(1) {
+                    stack.push((node, next_sibling, depth));
+                }
                 match state.get(&target).copied() {
                     Some(1) => {
                         cycles.push((node, target));
@@ -910,7 +920,9 @@ fn check_acyclic_graph(
                     Some(2) => {}
                     _ => {
                         state.insert(target, 1);
-                        stack.push((target, 0, depth + 1));
+                        if let Some(next_depth) = depth.checked_add(1) {
+                            stack.push((target, 0, next_depth));
+                        }
                     }
                 }
             } else {

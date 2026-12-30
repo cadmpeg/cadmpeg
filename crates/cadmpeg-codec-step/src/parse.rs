@@ -6,6 +6,8 @@
 //! A statement that cannot be read is given up as one part, and the records
 //! that need it are named as dropped by that part.
 
+#![cfg_attr(not(test), deny(clippy::arithmetic_side_effects))]
+
 use cadmpeg_core::text::write_separated;
 use std::collections::{BTreeMap, BTreeSet, HashMap};
 use std::fmt;
@@ -967,7 +969,11 @@ fn named_carrier_arities(name: &str) -> &'static [usize] {
 }
 
 fn omitted_entity_name(partial: &PartialRecord) -> bool {
-    named_carrier_arities(&partial.name).contains(&(partial.parameters.len() + 1))
+    partial
+        .parameters
+        .len()
+        .checked_add(1_usize)
+        .is_some_and(|arity| named_carrier_arities(&partial.name).contains(&arity))
         && !matches!(
             partial.parameters.first(),
             Some(Value::String(_) | Value::Omitted)
@@ -2330,12 +2336,16 @@ fn valid_timestamp_text(value: &str) -> bool {
     {
         return false;
     }
-    let year = parse_ascii_digits(&bytes[0..4]);
-    let month = parse_ascii_digits(&bytes[5..7]);
-    let day = parse_ascii_digits(&bytes[8..10]);
-    let hour = parse_ascii_digits(&bytes[11..13]);
-    let minute = parse_ascii_digits(&bytes[14..16]);
-    let second = parse_ascii_digits(&bytes[17..19]);
+    let (Some(year), Some(month), Some(day), Some(hour), Some(minute), Some(second)) = (
+        parse_ascii_digits(&bytes[0..4]),
+        parse_ascii_digits(&bytes[5..7]),
+        parse_ascii_digits(&bytes[8..10]),
+        parse_ascii_digits(&bytes[11..13]),
+        parse_ascii_digits(&bytes[14..16]),
+        parse_ascii_digits(&bytes[17..19]),
+    ) else {
+        return false;
+    };
     let Some(days) = days_in_month(year, month) else {
         return false;
     };
@@ -2349,14 +2359,20 @@ fn valid_timestamp_text(value: &str) -> bool {
         return false;
     }
 
-    let mut at = 19;
+    let mut at = 19_usize;
     if matches!(bytes.get(at), Some(b'.' | b',')) {
-        at += 1;
+        let Some(next) = at.checked_add(1_usize) else {
+            return false;
+        };
+        at = next;
         let fraction_start = at;
         let mut nonzero_fraction = false;
         while bytes.get(at).is_some_and(u8::is_ascii_digit) {
             nonzero_fraction |= bytes[at] != b'0';
-            at += 1;
+            let Some(next) = at.checked_add(1_usize) else {
+                return false;
+            };
+            at = next;
         }
         if at == fraction_start || (hour == 24 && nonzero_fraction) {
             return false;
@@ -2364,15 +2380,32 @@ fn valid_timestamp_text(value: &str) -> bool {
     }
     match bytes.get(at).copied() {
         None => true,
-        Some(b'Z') => at + 1 == bytes.len(),
+        Some(b'Z') => at.checked_add(1_usize) == Some(bytes.len()),
         Some(b'+' | b'-') => {
-            at += 1;
-            at + 5 == bytes.len()
-                && all_ascii_digits(&bytes[at..at + 2])
-                && bytes[at + 2] == b':'
-                && all_ascii_digits(&bytes[at + 3..at + 5])
-                && parse_ascii_digits(&bytes[at..at + 2]) <= 23
-                && parse_ascii_digits(&bytes[at + 3..at + 5]) <= 59
+            let Some(tz_start) = at.checked_add(1_usize) else {
+                return false;
+            };
+            let Some(hour_end) = tz_start.checked_add(2_usize) else {
+                return false;
+            };
+            let Some(min_start) = tz_start.checked_add(3_usize) else {
+                return false;
+            };
+            let Some(min_end) = tz_start.checked_add(5_usize) else {
+                return false;
+            };
+            min_end == bytes.len()
+                && bytes.get(tz_start..hour_end).is_some_and(all_ascii_digits)
+                && bytes.get(hour_end) == Some(&b':')
+                && bytes.get(min_start..min_end).is_some_and(all_ascii_digits)
+                && bytes
+                    .get(tz_start..hour_end)
+                    .and_then(parse_ascii_digits)
+                    .is_some_and(|tz_hour| tz_hour <= 23)
+                && bytes
+                    .get(min_start..min_end)
+                    .and_then(parse_ascii_digits)
+                    .is_some_and(|tz_min| tz_min <= 59)
         }
         Some(_) => false,
     }
@@ -2395,18 +2428,19 @@ fn all_ascii_digits(bytes: &[u8]) -> bool {
     !bytes.is_empty() && bytes.iter().all(u8::is_ascii_digit)
 }
 
-fn parse_ascii_digits(bytes: &[u8]) -> usize {
-    bytes
-        .iter()
-        .fold(0, |value, byte| value * 10 + usize::from(byte - b'0'))
+fn parse_ascii_digits(bytes: &[u8]) -> Option<usize> {
+    bytes.iter().try_fold(0_usize, |value, &byte| {
+        let digit = usize::from(byte.checked_sub(b'0')?);
+        value.checked_mul(10_usize)?.checked_add(digit)
+    })
 }
 
 fn valid_base64_text(bytes: &[u8]) -> bool {
     if bytes.is_empty() {
         return false;
     }
-    let mut quantum_len = 0;
-    let mut padding = 0;
+    let mut quantum_len = 0_usize;
+    let mut padding = 0_usize;
     let mut finished = false;
     for &byte in bytes {
         let is_alphabet = byte.is_ascii_alphanumeric() || matches!(byte, b'+' | b'/');
@@ -2414,13 +2448,22 @@ fn valid_base64_text(bytes: &[u8]) -> bool {
             return false;
         }
         if is_alphabet {
-            quantum_len += 1;
+            let Some(next) = quantum_len.checked_add(1_usize) else {
+                return false;
+            };
+            quantum_len = next;
         } else if byte == b'=' {
             if quantum_len < 2 || padding == 2 {
                 return false;
             }
-            padding += 1;
-            quantum_len += 1;
+            let Some(next_pad) = padding.checked_add(1_usize) else {
+                return false;
+            };
+            let Some(next_len) = quantum_len.checked_add(1_usize) else {
+                return false;
+            };
+            padding = next_pad;
+            quantum_len = next_len;
         } else {
             return false;
         }

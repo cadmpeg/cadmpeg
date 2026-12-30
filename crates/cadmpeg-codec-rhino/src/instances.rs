@@ -1,6 +1,8 @@
 // SPDX-License-Identifier: Apache-2.0
 //! Rhino instance-definition and instance-reference records.
 
+#![cfg_attr(not(test), deny(clippy::arithmetic_side_effects))]
+
 use crate::loss::{Diagnostics, RhinoDiagnostic, RhinoLossCode};
 use std::collections::{BTreeSet, HashMap, HashSet};
 use std::ops::Range;

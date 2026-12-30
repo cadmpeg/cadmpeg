@@ -7,10 +7,10 @@ use cadmpeg_ir::scalar::{FiniteVector3, UnitVector3};
 use cadmpeg_ir::transform::{Transform, Turn};
 
 use super::copies::{vector, Refusal};
-use super::{bool_value, single_link, single_value};
+use super::{bool_value, single_link, single_parsed_value};
 use crate::enumeration::Enumeration;
 use crate::native::frame::FiniteFrame;
-use crate::native::{parse_finite, ObjectRecord, ProductNodeRecord, PropertyRecord};
+use crate::native::{parse_finite, property, ObjectRecord, ProductNodeRecord, PropertyRecord};
 
 pub(crate) const EPS_FULL_TURN_DEGREES: f64 = 1.0e-9;
 
@@ -90,10 +90,6 @@ fn is_bound(owned: &[&PropertyRecord], path: &str) -> bool {
         .is_some_and(|engine| engine.bindings().any(|binding| binding.path == path))
 }
 
-fn property<'a>(owned: &[&'a PropertyRecord], name: &str) -> Option<&'a PropertyRecord> {
-    owned.iter().copied().find(|property| property.name == name)
-}
-
 pub(crate) fn is_full_turn(degrees: f64) -> bool {
     (degrees - 360.0).abs() <= EPS_FULL_TURN_DEGREES
 }
@@ -168,12 +164,13 @@ fn polar(owned: &[&PropertyRecord]) -> Result<CopyLayout, Refusal> {
         return Err("Axis has no direction".into());
     }
     let angle = property(owned, "Angle").ok_or("it stores no Angle")?;
-    let degrees = single_value(angle, "App::PropertyAngle", "Angle", "Float")?
-        .attributes
-        .get("value")
-        .and_then(|value| value.parse::<f64>().ok())
-        .filter(|degrees| degrees.is_finite() && *degrees != 0.0)
-        .ok_or("Angle turns no copy")?;
+    let degrees = single_parsed_value(angle, "App::PropertyAngle", "Angle", "Float", |value| {
+        value
+            .parse::<f64>()
+            .ok()
+            .filter(|degrees| degrees.is_finite() && *degrees != 0.0)
+    })
+    .map_err(|_| Refusal::from("Angle turns no copy"))?;
     Ok(CopyLayout::Polar {
         count: count(owned, "NumberPolar")?,
         degrees,
@@ -185,12 +182,10 @@ fn polar(owned: &[&PropertyRecord]) -> Result<CopyLayout, Refusal> {
 fn count(owned: &[&PropertyRecord], name: &str) -> Result<u32, Refusal> {
     let missing = || Refusal::Reason(format!("{name} is no number of copies"));
     let property = property(owned, name).ok_or_else(missing)?;
-    single_value(property, "App::PropertyInteger", name, "Integer")?
-        .attributes
-        .get("value")
-        .and_then(|value| value.parse::<u32>().ok())
-        .filter(|count| *count > 0)
-        .ok_or_else(missing)
+    single_parsed_value(property, "App::PropertyInteger", name, "Integer", |value| {
+        value.parse::<u32>().ok().filter(|count| *count > 0)
+    })
+    .map_err(|_| missing())
 }
 
 fn stored_vector(owned: &[&PropertyRecord], name: &str) -> Result<Vector3, Refusal> {
@@ -292,13 +287,10 @@ fn length_or_zero(owned: &[&PropertyRecord], name: &str) -> Result<f64, Refusal>
     let Some(prop) = property(owned, name) else {
         return Ok(0.0);
     };
-    let value = single_value(prop, "App::PropertyLength", name, "Float")?
-        .attributes
-        .get("value")
-        .and_then(|value| parse_finite(value))
-        .filter(|value| *value >= 0.0)
-        .ok_or_else(|| Refusal::Reason(format!("{name} is not a nonnegative length")))?;
-    Ok(value)
+    single_parsed_value(prop, "App::PropertyLength", name, "Float", |value| {
+        parse_finite(value).filter(|value| *value >= 0.0)
+    })
+    .map_err(|_| Refusal::Reason(format!("{name} is not a nonnegative length")))
 }
 
 fn single_sketch_line(

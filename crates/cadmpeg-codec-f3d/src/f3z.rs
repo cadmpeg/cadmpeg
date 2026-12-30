@@ -611,6 +611,7 @@ fn finalize_result(
             job_index: usize,
             ok: bool,
             head_consumed: std::collections::BTreeMap<(String, u64), cadmpeg_ir::ids::BodyId>,
+            head_working: std::collections::BTreeSet<cadmpeg_ir::ids::BodyId>,
             restated: crate::design_v11::Restated,
             losses: Vec<cadmpeg_ir::report::loss::LossNote>,
             marks: Vec<crate::design_v11::exactness::Mark>,
@@ -828,6 +829,7 @@ fn finalize_result(
                         job_index,
                         ok: true,
                         head_consumed: projection.head_consumed,
+                        head_working: projection.head_working,
                         restated: projection.restated,
                         losses: job_losses,
                         marks: projection.marks,
@@ -842,6 +844,7 @@ fn finalize_result(
                         job_index,
                         ok: false,
                         head_consumed: std::collections::BTreeMap::new(),
+                        head_working: std::collections::BTreeSet::new(),
                         restated: crate::design_v11::Restated::default(),
                         losses: job_losses,
                         marks: Vec::new(),
@@ -1129,6 +1132,7 @@ fn finalize_result(
                         bound_move_faces: &projected.bound_move_faces,
                     },
                     head_consumed: &member.head_consumed,
+                    head_working: &member.head_working,
                     placed_sources: &projected.placed_sources,
                 }
             })
@@ -1152,6 +1156,67 @@ fn finalize_result(
                 .restated
                 .note(&mut body.losses, &mut projected.incomplete, &mut cleared);
             cleared.extend(resolved);
+        }
+        crate::design_v11::finish_restating(
+            &records,
+            &mut ir.design,
+            &mut crate::design_v11::RestateState {
+                absent_limits: &mut projected.absent_limits,
+                marks: &mut projected.marks,
+                incomplete: &mut projected.incomplete,
+                native_incomplete: &mut projected.native_incomplete,
+                cleared: &mut cleared,
+            },
+            None,
+            true,
+            &mut body.losses,
+        );
+        crate::design_v11::lost_references::charge(
+            ctx,
+            &records.lost_references,
+            &projected.bound_move_faces,
+            &ir.design.features,
+            &mut body.losses,
+        )?;
+    } else if root.is_some() {
+        let records = match projected.loaded_records.take() {
+            Some(loaded) => loaded,
+            None => ir
+                .native
+                .own(token)
+                .map(|namespace| crate::design_v11::records::Records::load(ctx, namespace))
+                .transpose()?
+                .unwrap_or_default(),
+        };
+        let empty_consumed = std::collections::BTreeMap::new();
+        let empty_working = std::collections::BTreeSet::new();
+        let requests: Vec<_> = projected
+            .member_scopes
+            .iter()
+            .map(
+                |(_, scope)| crate::design_v11::state_picks::ScopePickRequest {
+                    scope_definition: &scope.definition,
+                    inputs: crate::design_v11::state_picks::Inputs {
+                        scope_histories: &member_scope_histories,
+                        body_tails: &member_body_tails,
+                        bound_move_faces: &projected.bound_move_faces,
+                    },
+                    head_consumed: &empty_consumed,
+                    head_working: &empty_working,
+                    placed_sources: &projected.placed_sources,
+                },
+            )
+            .collect();
+        let mut cleared = std::collections::BTreeSet::new();
+        if !requests.is_empty() {
+            for picks in crate::design_v11::state_picks::resolve_scopes(
+                &mut ir,
+                &records,
+                &requests,
+                &ctx.policy().limits,
+            )? {
+                cleared.extend(picks.settle(&mut projected.marks, &mut body.losses));
+            }
         }
         crate::design_v11::finish_restating(
             &records,

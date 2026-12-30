@@ -206,7 +206,9 @@ impl<'a> ExtrudeFastIndex<'a> {
             groups_by_scope,
             entity_groups_by_key,
             sketches_by_id,
-            curves: SketchCurveIndex::with_owners(inputs.curve_resolution.paths.curve_identities),
+            curves: SketchCurveIndex::with_owners_for_slice(
+                inputs.curve_resolution.paths.curve_identities,
+            ),
             entities_by_sketch_id,
             entities_count_by_sketch,
             face_points: FacePointsCache::default(),
@@ -325,6 +327,7 @@ pub(crate) fn bind_extrude_profile_selections(
     }
     let mut losses = Vec::new();
     let fast = ExtrudeFastIndex::build(inputs);
+    let _active_curves = fast.curves.install_active();
     inputs.resolution.profile_work.sharing_arrangements(
         inputs.sketches,
         inputs.resolution.entities,
@@ -421,6 +424,7 @@ pub(crate) fn bind_extrude_profile_selections(
                         (!is_heavy, h_rank_key, std::cmp::Reverse(weight), idx)
                     });
                     let results = ctx.fork_each(workers, &order, |ctx, &idx| {
+                        let _active_curves = fast.curves.install_active();
                         let local = forks.local();
                         let mut extrusion = extrusions[idx].clone();
                         let mut notes = Vec::new();
@@ -1124,8 +1128,9 @@ fn bind_one_extrude_profile_selection_indexed(
     let fallback_curves = std::cell::OnceCell::new();
     let curves = || match fast {
         Some(fast) => &fast.curves,
-        None => fallback_curves
-            .get_or_init(|| SketchCurveIndex::with_owners(curve_resolution.paths.curve_identities)),
+        None => fallback_curves.get_or_init(|| {
+            SketchCurveIndex::with_owners_for_slice(curve_resolution.paths.curve_identities)
+        }),
     };
     let assumptions = resolution.profile_work.assumptions();
     let assumed_before_feature = resolution.profile_work.assumed();
@@ -2865,7 +2870,7 @@ fn resolve_entity_selection_profile(
     group: &DesignConstructionOperandGroup,
     resolution: &EntitySelectionPathResolution<'_>,
 ) -> Option<crate::design::profiles::ProfileRef> {
-    let index = SketchCurveIndex::new(resolution.curve_identities);
+    let index = SketchCurveIndex::for_slice(resolution.curve_identities);
     resolve_entity_selection_profile_indexed(group, resolution, &index)
 }
 
@@ -5883,7 +5888,7 @@ fn compact_profile_loops(
     sketch: &crate::design::sketches::Sketch,
     resolution: &SketchCurveSelectionResolution<'_>,
 ) -> Option<crate::design::profiles::ProfileRef> {
-    let index = SketchCurveIndex::new(resolution.paths.curve_identities);
+    let index = SketchCurveIndex::for_slice(resolution.paths.curve_identities);
     compact_profile_loops_indexed(scope, sketch, resolution, &index)
 }
 
@@ -5906,7 +5911,7 @@ fn compact_profile_loop_selection(
     group: &DesignConstructionOperandGroup,
     resolution: &EntitySelectionPathResolution<'_>,
 ) -> Option<crate::design::profiles::ProfileRef> {
-    let index = SketchCurveIndex::new(resolution.curve_identities);
+    let index = SketchCurveIndex::for_slice(resolution.curve_identities);
     compact_profile_loop_selection_indexed(group, resolution, &index)
 }
 
@@ -5944,7 +5949,7 @@ fn resolve_profile_curve_arrangement_regions(
     scoped: ScopedExtrudeProfileResolution<'_>,
     reading: ArrangementReading,
 ) -> Result<Option<crate::design::profiles::ProfileRef>, CodecError> {
-    let index = SketchCurveIndex::new(resolution.curve_identities);
+    let index = SketchCurveIndex::for_slice(resolution.curve_identities);
     resolve_profile_curve_arrangement_regions_indexed(group, resolution, &index, scoped, reading)
 }
 
@@ -6300,7 +6305,7 @@ fn resolve_profile_curve_path(
     stream: &str,
     resolution: &EntitySelectionPathResolution<'_>,
 ) -> Option<PathCurves> {
-    let index = SketchCurveIndex::new(resolution.curve_identities);
+    let index = SketchCurveIndex::for_slice(resolution.curve_identities);
     resolve_profile_curve_path_indexed(group, stream, resolution, &index)
 }
 
@@ -6388,7 +6393,7 @@ fn profile_curve_selection_candidates(
     cadmpeg_ir::design::ids::SketchId,
     Vec<Vec<cadmpeg_ir::design::ids::SketchEntityId>>,
 )> {
-    let index = SketchCurveIndex::new(resolution.curve_identities);
+    let index = SketchCurveIndex::for_slice(resolution.curve_identities);
     profile_curve_selection_candidates_indexed(
         group,
         stream,
@@ -6543,7 +6548,7 @@ fn profile_curve_selection_curves(
     cadmpeg_ir::design::ids::SketchId,
     Vec<cadmpeg_ir::design::ids::SketchEntityId>,
 )> {
-    let index = SketchCurveIndex::new(resolution.curve_identities);
+    let index = SketchCurveIndex::for_slice(resolution.curve_identities);
     profile_curve_selection_curves_indexed(
         group,
         stream,
@@ -6583,7 +6588,7 @@ fn resolve_entity_selection_path(
     group: &DesignConstructionOperandGroup,
     resolution: &EntitySelectionPathResolution<'_>,
 ) -> Option<PathCurves> {
-    let index = SketchCurveIndex::new(resolution.curve_identities);
+    let index = SketchCurveIndex::for_slice(resolution.curve_identities);
     resolve_entity_selection_path_indexed(group, resolution, &index)
 }
 
@@ -6792,7 +6797,7 @@ fn sole_named_curve<'a, S: CurveSpace>(
     curve_identities: &[SketchCurveIdentity],
     entities: &'a [S::Entity],
 ) -> Option<&'a S::Entity> {
-    let index = SketchCurveIndex::new(curve_identities);
+    let index = SketchCurveIndex::for_slice(curve_identities);
     sole_named_curve_indexed(name, sketch, &index, entities)
 }
 
@@ -6863,7 +6868,7 @@ pub(super) fn sketch_profile_member_split_carrier(
         secondary: None,
         ..CurveName::of_member(stream, owner_reference, member)
     };
-    let index = SketchCurveIndex::new(curve_identities);
+    let index = SketchCurveIndex::for_slice(curve_identities);
     let curves: Vec<_> = index.named(name).collect();
     if curves.len() < 2 {
         return None;
@@ -7128,7 +7133,7 @@ fn resolved_spatial_sketch_profile_regions(
     spatial_sketch: &crate::design::sketches::SpatialSketch,
     resolution: &SketchProfileResolution<'_>,
 ) -> Option<Vec<u32>> {
-    let index = SketchCurveIndex::new(resolution.paths.curve_identities);
+    let index = SketchCurveIndex::for_slice(resolution.paths.curve_identities);
     resolved_spatial_sketch_profile_regions_indexed(
         stream,
         profile,
@@ -7416,7 +7421,8 @@ pub(crate) fn bind_loft_and_revolve_sketch_selections(
         ctx,
     };
     let mut losses = Vec::new();
-    let curve_index = SketchCurveIndex::new(resolution.paths.curve_identities);
+    let curve_index = SketchCurveIndex::for_slice(resolution.paths.curve_identities);
+    let _active_curves = curve_index.install_active();
     let requested_revolve_profiles: FastSet<_> = revolutions
         .iter()
         .map(|revolution| revolution.group.as_str())

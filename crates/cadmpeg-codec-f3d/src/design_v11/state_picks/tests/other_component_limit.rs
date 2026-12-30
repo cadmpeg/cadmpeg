@@ -26,9 +26,16 @@ fn place(key: &str) -> DesignOccurrencePlace {
     }
 }
 
-/// component. The pick has the witness of the face where `reached`. The operand
-/// keeps the faces `own` of the component of the Extrude.
-fn resolved(reached: bool, own: Vec<i64>) -> (Picked, usize) {
+/// component. The pick has the witness of the face where `reached`, and an
+/// occurrence as its context where `placed`. The operand keeps the faces `own`
+/// of the component of the Extrude.
+fn resolved(reached: bool, placed: bool, own: Vec<i64>) -> (Picked, usize) {
+    resolved_facing(false, reached, placed, own)
+}
+
+/// [`resolved`], where the face looks against the normal of its surface where
+/// `reversed`, and the pick then states the outward normal.
+fn resolved_facing(reversed: bool, reached: bool, placed: bool, own: Vec<i64>) -> (Picked, usize) {
     let plane = PlaneSurface::try_new(
         Point3::new(0.0, 0.0, 0.0),
         Vector3::new(0.0, 0.0, 1.0),
@@ -39,6 +46,14 @@ fn resolved(reached: bool, own: Vec<i64>) -> (Picked, usize) {
         surface: Some(InlineSurface::Plane(plane)),
         ..Witness::default()
     };
+    let entity = DesignInputEntity {
+        entity: DesignGroupEntity::Face,
+        slot: 7,
+        witness,
+        reversed,
+        plain_edge: false,
+    };
+    let stated = entity.outward_witness();
     let scope = scope_at(
         DesignScopePayload::Extrude(Some(DesignExtrudeScope {
             extrude_limit_faces: vec![DesignExtrudeLimitFace {
@@ -48,13 +63,7 @@ fn resolved(reached: bool, own: Vec<i64>) -> (Picked, usize) {
                 target: place("2"),
                 brep_source: "a.smbh".into(),
                 state_id: 3,
-                face: DesignInputEntity {
-                    entity: DesignGroupEntity::Face,
-                    slot: 7,
-                    witness: witness.clone(),
-                    reversed: false,
-                    plain_edge: false,
-                },
+                face: entity,
                 by_own_name: false,
             }],
             ..DesignExtrudeScope::default()
@@ -63,7 +72,13 @@ fn resolved(reached: bool, own: Vec<i64>) -> (Picked, usize) {
     );
     let mut pick = native(101);
     if reached {
-        pick["witness"] = json::to_value(&witness).unwrap();
+        pick["witness"] = json::to_value(&stated).unwrap();
+    }
+    if placed {
+        pick["context"] = cadmpeg_core::json!({
+            "kind": "occurrence",
+            "value": [{"occurrence": {"kind": "occurrence", "value": "f3d:model:occurrence#2"}}]
+        });
     }
     let operation = json::from_value(cadmpeg_core::json!({
         "kind": "extrude",
@@ -135,7 +150,7 @@ fn resolved(reached: bool, own: Vec<i64>) -> (Picked, usize) {
 #[test]
 fn a_limit_in_the_component_of_the_feature_resolves_in_the_input_state() {
     for own in [vec![], vec![8]] {
-        let (pick, charged) = resolved(true, own);
+        let (pick, charged) = resolved(true, false, own);
         let face = EntityRef::Face(FaceId::mint(FACE).unwrap());
         assert_eq!((pick.resolved, charged), (Some(vec![face]), 0));
     }
@@ -143,13 +158,37 @@ fn a_limit_in_the_component_of_the_feature_resolves_in_the_input_state() {
 
 #[test]
 fn a_limit_in_an_occurrence_that_the_design_does_not_hold_stays_native() {
-    let (pick, charged) = resolved(false, vec![]);
+    let (pick, charged) = resolved(false, false, vec![]);
     assert_eq!((pick.resolved, charged), (None, 1));
 }
 
 #[test]
 fn a_pick_without_the_witness_of_its_limit_takes_the_face_that_its_operand_keeps() {
-    let (pick, charged) = resolved(false, vec![8]);
+    let (pick, charged) = resolved(false, false, vec![8]);
     let face = EntityRef::Face(FaceId::mint(OWN_FACE).unwrap());
     assert_eq!((pick.resolved, charged), (Some(vec![face]), 0));
+}
+
+#[test]
+fn a_limit_in_another_component_resolves_in_the_input_state() {
+    for own in [vec![], vec![8]] {
+        let (pick, charged) = resolved(true, true, own);
+        let face = EntityRef::Face(FaceId::mint(FACE).unwrap());
+        assert!(pick.context.is_some());
+        assert_eq!((pick.resolved, charged), (Some(vec![face]), 0));
+    }
+}
+
+#[test]
+fn a_pick_with_the_outward_normal_of_a_reversed_face_resolves() {
+    let (pick, _) = resolved_facing(true, true, true, vec![]);
+    let face = EntityRef::Face(FaceId::mint(FACE).unwrap());
+    assert_eq!(pick.resolved, Some(vec![face]));
+}
+
+#[test]
+fn a_pick_in_another_component_takes_no_face_that_its_operand_keeps() {
+    let (pick, _) = resolved(false, true, vec![8]);
+    assert!(pick.context.is_some());
+    assert_eq!(pick.resolved, None);
 }

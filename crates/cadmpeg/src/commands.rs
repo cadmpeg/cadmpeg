@@ -17,6 +17,7 @@ use std::process::ExitCode;
 
 use anyhow::{anyhow, Context};
 use cadmpeg_core::decode::{DecodeDemand, DecodeDepth, InspectOptions};
+use cadmpeg_ir::report::strictness::code_name;
 use serde::ser::SerializeStruct;
 use serde::{Serialize, Serializer};
 
@@ -76,6 +77,7 @@ fn diff_exit_code(verdict: Verdict) -> ExitCode {
 pub(crate) struct ConversionArgs {
     pub(crate) strictness: StrictnessFlags,
     pub(crate) missing_states: cadmpeg_ir::codec::write::MissingStateForm,
+    pub(crate) simulation: Option<transcoder::Simulation>,
     pub(crate) full_decode: bool,
     pub(crate) geometry: GeometryFindings,
     pub(crate) destination: DestinationPolicy,
@@ -350,6 +352,7 @@ pub(crate) fn dump(
         let policy = ConversionPolicy {
             strictness: StrictnessFlags::default(),
             missing_states: cadmpeg_ir::codec::write::MissingStateForm::default(),
+            simulation: None,
             destination: destination.clone(),
             dry_run: false,
         };
@@ -502,6 +505,7 @@ pub(crate) fn convert(
         let policy = ConversionPolicy {
             strictness: conversion.strictness,
             missing_states: conversion.missing_states,
+            simulation: conversion.simulation,
             destination: conversion.destination.clone(),
             dry_run: conversion.dry_run,
         };
@@ -515,9 +519,13 @@ pub(crate) fn convert(
         if let Some(edit) = edit {
             target.admit_edit(&edit.document_edit())?;
         }
+        if conversion.simulation.is_some() {
+            target.admit_simulation()?;
+        }
 
         let options = if edit.is_some()
             || conversion.full_decode
+            || conversion.simulation.is_some()
             || conversion.strictness.needs_full_decode()
         {
             args.policy.options_for(DecodeDemand::everything())
@@ -582,6 +590,20 @@ pub(crate) fn convert(
                 Validation::Incomplete(reason) => {
                     writeln!(stderr, "check: did not run to its end: {reason}")?;
                 }
+            }
+            for loss in prepared
+                .document
+                .load_reports()
+                .simulation
+                .unwrap_or_default()
+            {
+                writeln!(
+                    stderr,
+                    "simulation: {}: {}: {}",
+                    loss.severity,
+                    code_name(&loss.code),
+                    loss.message
+                )?;
             }
             conversion.report.as_ref().map(|destination| {
                 (

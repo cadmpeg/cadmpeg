@@ -2091,6 +2091,20 @@ pub(crate) fn stored_property<'a>(
         .filter(|property| matches!(property.body, PropertyBody::Persisted { .. }))
 }
 
+pub(crate) fn unique_child_element<'a, 'input>(
+    parent: roxmltree::Node<'a, 'input>,
+    tag: &str,
+    duplicate_error: impl std::fmt::Display,
+) -> Result<Option<roxmltree::Node<'a, 'input>>, CodecError> {
+    let mut children = parent.children().filter(|node| node.has_tag_name(tag));
+    let first = children.next();
+    if children.next().is_some() {
+        Err(CodecError::malformed(duplicate_error))
+    } else {
+        Ok(first)
+    }
+}
+
 pub(crate) fn malformed(message: impl Into<String>) -> CodecError {
     CodecError::Malformed(message.into())
 }

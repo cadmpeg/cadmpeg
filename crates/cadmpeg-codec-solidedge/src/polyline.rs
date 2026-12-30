@@ -1,5 +1,6 @@
 // SPDX-License-Identifier: Apache-2.0
 //! Refinement of a polyline by halving its spans.
+#![cfg_attr(not(test), deny(clippy::arithmetic_side_effects))]
 
 use cadmpeg_core::CodecError;
 use cadmpeg_ir::math::Point3;
@@ -85,12 +86,15 @@ pub(crate) fn halve(
     let spans = parameters.windows(2).zip(points.windows(2));
     let count = spans.len();
     for (index, (range, ends)) in spans.enumerate() {
+        let Some(next_index) = index.checked_add(1) else {
+            return Ok(None);
+        };
         pending.push(Span {
             start: range[0],
             from: ends[0],
             end: range[1],
             to: ends[1],
-            gaps: [gap(index), gap(index + 1)],
+            gaps: [gap(index), gap(next_index)],
             depth: 0,
         });
         while let Some(span) = pending.pop() {
@@ -100,9 +104,22 @@ pub(crate) fn halve(
                 Middle::At(point) => {
                     let distance = point.distance(span.chord_middle());
                     if distance > span.limit(target) {
-                        let total = halved.points.len() + pending.len() + (count - 1 - index) + 2;
-                        if span.depth < max_depth && total <= MAX_POINTS {
-                            let (at, depth) = (span.middle(), span.depth + 1);
+                        let total = count
+                            .checked_sub(index)
+                            .and_then(|n| n.checked_sub(1))
+                            .and_then(|remaining| {
+                                halved
+                                    .points
+                                    .len()
+                                    .checked_add(pending.len())?
+                                    .checked_add(remaining)?
+                                    .checked_add(2)
+                            });
+                        if span.depth < max_depth && total.is_some_and(|t| t <= MAX_POINTS) {
+                            let Some(depth) = span.depth.checked_add(1) else {
+                                return Ok(None);
+                            };
+                            let at = span.middle();
                             pending.push(Span {
                                 start: at,
                                 from: point,

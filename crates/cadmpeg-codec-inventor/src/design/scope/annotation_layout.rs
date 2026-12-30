@@ -7,6 +7,8 @@
 //! These parameters are not model parameters and are kept native without
 //! reporting `parameter.scope-unresolved`.
 
+#![cfg_attr(not(test), deny(clippy::arithmetic_side_effects))]
+
 use std::collections::{HashMap, HashSet};
 
 use cadmpeg_core::decode::View;
@@ -134,10 +136,12 @@ fn suffix_matches(payload: &[u8], count: usize) -> bool {
         0,
         0,
     ];
-    expected
-        .iter()
-        .enumerate()
-        .all(|(index, value)| View::u32_le_at(suffix, index * 4) == Some(*value))
+    expected.iter().enumerate().all(|(index, value)| {
+        index
+            .checked_mul(4)
+            .and_then(|offset| View::u32_le_at(suffix, offset))
+            == Some(*value)
+    })
 }
 
 fn qualified_target(bytes: &[u8], offset: usize) -> Option<u32> {
@@ -250,7 +254,12 @@ fn is_detached_layout_table(
                 rejected = true;
                 return;
             }
-            *holder_referrers.entry(target).or_insert(0) += 1;
+            let entry = holder_referrers.entry(target).or_insert(0_usize);
+            let Some(next) = entry.checked_add(1) else {
+                rejected = true;
+                return;
+            };
+            *entry = next;
             layouts.insert(record.ordinal);
         });
         if rejected {

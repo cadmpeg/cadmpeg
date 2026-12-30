@@ -3,6 +3,8 @@
 //!
 //! A curve, a frame, and a relation are stated here from the segment record.
 
+#![cfg_attr(not(test), deny(clippy::arithmetic_side_effects))]
+
 use std::borrow::Cow;
 use std::collections::{BTreeMap, HashSet};
 
@@ -610,8 +612,8 @@ fn verified_angle_sector(
         (bu, bv)
     };
     let turn = (au * bv - av * bu).atan2(au * bu + av * bv);
-    let sweep = (if clockwise { -turn } else { turn }).rem_euclid(std::f64::consts::TAU);
-    let error = (value - sweep + std::f64::consts::PI).rem_euclid(std::f64::consts::TAU)
+    let sweep = f64::rem_euclid(if clockwise { -turn } else { turn }, std::f64::consts::TAU);
+    let error = f64::rem_euclid(value - sweep + std::f64::consts::PI, std::f64::consts::TAU)
         - std::f64::consts::PI;
     (error.abs() <= EPS_SKETCH_ANGLE_SECTOR_RADIANS).then_some(AngleSector::Directed {
         second_reversed,
