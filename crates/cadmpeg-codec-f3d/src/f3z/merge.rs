@@ -1688,13 +1688,20 @@ fn place_contained_poses_in_members_cached(
 
 #[derive(Default)]
 struct PlacementIndex {
-    defs: cadmpeg_ir::identity_hash::FastMap<cadmpeg_ir::ids::ProductDefinitionId, usize>,
-    owners: cadmpeg_ir::identity_hash::FastMap<
+    defs: cadmpeg_f3d_native::history_records::fast_map::FastMap<
+        cadmpeg_ir::ids::ProductDefinitionId,
+        usize,
+    >,
+    owners: cadmpeg_f3d_native::history_records::fast_map::FastMap<
         cadmpeg_ir::ids::OccurrenceId,
         (cadmpeg_ir::ids::ProductDefinitionId, usize),
     >,
-    def_children: Vec<cadmpeg_ir::identity_hash::FastSet<cadmpeg_ir::ids::OccurrenceId>>,
-    occs: cadmpeg_ir::identity_hash::FastMap<cadmpeg_ir::ids::OccurrenceId, usize>,
+    def_children:
+        Vec<cadmpeg_f3d_native::history_records::fast_map::FastSet<cadmpeg_ir::ids::OccurrenceId>>,
+    occs: cadmpeg_f3d_native::history_records::fast_map::FastMap<
+        cadmpeg_ir::ids::OccurrenceId,
+        usize,
+    >,
     defs_indexed: usize,
     occs_indexed: usize,
 }
@@ -1715,7 +1722,7 @@ impl PlacementIndex {
             .skip(self.defs_indexed)
         {
             self.defs.insert(def.id.clone(), def_idx);
-            let mut set = cadmpeg_ir::identity_hash::FastSet::default();
+            let mut set = cadmpeg_f3d_native::history_records::fast_map::FastSet::default();
             for (pos, child) in def.occurrences.iter().enumerate() {
                 self.owners
                     .entry(child.clone())

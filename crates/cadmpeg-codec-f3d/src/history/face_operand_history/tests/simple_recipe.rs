@@ -11,8 +11,7 @@ use crate::test_support::history::{
     delta_state, face_operand_21, history, tetrahedron_topology, unlocated_recipe_reference,
 };
 use cadmpeg_f3d_native::history_records::{
-    AsmEntityVersion, AsmHistoricalCarrierBinding, AsmHistoricalPersistentSubentityTag,
-    AsmHistoricalPlane, AsmHistoricalTopology,
+    AsmEntityVersion, AsmHistoricalCarrierBinding, AsmHistoricalPlane, AsmHistoricalTopology,
 };
 use cadmpeg_f3d_native::records::dimensions::DesignRecipeReference;
 use cadmpeg_f3d_native::records::feature::direct_face::DesignOffsetFacesOperation;

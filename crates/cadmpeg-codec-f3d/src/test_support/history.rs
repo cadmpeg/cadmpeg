@@ -486,7 +486,7 @@ pub(crate) fn entity_name_tag(
     entity_kind: cadmpeg_f3d_native::records::topology::body_recipe::AsmHistoricalEntityKind,
     entity_ref: i64,
     token: &str,
-    token_integer: i64,
+    token_integer: u32,
     references: &[i64],
 ) -> cadmpeg_f3d_native::history_records::AsmHistoricalPersistentSubentityTag {
     cadmpeg_f3d_native::history_records::AsmHistoricalPersistentSubentityTag {
