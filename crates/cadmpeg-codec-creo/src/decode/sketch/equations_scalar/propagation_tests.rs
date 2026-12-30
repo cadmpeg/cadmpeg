@@ -680,7 +680,7 @@ fn opaque_full_width_value_blocks_equality_and_duplicate_key_fill() {
 
 #[test]
 fn undefined_row_beside_value_is_ambiguous_in_all_three_scalar_readers() {
-    let mut source = definition(
+    let source = definition(
         &equation_body(&[(1, 2, &[0, 2])]),
         vec![row(3, 42, Some(13.25)), row(3, 42, None), row(3, 43, None)],
     );
