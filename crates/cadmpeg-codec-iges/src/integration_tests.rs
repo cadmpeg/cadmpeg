@@ -572,8 +572,7 @@ fn surface_pipeline_composes_nurbs_power_patches_sweeps_revolution_offsets_and_t
 
 #[test]
 fn boundary_vertex_sewing_native_arena_preserves_source_coordinates() {
-    let result =
-        EditableDecodeResult::from(detect_and_decode(bounded_plane_with_significance_gap_file()));
+    let result = detect_and_decode(bounded_plane_with_significance_gap_file());
     let records = iges_arena(&result, "boundary_vertex_sewing");
 
     assert!(records.iter().any(|record| {
@@ -1085,13 +1084,17 @@ fn defective_flash_display_keeps_reference_points_and_native_values() {
         let input = crate::test_support::test_owned::owned_test_file(&[OwnedTestEntity::new(
             125, form, "FLASH", "00000000", parameters,
         )]);
-        let result = EditableDecodeResult::from(decode(input));
+        let decoded = decode(input);
+        assert_eq!(
+            crate::test_support::iges_arena(&decoded, "flashes").len(),
+            1
+        );
+        let result = EditableDecodeResult::from(decoded);
         assert_eq!(result.ir().geometry.points.len(), 1);
         assert_eq!(
             result.ir().geometry.points[0].position().get(),
             cadmpeg_ir::math::Point3::new(1.0, 2.0, 0.0)
         );
-        assert_eq!(crate::test_support::iges_arena(&result, "flashes").len(), 1);
         assert!(result
             .report()
             .losses

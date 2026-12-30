@@ -2845,7 +2845,7 @@ pub(crate) fn store(
                 },
                 form: entry.form,
                 profile: resolve_named(
-                    parameter_resolver,
+                    &parameter_resolver,
                     entry.sequence,
                     1,
                     record.and_then(|record| record.integer(1)),
@@ -2882,7 +2882,7 @@ pub(crate) fn store(
                     Ok(match record.and_then(|record| record.integer(term_index)) {
                         Some(value) if value < 0 => NativeBooleanTerm::Operand {
                             entity: resolve_named(
-                                parameter_resolver,
+                                &parameter_resolver,
                                 entry.sequence,
                                 term_index,
                                 Some(Pointer::Negated(value)),
@@ -2965,7 +2965,7 @@ pub(crate) fn store(
                         })?;
                         Ok(NativeAssemblyItem {
                             item: resolve_named(
-                                parameter_resolver,
+                                &parameter_resolver,
                                 entry.sequence,
                                 item_index,
                                 record.and_then(|record| record.integer(item_index)),
@@ -3063,7 +3063,7 @@ pub(crate) fn store(
                             parameter_resolver.resolve_type(entry.sequence, 1, sequence, 186, &[])
                         } else {
                             resolve_named(
-                                parameter_resolver,
+                                &parameter_resolver,
                                 entry.sequence,
                                 1,
                                 Some(sequence),
@@ -3435,7 +3435,7 @@ pub(crate) fn store(
                 id: format!("iges:product:rectangular-array#D{}", entry.sequence),
                 source_entity: directory_entity(entry.sequence),
                 base: resolve_named(
-                    parameter_resolver,
+                    &parameter_resolver,
                     entry.sequence,
                     1,
                     record.and_then(|record| record.integer(1)),
@@ -3484,7 +3484,7 @@ pub(crate) fn store(
                 id: format!("iges:product:circular-array#D{}", entry.sequence),
                 source_entity: directory_entity(entry.sequence),
                 base: resolve_named(
-                    parameter_resolver,
+                    &parameter_resolver,
                     entry.sequence,
                     1,
                     record.and_then(|record| record.integer(1)),
@@ -3707,7 +3707,7 @@ pub(crate) fn store(
             };
             let dimension_link = || {
                 resolve_named(
-                    parameter_resolver,
+                    &parameter_resolver,
                     entry.sequence,
                     3,
                     record.and_then(|record| record.integer(3)),
@@ -3892,7 +3892,7 @@ pub(crate) fn store(
                                         indices
                                             .map(|index| {
                                                 resolve_named(
-                                                    parameter_resolver,
+                                                    &parameter_resolver,
                                                     entry.sequence,
                                                     index,
                                                     record.integer(index),
@@ -3952,7 +3952,7 @@ pub(crate) fn store(
                         .filter(|(_, value)| *value < 0)
                         .and_then(|(index, value)| {
                             resolve_named(
-                                parameter_resolver,
+                                &parameter_resolver,
                                 entry.sequence,
                                 index,
                                 Some(Pointer::Negated(value)),
@@ -4147,7 +4147,7 @@ pub(crate) fn store(
                     };
                     let associated_flows = targets(next(counts[0])?, &|index, sequence| {
                         resolve_named(
-                            parameter_resolver,
+                            &parameter_resolver,
                             entry.sequence,
                             index,
                             Some(sequence),
@@ -4158,7 +4158,7 @@ pub(crate) fn store(
                     let connections = targets(next(counts[1])?, &|index, sequence| {
                         if entry.form == 18 {
                             resolve_named(
-                                parameter_resolver,
+                                &parameter_resolver,
                                 entry.sequence,
                                 index,
                                 Some(sequence),
@@ -4180,7 +4180,7 @@ pub(crate) fn store(
                     });
                     let joins = targets(next(counts[2])?, &|index, sequence| {
                         resolve_named(
-                            parameter_resolver,
+                            &parameter_resolver,
                             entry.sequence,
                             index,
                             Some(sequence),
@@ -4198,7 +4198,7 @@ pub(crate) fn store(
                     let name_displays = targets(next(counts[4])?, &|index, sequence| {
                         if entry.form == 18 {
                             resolve_named(
-                                parameter_resolver,
+                                &parameter_resolver,
                                 entry.sequence,
                                 index,
                                 Some(sequence),
@@ -5254,7 +5254,7 @@ pub(crate) fn store(
                                 CodecError::malformed("IGES drawing annotation index overflow")
                             })?;
                             Ok(resolve_named(
-                                parameter_resolver,
+                                &parameter_resolver,
                                 entry.sequence,
                                 token_index,
                                 record.and_then(|record| record.integer(token_index)),
