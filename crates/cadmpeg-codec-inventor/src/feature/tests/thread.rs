@@ -3,7 +3,8 @@
 
 use super::*;
 use crate::feature::operation::Operation;
-use crate::feature::{FACE_COLLECTION_TYPE, FACE_ITEM_TYPE, THREAD_CLASS_ID};
+use crate::feature::{FACE_COLLECTION_TYPE, THREAD_CLASS_ID};
+use crate::pmdc::class_offsets::FACE_ITEM_TYPE;
 use cadmpeg_core::serde_erase::json;
 
 type TestResult<T = ()> = Result<T, Box<dyn std::error::Error>>;
@@ -12,7 +13,7 @@ fn thread_property(ordinal: u32, kind: PmDcFeaturePropertyKind) -> TestResult<Pm
     let type_id = match &kind {
         PmDcFeaturePropertyKind::FaceItem { .. } => FACE_ITEM_TYPE,
         PmDcFeaturePropertyKind::Boolean { .. } => BOOLEAN_TYPE,
-        PmDcFeaturePropertyKind::EdgeItem { .. } => crate::feature::EDGE_ITEM_TYPE,
+        PmDcFeaturePropertyKind::EdgeItem { .. } => crate::pmdc::class_offsets::EDGE_ITEM_TYPE,
         PmDcFeaturePropertyKind::References {
             family: PmDcFeatureReferenceFamily::FaceCollection,
             ..
@@ -24,8 +25,10 @@ fn thread_property(ordinal: u32, kind: PmDcFeaturePropertyKind) -> TestResult<Pm
         PmDcFeaturePropertyKind::References {
             family: PmDcFeatureReferenceFamily::FeatureDimensions,
             ..
-        } => crate::feature::FEATURE_DIMENSIONS_TYPE,
-        PmDcFeaturePropertyKind::RdxVariable { .. } => crate::feature::RDX_VARIABLE_TYPE,
+        } => crate::pmdc::class_offsets::FEATURE_DIMENSIONS_TYPE,
+        PmDcFeaturePropertyKind::RdxVariable { .. } => {
+            crate::pmdc::class_offsets::RDX_VARIABLE_TYPE
+        }
         _ => return Err("unsupported Thread fixture property".into()),
     };
     let property = test_property(ordinal, kind);
@@ -370,4 +373,36 @@ fn thread_projects_parsed_metric_and_inch_sizes_with_native_polarities() -> Test
         }
     }
     Ok(())
+}
+
+#[test]
+fn malformed_thread_definition_records_issue_with_ordinal_and_detail() {
+    use crate::container::InventorContainer;
+    use crate::test_support::test_fixtures::primary_envelope_fixture_with_design_version;
+    use cadmpeg_core::decode::{DecodeArena, DecodeContext, DecodePolicy};
+
+    let bytes = primary_envelope_fixture_with_design_version(
+        &[],
+        &[(crate::feature::thread::TYPE, vec![0_u8; 4])],
+        22,
+    );
+    let arena = DecodeArena::new();
+    let (ctx, source) =
+        DecodeContext::from_root_bytes(&bytes, &arena, &DecodePolicy::service()).expect("context");
+    let container = InventorContainer::open(&ctx, source).expect("container");
+    let framing = std::cell::OnceCell::new();
+    let history =
+        crate::feature::history_states::History::new(&container.rse.active_carrier, &framing);
+    let found = crate::feature::inventory(&ctx, &container.rse, &history).expect("feature inv");
+    assert_eq!(found.thread_definition_layout_native, 1);
+    assert_eq!(
+        found.issues.len(),
+        1,
+        "expected a RecordIssue for malformed thread definition"
+    );
+    assert_eq!(found.issues[0].record_ordinal, 0);
+    assert!(
+        !found.issues[0].detail.is_empty(),
+        "expected parse error detail in RecordIssue"
+    );
 }

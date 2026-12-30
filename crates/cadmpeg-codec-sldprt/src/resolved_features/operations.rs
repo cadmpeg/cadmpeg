@@ -402,9 +402,10 @@ fn lane_operation(
         if default_join && inline_operation_fields(lane, name, false).is_none() {
             continue;
         }
-        let operation = if let Some(operation) = feature_inline_operation(lane, name).filter(
-            |operation| *operation != BooleanOp::Join || inline_join_has_class_scope(record, lane, name),
-        ) {
+        let operation = if let Some(operation) =
+            feature_inline_operation(lane, name).filter(|operation| {
+                *operation != BooleanOp::Join || inline_join_has_class_scope(record, lane, name)
+            }) {
             Some((operation, false))
         } else if default_join {
             None

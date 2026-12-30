@@ -96,3 +96,90 @@ fn a_mass_record_states_a_result_by_its_revision_or_a_measure_that_is_not_zero()
         assert_eq!(states_result(name, token), expected, "{name:?} {token:?}");
     }
 }
+
+fn legacy_basic_text_scan(body: &str) -> crate::container::ContainerScan<'static> {
+    let bytes = format!("#UGC:1\nNULL\n#P_OBJECT 1\n{body}#END_OF_P_OBJECT\n#Pro/ENGINEER 2001\n")
+        .into_bytes();
+    crate::container::scan_bytes_ok(bytes)
+}
+
+#[test]
+fn legacy_basic_text_reads_two_and_three_entry_unit_arrays() {
+    use cadmpeg_ir::design::units::UnitSymbol;
+    let two_units = concat!(
+        "@Sld_BasicText 1 0\n0 1 ->\n",
+        "@mass_prop_ptr 2 0\n1 2 ->\n",
+        "@vrevnum 3 1\n2 3 -1\n",
+        "@volume 4 2\n2 4 0\n",
+        "@mat_name_ptr 5 10\n1 5 NULL\n",
+        "@unit_arr 6 0\n1 6 [2]\n2 6 \n",
+        "@name 7 10\n3 7 MM\n",
+        "@unit_type 8 1\n3 8 0\n",
+        "2 6 \n3 7 GRAM\n3 8 1\n",
+    );
+    let scan = legacy_basic_text_scan(two_units);
+    let mut ir = cadmpeg_ir::examples::unit_cube().unwrap();
+    let mut notes = Notes::default();
+    crate::decode::with_service_context(|ctx| transfer(ctx, &scan, &mut ir, &mut notes, None))
+        .unwrap();
+    let units = ir
+        .model
+        .product_definitions
+        .first()
+        .and_then(|def| def.units.as_ref())
+        .expect("units");
+    assert_eq!(units.length, UnitSymbol::Mm);
+    assert_eq!(units.mass, Some(UnitSymbol::G));
+    assert_eq!(units.time, None);
+    assert_eq!(notes.into_losses().count(), 0);
+
+    let three_units_hours = concat!(
+        "@Sld_BasicText 1 0\n0 1 ->\n",
+        "@assem_mass_prop_ptr 2 0\n1 2 ->\n",
+        "@vrevnum 3 1\n2 3 42\n",
+        "@volume 4 2\n2 4 0\n",
+        "@unit_arr 5 0\n1 5 [3]\n2 5 \n",
+        "@name 6 10\n3 6 MM\n",
+        "@unit_type 7 1\n3 7 0\n",
+        "2 5 \n3 6 POUND\n3 7 1\n",
+        "2 5 \n3 6 HOURS\n3 7 2\n",
+        "@p_unit_info 8 0\n1 8 ->\n",
+    );
+    let scan = legacy_basic_text_scan(three_units_hours);
+    let mut ir = cadmpeg_ir::examples::unit_cube().unwrap();
+    let mut notes = Notes::default();
+    crate::decode::with_service_context(|ctx| transfer(ctx, &scan, &mut ir, &mut notes, None))
+        .unwrap();
+    let units = ir
+        .model
+        .product_definitions
+        .first()
+        .and_then(|def| def.units.as_ref())
+        .expect("units");
+    assert_eq!(units.length, UnitSymbol::Mm);
+    assert_eq!(units.mass, Some(UnitSymbol::Lb));
+    assert_eq!(units.time, Some(UnitSymbol::H));
+    let losses: Vec<_> = notes.into_losses().collect();
+    assert_eq!(losses.len(), 1);
+    assert_eq!(losses[0].code, CreoLossCode::MetadataUnread.kind());
+}
+
+#[test]
+fn legacy_basic_text_rejects_missing_time_when_p_unit_info_is_present() {
+    let missing_time = concat!(
+        "@Sld_BasicText 1 0\n0 1 ->\n",
+        "@unit_arr 2 0\n1 2 [2]\n2 2 \n",
+        "@name 3 10\n3 3 MM\n",
+        "@unit_type 4 1\n3 4 0\n",
+        "2 2 \n3 3 GRAM\n3 4 1\n",
+        "@p_unit_info 5 0\n1 5 ->\n",
+    );
+    let scan = legacy_basic_text_scan(missing_time);
+    let mut ir = cadmpeg_ir::examples::unit_cube().unwrap();
+    let mut notes = Notes::default();
+    crate::decode::with_service_context(|ctx| transfer(ctx, &scan, &mut ir, &mut notes, None))
+        .unwrap();
+    let losses: Vec<_> = notes.into_losses().collect();
+    assert_eq!(losses.len(), 1);
+    assert_eq!(losses[0].code, CreoLossCode::MetadataUnread.kind());
+}

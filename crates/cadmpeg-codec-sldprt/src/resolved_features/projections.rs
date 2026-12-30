@@ -218,12 +218,15 @@ pub(crate) fn bind_parameter_scalars<'a>(
             .iter()
             .filter_map(FeatureInputRelationInstance::parameter_scalar_ref)
             .collect::<HashSet<_>>();
-        let lane_scalars = LaneScalars::new(lane, FeatureObjects::among(native_features.iter(), lane));
+        let lane_scalars =
+            LaneScalars::new(lane, FeatureObjects::among(native_features.iter(), lane));
         for native_feature in native_features.iter() {
             let Some(indices) = by_owner.get(native_feature.id.as_str()) else {
                 continue;
             };
-            let feature_scalars = lane_scalars.owned(native_feature, false).unwrap_or_default();
+            let feature_scalars = lane_scalars
+                .owned(native_feature, false)
+                .unwrap_or_default();
             let mut by_name = HashMap::<&str, Vec<&FeatureInputScalar>>::new();
             for scalar in feature_scalars {
                 if let Some(name) = lane_scalars.name(scalar) {

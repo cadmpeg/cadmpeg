@@ -16,9 +16,9 @@ use super::endpoints::{
     CompactIndexedCurveRecordEnd,
 };
 use super::markers::{
-    compact_legacy_142_profile_curve_endpoints, has_prefix,
-    inline_arc_coordinates, legacy_extended_profile_curve_kind, marker_head, marker_native_code,
-    sketch_marker_follows, sketch_marker_prefix_at,
+    compact_legacy_142_profile_curve_endpoints, has_prefix, inline_arc_coordinates,
+    legacy_extended_profile_curve_kind, marker_head, marker_native_code, sketch_marker_follows,
+    sketch_marker_prefix_at,
 };
 use super::measure;
 use super::relation_geometry::RELATION_POINT_PREFIX;
@@ -1723,10 +1723,9 @@ fn extended_wide_selected_axis_endpoints<'a>(
         Some(encoded)
     })();
     let encoded = encoded?;
-    if let (Some(first), Some(second)) = (
-        encoded[0].checked_add(1_u32),
-        encoded[1].checked_add(1_u32),
-    ) {
+    if let (Some(first), Some(second)) =
+        (encoded[0].checked_add(1_u32), encoded[1].checked_add(1_u32))
+    {
         if let Some(pair) = resolve_object_index_endpoints(curve, markers, [first, second], false) {
             return Some(pair);
         }

@@ -457,12 +457,7 @@ fn lane_operation_rejects_disagreeing_unmapped_lane() {
     let cut = lane_with_code("cut", 11);
     let unmapped = lane_with_code("unmapped", 6);
     assert_eq!(
-        super::lane_operation(
-            &record,
-            &names(std::slice::from_ref(&cut)),
-            Some(8),
-            false
-        ),
+        super::lane_operation(&record, &names(std::slice::from_ref(&cut)), Some(8), false),
         Some((Stated::Cut, false))
     );
     assert_eq!(

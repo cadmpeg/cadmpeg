@@ -234,12 +234,24 @@ fn radial_construction_state_indexes_the_full_marker_roster() {
     let markers = [&unplaced, &wrong_rim, &other_point];
     // Radial index 0 names `unplaced`, not `wrong_rim`.
     let mut state = None;
-    fold_radial_construction_state(&mut state, [0.0, 0.0], 5.0, markers.into_iter(), &[(100, 0, true)])
-        .expect("fold");
+    fold_radial_construction_state(
+        &mut state,
+        [0.0, 0.0],
+        5.0,
+        markers.into_iter(),
+        &[(100, 0, true)],
+    )
+    .expect("fold");
     assert_eq!(state, None);
     // Radial index 1 names `wrong_rim` at 5 mm.
     let mut state = None;
-    fold_radial_construction_state(&mut state, [0.0, 0.0], 5.0, markers.into_iter(), &[(100, 1, true)])
-        .expect("fold");
+    fold_radial_construction_state(
+        &mut state,
+        [0.0, 0.0],
+        5.0,
+        markers.into_iter(),
+        &[(100, 1, true)],
+    )
+    .expect("fold");
     assert_eq!(state, Some(true));
 }

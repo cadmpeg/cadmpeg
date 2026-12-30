@@ -1291,13 +1291,12 @@ pub(super) fn alternate_current_curve_body(payload: &[u8], offset: usize) -> boo
         Some(2) => header == Some(&[0xff, 0xff, 0xff, 0xff, 0x04, 0x00, 0xff, 0xff]),
         _ => false,
     };
-    has_prefix(payload, offset, SKETCH_MARKER)
+    has_sketch_marker_head(payload, offset)
         && supported_header
-        && slice_at(payload, offset, 13, 17) == Some(&[0x00, 0x00, 0x80, 0xbf])
         && u32_at(payload, offset, 17).is_some_and(|code| matches!(code, 0 | 2))
         && marker_locus(payload, offset) == Some(Locus::Geometry)
         && slice_at(payload, offset, 29, 31) == Some(&if role == Some(1) { [1, 0] } else { [0, 0] })
-        && slice_at(payload, offset, 31, 35) == Some(&[0x00, 0x00, 0x80, 0xbf])
+        && slice_at(payload, offset, 31, 35) == Some(&NEG_ONE_F32)
         && u32_at(payload, offset, 35).is_some_and(|state| state != 0)
         && slice_at(payload, offset, 48, 56) == Some(&1.0f64.to_le_bytes())
         && slice_at(payload, offset, 60, 64)
@@ -1309,6 +1308,15 @@ pub(super) fn alternate_current_curve_body(payload: &[u8], offset: usize) -> boo
         && slice_at(payload, offset, 64, 72) == Some(&(-1.0f64).to_le_bytes())
         && slice_at(payload, offset, 72, 76) == Some(&0u32.to_le_bytes())
         && sketch_marker_follows(payload, offset, 84)
+}
+
+pub(super) const NEG_ONE_F32: [u8; 4] = [0x00, 0x00, 0x80, 0xbf];
+
+/// Whether the marker at `offset` starts with a sketch marker prefix and
+/// `f32` `-1` at `+13..+17`.
+pub(super) fn has_sketch_marker_head(payload: &[u8], offset: usize) -> bool {
+    sketch_marker_prefix_at(payload, offset)
+        && slice_at(payload, offset, 13, 17) == Some(&NEG_ONE_F32)
 }
 
 /// Whether the eight header bytes after a legacy prefix have one of their two
@@ -1947,8 +1955,7 @@ fn legacy_extended_linked_profile_point_coordinates(
     if !matches!(
         CurveHead::at(payload, offset),
         Some(CurveHead(0..=2, _, 1, 0, 0x04))
-    )
-        || slice_at(payload, offset, 5, 13) != Some(&[0xff; 8])
+    ) || slice_at(payload, offset, 5, 13) != Some(&[0xff; 8])
         || !(standard_link_state || scaled_extended_link_state)
     {
         return None;

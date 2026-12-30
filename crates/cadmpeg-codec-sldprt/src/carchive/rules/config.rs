@@ -120,10 +120,7 @@ pub(crate) fn part(r: &mut Reader<'_>) -> Res<V> {
     let part_version = r.u32()?;
     let head = named(r)?;
     if r.u32()? != 0 {
-        let folders = r.u16()?;
-        for _ in 0..folders {
-            r.ptr(None)?;
-        }
+        super::feature::skip_counted_ptrs(r, u16::MAX, "part folder count")?;
         if !isclass(r, r.p, &["moVisualProperties_c"])? {
             if let Some(at) = (0..FOLDER_TAIL_REACH)
                 .filter_map(|k| r.p.checked_add(k))
@@ -631,10 +628,13 @@ fn appearance(r: &mut Reader<'_>, unpadded: bool) -> Res<()> {
     if r.u32()? != 0 {
         visual_body(r)?;
     }
-    r.st.reference.unpadded_face = unpadded;
-    let face = r.ptr(None);
-    r.st.reference.unpadded_face = false;
-    face?;
+    super::with_flag(
+        r,
+        |st| st.reference.unpadded_face,
+        |st, v| st.reference.unpadded_face = v,
+        unpadded,
+        |r| r.ptr(None),
+    )?;
     r.u32()?;
     r.ptr(None)?;
     r.skip(12);
@@ -1438,15 +1438,24 @@ pub(crate) fn form_tool(r: &mut Reader<'_>) -> Res<V> {
     }
     let root = r.counter;
     r.bump_counter()?;
+    let prev_root = r.st.part.root;
+    let prev_header = r.st.part.header;
     r.st.part.root = Some(root);
     r.st.part.header = true;
-    let word = r.u32()?;
-    let header = r.ptr(Some(&["moHeader_c"]))?;
-    Ok(V::map([
-        ("root", V::from(root)),
-        ("word", V::from(word)),
-        ("header", V::from(header)),
-    ]))
+    let result = (|| {
+        let word = r.u32()?;
+        let header = r.ptr(Some(&["moHeader_c"]))?;
+        Ok(V::map([
+            ("root", V::from(root)),
+            ("word", V::from(word)),
+            ("header", V::from(header)),
+        ]))
+    })();
+    if result.is_err() {
+        r.st.part.root = prev_root;
+        r.st.part.header = prev_header;
+    }
+    result
 }
 
 const FAVORITE_ITEMS: u16 = 4096;
@@ -1492,13 +1501,7 @@ pub(crate) fn selset(r: &mut Reader<'_>) -> Res<V> {
     r.cstring()?;
     r.expect_bytes(&[0xff; 4], "selection set -1")?;
     let name = r.cstring()?;
-    let k = r.u16()?;
-    if k > FAVORITE_ITEMS {
-        return Err(bad("selection set item count"));
-    }
-    for _ in 0..k {
-        r.ptr(None)?;
-    }
+    skip_counted_ptrs(r, FAVORITE_ITEMS, "selection set item count")?;
     Ok(V::from(name))
 }
 

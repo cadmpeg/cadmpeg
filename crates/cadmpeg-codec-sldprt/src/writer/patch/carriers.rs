@@ -89,9 +89,11 @@ pub(super) fn stating_scalars(native: &SldprtNative, read: &DesignRead) -> Stati
             if lane_scalars.is_value_only(scalar) {
                 let is_count = matches!(
                     stated.get(scalar.id.as_str()),
-                    Some(crate::resolved_features::parameter_classes::Statement::Parameter(
-                        crate::resolved_features::parameter_classes::StatedParameter::Count(_),
-                    ))
+                    Some(
+                        crate::resolved_features::parameter_classes::Statement::Parameter(
+                            crate::resolved_features::parameter_classes::StatedParameter::Count(_),
+                        )
+                    )
                 );
                 let kept = owner
                     .and_then(|id| features_by_id.get(id).copied())
