@@ -755,31 +755,22 @@ fn alternate_tangent_project(
     refiner: &Refiner<'_, '_>,
     start: Point3,
 ) -> Option<(Point3, Option<Vector3>)> {
-    let mut current = start;
-    let mut previous: Option<(Point3, f64)> = None;
-    for _ in 0..MAX_ALTERNATING_STEPS {
-        let (first, n0) = support_foot(refiner, 0, refiner.supports[0], current)?;
-        let (second, n1) = support_foot(refiner, 1, refiner.supports[1], first)?;
-        let gap = first.distance(second);
-        if gap <= NEWTON_STEP_TOLERANCE_MM.max(evaluate::rounding_scale(second)) {
-            if [first, second]
-                .iter()
-                .any(|foot| foot.distance(second) > REFINED_CHORD_TOLERANCE_MM)
-            {
-                return None;
-            }
-            return Some((second, NormalPair::new([n0, n1]).tangent()));
-        }
-        current = previous
-            .filter(|(_, wider)| gap < *wider)
-            .map(|(before, wider)| {
-                second.translated(second.vector_from(before), gap / (wider - gap))
-            })
-            .filter(|next| next.x.is_finite() && next.y.is_finite() && next.z.is_finite())
-            .unwrap_or(second);
-        previous = Some((second, gap));
+    let found = cadmpeg_ir::eval::normal_pair::alternate_projection(
+        start,
+        MAX_ALTERNATING_STEPS,
+        None,
+        |second| NEWTON_STEP_TOLERANCE_MM.max(evaluate::rounding_scale(second)),
+        |side, point| Ok::<_, ()>(support_foot(refiner, side, refiner.supports[side], point)),
+    )
+    .ok()??;
+    let (point, feet, normals) = found;
+    if feet
+        .iter()
+        .any(|foot| foot.distance(point) > REFINED_CHORD_TOLERANCE_MM)
+    {
+        return None;
     }
-    None
+    Some((point, NormalPair::new(normals).tangent()))
 }
 
 fn project_with_initial_feet(

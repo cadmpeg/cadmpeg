@@ -122,6 +122,24 @@ pub(super) fn try_decode_geometry(
     )?);
     report.losses.extend(host.take_selection_losses());
     report.losses.extend(host.take_attach_losses());
+    let external_docs = decoded
+        .ir
+        .model
+        .product_definitions
+        .iter()
+        .filter(|def| matches!(def.storage, cadmpeg_ir::products::Storage::External(_)))
+        .count();
+    if external_docs > 0 || scan.container.names_another_part() == Some(true) {
+        let occ_count = decoded.ir.model.occurrences.len();
+        report.losses.push(
+            crate::loss::NxLossCode::AssemblyExternalComponentsNotOpened
+                .note(format!(
+                    "{occ_count} occurrence(s) reference {external_docs} external document(s) \
+                     (EXTREFSTREAM names external part(s)) that are not opened"
+                ))
+                .with_count(cadmpeg_core::decode::u64_from_index(occ_count)),
+        );
+    }
     report_untransferred_streams(scan, &mut report, crate::native::TypedNative::Available);
     Ok(Ok((
         decoded.ir,

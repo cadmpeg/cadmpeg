@@ -745,3 +745,30 @@ fn mtc_occurrences_place_every_child_where_the_step_twin_does() {
     }
     assert!(matched.iter().all(|matched| *matched));
 }
+
+#[test]
+fn inline_parasolid_assembly_reports_external_components_not_opened() {
+    let stream = cadmpeg_parasolid::test_support::fixed_streams::topology_partition_stream();
+    let file = prt_with_named_payloads(&[
+        ("/Root/UG_PART/Parasolid/p0", stream),
+        (
+            "/Root/UG_PART/ExternalReferences",
+            external_children(&["child.prt"], &[]),
+        ),
+    ]);
+    let result = decode(file);
+    let loss = result
+        .report()
+        .losses
+        .iter()
+        .find(|loss| {
+            loss.code == crate::loss::NxLossCode::AssemblyExternalComponentsNotOpened.kind()
+        })
+        .expect("expected assembly.external-components-not-opened loss");
+    assert_eq!(loss.severity, cadmpeg_ir::report::loss::Severity::Warning);
+    assert!(
+        loss.message.contains("not opened"),
+        "unexpected message: {}",
+        loss.message
+    );
+}

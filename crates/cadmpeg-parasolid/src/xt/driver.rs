@@ -377,16 +377,7 @@ pub(crate) fn spun_frame_assumption(
     )
 }
 
-/// The kind that a BODY `body_type` byte states (`parasolid.md` §5.3).
-pub fn stored_body_kind(body_type: u8) -> Option<BodyKind> {
-    match body_type {
-        1 => Some(BodyKind::Solid),
-        2 => Some(BodyKind::Wire),
-        3 => Some(BodyKind::Sheet),
-        6 => Some(BodyKind::General),
-        _ => None,
-    }
-}
+pub use crate::records::{body_type_code, stored_body_kind};
 
 fn derived_body_kind(graph: &Graph) -> DerivedBodyKind {
     let mut kinds = graph

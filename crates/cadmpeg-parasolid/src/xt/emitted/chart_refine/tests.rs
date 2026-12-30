@@ -66,6 +66,59 @@ fn a_closed_chart_refines_to_a_curve_with_one_closure_point() {
 }
 
 #[test]
+fn a_perturbed_chart_along_tangent_cylinders_refines_onto_tangency_line() {
+    use cadmpeg_ir::geometry::analytic::CylinderSurface;
+    let cyl = |x: f64| {
+        SurfaceGeometry::Solved(SolvedSurfaceGeometry::Cylinder(
+            CylinderSurface::try_new(
+                Point3::new(x, 0.0, 0.0),
+                Vector3::new(0.0, 0.0, 1.0),
+                Vector3::new(1.0, 0.0, 0.0),
+                10.0,
+            )
+            .unwrap(),
+        ))
+    };
+    let left = cyl(-10.0);
+    let right = cyl(10.0);
+    let points = vec![
+        Point3::new(0.02, 0.0, 0.0),
+        Point3::new(-0.02, 0.0, 5.0),
+        Point3::new(0.01, 0.0, 10.0),
+    ];
+    let chart = CurveGeometry::Solved(SolvedCurveGeometry::Nurbs(
+        NurbsCurve::new(
+            1,
+            vec![0.0, 0.0, 1.0, 2.0, 2.0],
+            NurbsPoles3::Polynomial { points },
+            false,
+        )
+        .unwrap(),
+    ));
+    let arena = DecodeArena::new();
+    let policy = DecodePolicy::service();
+    let (ctx, _) = DecodeContext::from_root_bytes(&[], &arena, &policy).unwrap();
+    let refined = super::refine(
+        &ctx,
+        &chart,
+        [Support::Analytic(&left), Support::Analytic(&right)],
+    )
+    .unwrap()
+    .expect("tangent cylinders should refine off-surface chart points");
+    let solved = CurveGeometry::Solved(SolvedCurveGeometry::Nurbs(refined.curve));
+    for s in [0.0, 0.5, 1.0, 1.5, 2.0] {
+        let point = evaluate::finite(cadmpeg_ir::eval::decode::curve_point(&ctx, &solved, s))
+            .unwrap()
+            .unwrap()
+            .get();
+        assert!(
+            point.x.abs() < 1.0e-7 && point.y.abs() < 1.0e-7,
+            "{point:?}"
+        );
+    }
+}
+
+#[test]
 fn a_chart_where_its_supports_touch_stays_on_both() {
     let floor = SurfaceGeometry::Solved(SolvedSurfaceGeometry::Plane(
         PlaneSurface::try_new(

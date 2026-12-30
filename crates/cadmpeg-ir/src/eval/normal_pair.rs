@@ -92,6 +92,59 @@ impl NormalPair {
     }
 }
 
+/// Moves `start` onto two surfaces by alternating foot projection with secant
+/// extrapolation along the sequence of projected points.
+///
+/// `foot(side, point)` returns the closest point on surface `side` paired with
+/// caller data `D` (such as a unit normal). Stops when successive projections
+/// are within `tolerance(second)` or after `iterations` steps. When `reach` is
+/// `Some(max)`, rejects points farther than `max` from `start`.
+///
+/// # Errors
+///
+/// Returns the first error produced by `foot`.
+pub fn alternate_projection<D: Copy, E>(
+    start: Point3,
+    iterations: usize,
+    reach: Option<f64>,
+    tolerance: impl Fn(Point3) -> f64,
+    mut foot: impl FnMut(usize, Point3) -> Result<Option<(Point3, D)>, E>,
+) -> Result<Option<(Point3, [Point3; 2], [D; 2])>, E> {
+    let mut current = start;
+    let mut previous: Option<(Point3, f64)> = None;
+    for _ in 0..iterations {
+        let Some((first, d0)) = foot(0, current)? else {
+            return Ok(None);
+        };
+        let Some((second, d1)) = foot(1, first)? else {
+            return Ok(None);
+        };
+        let gap = first.distance(second);
+        if gap <= tolerance(second) {
+            return Ok(reach
+                .is_none_or(|max| second.distance(start) <= max)
+                .then_some((second, [first, second], [d0, d1])));
+        }
+        if reach.is_some_and(|max| second.distance(start) > max) {
+            return Ok(None);
+        }
+        current = previous
+            .filter(|(_, wider)| gap < *wider)
+            .map(|(before, wider)| {
+                second.translated(second.vector_from(before), gap / (wider - gap))
+            })
+            .filter(|next| {
+                next.x.is_finite()
+                    && next.y.is_finite()
+                    && next.z.is_finite()
+                    && reach.is_none_or(|max| next.distance(start) <= max)
+            })
+            .unwrap_or(second);
+        previous = Some((second, gap));
+    }
+    Ok(None)
+}
+
 #[cfg(test)]
 mod tests {
     use super::NormalPair;

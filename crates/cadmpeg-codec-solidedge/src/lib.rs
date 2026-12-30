@@ -154,6 +154,17 @@ pub(crate) fn counted_utf16(bytes: &[u8], at: usize) -> Option<(String, usize)> 
     Some((utf16le(raw)?, end))
 }
 
+/// The UTF-16LE text from `start`, counted in bytes by the `u32` at `count_at`,
+/// and the offset after it.
+pub(crate) fn counted_utf16_bytes(
+    bytes: &[u8],
+    count_at: usize,
+    start: usize,
+) -> Option<(String, usize)> {
+    let (raw, end) = counted_rows(bytes, count_at, start, 1)?;
+    Some((utf16le(raw)?, end))
+}
+
 #[cfg(test)]
 mod golden_tests;
 #[cfg(test)]

@@ -1417,7 +1417,18 @@ fn meeting_near(
                 }));
             }
             if gap > 0.5 * last_gap {
-                return Ok(None);
+                return Ok(super::normal_pair::alternate_projection(
+                    point,
+                    iterations,
+                    Some(contact_reach),
+                    |second| SECTION_RESIDUAL.max(section_rounding(&[second], 1.0)),
+                    &mut foot,
+                )?
+                .map(|(found, feet, normals)| Meeting::Contact {
+                    point: found,
+                    feet,
+                    normal: normals[0],
+                }));
             }
             last_gap = gap;
             continue;

@@ -496,7 +496,9 @@ impl Node {
             at += 1;
             pointer::read_at(bytes, &mut at)?;
             let body_type = *bytes.get(at)?;
-            matches!(body_type, 1 | 2 | 3 | 6).then_some(())?;
+            crate::xt::driver::stored_body_kind(body_type)
+                .is_some()
+                .then_some(())?;
             at += 2;
             skip_sequence_at(bytes, &mut at, 7)?;
             body_resolution_plausible(size, linear).then_some((linear, body_type))

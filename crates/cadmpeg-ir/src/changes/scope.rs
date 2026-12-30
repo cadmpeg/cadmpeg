@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: Apache-2.0
 //! The design scope of a definition, stated where a document has none.
 
-use crate::design::container::{Container, UnorderedKind};
+use crate::design::container::{Container, Folder, OrderedKind, Rollback, UnorderedKind};
 use crate::design::feature::Feature;
 use crate::design::ids::ContainerId;
 use crate::design::refs::Member;
@@ -53,6 +53,32 @@ impl CadIr {
         features: Vec<Feature>,
     ) {
         self.design.add_feature_group(id.clone(), features);
+        self.scope_entry(definition).roots.push(id);
+    }
+
+    /// Adds `features` as the ordered timeline container `id` at the root of
+    /// the design scope of `definition`.
+    pub fn add_scope_timeline(
+        &mut self,
+        definition: &ProductDefinitionId,
+        id: ContainerId,
+        features: Vec<Feature>,
+        folders: Vec<Folder>,
+        rollback: Option<Rollback>,
+    ) {
+        self.design.containers.push(Container::Ordered {
+            id: id.clone(),
+            name: None,
+            kind: OrderedKind::Timeline,
+            members: features
+                .iter()
+                .map(|feature| Member::Feature(feature.id.clone()))
+                .collect(),
+            folders,
+            rollback,
+            placement: None,
+        });
+        self.design.features.extend(features);
         self.scope_entry(definition).roots.push(id);
     }
 }

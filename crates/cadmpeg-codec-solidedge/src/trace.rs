@@ -132,32 +132,19 @@ fn alternate(
     seeds: &mut Seeds,
     nappes: &mut Nappes,
 ) -> Result<Option<Point3>, CodecError> {
-    let mut current = point;
-    let mut previous: Option<(Point3, f64)> = None;
-    for _ in 0..MAX_SNAP_ITERATIONS {
-        let Some(first) = project(ctx, supports[0], current, &mut seeds[0], &mut nappes[0])? else {
-            return Ok(None);
-        };
-        let Some(second) = project(ctx, supports[1], first, &mut seeds[1], &mut nappes[1])? else {
-            return Ok(None);
-        };
-        let gap = first.distance(second);
-        if gap <= EPS_SNAP_MM {
-            return Ok((second.distance(point) <= reach).then_some(second));
-        }
-        if second.distance(point) > reach {
-            return Ok(None);
-        }
-        current = previous
-            .filter(|(_, wider)| gap < *wider)
-            .map(|(before, wider)| {
-                second.translated(second.vector_from(before), gap / (wider - gap))
-            })
-            .filter(|crossing| crossing.distance(point) <= reach)
-            .unwrap_or(second);
-        previous = Some((second, gap));
-    }
-    Ok(None)
+    Ok(cadmpeg_ir::eval::normal_pair::alternate_projection(
+        point,
+        MAX_SNAP_ITERATIONS,
+        Some(reach),
+        |_| EPS_SNAP_MM,
+        |side, at| {
+            Ok::<_, CodecError>(
+                project(ctx, supports[side], at, &mut seeds[side], &mut nappes[side])?
+                    .map(|foot| (foot, ())),
+            )
+        },
+    )?
+    .map(|(found, _, _)| found))
 }
 
 fn points_and_parameters(curve: &NurbsCurve) -> Option<(Vec<Point3>, Vec<f64>)> {

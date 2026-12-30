@@ -2680,6 +2680,7 @@ fn attach_fin_pcurves(
         .collect();
     let mut unattached = 0_usize;
     let mut unchecked = 0_usize;
+    let mut unresolved_use_curves = 0_usize;
     for (fin, (loop_index, edge)) in fins {
         let Some(stated) = nodes
             .get(fin)
@@ -2690,24 +2691,29 @@ fn attach_fin_pcurves(
         let sp = geometry::trim_basis(nodes, stated);
         if sp.kind() != kind::SP_CURVE {
             if stated.kind() == kind::TRIMMED_CURVE {
-                if let (Some(limits), Some(curve_geometry)) =
-                    (geometry::trim_limits(stated), geometry::curve(nodes, sp))
-                {
+                let attached = (|| {
+                    let limits = geometry::trim_limits(stated)?;
+                    let curve_geometry = geometry::curve(nodes, sp)?;
                     let ordered = crate::sp_curve::ascending(limits);
-                    if let Ok(parameter_range) = cadmpeg_ir::scalar::ParameterInterval::new(ordered)
-                    {
-                        let id = curve_id(stream, sp.index());
-                        if existing_curves.insert(id.clone()) {
-                            new_curves.push(Curve::new(id.clone(), curve_geometry));
-                        }
-                        use_curves.insert(
-                            coedge_id(stream, *fin),
-                            cadmpeg_ir::topology::CoedgeUseCurve {
-                                curve: id,
-                                parameter_range,
-                            },
-                        );
+                    let parameter_range =
+                        cadmpeg_ir::scalar::ParameterInterval::new(ordered).ok()?;
+                    let id = curve_id(stream, sp.index());
+                    if existing_curves.insert(id.clone()) {
+                        new_curves.push(Curve::new(id.clone(), curve_geometry));
                     }
+                    use_curves.insert(
+                        coedge_id(stream, *fin),
+                        cadmpeg_ir::topology::CoedgeUseCurve {
+                            curve: id,
+                            parameter_range,
+                        },
+                    );
+                    Some(())
+                })();
+                if attached.is_none() {
+                    unresolved_use_curves = unresolved_use_curves
+                        .checked_add(1)
+                        .ok_or_else(|| malformed("unresolved use-curve count overflow"))?;
                 }
             }
             continue;
@@ -2790,6 +2796,11 @@ fn attach_fin_pcurves(
     if unchecked > 0 {
         losses.push(SolidEdgeLossCode::EdgePcurveUnchecked.note(format!(
             "partition {stream} has {unchecked} fins whose parameter curve is not stated: the surface of their face costs more to evaluate than one check admits"
+        )));
+    }
+    if unresolved_use_curves > 0 {
+        losses.push(SolidEdgeLossCode::CurveUnresolved.note(format!(
+            "partition {stream} has {unresolved_use_curves} fins whose coedge-local 3D use-curve does not resolve"
         )));
     }
     Ok(())
@@ -3557,7 +3568,15 @@ mod tests {
             panic!("expected ring");
         };
         assert_eq!(ring.iter().map(|f| f.fin).collect::<Vec<_>>(), vec![10, 11]);
-        assert!(make(false, true).is_err());
+        let err = match make(false, true) {
+            Ok(_) => panic!("expected mismatched FIN.loop to be rejected"),
+            Err(unread) => unread,
+        };
+        assert!(
+            err.reason.contains("loop"),
+            "unexpected rejection reason: {}",
+            err.reason
+        );
     }
 
     #[test]
@@ -3617,5 +3636,58 @@ mod tests {
         let bytes = crate::test_support::carrier_partition(split.stream_body());
         let (ir, _) = crate::test_support::project_partition(&bytes);
         assert_eq!(ir.geometry.shells.len(), 2);
+    }
+
+    #[test]
+    fn attach_fin_pcurves_sets_use_curve_and_reports_unresolved_use_curve() {
+        use cadmpeg_parasolid::test_support::xt_nodes::XtNodes;
+        let mut b = XtNodes::new();
+        b.body(2, 3, 3, 1)
+            .shell(3, 2, 1, 4)
+            .plane(20, [0.0, 0.0, 0.0], [0.0, 0.0, 1.0], [1.0, 0.0, 0.0])
+            .circle(22, [0.0, 0.0, 0.0], [0.0, 0.0, 1.0], [1.0, 0.0, 0.0], 1.0)
+            .line(23, [0.0, 0.0, 0.0], [1.0, 0.0, 0.0])
+            .trimmed_curve(24, 23, [[0.0, 0.0, 0.0], [1.0, 0.0, 0.0]], [0.0, 1.0])
+            .trimmed_curve(25, 99, [[0.0, 0.0, 0.0], [1.0, 0.0, 0.0]], [0.0, 1.0])
+            .edge(14, 10, 22)
+            .edge(15, 11, 22)
+            .loop_(5, 10, 4, 1)
+            .fin(10, 5, 11, 11, 1, 1, 14, true)
+            .fin(11, 5, 10, 10, 1, 1, 15, true)
+            .face(4, 3, 5, 20, true, (1, 1), 1);
+        let mut bytes = crate::test_support::carrier_partition(b.stream_body());
+        let (f10_curve, f11_curve) = {
+            let records = PrimaryRecords::read(&bytes).unwrap().unwrap();
+            let f10 = records.nodes().find(|n| n.index() == 10).unwrap();
+            let f11 = records.nodes().find(|n| n.index() == 11).unwrap();
+            (
+                f10.field_range("curve").unwrap(),
+                f11.field_range("curve").unwrap(),
+            )
+        };
+        bytes[f10_curve].copy_from_slice(&24_u16.to_be_bytes());
+        bytes[f11_curve].copy_from_slice(&25_u16.to_be_bytes());
+        let (ir, losses) = crate::test_support::project_partition(&bytes);
+        let c10 = ir
+            .geometry
+            .coedges
+            .iter()
+            .find(|c| c.id == super::coedge_id(0, 10))
+            .expect("coedge 10");
+        let use_curve = c10.use_curve.as_ref().expect("use_curve attached");
+        assert_eq!(use_curve.curve, super::curve_id(0, 23));
+        assert_eq!(use_curve.parameter_range.endpoints(), [0.0, 1.0]);
+        let c11 = ir
+            .geometry
+            .coedges
+            .iter()
+            .find(|c| c.id == super::coedge_id(0, 11))
+            .expect("coedge 11");
+        assert!(c11.use_curve.is_none());
+        let unresolved = SolidEdgeLossCode::CurveUnresolved.note("").code;
+        assert!(
+            losses.iter().any(|loss| loss.code == unresolved),
+            "expected curve.unresolved loss, got {losses:?}"
+        );
     }
 }
