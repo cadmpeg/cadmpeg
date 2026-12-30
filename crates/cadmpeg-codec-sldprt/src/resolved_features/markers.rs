@@ -3111,13 +3111,28 @@ fn tagged_point_body_with(
     shifted: bool,
     allowed_tags: &[u8],
 ) -> Option<FiniteVector<2>> {
+    const _: () = {
+        assert!(current_arc_handle::ZERO_BEFORE_COORDINATE == 56);
+        assert!(current_arc_handle::COORDINATE_TAG == 64);
+        assert!(current_arc_handle::COORDINATE_FIRST == 66);
+        assert!(pt_144::COORDINATE_TAG == 56);
+        assert!(pt_144::COORDINATE_FIRST == 58);
+        assert!(pt_140::COORDINATE_TAG == 56);
+        assert!(pt_140::COORDINATE_FIRST == 58);
+    };
     let tag_at: usize = if shifted {
-        if slice_at(payload, offset, 56, 64) != Some(&[0; 8]) {
+        if slice_at(
+            payload,
+            offset,
+            current_arc_handle::ZERO_BEFORE_COORDINATE,
+            current_arc_handle::COORDINATE_TAG,
+        ) != Some(&[0; 8])
+        {
             return None;
         }
-        64
+        current_arc_handle::COORDINATE_TAG
     } else {
-        56
+        pt_140::COORDINATE_TAG
     };
     tagged_point_pair_with(payload, offset, tag_at, allowed_tags)
 }

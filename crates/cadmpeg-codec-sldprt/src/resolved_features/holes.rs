@@ -667,6 +667,7 @@ fn drawn_profile_of_hole<'a>(
     sole(drawn)
 }
 
+#[cfg(test)]
 fn threaded_hole_major_diameter(
     hole: &crate::records::Feature,
     features_by_source: &HashMap<u32, Option<&crate::records::Feature>>,
