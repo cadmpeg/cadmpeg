@@ -1,6 +1,8 @@
 // SPDX-License-Identifier: Apache-2.0
 //! Complete named-target envelopes in reconstructed construction payloads.
 
+#![cfg_attr(not(test), deny(clippy::arithmetic_side_effects))]
+
 use serde::{Deserialize, Serialize};
 
 use super::reference_index::FeatureReferenceToken;
@@ -50,6 +52,8 @@ pub(crate) struct NamedTarget<'a> {
     pub(crate) reference: NamedTargetReference,
     pub(crate) value: PrintableString<&'a str>,
     pub(crate) offset: usize,
+    reference_offset: usize,
+    name_offset: usize,
 }
 
 impl<'a> NamedTarget<'a> {
@@ -60,31 +64,39 @@ impl<'a> NamedTarget<'a> {
         }
         let token = FeatureReferenceToken::read(field.get(PREFIX.len()..)?)?;
         let reference = NamedTargetReference::try_from(token).ok()?;
-        let name_at = PREFIX.len() + usize::from(reference.byte_len());
+        let name_at = PREFIX
+            .len()
+            .checked_add(usize::from(reference.byte_len()))?;
         if !field.get(name_at..)?.starts_with(NAME_PREFIX) {
             return None;
         }
-        let length_at = name_at + NAME_PREFIX.len();
-        let length = usize::from(*field.get(length_at)?).checked_sub(2)?;
-        let start = length_at + 1;
+        let length_at = name_at.checked_add(NAME_PREFIX.len())?;
+        let length = usize::from(*field.get(length_at)?).checked_sub(2_usize)?;
+        let start = length_at.checked_add(1_usize)?;
         let end = start.checked_add(length)?;
         if field.get(end) != Some(&0) {
             return None;
         }
+        let reference_offset = offset.checked_add(PREFIX.len())?;
+        let name_offset = reference_offset
+            .checked_add(usize::from(reference.byte_len()))?
+            .checked_add(2_usize)?;
         let value = PrintableString::new(std::str::from_utf8(field.get(start..end)?).ok()?).ok()?;
         Some(Self {
             reference,
             value,
             offset,
+            reference_offset,
+            name_offset,
         })
     }
 
     pub(crate) fn reference_offset(&self) -> usize {
-        self.offset + PREFIX.len()
+        self.reference_offset
     }
 
     pub(crate) fn name_offset(&self) -> usize {
-        self.reference_offset() + usize::from(self.reference.byte_len()) + 2
+        self.name_offset
     }
 }
 

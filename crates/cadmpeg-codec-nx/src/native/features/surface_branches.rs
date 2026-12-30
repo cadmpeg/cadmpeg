@@ -1,6 +1,8 @@
 // SPDX-License-Identifier: Apache-2.0
 //! Native surface construction branches with derived reference positions.
 
+#![cfg_attr(not(test), deny(clippy::arithmetic_side_effects))]
+
 use cadmpeg_ir::native::bytes::NativeBytes;
 
 use super::branch_reference::{check_references, take_branch_items, BranchReference};
@@ -14,7 +16,6 @@ use crate::om::surface_branches::{
     surface_feature_payload_branches, SurfaceBranch, SurfaceFamily, SurfaceSuffix,
 };
 use serde::{Deserialize, Serialize};
-use std::num::NonZeroU8;
 
 mod borrowed_wires;
 
@@ -24,7 +25,7 @@ mod borrowed_wires;
 pub(in crate::native) struct FeatureSurfaceConstructionBranch {
     pub(in crate::native) id: String,
     pub(in crate::native) operation_label: String,
-    order: NonZeroU8,
+    ordinal: u8,
     family: SurfaceFamily,
     header_code: u8,
     pub(in crate::native) references: SurfaceBranch<Option<String>>,
@@ -32,7 +33,7 @@ pub(in crate::native) struct FeatureSurfaceConstructionBranch {
 
 impl FeatureSurfaceConstructionBranch {
     pub(in crate::native) fn ordinal(&self) -> u32 {
-        u32::from(self.order.get()) - 1
+        u32::from(self.ordinal)
     }
 }
 
@@ -97,11 +98,9 @@ impl TryFrom<SurfaceBranchWire> for FeatureSurfaceConstructionBranch {
     type Error = String;
 
     fn try_from(mut wire: SurfaceBranchWire) -> Result<Self, Self::Error> {
-        let order = wire
-            .ordinal
-            .checked_add(1)
-            .and_then(|order| u8::try_from(order).ok())
-            .and_then(NonZeroU8::new)
+        let ordinal = u8::try_from(wire.ordinal)
+            .ok()
+            .filter(|&ordinal| ordinal <= 254)
             .ok_or("ordinal must be 0 through 254")?;
         let members = take_branch_items(&mut wire.members)?;
         let references = SurfaceBranch::new(
@@ -122,7 +121,7 @@ impl TryFrom<SurfaceBranchWire> for FeatureSurfaceConstructionBranch {
         Ok(Self {
             id: wire.id,
             operation_label: wire.operation_label,
-            order,
+            ordinal,
             family: wire.family,
             header_code: wire.header_code,
             references,
@@ -145,7 +144,9 @@ pub(in crate::native) fn feature_surface_construction_branches(
             let family = group.family;
             let header_code = group.header_code;
             for (ordinal, branch) in group.into_branches().into_iter().enumerate() {
-                let Some(order) = u8::try_from(ordinal + 1).ok().and_then(NonZeroU8::new) else {
+                let Some(branch_ordinal) =
+                    u8::try_from(ordinal).ok().filter(|&ordinal| ordinal <= 254)
+                else {
                     continue;
                 };
                 let Some(references) = branch.resolve(entry_offset, |token| {
@@ -170,7 +171,7 @@ pub(in crate::native) fn feature_surface_construction_branches(
                 branches.push(FeatureSurfaceConstructionBranch {
                     id,
                     operation_label,
-                    order,
+                    ordinal: branch_ordinal,
                     family,
                     header_code,
                     references,

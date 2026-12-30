@@ -216,6 +216,7 @@ dependencies = [
  "cadmpeg-derive",
  "cadmpeg-ir",
  "cadmpeg-measure",
+ "cadmpeg-mechanism",
  "cadmpeg-parasolid",
  "cadmpeg-registry",
  "cadmpeg-tessellate",
@@ -1231,6 +1232,18 @@ dependencies = [
  "serde",
  "serde_json",
  "thiserror",
+]
+
+[[package]]
+name = "cadmpeg-mechanism"
+version = "0.7.19"
+dependencies = [
+ "cadmpeg-check",
+ "cadmpeg-core",
+ "cadmpeg-ir",
+ "cadmpeg-measure",
+ "cadmpeg-test-features",
+ "cadmpeg-test-support",
 ]
 
 [[package]]
