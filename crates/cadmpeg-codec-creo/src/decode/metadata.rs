@@ -5,6 +5,8 @@ use std::collections::BTreeMap;
 
 mod fields;
 mod mass;
+mod parameters;
+mod symbols;
 
 use crate::container::ContainerScan;
 use crate::loss::CreoLossCode;
@@ -80,4 +82,42 @@ pub(super) fn transfer(
         .checked_sub(before)
         .ok_or_else(|| CodecError::malformed("Creo metadata removed entities"))?;
     ctx.charge_entities(cadmpeg_core::decode::u64_from_index(added), "Creo metadata")
+}
+
+/// States the design parameters. The features that own them must already be in
+/// the model.
+pub(super) fn transfer_parameters(
+    ctx: &DecodeContext<'_>,
+    scan: &ContainerScan<'_>,
+    ir: &mut CadIr,
+    losses: &mut Vec<LossNote>,
+) -> Result<(), CodecError> {
+    let before = ir.design.parameters.len();
+    let mut notes = Notes::default();
+    if scan
+        .framing
+        .sections
+        .iter()
+        .filter(|section| section.name() == "LargeText")
+        .take(2)
+        .count()
+        > 1
+    {
+        notes.add(
+            CreoLossCode::MetadataUnread,
+            "Parameter sections are repeated and are not read",
+        );
+    }
+    parameters::transfer(ctx, scan, ir, &mut notes)?;
+    losses.extend(notes.into_losses());
+    let added = ir
+        .design
+        .parameters
+        .len()
+        .checked_sub(before)
+        .ok_or_else(|| CodecError::malformed("Creo metadata removed parameters"))?;
+    ctx.charge_entities(
+        cadmpeg_core::decode::u64_from_index(added),
+        "Creo parameters",
+    )
 }
