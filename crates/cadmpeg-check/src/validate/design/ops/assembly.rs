@@ -821,9 +821,10 @@ fn check_participants(site: Site<'_, '_>, context: &AssemblyContext, findings: &
     }
     if selections
         .iter()
-        .any(|selection| matches!(&selection.picks, Picks::Named(members) if members.as_slice().is_empty()))
+        .any(|selection| picks::named(selection).is_some_and(<[_]>::is_empty))
     {
-        record(cadmpeg_ir::rule!("design.assembly-participant-selection-named-no-pick", 
+        record(cadmpeg_ir::rule!(
+            "design.assembly-participant-selection-named-no-pick",
             "an assembly participant selection is Named with no pick"
         ));
     }

@@ -4,9 +4,42 @@
 use std::collections::HashMap;
 
 use cadmpeg_core::collections::{insert_first, FirstStated};
+use cadmpeg_core::decode::DecodeContext;
+use cadmpeg_core::CodecError;
+use cadmpeg_ir::assets::{image_media_type_from_bytes, Asset, AssetId};
 
 use super::tree::{latin1, RecordKind, SegmentId, SegmentTree, Span};
 use super::walk::{Image, Record};
+
+/// Embeds an HSF image record as an asset with the media type detected from its
+/// bytes (`image/jpeg` or `image/png`), or `fallback_media_type` when the bytes
+/// match neither. Returns the embedded asset and the detected media type.
+pub(super) fn image_asset(
+    ctx: &DecodeContext<'_>,
+    operation: &'static str,
+    id: AssetId,
+    image: &Image<'_>,
+    fallback_media_type: Option<&'static str>,
+) -> Result<Option<(Asset, Option<&'static str>)>, CodecError> {
+    let detected = image_media_type_from_bytes(image.data)
+        .filter(|mime| matches!(*mime, "image/jpeg" | "image/png"));
+    let Some(media_type) = detected.or(fallback_media_type) else {
+        return Ok(None);
+    };
+    let name = latin1(image.name);
+    let Some(asset) = Asset::embed(
+        ctx,
+        operation,
+        id,
+        Some(name.as_str()).filter(|name| !name.trim().is_empty()),
+        Some(media_type),
+        image.data,
+    )?
+    else {
+        return Ok(None);
+    };
+    Ok(Some((asset, detected)))
+}
 
 #[derive(Debug, Clone, Copy)]
 pub(super) struct ParsedImage<'a> {

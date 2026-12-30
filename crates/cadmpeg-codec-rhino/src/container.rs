@@ -831,7 +831,7 @@ fn known_record(record: u32) -> bool {
 
 /// Scan a V3/V4 or V5–V8 Rhino container.
 pub(crate) fn scan<'a>(ctx: &DecodeContext<'_>, data: &'a [u8]) -> Result<Scan<'a>, CodecError> {
-    scan_with_record_limit(ctx, data, TABLE_RECORD_CAP)
+    scan_with_record_limit(ctx, data, ctx.policy().limits.max_entities)
 }
 
 fn count_object_typecode(
@@ -890,7 +890,7 @@ fn first_writer_version(
 fn scan_with_record_limit<'a>(
     ctx: &DecodeContext<'_>,
     data: &'a [u8],
-    record_limit: usize,
+    record_limit: u64,
 ) -> Result<Scan<'a>, CodecError> {
     let header = parse_header(data).map_err(framing_error)?;
     let archive = header.archive_version;
@@ -1050,10 +1050,14 @@ fn scan_with_record_limit<'a>(
             }
             record_count = record_count
                 .checked_add(1)
-                .filter(|count| *count <= record_limit)
+                .filter(|count| cadmpeg_core::decode::u64_from_index(*count) <= record_limit)
                 .ok_or_else(|| {
-                    CodecError::malformed(format_args!(
-                        "document table record budget of {record_limit} exceeded"
+                    CodecError::ResourceLimit(cadmpeg_core::decode::ResourceLimit::budget_exceeded(
+                        cadmpeg_core::decode::ResourceDimension::Entities,
+                        record_limit,
+                        cadmpeg_core::decode::u64_from_index(record_count),
+                        1,
+                        "document table record budget",
                     ))
                 })?;
             // This table's count is at most `record_count`, so the check above
@@ -1240,13 +1244,13 @@ pub(crate) fn scan_owned(data: Vec<u8>) -> Result<Scan<'static>, CodecError> {
         &arena,
         &cadmpeg_core::decode::DecodePolicy::desktop(),
     )?;
-    scan_with_record_limit(&ctx, data, TABLE_RECORD_CAP)
+    scan_with_record_limit(&ctx, data, ctx.policy().limits.max_entities)
 }
 
 #[cfg(test)]
 fn scan_with_test_record_limit(
     data: Vec<u8>,
-    record_limit: usize,
+    record_limit: u64,
 ) -> Result<Scan<'static>, CodecError> {
     let data = Box::leak(data.into_boxed_slice());
     let arena = cadmpeg_core::decode::DecodeArena::new();

@@ -695,13 +695,25 @@ macro_rules! replace_diff_half {
                 }
                 continue;
             }
-            let Some(idx) = $self.slots.intern(key) else {
-                continue;
-            };
-            let present = $self.slots.families[idx] & $half;
-            if (part_mask | present) == 0 {
+            let existing_idx = $self.slots.get(key);
+            if part_mask == 0 {
+                let Some(idx) = existing_idx else {
+                    continue;
+                };
+                let present = $self.slots.families[idx] & $half;
+                if present == 0 {
+                    continue;
+                }
+                $(if present & { const BIT: Families = 1 << $bit; BIT } != 0 {
+                    if let Some(rows) = $self.$field.get(idx) {
+                        $prior.$field.extend_from_slice(rows);
+                    }
+                    $self.$field.remove(idx);
+                })*
+                $self.slots.families[idx] &= !$half;
                 continue;
             }
+            let present = existing_idx.map_or(0, |idx| $self.slots.families[idx] & $half);
             let mut written: Families = 0;
             let mut diff_mask: Families = 0;
             $(
@@ -725,9 +737,11 @@ macro_rules! replace_diff_half {
                         const BIT: Families = 1 << $bit;
                         written |= BIT;
                         if present & BIT == 0
-                            || $self.$field.get(idx).is_none_or(|existing| {
-                                !eq_shared_range(existing, &$part.$field, start, end)
-                            })
+                            || existing_idx
+                                .and_then(|idx| $self.$field.get(idx))
+                                .is_none_or(|existing| {
+                                    !eq_shared_range(existing, &$part.$field, start, end)
+                                })
                         {
                             diff_mask |= BIT;
                         }
@@ -739,9 +753,15 @@ macro_rules! replace_diff_half {
             )*
             let stale = present & !written;
             diff_mask |= stale;
-            if diff_mask == 0 && !is_changed {
+            if (present | written) == 0 || (diff_mask == 0 && !is_changed) {
                 continue;
             }
+            let Some(idx) = (match existing_idx {
+                Some(idx) => Some(idx),
+                None => $self.slots.intern(key),
+            }) else {
+                continue;
+            };
             if present != 0 {
                 $(if present & { const BIT: Families = 1 << $bit; BIT } != 0 {
                     if let Some(rows) = $self.$field.get(idx) {

@@ -5,6 +5,7 @@ mod attached_to_edge;
 mod authored_assembly;
 mod authored_binary_shape;
 mod authored_constraints;
+mod authored_couplings;
 mod authored_drawing;
 mod authored_gui;
 mod authored_history;

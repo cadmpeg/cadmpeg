@@ -381,16 +381,39 @@ pub(crate) fn build<'a>(
             if !name.starts_with("material:binding") {
                 continue;
             }
+            if matches!(name, "material:binding" | "material:binding:preview") {
+                if let Some(stated) = prim.relationship_metadata_text(name, "bindMaterialAs") {
+                    let mut unread = Vec::new();
+                    if crate::schema::choose(
+                        stated,
+                        "bindMaterialAs",
+                        crate::schema::shading::BIND_STRENGTH,
+                        &mut unread,
+                    )
+                    .is_none()
+                    {
+                        for note in unread {
+                            builder
+                                .tallies
+                                .binding_drops
+                                .insert(format!("{}: {name} {note}", prim.path));
+                        }
+                    }
+                }
+            }
             let dropped = if name == "material:binding:physics" {
                 !physics::reads_physics_binding(&stage, prim)
             } else {
                 name.starts_with("material:binding:") && name != "material:binding:preview"
             };
-            let mut targets = prim.relationship_targets(name);
-            let unmapped = targets.is_empty()
-                && matches!(name, "material:binding" | "material:binding:preview");
+            let (mut targets, has_unmapped) = prim.relationship_targets_checked(name);
+            let unmapped = (targets.is_empty() || has_unmapped)
+                && matches!(
+                    name,
+                    "material:binding" | "material:binding:preview" | "material:binding:physics"
+                );
             if dropped || (preview && name == "material:binding") || unmapped {
-                if targets.is_empty() {
+                if targets.is_empty() || has_unmapped {
                     targets = prim.authored_relationship_targets(name);
                 }
                 if !targets.is_empty() {

@@ -11,7 +11,7 @@
 #![cfg_attr(not(test), deny(clippy::arithmetic_side_effects))]
 
 use cadmpeg_ir::compare::floats_agree;
-use cadmpeg_ir::geometry::periods::{ring_band, RingBand};
+use cadmpeg_ir::geometry::periods::{ring_band, RingBand, RING_BAND_RATIO};
 use cadmpeg_ir::math::period::whole_periods;
 use cadmpeg_ir::math::Point3;
 use cadmpeg_ir::numeric::planar::encloses;
@@ -20,7 +20,6 @@ use crate::plane::{cross, length, signed_area, sub, Uv};
 use crate::refusal::Refusal;
 
 const CLOSURE_RATIO: f64 = 1e-6;
-const ONE_HEIGHT_RATIO: f64 = 1e-9;
 const CELL_RATIO: f64 = 1e-6;
 const DOMAIN_CONTACT_RATIO: f64 = 1e-3;
 
@@ -407,7 +406,7 @@ fn strips(
             [first.0, second.0],
             [Some(first.1), Some(second.1)],
             cross,
-            ONE_HEIGHT_RATIO * cross,
+            RING_BAND_RATIO * cross,
         ) {
             let upper = if lower == 0 { second } else { first };
             upper.0 += turns * cross;
