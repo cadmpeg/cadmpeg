@@ -127,9 +127,6 @@ pub enum UnitSymbol {
 }
 
 impl UnitSymbol {
-    /// Millimetres per centimetre, the canonical scale of [`Self::Cm`].
-    pub const MM_PER_CM: f64 = 10.0;
-
     /// Every unit symbol, in declared order.
     pub const ALL: &'static [Self] = &[
         Self::Nm,
@@ -159,7 +156,7 @@ impl UnitSymbol {
     /// The factor from the symbol to the canonical unit of its quantity, and
     /// that quantity.
     #[must_use]
-    pub fn canonical(self) -> (f64, Quantity) {
+    pub const fn canonical(self) -> (f64, Quantity) {
         use std::f64::consts::PI;
         const MASS: Quantity = Quantity::of(0, 1, 0, 0);
         const TIME: Quantity = Quantity::of(0, 0, 0, 1);
@@ -167,7 +164,7 @@ impl UnitSymbol {
             Self::Nm => (1.0 / 1_000_000.0, Quantity::LENGTH),
             Self::Um => (1.0 / 1_000.0, Quantity::LENGTH),
             Self::Mm => (1.0, Quantity::LENGTH),
-            Self::Cm => (Self::MM_PER_CM, Quantity::LENGTH),
+            Self::Cm => (10.0, Quantity::LENGTH),
             Self::M => (1_000.0, Quantity::LENGTH),
             Self::Km => (1_000_000.0, Quantity::LENGTH),
             Self::In => (25.4, Quantity::LENGTH),

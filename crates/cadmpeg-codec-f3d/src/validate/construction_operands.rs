@@ -36,7 +36,9 @@ pub(super) fn validate_unclosed_operand_groups(ctx: &Ctx, findings: &mut Vec<Fin
     }
 }
 
-pub(super) use crate::design::decode::operands::face_operands::face_group_role_admitted;
+pub(super) use crate::design::decode::operands::face_operands::{
+    face_group_role_admitted, is_emboss_profile_group, is_face_family_role,
+};
 
 pub(super) fn validate_construction_operand_groups(ctx: &Ctx, findings: &mut Vec<Finding>) {
     use cadmpeg_f3d_native::records::feature::mesh_operation::DesignMeshSettings;
@@ -247,7 +249,8 @@ pub(super) fn validate_construction_operand_groups(ctx: &Ctx, findings: &mut Vec
                     group.role() == DesignOperandRole::BODIES_A && group.extrude_role().is_none()
                 }
                 Some(design::DesignFeatureFamily::OffsetFaces) => {
-                    group.role() == DesignOperandRole::ROLE_0X10 && group.extrude_role().is_none()
+                    is_face_family_role(design::DesignFeatureFamily::OffsetFaces, group.role())
+                        && group.extrude_role().is_none()
                 }
                 Some(design::DesignFeatureFamily::Draft) => {
                     (matches!(group.role(), DesignOperandRole::ROLE_0X10 | DesignOperandRole::ROLE_0X21)
@@ -288,23 +291,21 @@ pub(super) fn validate_construction_operand_groups(ctx: &Ctx, findings: &mut Vec
                         && group.extrude_role().is_none()
                 }
                 Some(design::DesignFeatureFamily::Shell) => {
-                    matches!(
-                        group.role(),
-                        DesignOperandRole::BODIES_A | DesignOperandRole::ROLE_0X10
-                    ) && group.extrude_role().is_none()
+                    (is_face_family_role(design::DesignFeatureFamily::Shell, group.role())
+                        || group.role() == DesignOperandRole::BODIES_A)
+                        && group.extrude_role().is_none()
                 }
                 Some(design::DesignFeatureFamily::Thicken) => {
                     thicken_group_role_admitted(scope, group) && group.extrude_role().is_none()
                 }
                 Some(design::DesignFeatureFamily::Loft) => {
                     (!scope.has_path_construction()
+                        || is_face_family_role(design::DesignFeatureFamily::Loft, group.role())
                         || matches!(
                             group.role(),
                             DesignOperandRole::BODIES_A
                                 | DesignOperandRole::BODIES_B
                                 | DesignOperandRole::ROLE_0X5
-                                | DesignOperandRole::PROFILE
-                                | DesignOperandRole::ROLE_0X43
                                 | DesignOperandRole::ROLE_0X7
                                 | DesignOperandRole::ROLE_0X21
                         ))
@@ -312,13 +313,12 @@ pub(super) fn validate_construction_operand_groups(ctx: &Ctx, findings: &mut Vec
                 }
                 Some(design::DesignFeatureFamily::Sweep) => {
                     (!scope.has_path_construction()
+                        || is_face_family_role(design::DesignFeatureFamily::Sweep, group.role())
                         || matches!(
                             group.role(),
                             DesignOperandRole::BODIES_A
                                 | DesignOperandRole::BODIES_B
                                 | DesignOperandRole::ROLE_0X5
-                                | DesignOperandRole::FACES
-                                | DesignOperandRole::PROFILE
                         ))
                         && group.extrude_role().is_none()
                 }
@@ -334,12 +334,12 @@ pub(super) fn validate_construction_operand_groups(ctx: &Ctx, findings: &mut Vec
                     design::DesignFeatureFamily::CircularPattern
                     | design::DesignFeatureFamily::RectangularPattern,
                 ) => {
-                    (matches!(
-                        group.role(),
-                        DesignOperandRole::BODIES_A
-                            | DesignOperandRole::BODIES_B
-                            | DesignOperandRole::ROLE_0X10
-                    ) || is_path_seed_group(group))
+                    (is_face_family_role(design::DesignFeatureFamily::CircularPattern, group.role())
+                        || matches!(
+                            group.role(),
+                            DesignOperandRole::BODIES_A | DesignOperandRole::ROLE_0X10
+                        )
+                        || is_path_seed_group(group))
                         && group.extrude_role().is_none()
                 }
                 Some(design::DesignFeatureFamily::Mirror) => {
@@ -450,10 +450,7 @@ pub(super) fn validate_construction_operand_groups(ctx: &Ctx, findings: &mut Vec
                 Some(design::DesignFeatureFamily::Emboss) =>
                 {
                     (face_group_role_admitted(scope, group)
-                        || scope.emboss_operand_construction().is_some_and(|construction| {
-                            group.record_index == construction.profile_group.value
-                                && group.role() == DesignOperandRole::PROFILE
-                        }))
+                        || is_emboss_profile_group(scope, group))
                         && group.extrude_role().is_none()
                 }
                 Some(design::DesignFeatureFamily::SilhouetteSplit) => {

@@ -217,13 +217,18 @@ fn record_type_matches(
     base: Option<&str>,
     module: Option<&str>,
 ) -> bool {
-    rows.iter().any(|row| {
-        row.is_type(guid)
-            && version.is_none_or(|version| row.version == version)
-            && base.is_none_or(|base| row.has_base(base))
-            && module.is_none_or(|module| row.module == module)
-            && row.entities.values().any(|entity| *entity == index)
-    })
+    crate::metastream::registered_as(
+        rows.iter()
+            .copied()
+            .filter(|row| {
+                version.is_none_or(|version| row.version == version)
+                    && base.is_none_or(|base| row.has_base(base))
+                    && module.is_none_or(|module| row.module == module)
+            })
+            .map(|row| &**row),
+        index,
+        guid,
+    )
 }
 
 impl<'a, 'd> Ctx<'a, 'd> {

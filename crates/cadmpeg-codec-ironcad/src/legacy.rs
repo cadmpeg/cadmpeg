@@ -32,7 +32,7 @@ const FACET_MESH_ITEM: u16 = 0x0a;
 const ITEM_LEN: usize = 24;
 const ITEM_FLAGS: [u16; 3] = [0x0000, 0x0014, 0x8003];
 
-const CM_TO_MM: f64 = cadmpeg_ir::design::units::UnitSymbol::MM_PER_CM;
+const CM_TO_MM: f64 = cadmpeg_ir::design::units::UnitSymbol::Cm.canonical().0;
 
 // resource-cap: MAX_TREE_DEPTH = 1
 const MAX_TREE_DEPTH: usize = 64;

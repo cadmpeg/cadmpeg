@@ -355,18 +355,20 @@ pub(super) fn validate_face_operands<'a>(
                             }
                             Some(design::DesignFeatureFamily::Loft) => {
                                 group.is_some_and(|group| {
-                                    matches!(
+                                    super::construction_operands::is_face_family_role(
+                                        design::DesignFeatureFamily::Loft,
                                         group.role(),
-                                        DesignOperandRole::PROFILE | DesignOperandRole::ROLE_0X43
                                     )
                                 }) && operand.recipe_kind
                                     == records::recipes::ConstructionRecipeKind::BoundedFace
                             }
                             Some(design::DesignFeatureFamily::Sweep) => {
-                                group.is_some_and(|group| match group.role() {
-                                    DesignOperandRole::FACES => true,
-                                    DesignOperandRole::PROFILE => topology_recipe_member,
-                                    _ => false,
+                                group.is_some_and(|group| {
+                                    super::construction_operands::is_face_family_role(
+                                        design::DesignFeatureFamily::Sweep,
+                                        group.role(),
+                                    ) && (group.role() != DesignOperandRole::PROFILE
+                                        || topology_recipe_member)
                                 }) && operand.recipe_kind
                                     == records::recipes::ConstructionRecipeKind::BoundedFace
                             }
@@ -425,7 +427,10 @@ pub(super) fn validate_face_operands<'a>(
                                     | design::DesignFeatureFamily::RectangularPattern,
                             ) => {
                                 group.is_some_and(|group| {
-                                    group.role() == DesignOperandRole::BODIES_B
+                                    super::construction_operands::is_face_family_role(
+                                        design::DesignFeatureFamily::CircularPattern,
+                                        group.role(),
+                                    )
                                 }) && operand.recipe_kind
                                     == records::recipes::ConstructionRecipeKind::Face
                             }

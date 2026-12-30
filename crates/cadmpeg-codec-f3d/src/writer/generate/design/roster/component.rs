@@ -33,10 +33,9 @@ impl Assets {
         Self {
             material: ctx.values.guid("physical-material"),
             appearance: ctx.values.guid("appearance"),
-            package: format!(
-                "ProteinAsset.{}.protein",
-                ctx.values.lower_guid("protein-package")
-            ),
+            package: ctx
+                .values
+                .guid_basename("ProteinAsset", "protein-package", "protein"),
         }
     }
 }

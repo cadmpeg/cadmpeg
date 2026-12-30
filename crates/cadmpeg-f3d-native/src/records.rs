@@ -6,7 +6,8 @@
 #[macro_use]
 mod identity_rewrite;
 
-pub const DESIGN_LENGTH_TO_MILLIMETRE: f64 = 10.0;
+pub const DESIGN_LENGTH_TO_MILLIMETRE: f64 =
+    cadmpeg_ir::design::units::UnitSymbol::Cm.canonical().0;
 
 pub mod act;
 pub mod bodies;
