@@ -88,7 +88,7 @@ pub(super) struct ParasolidGroupRecord {
 
 /// One entity member in a fully closed current Parasolid GROUP chain.
 #[derive(Debug, Clone, PartialEq, Eq, Deserialize)]
-#[serde(try_from = "group_member::MemberWire")]
+#[serde(try_from = "group_member::MemberWire<String>")]
 pub(super) struct ParasolidGroupMember {
     /// Globally unique membership identity.
     pub(super) id: String,
@@ -957,7 +957,7 @@ impl ParasolidScanRecords for ParasolidBlendBoundRecord {
 
 /// Complete typed source record for one Parasolid `term_use` endpoint.
 #[derive(Debug, Clone, PartialEq, Deserialize)]
-#[serde(try_from = "ParasolidTermUseRecordWire")]
+#[serde(try_from = "ParasolidTermUseRecordWire<String>")]
 pub(super) struct ParasolidTermUseRecord {
     /// Globally unique record identity.
     pub(super) id: String,
@@ -976,9 +976,9 @@ pub(super) struct ParasolidTermUseRecord {
     pub(super) inflated_offset: u64,
 }
 
-#[derive(Serialize)]
-struct ParasolidTermUseRecordRef<'a> {
-    id: &'a str,
+#[derive(Serialize, Deserialize)]
+struct ParasolidTermUseRecordWire<S> {
+    id: S,
     stream_ordinal: u32,
     xmt: NonNullXmt,
     count: u32,
@@ -990,8 +990,8 @@ struct ParasolidTermUseRecordRef<'a> {
 
 impl Serialize for ParasolidTermUseRecord {
     fn serialize<S: serde::Serializer>(&self, serializer: S) -> Result<S::Ok, S::Error> {
-        ParasolidTermUseRecordRef {
-            id: &self.id,
+        ParasolidTermUseRecordWire {
+            id: self.id.as_str(),
             stream_ordinal: self.stream_ordinal,
             xmt: self.xmt,
             count: self.form.count(),
@@ -1004,30 +1004,9 @@ impl Serialize for ParasolidTermUseRecord {
     }
 }
 
-#[derive(Deserialize)]
-struct ParasolidTermUseRecordWire {
-    /// Globally unique record identity.
-    id: String,
-    /// Zero-based source stream ordinal.
-    stream_ordinal: u32,
-    /// Cross-reference index of the endpoint.
-    xmt: NonNullXmt,
-    /// Serialized leading count.
-    count: u32,
-    /// Endpoint-form discriminator as printable ASCII: the limit type and, when
-    /// the schema inserts it, the `term_use` byte.
-    form: intersection::TermUseForm,
-    /// Complete count-selected physical hvec storage.
-    data: intersection::limit_state::LimitState,
-    /// Serialized record framing.
-    framing: intersection::TermUseFraming,
-    /// Tag or inline-payload offset in the inflated stream.
-    inflated_offset: u64,
-}
-
-impl TryFrom<ParasolidTermUseRecordWire> for ParasolidTermUseRecord {
+impl TryFrom<ParasolidTermUseRecordWire<String>> for ParasolidTermUseRecord {
     type Error = &'static str;
-    fn try_from(wire: ParasolidTermUseRecordWire) -> Result<Self, Self::Error> {
+    fn try_from(wire: ParasolidTermUseRecordWire<String>) -> Result<Self, Self::Error> {
         if wire.count != wire.form.count() || wire.count != wire.data.count() {
             return Err("term_use count disagrees with endpoint form");
         }
@@ -1317,7 +1296,7 @@ fn legal_owner_flag_bytes(flags: &[bool]) -> impl Iterator<Item = u8> + Clone + 
 
 /// Named Parasolid attribute class declared in one inflated body stream.
 #[derive(Debug, Clone, PartialEq, Eq, Deserialize)]
-#[serde(try_from = "ParasolidAttributeDefinitionWire")]
+#[serde(try_from = "ParasolidAttributeDefinitionWire<String, NativeBytes, Vec<AttributeField>>")]
 pub(super) struct ParasolidAttributeDefinition {
     /// Globally unique native-record identity.
     pub(super) id: String,
@@ -1347,30 +1326,33 @@ pub(super) struct ParasolidAttributeDefinition {
     pub(super) inflated_offset: u64,
 }
 
-#[derive(Serialize)]
-struct ParasolidAttributeDefinitionRef<'a, F> {
-    id: &'a str,
+#[derive(Serialize, Deserialize)]
+struct ParasolidAttributeDefinitionWire<S, F, C> {
+    id: S,
     stream_ordinal: u32,
     xmt: u32,
     next_definition_xmt: u32,
     identifier_xmt: u32,
     identifier_inflated_offset: u64,
-    name: &'a str,
+    name: S,
     type_id: u32,
     action_codes: [AttributeAction; 8],
     field_names_xmt: u32,
     legal_owner_flags: F,
-    #[serde(skip_serializing_if = "is_default_legal_owner_flag_count")]
+    #[serde(
+        default = "default_legal_owner_flag_count",
+        skip_serializing_if = "is_default_legal_owner_flag_count"
+    )]
     legal_owner_flag_count: usize,
     field_count: usize,
-    field_codes: &'a [AttributeField],
+    field_codes: C,
     inflated_offset: u64,
 }
 
 impl Serialize for ParasolidAttributeDefinition {
     fn serialize<S: serde::Serializer>(&self, serializer: S) -> Result<S::Ok, S::Error> {
-        ParasolidAttributeDefinitionRef {
-            id: &self.id,
+        ParasolidAttributeDefinitionWire {
+            id: self.id.as_str(),
             stream_ordinal: self.stream_ordinal,
             xmt: self.xmt.into(),
             next_definition_xmt: XmtTarget::to_wire(self.next_definition_xmt),
@@ -1385,54 +1367,20 @@ impl Serialize for ParasolidAttributeDefinition {
             )),
             legal_owner_flag_count: self.legal_owner_flags.len(),
             field_count: self.field_codes.len(),
-            field_codes: &self.field_codes,
+            field_codes: self.field_codes.as_slice(),
             inflated_offset: self.inflated_offset,
         }
         .serialize(serializer)
     }
 }
 
-#[derive(Deserialize)]
-struct ParasolidAttributeDefinitionWire {
-    /// Globally unique native-record identity.
-    id: String,
-    /// Zero-based embedded stream ordinal.
-    stream_ordinal: u32,
-    /// Stream-local definition record identity.
-    xmt: u32,
-    /// Stream-local next-definition identity; `1` is null.
-    next_definition_xmt: u32,
-    /// Stream-local type-79 identifier identity.
-    identifier_xmt: u32,
-    /// Offset of the resolved type-79 identifier in the inflated stream.
-    identifier_inflated_offset: u64,
-    /// Exact printable attribute class name.
-    name: String,
-    /// Numeric attribute type identifier.
-    type_id: u32,
-    /// Ordered actions for the eight logged event families.
-    action_codes: [AttributeAction; 8],
-    /// Stream-local field-name-list identity; `1` is null.
-    field_names_xmt: u32,
-    /// Ordered legal-owner flags.
-    legal_owner_flags: NativeBytes,
-    /// Number of legal-owner flags serialized by the definition.
-    #[serde(
-        default = "default_legal_owner_flag_count",
-        skip_serializing_if = "is_default_legal_owner_flag_count"
-    )]
-    legal_owner_flag_count: usize,
-    /// Declared number of fields.
-    field_count: usize,
-    /// One serialized code for every declared field.
-    field_codes: Vec<AttributeField>,
-    /// Offset of the declaration in the inflated stream.
-    inflated_offset: u64,
-}
-
-impl TryFrom<ParasolidAttributeDefinitionWire> for ParasolidAttributeDefinition {
+impl TryFrom<ParasolidAttributeDefinitionWire<String, NativeBytes, Vec<AttributeField>>>
+    for ParasolidAttributeDefinition
+{
     type Error = &'static str;
-    fn try_from(wire: ParasolidAttributeDefinitionWire) -> Result<Self, Self::Error> {
+    fn try_from(
+        wire: ParasolidAttributeDefinitionWire<String, NativeBytes, Vec<AttributeField>>,
+    ) -> Result<Self, Self::Error> {
         if !wire
             .legal_owner_flags
             .iter()
@@ -1672,7 +1620,7 @@ pub(super) struct ParasolidEntity58TagRecord {
 
 /// Counted Parasolid type-98 Unicode-value record.
 #[derive(Debug, Clone, PartialEq, Eq, Deserialize)]
-#[serde(try_from = "ParasolidEntity62UnicodeRecordWire")]
+#[serde(try_from = "ParasolidEntity62UnicodeRecordWire<String, Vec<u16>, UnicodeValue>")]
 pub(super) struct ParasolidEntity62UnicodeRecord {
     /// Globally unique native-record identity.
     pub(super) id: String,
@@ -1688,21 +1636,21 @@ pub(super) struct ParasolidEntity62UnicodeRecord {
     pub(super) inflated_offset: u64,
 }
 
-#[derive(Serialize)]
-struct ParasolidEntity62UnicodeRecordRef<'a> {
-    id: &'a str,
+#[derive(Serialize, Deserialize)]
+struct ParasolidEntity62UnicodeRecordWire<S, U, V> {
+    id: S,
     stream_ordinal: u32,
     xmt: NonNullXmt,
-    code_units: super::Utf16CodeUnits<'a>,
-    value: &'a UnicodeValue,
+    code_units: U,
+    value: V,
     byte_len: u64,
     inflated_offset: u64,
 }
 
 impl Serialize for ParasolidEntity62UnicodeRecord {
     fn serialize<S: serde::Serializer>(&self, serializer: S) -> Result<S::Ok, S::Error> {
-        ParasolidEntity62UnicodeRecordRef {
-            id: &self.id,
+        ParasolidEntity62UnicodeRecordWire {
+            id: self.id.as_str(),
             stream_ordinal: self.stream_ordinal,
             xmt: self.xmt,
             code_units: super::Utf16CodeUnits(self.value.as_str()),
@@ -1714,20 +1662,13 @@ impl Serialize for ParasolidEntity62UnicodeRecord {
     }
 }
 
-#[derive(Deserialize)]
-struct ParasolidEntity62UnicodeRecordWire {
-    id: String,
-    stream_ordinal: u32,
-    xmt: NonNullXmt,
-    code_units: Vec<u16>,
-    value: UnicodeValue,
-    byte_len: u64,
-    inflated_offset: u64,
-}
-
-impl TryFrom<ParasolidEntity62UnicodeRecordWire> for ParasolidEntity62UnicodeRecord {
+impl TryFrom<ParasolidEntity62UnicodeRecordWire<String, Vec<u16>, UnicodeValue>>
+    for ParasolidEntity62UnicodeRecord
+{
     type Error = &'static str;
-    fn try_from(wire: ParasolidEntity62UnicodeRecordWire) -> Result<Self, Self::Error> {
+    fn try_from(
+        wire: ParasolidEntity62UnicodeRecordWire<String, Vec<u16>, UnicodeValue>,
+    ) -> Result<Self, Self::Error> {
         if !wire
             .value
             .as_str()

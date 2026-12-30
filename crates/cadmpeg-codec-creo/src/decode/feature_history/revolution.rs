@@ -257,9 +257,10 @@ pub(in super::super) fn transfer_resolved_revolution_surfaces(
                     id,
                 )?
             } else {
-                crate::identity::compose_checked::<SurfaceId>(
+                crate::decode::sweep::feature_brep_identity(
                     &crate::identity::FEATURE_REVOLUTION_SURFACE,
-                    format_args!("{feature_id}:segment{}", segment.external_id),
+                    feature_id,
+                    format_args!("segment{}", segment.external_id),
                 )?
             };
             let object = match native_surface {
@@ -408,9 +409,10 @@ pub(in super::super) fn transfer_resolved_revolution_surfaces(
                 &crate::identity::VISIBGEOM_SURFACE,
                 native_surface,
             )?;
-            let procedural_id = crate::identity::compose_checked::<ProceduralSurfaceId>(
+            let procedural_id: ProceduralSurfaceId = crate::decode::sweep::feature_brep_identity(
                 &crate::identity::FEATURE_REVOLUTION_CONSTRUCTION,
-                format_args!("{feature_id}:{suffix}"),
+                feature_id,
+                suffix,
             )?;
             if !source_carriers.admit_row_surface(
                 ctx,

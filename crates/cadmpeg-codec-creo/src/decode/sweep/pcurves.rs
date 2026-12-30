@@ -134,8 +134,12 @@ fn revolution_boundary_pcurve(
             let (at, _) = plane_surface.project(point);
             let radial = [at.u - center.u, at.v - center.v];
             let radius = radial[0].hypot(radial[1]);
+            let scale = [center.u, center.v, at.u, at.v]
+                .into_iter()
+                .map(f64::abs)
+                .fold(1.0, f64::max);
             if !matches!(
-                (radius).partial_cmp(&(EPS_RADIUS_NONZERO)),
+                radius.partial_cmp(&(EPS_RADIUS_NONZERO * scale)),
                 Some(std::cmp::Ordering::Greater)
             ) {
                 return Ok(None);

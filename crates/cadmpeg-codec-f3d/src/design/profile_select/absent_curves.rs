@@ -311,8 +311,7 @@ impl<'a> StoredProfile<'a> {
         let group = groups.next().filter(|_| groups.next().is_none())?;
         let mut owner = None;
         let mut regions = Vec::new();
-        for selection in member_selections(group, profile_curves) {
-            let selection = selection?;
+        for selection in member_selections(group, profile_curves)? {
             let named = selection.owner_text.parse::<u32>().ok()?;
             if owner.is_some_and(|owner| owner != named) {
                 return None;

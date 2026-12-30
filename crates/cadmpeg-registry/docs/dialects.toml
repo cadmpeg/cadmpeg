@@ -3521,3 +3521,28 @@ title = "Unrecognized TopSolid input"
 unknown_kind = "detect-unreachable"
 discriminants = { container = "unmatched" }
 witness = "code:crates/cadmpeg-codec-topsolid/src/container.rs"
+
+
+# --------------------------------------------------------------------------
+# MuJoCo MJCF `.xml` and `.mjcf`
+# --------------------------------------------------------------------------
+# The XML model format of the MuJoCo simulator. A model states no version, so that one
+# dialect holds every file.
+[format.mjcf]
+complete = false
+aliases = []
+
+[[dialect]]
+id = "mjcf:xml"
+title = "MuJoCo MJCF `.xml` and `.mjcf`"
+discriminants = { root = "<mujoco>" }
+witness = "spec:docs/formats/mjcf.md"
+
+[[dialect]]
+# Mandatory `unknown` row. Detection finds no input without a `<mujoco>` root,
+# and a forced decode of one is refused with `WrongFormat`.
+id = "mjcf:unknown"
+unknown_kind = "detect-unreachable"
+title = "Input without a <mujoco> root"
+discriminants = { root = "unmatched" }
+witness = "code:crates/cadmpeg-codec-mjcf/src/decode.rs"
