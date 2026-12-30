@@ -1,6 +1,8 @@
 // SPDX-License-Identifier: Apache-2.0
 //! Full-round sets named by the prefix of a `Fillet` scope.
 
+#![cfg_attr(not(test), deny(clippy::arithmetic_side_effects))]
+
 use super::fillet_set::fillet_scope_prefix;
 use super::shared_frames::marked_record_reference;
 use crate::design::decode::meta::StreamTypes;

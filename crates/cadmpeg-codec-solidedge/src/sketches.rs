@@ -385,6 +385,40 @@ fn profile_entity_ids(
     found
 }
 
+pub(crate) fn profile_point_ids(
+    ir: &CadIr,
+    sketch: &SketchId,
+    profile: u32,
+    members: &[u32],
+) -> Option<Vec<SketchEntityId>> {
+    let points = ir
+        .design
+        .sketch_entities
+        .iter()
+        .filter(|entity| &entity.sketch == sketch)
+        .filter(|entity| {
+            matches!(
+                entity.definition.solved_curve(),
+                Some(PlanarCurve::Point(_))
+            )
+        })
+        .map(|entity| &entity.id)
+        .collect::<BTreeSet<_>>();
+    members
+        .iter()
+        .map(|&member| {
+            let mut found = [false, true]
+                .map(|per_profile| entity_id(profile, member, per_profile))
+                .into_iter()
+                .filter(|id| points.contains(id));
+            match (found.next(), found.next()) {
+                (Some(id), None) => Some(id),
+                _ => None,
+            }
+        })
+        .collect()
+}
+
 pub(crate) fn profiles_selection(
     ir: &CadIr,
     cluster: &Cluster<'_>,

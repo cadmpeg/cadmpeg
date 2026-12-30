@@ -1280,6 +1280,84 @@ pub(crate) fn lex(
     }
 }
 
+#[cold]
+#[inline(never)]
+fn lex_eof_err(offset: usize) -> StreamError {
+    StreamError {
+        format: StreamFormat::Binary,
+        offset,
+        reason: "end of stream".to_string(),
+    }
+}
+
+#[cold]
+#[inline(never)]
+fn lex_overflow_err(offset: usize) -> StreamError {
+    StreamError {
+        format: StreamFormat::Binary,
+        offset,
+        reason: "token offset overflow".to_string(),
+    }
+}
+
+#[cold]
+#[inline(never)]
+fn lex_truncated_err(offset: usize, tag: u8) -> StreamError {
+    StreamError {
+        format: StreamFormat::Binary,
+        offset,
+        reason: format!("truncated payload for tag {tag:#04x}"),
+    }
+}
+
+#[cold]
+#[inline(never)]
+fn lex_reason_err(offset: usize, reason: &str) -> StreamError {
+    StreamError {
+        format: StreamFormat::Binary,
+        offset,
+        reason: reason.to_string(),
+    }
+}
+
+#[cold]
+#[inline(never)]
+fn lex_unknown_tag_err(offset: usize, tag: u8) -> StreamError {
+    StreamError {
+        format: StreamFormat::Binary,
+        offset,
+        reason: format!("unrecognized tag {tag:#04x}"),
+    }
+}
+
+#[cold]
+#[inline(never)]
+fn lex_windows_1252_string(slice: &[u8]) -> Cow<'_, str> {
+    Cow::Owned(slice.iter().map(|byte| windows_1252(*byte)).collect())
+}
+
+#[inline]
+fn lex_payload_str(
+    bytes: &[u8],
+    pos: usize,
+    tag: u8,
+    start: usize,
+    len: usize,
+) -> Result<Cow<'_, str>, StreamError> {
+    let Some(end) = start.checked_add(len) else {
+        return Err(lex_truncated_err(pos, tag));
+    };
+    let Some(slice) = bytes.get(start..end) else {
+        return Err(lex_truncated_err(pos, tag));
+    };
+    // payload strings: UTF-8, else Windows-1252 - one appearance name ("Grün - poliert", "Türkis") written in the
+    // Windows code page dropped the whole Inventor part; identifiers stay strict
+    if let Ok(text) = std::str::from_utf8(slice) {
+        return Ok(Cow::Borrowed(text));
+    }
+    Ok(lex_windows_1252_string(slice))
+}
+
 #[inline]
 pub(crate) fn lex_fast<const WIDE: bool>(
     bytes: &[u8],
@@ -1301,149 +1379,183 @@ pub(crate) fn lex_fast<const WIDE: bool>(
     }
     let ref_width = ref_width_const::<WIDE>();
     let int_bytes = int_bytes_const::<WIDE>();
-    let mut tag = *bytes.get(pos).ok_or_else(|| StreamError {
-        format: StreamFormat::Binary,
-        offset: pos,
-        reason: "end of stream".to_string(),
-    })?;
+    let Some(&first) = bytes.get(pos) else {
+        return Err(lex_eof_err(pos));
+    };
+    let mut tag = first;
     if tag == 0x00 {
         if let Some(next_pos) = skip_untagged_naming_block(bytes, pos) {
             pos = next_pos;
-            tag = *bytes.get(pos).ok_or_else(|| StreamError {
-                format: StreamFormat::Binary,
-                offset: pos,
-                reason: "end of stream".to_string(),
-            })?;
+            let Some(&next_tag) = bytes.get(pos) else {
+                return Err(lex_eof_err(pos));
+            };
+            tag = next_tag;
         }
     }
-    let err = |reason: &str| StreamError {
-        format: StreamFormat::Binary,
-        offset: pos,
-        reason: reason.to_string(),
+    let Some(p) = pos.checked_add(1) else {
+        return Err(lex_overflow_err(pos));
     };
-    let add = |base: usize, delta: usize| {
-        base.checked_add(delta)
-            .ok_or_else(|| err("token offset overflow"))
-    };
-    let p = add(pos, 1)?;
-    let truncated = || StreamError {
-        format: StreamFormat::Binary,
-        offset: pos,
-        reason: format!("truncated payload for tag {tag:#04x}"),
-    };
-    let identifier = |start: usize, len: usize| {
-        let end = start.checked_add(len).ok_or_else(truncated)?;
-        let slice = bytes.get(start..end).ok_or_else(truncated)?;
-        Ok::<_, StreamError>(RawIdent {
+    // Hoist the four dominant SAB tags to avoid building error closures or
+    // touching the wide switch on the hottest tokens.
+    if tag == TERMINATOR_TAG {
+        return Ok((Lexed::Terminator, p));
+    }
+    if tag == 0x0c {
+        let Some(v) = int_le_at(bytes, p, ref_width) else {
+            return Err(lex_truncated_err(pos, tag));
+        };
+        let Some(end) = p.checked_add(int_bytes) else {
+            return Err(lex_overflow_err(pos));
+        };
+        return Ok((Lexed::Value(Token::Ref(v)), end));
+    }
+    if tag == 0x04 {
+        let Some(v) = int_le_at(bytes, p, ref_width) else {
+            return Err(lex_truncated_err(pos, tag));
+        };
+        let Some(end) = p.checked_add(int_bytes) else {
+            return Err(lex_overflow_err(pos));
+        };
+        return Ok((Lexed::Value(Token::Long(v)), end));
+    }
+    if tag == 0x06 {
+        let Some(v) = View::f64_le_at(bytes, p) else {
+            return Err(lex_truncated_err(pos, tag));
+        };
+        let Some(end) = p.checked_add(8) else {
+            return Err(lex_overflow_err(pos));
+        };
+        return Ok((Lexed::Value(Token::Double(v)), end));
+    }
+    let identifier = |start: usize, len: usize| -> Result<RawIdent<'_>, StreamError> {
+        let end = start
+            .checked_add(len)
+            .ok_or_else(|| lex_truncated_err(pos, tag))?;
+        let slice = bytes
+            .get(start..end)
+            .ok_or_else(|| lex_truncated_err(pos, tag))?;
+        Ok(RawIdent {
             bytes: slice,
             offset: start,
             tag,
         })
     };
-    // payload strings: UTF-8, else Windows-1252 - one appearance name ("Grün - poliert", "Türkis") written in the
-    // Windows code page dropped the whole Inventor part; identifiers stay strict
-    let payload = |start: usize, len: usize| -> Result<Cow<'_, str>, StreamError> {
-        let end = start.checked_add(len).ok_or_else(truncated)?;
-        let slice = bytes.get(start..end).ok_or_else(truncated)?;
-        Ok(match std::str::from_utf8(slice) {
-            Ok(text) => Cow::Borrowed(text),
-            Err(_) => Cow::Owned(slice.iter().map(|byte| windows_1252(*byte)).collect()),
-        })
-    };
     let out = match tag {
         0x02 => (
-            Lexed::Value(Token::Char(*bytes.get(p).ok_or_else(truncated)?)),
-            add(p, 1)?,
+            Lexed::Value(Token::Char(
+                *bytes.get(p).ok_or_else(|| lex_truncated_err(pos, tag))?,
+            )),
+            p.checked_add(1).ok_or_else(|| lex_overflow_err(pos))?,
         ),
         0x03 => (
             Lexed::Value(Token::Short(
-                View::i16_le_at(bytes, p).ok_or_else(truncated)?,
+                View::i16_le_at(bytes, p).ok_or_else(|| lex_truncated_err(pos, tag))?,
             )),
-            add(p, 2)?,
+            p.checked_add(2).ok_or_else(|| lex_overflow_err(pos))?,
         ),
-        0x04 => {
-            let v = int_le_at(bytes, p, ref_width).ok_or_else(truncated)?;
-            (Lexed::Value(Token::Long(v)), add(p, int_bytes)?)
-        }
         0x05 => (
             Lexed::Value(Token::Float(
-                View::f32_le_at(bytes, p).ok_or_else(truncated)?,
+                View::f32_le_at(bytes, p).ok_or_else(|| lex_truncated_err(pos, tag))?,
             )),
-            add(p, 4)?,
-        ),
-        0x06 => (
-            Lexed::Value(Token::Double(
-                View::f64_le_at(bytes, p).ok_or_else(truncated)?,
-            )),
-            add(p, 8)?,
+            p.checked_add(4).ok_or_else(|| lex_overflow_err(pos))?,
         ),
         0x07 => {
-            let len = usize::from(*bytes.get(p).ok_or_else(truncated)?);
-            let start = add(p, 1)?;
-            (Lexed::Str(payload(start, len)?), add(start, len)?)
+            let len = usize::from(*bytes.get(p).ok_or_else(|| lex_truncated_err(pos, tag))?);
+            let start = p.checked_add(1).ok_or_else(|| lex_overflow_err(pos))?;
+            (
+                Lexed::Str(lex_payload_str(bytes, pos, tag, start, len)?),
+                start
+                    .checked_add(len)
+                    .ok_or_else(|| lex_overflow_err(pos))?,
+            )
         }
         0x08 => {
-            let len = usize::from(View::u16_le_at(bytes, p).ok_or_else(truncated)?);
-            let start = add(p, 2)?;
-            (Lexed::Str(payload(start, len)?), add(start, len)?)
+            let len =
+                usize::from(View::u16_le_at(bytes, p).ok_or_else(|| lex_truncated_err(pos, tag))?);
+            let start = p.checked_add(2).ok_or_else(|| lex_overflow_err(pos))?;
+            (
+                Lexed::Str(lex_payload_str(bytes, pos, tag, start, len)?),
+                start
+                    .checked_add(len)
+                    .ok_or_else(|| lex_overflow_err(pos))?,
+            )
         }
         0x09 | 0x12 => {
-            let len = int_le_at(bytes, p, ref_width).ok_or_else(truncated)?;
-            let len = usize::try_from(len).map_err(|_| err("negative string length"))?;
-            let start = add(p, int_bytes)?;
-            (Lexed::Str(payload(start, len)?), add(start, len)?)
+            let len = int_le_at(bytes, p, ref_width).ok_or_else(|| lex_truncated_err(pos, tag))?;
+            let len =
+                usize::try_from(len).map_err(|_| lex_reason_err(pos, "negative string length"))?;
+            let start = p
+                .checked_add(int_bytes)
+                .ok_or_else(|| lex_overflow_err(pos))?;
+            (
+                Lexed::Str(lex_payload_str(bytes, pos, tag, start, len)?),
+                start
+                    .checked_add(len)
+                    .ok_or_else(|| lex_overflow_err(pos))?,
+            )
         }
         0x0a => (Lexed::Value(Token::True), p),
         0x0b => (Lexed::Value(Token::False), p),
-        0x0c => {
-            let v = int_le_at(bytes, p, ref_width).ok_or_else(truncated)?;
-            (Lexed::Value(Token::Ref(v)), add(p, int_bytes)?)
-        }
         0x0d => {
-            let len = usize::from(*bytes.get(p).ok_or_else(truncated)?);
-            let start = add(p, 1)?;
-            (Lexed::Ident(identifier(start, len)?), add(start, len)?)
+            let len = usize::from(*bytes.get(p).ok_or_else(|| lex_truncated_err(pos, tag))?);
+            let start = p.checked_add(1).ok_or_else(|| lex_overflow_err(pos))?;
+            (
+                Lexed::Ident(identifier(start, len)?),
+                start
+                    .checked_add(len)
+                    .ok_or_else(|| lex_overflow_err(pos))?,
+            )
         }
         0x0e => {
-            let len = usize::from(*bytes.get(p).ok_or_else(truncated)?);
-            let start = add(p, 1)?;
-            (Lexed::SubIdent(identifier(start, len)?), add(start, len)?)
+            let len = usize::from(*bytes.get(p).ok_or_else(|| lex_truncated_err(pos, tag))?);
+            let start = p.checked_add(1).ok_or_else(|| lex_overflow_err(pos))?;
+            (
+                Lexed::SubIdent(identifier(start, len)?),
+                start
+                    .checked_add(len)
+                    .ok_or_else(|| lex_overflow_err(pos))?,
+            )
         }
         0x0f => (Lexed::Value(Token::SubtypeOpen), p),
         0x10 => (Lexed::Value(Token::SubtypeClose), p),
-        TERMINATOR_TAG => (Lexed::Terminator, p),
         0x13 => (
             Lexed::Value(Token::Position(
-                View::f64s_le_at(bytes, p).ok_or_else(truncated)?,
+                View::f64s_le_at(bytes, p).ok_or_else(|| lex_truncated_err(pos, tag))?,
             )),
-            add(p, 24)?,
+            p.checked_add(24).ok_or_else(|| lex_overflow_err(pos))?,
         ),
         0x14 => (
             Lexed::Value(Token::Vector3(
-                View::f64s_le_at(bytes, p).ok_or_else(truncated)?,
+                View::f64s_le_at(bytes, p).ok_or_else(|| lex_truncated_err(pos, tag))?,
             )),
-            add(p, 24)?,
+            p.checked_add(24).ok_or_else(|| lex_overflow_err(pos))?,
         ),
         0x15 => {
-            let v = int_le_at(bytes, p, ref_width).ok_or_else(truncated)?;
-            (Lexed::Value(Token::Enum(v)), add(p, int_bytes)?)
+            let v = int_le_at(bytes, p, ref_width).ok_or_else(|| lex_truncated_err(pos, tag))?;
+            (
+                Lexed::Value(Token::Enum(v)),
+                p.checked_add(int_bytes)
+                    .ok_or_else(|| lex_overflow_err(pos))?,
+            )
         }
         0x16 => {
-            let u = View::f64_le_at(bytes, p).ok_or_else(truncated)?;
-            let v = View::f64_le_at(bytes, add(p, 8)?).ok_or_else(truncated)?;
-            (Lexed::Value(Token::Vector2([u, v])), add(p, 16)?)
+            let u = View::f64_le_at(bytes, p).ok_or_else(|| lex_truncated_err(pos, tag))?;
+            let v_at = p.checked_add(8).ok_or_else(|| lex_overflow_err(pos))?;
+            let v = View::f64_le_at(bytes, v_at).ok_or_else(|| lex_truncated_err(pos, tag))?;
+            (
+                Lexed::Value(Token::Vector2([u, v])),
+                p.checked_add(16).ok_or_else(|| lex_overflow_err(pos))?,
+            )
         }
         0x17 => {
-            let v = int_le_at(bytes, p, RefWidth::Eight).ok_or_else(truncated)?;
-            (Lexed::Value(Token::Int64(v)), add(p, 8)?)
+            let v =
+                int_le_at(bytes, p, RefWidth::Eight).ok_or_else(|| lex_truncated_err(pos, tag))?;
+            (
+                Lexed::Value(Token::Int64(v)),
+                p.checked_add(8).ok_or_else(|| lex_overflow_err(pos))?,
+            )
         }
-        other => {
-            return Err(StreamError {
-                format: StreamFormat::Binary,
-                offset: pos,
-                reason: format!("unrecognized tag {other:#04x}"),
-            })
-        }
+        other => return Err(lex_unknown_tag_err(pos, other)),
     };
     Ok(out)
 }
@@ -2010,6 +2122,7 @@ impl<'b> RecordScanner<'b> {
         })?;
         let mut depth = 0usize;
         let mut name_done = header > 0;
+        let mut is_history_section = false;
         let mut payload_start = true;
         let mut began = false;
         let mut embedded_len = None;
@@ -2041,6 +2154,7 @@ impl<'b> RecordScanner<'b> {
                 Lexed::Ident(raw) if !name_done => {
                     self.parts.push(self.names.resolve(raw, token_offset)?);
                     name_done = true;
+                    is_history_section = history_section_chain(&self.parts);
                     if let Some(boundary) = self.extent.boundary(&self.parts) {
                         let next = match boundary {
                             Boundary::History | Boundary::Unread => start,
@@ -2058,7 +2172,7 @@ impl<'b> RecordScanner<'b> {
                 }
                 Lexed::Ident(raw) => {
                     let identifier = self.names.resolve(raw, token_offset)?;
-                    if payload_start && history_section_chain(&self.parts) {
+                    if payload_start && is_history_section {
                         self.embedded.push(identifier);
                         embedded_len = Some(self.embedded.len());
                     }
@@ -2067,7 +2181,7 @@ impl<'b> RecordScanner<'b> {
                 }
                 Lexed::SubIdent(raw) => {
                     let identifier = self.names.resolve(raw, token_offset)?;
-                    if payload_start && history_section_chain(&self.parts) {
+                    if payload_start && is_history_section {
                         self.embedded.push(identifier);
                     } else {
                         payload_start = false;

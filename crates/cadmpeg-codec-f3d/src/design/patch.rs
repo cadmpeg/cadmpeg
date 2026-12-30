@@ -1,5 +1,6 @@
 // SPDX-License-Identifier: Apache-2.0
 //! Surface patches as their scope records state them.
+#![cfg_attr(not(test), deny(clippy::arithmetic_side_effects))]
 
 use cadmpeg_core::decode::DecodeContext;
 use cadmpeg_core::CodecError;
@@ -338,23 +339,31 @@ fn sketch_boundaries(
         return false;
     };
     if boundary_references == 0
-        || boundary_references % 2 != 0
-        || groups.len() != boundary_references / 2
+        || boundary_references.checked_rem(2_usize) != Some(0_usize)
+        || boundary_references.checked_div(2_usize) != Some(groups.len())
         || !scope.surface_patch_boundaries().is_empty()
     {
         return false;
     }
     let (first_group_ordinal, tool_body) =
         match groups.first().map(|group| group.scope_reference_ordinal) {
-            Some(0) => (0, references.values().last()),
-            Some(1) => (1, references.values().next()),
+            Some(0) => (0_usize, references.values().last()),
+            Some(1) => (1_usize, references.values().next()),
             _ => return false,
         };
     let Some(tool_body) = tool_body else {
         return false;
     };
     groups.iter().enumerate().all(|(index, group)| {
-        let ordinal = first_group_ordinal + index * 2;
+        let Some(ordinal) = index
+            .checked_mul(2_usize)
+            .and_then(|offset| first_group_ordinal.checked_add(offset))
+        else {
+            return false;
+        };
+        let Some(next_ordinal) = ordinal.checked_add(1_usize) else {
+            return false;
+        };
         usize::try_from(group.scope_reference_ordinal).ok() == Some(ordinal)
             && group.role() == DesignOperandRole::PROFILE
             && group.record_index != *tool_body
@@ -367,7 +376,7 @@ fn sketch_boundaries(
                 .members()
                 .iter()
                 .map(|member| member.value)
-                .eq(references.values().nth(ordinal + 1).copied())
+                .eq(references.values().nth(next_ordinal).copied())
     })
 }
 
@@ -380,7 +389,10 @@ fn fixed_segments<'a>(
     let Some(last) = scope.reference_members().len().checked_sub(1) else {
         return Ok(None);
     };
-    if last % 3 != 0 || groups.len() != last / 3 || settings.len() != groups.len() {
+    if last.checked_rem(3_usize) != Some(0_usize)
+        || last.checked_div(3_usize) != Some(groups.len())
+        || settings.len() != groups.len()
+    {
         return Ok(None);
     }
     let mut claims = Claims::new(ctx, scope)?;

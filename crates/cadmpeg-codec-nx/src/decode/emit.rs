@@ -6,6 +6,8 @@
 //! census, the retained-byte charges, and the source metadata built from the
 //! container scan.
 
+#![cfg_attr(not(test), deny(clippy::arithmetic_side_effects))]
+
 use crate::parasolid::{Stream, StreamKind};
 use crate::scan::Scan;
 use cadmpeg_core::decode::DecodeContext;
@@ -110,7 +112,9 @@ pub(super) fn source_meta(
             format_args!("jpeg_preview_{preview_count}_components"),
             frame.components,
         );
-        preview_count += 1;
+        preview_count = preview_count
+            .checked_add(1_usize)
+            .ok_or_else(|| CodecError::malformed("NX JPEG preview count overflow"))?;
     }
     for (index, (ordinal, stream)) in scan
         .streams

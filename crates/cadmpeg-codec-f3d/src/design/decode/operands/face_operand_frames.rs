@@ -1,5 +1,6 @@
 // SPDX-License-Identifier: Apache-2.0
 //! Face operand frames and group retention.
+#![cfg_attr(not(test), deny(clippy::arithmetic_side_effects))]
 
 use super::face_operands::RegisteredFaceOperandFrame;
 use super::face_recipe_program_kind;
@@ -131,8 +132,12 @@ fn find_unique_recipe<'a>(
     with_recipe_index_cache(recipes, |by_stream| {
         let entries = by_stream.get(stream)?;
         let lo = entries.partition_point(|&(_, offset, _)| offset <= recipe_start);
-        let hi = lo + entries[lo..].partition_point(|&(_, offset, _)| offset < next_byte_offset);
-        let mut matches = entries[lo..hi].iter().filter(|&&(_, _, kind)| {
+        let hi = lo.checked_add(
+            entries
+                .get(lo..)?
+                .partition_point(|&(_, offset, _)| offset < next_byte_offset),
+        )?;
+        let mut matches = entries.get(lo..hi)?.iter().filter(|&&(_, _, kind)| {
             allow_any_kind
                 || matches!(
                     kind,
@@ -192,8 +197,12 @@ impl<'a> RecipeIndex<'a> {
     ) -> Option<&'a ConstructionRecipe> {
         let entries = self.by_stream.get(stream)?;
         let lo = entries.partition_point(|&(_, offset, _)| offset <= recipe_start);
-        let hi = lo + entries[lo..].partition_point(|&(_, offset, _)| offset < next_byte_offset);
-        let mut matches = entries[lo..hi].iter().filter(|&&(_, _, kind)| {
+        let hi = lo.checked_add(
+            entries
+                .get(lo..)?
+                .partition_point(|&(_, offset, _)| offset < next_byte_offset),
+        )?;
+        let mut matches = entries.get(lo..hi)?.iter().filter(|&&(_, _, kind)| {
             allow_any_kind
                 || matches!(
                     kind,
@@ -201,7 +210,7 @@ impl<'a> RecipeIndex<'a> {
                 )
         });
         let &(index, _, _) = matches.next()?;
-        matches.next().is_none().then(|| &self.recipes[index])
+        matches.next().is_none().then(|| self.recipes.get(index))?
     }
 }
 
@@ -443,7 +452,7 @@ pub(crate) fn construction_operand_group_is_retained(
     scope: Option<&cadmpeg_f3d_native::records::feature::scope::DesignParameterScope>,
     has_selection_identity: bool,
 ) -> bool {
-    !scope.is_some_and(crate::design::is_localized_edge_treatment) || has_selection_identity
+    scope.is_none_or(|s| !crate::design::is_localized_edge_treatment(s)) || has_selection_identity
 }
 
 #[cfg(test)]

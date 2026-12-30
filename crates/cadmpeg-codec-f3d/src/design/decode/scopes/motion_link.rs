@@ -1,5 +1,7 @@
 // SPDX-License-Identifier: Apache-2.0
 
+#![cfg_attr(not(test), deny(clippy::arithmetic_side_effects))]
+
 use std::ops::RangeInclusive;
 
 use cadmpeg_core::decode::View;
@@ -46,16 +48,25 @@ pub(super) fn read(
     if Some(index) != scope.record_index.checked_sub(1) || !has_type(index, RELATION_TYPE, 2..=2) {
         return None;
     }
-    let (relation_start, shift) = [(relation::LEN, 0), (SHORT_PREFIX_LEN, SHORT_PREFIX_SHIFT)]
-        .into_iter()
-        .find_map(|(length, shift)| {
-            let relation_start = start.checked_sub(length)?;
-            records
-                .offsets(index)
-                .binary_search(&relation_start)
-                .is_ok()
-                .then_some((relation_start, shift))
-        })?;
+    let mut matched = None;
+    for (length, shift) in [
+        (relation::LEN, 0_usize),
+        (SHORT_PREFIX_LEN, SHORT_PREFIX_SHIFT),
+    ] {
+        let Some(relation_start) = start.checked_sub(length) else {
+            continue;
+        };
+        if records
+            .offsets(index)
+            .binary_search(&relation_start)
+            .is_ok()
+        {
+            matched = Some((relation_start, shift));
+            break;
+        }
+    }
+    let (relation_start, shift) = matched?;
+    let field = |offset: usize| offset.checked_sub(shift);
     let bytes = source.child(relation_start, start)?.window();
     if View::u32_le_at(bytes, relation::PARENT_COUNT)? != 2 {
         return None;
@@ -66,22 +77,22 @@ pub(super) fn read(
         || ![first, second]
             .into_iter()
             .all(|index| has_type(index, JOINT_TYPE_GUID, 5..=6))
-        || marked_record_reference(bytes, relation::FIRST_JOINT - shift)? != first
-        || marked_record_reference(bytes, relation::SECOND_JOINT - shift)? != second
-        || View::u64_le_at(bytes, relation::PHASE - shift)? != 0
-        || bytes.get(relation::ZERO_RUN - shift..relation::FIRST_VALUE - shift)?
+        || marked_record_reference(bytes, field(relation::FIRST_JOINT)?)? != first
+        || marked_record_reference(bytes, field(relation::SECOND_JOINT)?)? != second
+        || View::u64_le_at(bytes, field(relation::PHASE)?)? != 0
+        || bytes.get(field(relation::ZERO_RUN)?..field(relation::FIRST_VALUE)?)?
             != relation::ZERO_RUN_VALUE
     {
         return None;
     }
-    let reversed = match bytes.get(relation::REVERSED - shift)? {
+    let reversed = match bytes.get(field(relation::REVERSED)?)? {
         0 => false,
         1 => true,
         _ => return None,
     };
     let freedoms = [
-        View::u32_le_at(bytes, relation::FIRST_AXIS - shift)?,
-        View::u32_le_at(bytes, relation::SECOND_AXIS - shift)?,
+        View::u32_le_at(bytes, field(relation::FIRST_AXIS)?)?,
+        View::u32_le_at(bytes, field(relation::SECOND_AXIS)?)?,
     ];
     if !freedoms
         .iter()
@@ -89,8 +100,8 @@ pub(super) fn read(
     {
         return None;
     }
-    let first_value = PositiveReal::new(View::f64_le_at(bytes, relation::FIRST_VALUE - shift)?)?;
-    let second_value = PositiveReal::new(View::f64_le_at(bytes, relation::SECOND_VALUE - shift)?)?;
+    let first_value = PositiveReal::new(View::f64_le_at(bytes, field(relation::FIRST_VALUE)?)?)?;
+    let second_value = PositiveReal::new(View::f64_le_at(bytes, field(relation::SECOND_VALUE)?)?)?;
     let link = DesignLinkedMotions {
         joints: [first, second],
         freedoms,

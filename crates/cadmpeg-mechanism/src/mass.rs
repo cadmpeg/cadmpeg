@@ -428,7 +428,10 @@ struct Frame {
 impl Frame {
     /// `None` where the placement shears.
     fn of(placement: Transform) -> Option<Self> {
-        let scale = placement.similarity(crate::RIGID_TOLERANCE)?.scale.get();
+        let scale = placement
+            .similarity(cadmpeg_ir::queries::joint_sides::ROTATION_TOLERANCE)?
+            .scale
+            .get();
         let rows = placement.affine_rows();
         Some(Self {
             placement,

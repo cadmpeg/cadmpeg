@@ -1,6 +1,8 @@
 // SPDX-License-Identifier: Apache-2.0
 //! Edge treatment radius, edge, and face support candidates.
 
+#![cfg_attr(not(test), deny(clippy::arithmetic_side_effects))]
+
 use super::body_closures::stable_ref;
 use super::topology_cache::BoundaryEdges;
 use super::treatment_index::TreatmentCache;
@@ -164,11 +166,16 @@ pub(super) fn shared_support_edges<'a>(
         .iter()
         .enumerate()
         .flat_map(move |(ordinal, &left)| {
-            supports[ordinal + 1..].iter().flat_map(move |&right| {
-                boundaries
-                    .shared(left, right)
-                    .map(move |edge| ([left, right], edge))
-            })
+            ordinal
+                .checked_add(1)
+                .and_then(|start| supports.get(start..))
+                .into_iter()
+                .flatten()
+                .flat_map(move |&right| {
+                    boundaries
+                        .shared(left, right)
+                        .map(move |edge| ([left, right], edge))
+                })
         })
 }
 

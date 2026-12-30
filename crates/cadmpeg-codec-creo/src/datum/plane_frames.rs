@@ -199,8 +199,9 @@ pub(crate) fn scan(
             note(losses, row.id, row.offset, Refusal::Array);
             continue;
         };
-        let end = rows
-            .get(index.checked_add(1).unwrap_or(rows.len()))
+        let end = index
+            .checked_add(1)
+            .and_then(|next| rows.get(next))
             .map_or(*end, |next| (*end).min(next.offset));
         let reading =
             if let Some(start) = crate::surface::row_prefix::positional_body_start(payload, row) {

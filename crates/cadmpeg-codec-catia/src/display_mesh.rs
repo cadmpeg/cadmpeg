@@ -1,6 +1,8 @@
 // SPDX-License-Identifier: Apache-2.0
 //! Display tessellation from a standard face run's trim packets.
 
+#![cfg_attr(not(test), deny(clippy::arithmetic_side_effects))]
+
 use std::collections::{BTreeMap, BTreeSet};
 use std::ops::Range;
 
@@ -80,15 +82,25 @@ pub(crate) fn attach(
         return false;
     }
     let (runs, omitted) = parse_runs(main);
-    if omitted > 0 {
-        report.losses.push(
-            CatiaLossCode::GeometryDisplayMeshFacesUnmapped.note_count(
-                omitted,
-                format!(
-                    "{omitted} trim faces belong to a face run whose trim chain or vertex table does not close"
+    match omitted {
+        Some(0) => {}
+        Some(omitted) => {
+            report.losses.push(
+                CatiaLossCode::GeometryDisplayMeshFacesUnmapped.note_count(
+                    omitted,
+                    format!(
+                        "{omitted} trim faces belong to a face run whose trim chain or vertex table does not close"
+                    ),
                 ),
-            ),
-        );
+            );
+        }
+        None => {
+            report.losses.push(
+                CatiaLossCode::GeometryDisplayMeshFacesUnmapped.note(
+                    "trim faces belong to a face run whose trim chain or vertex table does not close (count overflow)",
+                ),
+            );
+        }
     }
     let mut unselected = false;
     let mut paired: Vec<PairedRun<'_>> = Vec::new();
@@ -177,7 +189,8 @@ pub(crate) fn attach_declared(
     for table in tables.tables() {
         let declared = table.chains.iter().find_map(|chain| {
             let range = faces.get(&chain.end)?;
-            (range.len() / fbb_face_row::LEN == chain.packets.len()).then_some((chain, range))
+            (range.len().checked_div(fbb_face_row::LEN) == Some(chain.packets.len()))
+                .then_some((chain, range))
         });
         let Some((chain, range)) = declared else {
             complete = false;
@@ -305,11 +318,13 @@ fn emit_runs(
     delimiter_emitted
 }
 
-fn parse_runs(bytes: &[u8]) -> (Vec<ParsedRun>, usize) {
+fn parse_runs(bytes: &[u8]) -> (Vec<ParsedRun>, Option<usize>) {
     let mut runs = Vec::new();
-    let mut omitted = 0usize;
+    let mut omitted = Some(0_usize);
     for range in crate::container::fbb_run_ranges(bytes) {
-        let face_count = range.len() / fbb_face_row::LEN;
+        let Some(face_count) = range.len().checked_div(fbb_face_row::LEN) else {
+            continue;
+        };
         if face_count == 0 {
             continue;
         }
@@ -340,7 +355,7 @@ fn parse_runs(bytes: &[u8]) -> (Vec<ParsedRun>, usize) {
                                     .is_some_and(|found| found.len() == face_count)
                         });
                     if vertices.is_none() || !other_width {
-                        omitted = omitted.checked_add(face_count).unwrap_or(omitted);
+                        omitted = omitted.and_then(|count| count.checked_add(face_count));
                     }
                 }
             }
@@ -352,7 +367,7 @@ fn parse_runs(bytes: &[u8]) -> (Vec<ParsedRun>, usize) {
         let Some(trims) = parse_trim_chain(bytes, range.start, face_count, 1)
             .filter(|trims| trims.len() == face_count)
         else {
-            omitted = omitted.checked_add(face_count).unwrap_or(omitted);
+            omitted = omitted.and_then(|count| count.checked_add(face_count));
             continue;
         };
         let vertex_at = vertex_table_at(bytes, range.end, &spine.vertices)
@@ -869,7 +884,7 @@ fn angle_in_range(angle: f64, start: f64, end: f64) -> bool {
     if span >= std::f64::consts::TAU {
         return true;
     }
-    let delta = (angle - lo).rem_euclid(std::f64::consts::TAU);
+    let delta = f64::rem_euclid(angle - lo, std::f64::consts::TAU);
     delta <= span
 }
 
@@ -1022,7 +1037,7 @@ fn holds_most_vertices(rows: &BTreeSet<[u64; 3]>, run: &ParsedRun) -> bool {
         .iter()
         .filter(|point| rows.contains(&coordinate_key(**point)))
         .count();
-    2 * held > run.vertices.len()
+    held > run.vertices.len() / 2
 }
 
 fn table_sets(tables: &[VisualizationTable]) -> Vec<BTreeSet<[u64; 3]>> {

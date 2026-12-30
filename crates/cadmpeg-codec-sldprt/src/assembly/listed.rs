@@ -7,6 +7,7 @@
 //! instance name, the placement, a reference to its document and the
 //! configuration name. The configuration manager `Contents/CMgr` names each
 //! component again and holds its state.
+#![cfg_attr(not(test), deny(clippy::arithmetic_side_effects))]
 
 mod classes;
 mod components;
@@ -189,7 +190,10 @@ impl Project<'_> {
         }
         let ordinal = u32::try_from(ordinal)
             .map_err(|_| CodecError::malformed("SolidWorks component ordinal exceeds u32"))?;
-        self.tally.placed += 1;
+        self.tally.placed =
+            self.tally.placed.checked_add(1).ok_or_else(|| {
+                CodecError::malformed("SolidWorks placed component count overflows")
+            })?;
         self.native.push_root_instance(RootInstance {
             component: Some(entry.id),
             stamp: placed.stamp,
@@ -262,13 +266,22 @@ impl Project<'_> {
         if !configurations.contains(&placed.configuration) {
             self.ctx
                 .charge_entities(1, "define SolidWorks listed document")?;
+            let retained_bytes = document
+                .len()
+                .checked_mul(PATH_COPIES)
+                .and_then(|bytes| bytes.checked_add(placed.configuration.len()))
+                .ok_or_else(|| {
+                    CodecError::malformed("SolidWorks listed document path size overflows")
+                })?;
             self.ctx.retain_bytes(
-                u64_from_index(document.len() * PATH_COPIES + placed.configuration.len()),
+                u64_from_index(retained_bytes),
                 "define SolidWorks listed document",
             )?;
             configurations.insert(placed.configuration.clone());
         }
-        self.tally.external += 1;
+        self.tally.external = self.tally.external.checked_add(1).ok_or_else(|| {
+            CodecError::malformed("SolidWorks external component count overflows")
+        })?;
         Ok((
             NativePrototype::external(document.clone(), Some(&placed.configuration)),
             model,
@@ -446,7 +459,7 @@ fn virtual_component(
     let of = |holder: &str| {
         stem.match_indices('^').find_map(|(at, _)| {
             let name = stem.get(..at).filter(|name| !name.is_empty())?;
-            let rest = stem.get(at + 1..)?;
+            let rest = at.checked_add(1).and_then(|start| stem.get(start..))?;
             (part && rest.eq_ignore_ascii_case(holder))
                 .then(|| sections.get(&format!("{}-sldprt", name.to_ascii_lowercase())))
         })

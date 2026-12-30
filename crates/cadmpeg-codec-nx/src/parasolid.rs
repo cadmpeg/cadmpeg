@@ -10,6 +10,7 @@
 //! as [`StreamKind::Preview`].
 
 #![deny(clippy::disallowed_methods)]
+#![cfg_attr(not(test), deny(clippy::arithmetic_side_effects))]
 
 use std::collections::{BTreeMap, HashSet};
 
@@ -182,11 +183,16 @@ fn attach_mesh_files(streams: &mut Vec<Stream>) {
         if !matches!(kind, DescriptionKind::Partition | DescriptionKind::Plain) {
             continue;
         }
-        let following = at + 1;
+        let Some(following) = at.checked_add(1_usize) else {
+            break;
+        };
         if let Some(position) = mesh_file_after(kinds[following..].iter().copied()) {
-            let mesh = std::mem::take(&mut streams[following + position].inflated);
+            let Some(mesh_idx) = following.checked_add(position) else {
+                continue;
+            };
+            let mesh = std::mem::take(&mut streams[mesh_idx].inflated);
             streams[at].mesh_file = Some(mesh);
-            received.insert(following + position);
+            received.insert(mesh_idx);
         }
     }
     let mut positions = 0..;
@@ -239,41 +245,45 @@ fn read_indexed_streams<'a>(
             }
             std::collections::btree_map::Entry::Occupied(_) => false,
         } {
+            let file_offset = start
+                .checked_add(offset)
+                .ok_or_else(|| CodecError::malformed("indexed NX member file offset overflow"))?;
             if seen.get(&offset) != Some(&wrapper.compressed_byte_len) {
                 pending_rejection = Some(format!(
-                    "Rejected indexed NX stream directory: conflicting indexed NX member lengths at file offset {}",
-                    start + offset
+                    "Rejected indexed NX stream directory: conflicting indexed NX member lengths at file offset {file_offset}"
                 ));
                 break;
             }
             continue;
         }
+        let file_offset = start
+            .checked_add(offset)
+            .ok_or_else(|| CodecError::malformed("indexed NX member file offset overflow"))?;
         let Some(compressed_end) = offset.checked_add(wrapper.compressed_byte_len) else {
             pending_rejection = Some(format!(
-                "Rejected indexed NX stream directory: indexed NX member extent overflows at file offset {}",
-                start + offset
+                "Rejected indexed NX stream directory: indexed NX member extent overflows at file offset {file_offset}"
             ));
             break;
         };
-        let overlaps_preceding = seen
-            .range(..offset)
-            .next_back()
-            .is_some_and(|(&previous, &length)| length > offset - previous);
+        let overlaps_preceding =
+            seen.range(..offset)
+                .next_back()
+                .is_some_and(|(&previous, &length)| {
+                    offset.checked_sub(previous).is_some_and(|gap| length > gap)
+                });
         let overlaps_following = seen
             .range(offset..)
             .nth(1)
             .is_some_and(|(&following, _)| following < compressed_end);
         if overlaps_preceding || overlaps_following {
             pending_rejection = Some(format!(
-                "Rejected indexed NX stream directory: overlapping indexed NX members at file offset {}",
-                start + offset
+                "Rejected indexed NX stream directory: overlapping indexed NX members at file offset {file_offset}"
             ));
             break;
         }
         let Some(source) = part_view.child(offset, compressed_end) else {
             pending_rejection = Some(format!(
-                "Rejected indexed NX stream directory: indexed NX member exceeds its part payload at file offset {}",
-                start + offset
+                "Rejected indexed NX stream directory: indexed NX member exceeds its part payload at file offset {file_offset}"
             ));
             break;
         };
@@ -285,6 +295,11 @@ fn read_indexed_streams<'a>(
         cadmpeg_core::parallelism::Schedule::at_once(workers).when(candidates.len() >= 2),
         &candidates,
         |fork_ctx, &(offset, _, source)| {
+            let file_offset = start.checked_add(offset).ok_or_else(|| {
+                IndexedMemberError::Fatal(CodecError::malformed(
+                    "indexed NX member file offset overflow",
+                ))
+            })?;
             let inflated = match inflate_zlib_exact_owned(fork_ctx, source, ExpandSpec::Unknown) {
                 Ok(inflated) => inflated,
                 Err(ExactZlibError::Member(error @ CodecError::ResourceLimit(_))) => {
@@ -292,14 +307,12 @@ fn read_indexed_streams<'a>(
                 }
                 Err(ExactZlibError::Member(_)) => {
                     return Err(IndexedMemberError::Rejected(format!(
-                        "Rejected indexed NX stream directory: invalid indexed zlib member at file offset {}",
-                        start + offset
+                        "Rejected indexed NX stream directory: invalid indexed zlib member at file offset {file_offset}"
                     )));
                 }
                 Err(ExactZlibError::Trailing { .. }) => {
                     return Err(IndexedMemberError::Rejected(format!(
-                        "Rejected indexed NX stream directory: indexed zlib member length at file offset {} differs from its wrapper",
-                        start + offset
+                        "Rejected indexed NX stream directory: indexed zlib member length at file offset {file_offset} differs from its wrapper"
                     )));
                 }
             };
@@ -323,16 +336,19 @@ fn read_indexed_streams<'a>(
         .zip(inflated)
         .map(|((offset, compressed_byte_len, _), (inflated, body))| {
             let consumed = cadmpeg_core::decode::u64_from_index(compressed_byte_len);
-            Stream {
-                file_offset: start + offset,
+            let file_offset = start
+                .checked_add(offset)
+                .ok_or_else(|| CodecError::malformed("indexed NX member file offset overflow"))?;
+            Ok(Stream {
+                file_offset,
                 consumed,
                 compressed: true,
                 inflated,
                 body,
                 mesh_file: None,
-            }
+            })
         })
-        .collect();
+        .collect::<Result<Vec<_>, CodecError>>()?;
     Ok(IndexedRead::Valid {
         streams,
         unresolved_strict,
@@ -434,22 +450,34 @@ fn append_all_zlib_streams<'a>(
             std::collections::btree_map::Entry::Occupied(_) => false,
         };
     }
-    let mut i = 0usize;
-    while i + 2 <= part.len() {
-        if is_zlib_header(part[i], part[i + 1]) {
-            let file_offset = file_start + i;
+    let mut i = 0_usize;
+    while let Some(pair) = i.checked_add(2_usize).and_then(|end| part.get(i..end)) {
+        if is_zlib_header(pair[0], pair[1]) {
+            let file_offset = file_start
+                .checked_add(i)
+                .ok_or_else(|| CodecError::malformed("NX zlib member file offset overflow"))?;
             let following = seen.range(file_offset..).next();
             if let Some((&offset, &consumed)) =
                 following.filter(|(offset, _)| **offset == file_offset)
             {
-                i += packed_member_advance(offset, consumed)?;
+                let step = packed_member_advance(offset, consumed)?;
+                i = i
+                    .checked_add(step)
+                    .ok_or_else(|| CodecError::malformed("NX zlib scan cursor overflow"))?;
                 continue;
             }
             let view_start = part_view.start();
-            let source_end = following.map_or(part_view.end(), |(&offset, _)| {
-                view_start + (offset - file_start)
-            });
-            let source = part_view.child(view_start + i, source_end).ok_or_else(|| {
+            let source_end = match following {
+                Some((&offset, _)) => offset
+                    .checked_sub(file_start)
+                    .and_then(|rel| view_start.checked_add(rel))
+                    .ok_or_else(|| CodecError::malformed("NX member offset exceeds part start"))?,
+                None => part_view.end(),
+            };
+            let source_start = view_start
+                .checked_add(i)
+                .ok_or_else(|| CodecError::malformed("NX member start offset overflow"))?;
+            let source = part_view.child(source_start, source_end).ok_or_else(|| {
                 CodecError::Malformed("NX member offset exceeds its part payload".into())
             })?;
             match inflate_zlib_member_probe(ctx, source, ExpandSpec::Unknown)? {
@@ -475,7 +503,10 @@ fn append_all_zlib_streams<'a>(
                             mesh_file: None,
                         });
                     }
-                    i += packed_member_advance(file_offset, consumed)?;
+                    let step = packed_member_advance(file_offset, consumed)?;
+                    i = i
+                        .checked_add(step)
+                        .ok_or_else(|| CodecError::malformed("NX zlib scan cursor overflow"))?;
                     continue;
                 }
                 ZlibMemberProbe::Invalid { consumed } => {
@@ -488,7 +519,9 @@ fn append_all_zlib_streams<'a>(
                 }
             }
         }
-        i += 1;
+        i = i
+            .checked_add(1_usize)
+            .ok_or_else(|| CodecError::malformed("NX zlib scan cursor overflow"))?;
     }
     Ok(())
 }
@@ -584,28 +617,37 @@ fn append_text_wrapped_streams<'a>(
     losses: &mut Vec<LossNote>,
 ) -> Result<(), CodecError> {
     let bytes = part.window();
-    let mut search = 0;
+    let mut search = 0_usize;
     while let Some((length, filling)) = bytes.get(search..).and_then(file::after_header) {
-        let header_end = search + length;
+        let header_end = search.checked_add(length).ok_or_else(|| {
+            CodecError::malformed("text-wrapped Parasolid header offset overflow")
+        })?;
         search = header_end;
         if filling.iter().any(|byte| *byte != b'*') {
+            let abs_end = part.start().checked_add(header_end).ok_or_else(|| {
+                CodecError::malformed("text-wrapped Parasolid header offset overflow")
+            })?;
             losses.push(NxLossCode::ContainerNoncanonical.note(format!(
-                "Skipped legacy text-wrapped Parasolid section ending at offset {}: header terminator line contains non-`*` bytes.",
-                part.start() + header_end
+                "Skipped legacy text-wrapped Parasolid section ending at offset {abs_end}: header terminator line contains non-`*` bytes."
             )));
             continue;
         }
         let mut start = search;
         if bytes.get(start) == Some(&b'+') {
-            start += 1;
+            start = start.checked_add(1_usize).ok_or_else(|| {
+                CodecError::malformed("text-wrapped Parasolid member offset overflow")
+            })?;
         }
-        if !bytes
-            .get(start..start + 2)
+        if !start
+            .checked_add(2_usize)
+            .and_then(|end| bytes.get(start..end))
             .is_some_and(|header| is_zlib_header(header[0], header[1]))
         {
+            let abs_start = part.start().checked_add(start).ok_or_else(|| {
+                CodecError::malformed("text-wrapped Parasolid member offset overflow")
+            })?;
             losses.push(NxLossCode::ContainerNoncanonical.note(format!(
-                "Skipped legacy text-wrapped Parasolid section at offset {}: expected zlib header after end-of-header line.",
-                part.start() + start
+                "Skipped legacy text-wrapped Parasolid section at offset {abs_start}: expected zlib header after end-of-header line."
             )));
             continue;
         }

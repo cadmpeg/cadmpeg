@@ -4,6 +4,7 @@
 //! The status record of operand record `N` is record `N + 2`, or a separate
 //! record after the operand. The nested record of an operand with a separate
 //! status record is `N + 2` instead of `N + 3`.
+#![cfg_attr(not(test), deny(clippy::arithmetic_side_effects))]
 
 use crate::design::decode::dimension_frames::adjacent_recipes;
 use crate::design::decode::scopes::shared_frames::marked_record_reference;
@@ -67,7 +68,10 @@ pub(in crate::design::decode) fn selection_close(
         if bytes.get(cursor) != Some(&0) {
             continue;
         }
-        cursor += 1;
+        let Some(next) = cursor.checked_add(1_usize) else {
+            continue;
+        };
+        cursor = next;
         let owner_start = cursor;
         let Some(owner) = take_local_u32(bytes, &mut cursor) else {
             continue;
@@ -133,13 +137,13 @@ pub(super) fn status_references<'a>(
     }
     let mut at = PropertyBlock::read(frame, status_record::PROPERTY_BLOCK)?.end();
     let count = View::u32_le_at(frame, at)?;
-    at += size_of::<u32>();
+    at = at.checked_add(size_of::<u32>())?;
     let mut references = Vec::new();
     for _ in 0..count {
         references.push(take_reference(frame, &mut at)?.into_local()?);
     }
     View::u32_le_at(frame, at)?;
-    (at + size_of::<u32>() == frame.len()).then_some(references)
+    (at.checked_add(size_of::<u32>()) == Some(frame.len())).then_some(references)
 }
 
 /// Distance from the operand record at `start` to its nested record.
@@ -211,18 +215,28 @@ impl NestedRecord {
         if !self.separate_status {
             return true;
         }
-        let mut position = self.at + indexed_header::LEN;
+        let Some(mut position) = self.at.checked_add(indexed_header::LEN) else {
+            return false;
+        };
         while let Some(header) = records
             .next_header(position)
             .filter(|header| header.offset < recipe_at)
         {
-            let body = header.offset + indexed_header::LEN;
+            let Some(body) = header.offset.checked_add(indexed_header::LEN) else {
+                return false;
+            };
             if Some(header.record_index) == self.record_index.checked_add(1)
-                || bytes.get(body..body + 8) == Some(&[0; 8])
+                || body
+                    .checked_add(8_usize)
+                    .and_then(|end| bytes.get(body..end))
+                    == Some(&[0; 8])
             {
                 return false;
             }
-            position = header.offset + 1;
+            let Some(next) = header.offset.checked_add(1_usize) else {
+                return false;
+            };
+            position = next;
         }
         true
     }
@@ -281,15 +295,18 @@ fn tail_close<'a>(
     start: usize,
     record_index: u32,
 ) -> Option<SelectionClose<'a>> {
+    const CANDIDATE_LENGTHS: [usize; 4] = [
+        3 * REFERENCE_LEN + 3,
+        3 * REFERENCE_LEN + 4,
+        3 * TYPED_LOCAL_REFERENCE_LEN + 3,
+        3 * TYPED_LOCAL_REFERENCE_LEN + 4,
+    ];
     let body = start.checked_add(indexed_header::LEN)?;
     let paired_at = records.first_at_or_after(body, record_index)?;
-    [REFERENCE_LEN, TYPED_LOCAL_REFERENCE_LEN]
-        .into_iter()
-        .flat_map(|width| [2usize, 3].map(|flag_bytes| 3 * width + 1 + flag_bytes))
-        .find_map(|length| {
-            let status_at = paired_at.checked_sub(length).filter(|&at| at >= body)?;
-            selection_close(bytes, status_at, record_index, Some(paired_at))
-        })
+    CANDIDATE_LENGTHS.into_iter().find_map(|length| {
+        let status_at = paired_at.checked_sub(length).filter(|&at| at >= body)?;
+        selection_close(bytes, status_at, record_index, Some(paired_at))
+    })
 }
 
 pub(super) fn sketch_profile_selection_delta(

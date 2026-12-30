@@ -1,6 +1,8 @@
 // SPDX-License-Identifier: Apache-2.0
 //! Offset curve entity projection.
 
+#![cfg_attr(not(test), deny(clippy::arithmetic_side_effects))]
+
 use super::composite::CompositeIndex;
 use super::curve_conversion::{angularly_equal, arc_range};
 use super::free_edge::{FreeEdge, FreeSpan};

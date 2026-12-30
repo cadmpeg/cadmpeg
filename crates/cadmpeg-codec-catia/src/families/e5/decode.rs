@@ -1,6 +1,8 @@
 // SPDX-License-Identifier: Apache-2.0
 //! E5-stream decode route: surface carriers and topology transfer.
 
+#![cfg_attr(not(test), deny(clippy::arithmetic_side_effects))]
+
 use cadmpeg_core::decode::{u64_from_index, WorkBudget};
 
 use super::conics::{great_circle, plane_conic, E5Arc};
@@ -687,12 +689,18 @@ impl E5Carriers {
     }
 
     fn charge_reread(&self, topology: &E5Topology) {
-        let members = topology
-            .faces
-            .iter()
-            .flat_map(|face| &face.loops)
-            .map(|loop_| loop_.members.len() + 1)
-            .sum();
+        let mut members = 0_usize;
+        for loop_ in topology.faces.iter().flat_map(|face| &face.loops) {
+            debug_assert!(loop_.members.len() < usize::MAX);
+            if let Some(per_loop) = loop_.members.len().checked_add(1_usize) {
+                debug_assert!(usize::MAX
+                    .checked_sub(members)
+                    .is_some_and(|room| room >= per_loop));
+                if let Some(next) = members.checked_add(per_loop) {
+                    members = next;
+                }
+            }
+        }
         self.rereads.charge_by(members);
     }
 
@@ -2230,7 +2238,9 @@ fn plan_e5_boundary<'a>(
         } else {
             match sides.first() {
                 Some(side) if !edge_curves.contains_key(&edge_ref) => {
-                    cofacet_curves += 1;
+                    cofacet_curves = cofacet_curves.checked_add(1_u64).ok_or_else(|| {
+                        cadmpeg_core::CodecError::malformed("cofacet curve count overflow")
+                    })?;
                     side
                 }
                 _ => continue,

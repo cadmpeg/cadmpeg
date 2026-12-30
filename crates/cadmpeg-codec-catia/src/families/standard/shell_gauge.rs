@@ -1,6 +1,8 @@
 //! Loop direction and face sense from the stored display mesh, and the loop
 //! direction from the stored sense of planar faces where no mesh decides.
 
+#![cfg_attr(not(test), deny(clippy::arithmetic_side_effects))]
+
 use std::collections::{HashMap, HashSet};
 
 use cadmpeg_core::decode::index_from_u32;
@@ -44,18 +46,20 @@ pub(crate) fn orient_shells<'ctx, 'arena: 'ctx>(
     let mut directed = HashSet::new();
     let mut undisplayed = Vec::new();
     let mut reverse = Vec::new();
-    let mut conflicted = 0;
+    let mut conflicted = 0_usize;
     for component in loop_components(ir, &index) {
         let mut total = LoopVotes::default();
         for vote in component.iter().filter_map(|loop_id| votes.get(loop_id)) {
-            total.add(vote);
+            total.add(vote)?;
         }
         if total.is_empty() {
             undisplayed.push(component);
             continue;
         }
         let Some(along) = total.along() else {
-            conflicted += 1;
+            conflicted = conflicted
+                .checked_add(1)
+                .ok_or_else(|| CodecError::malformed("conflicted loop count overflow"))?;
             continue;
         };
         if !along {
@@ -75,7 +79,9 @@ pub(crate) fn orient_shells<'ctx, 'arena: 'ctx>(
             }
         }
         if saw_true && saw_false {
-            conflicted += 1;
+            conflicted = conflicted
+                .checked_add(1)
+                .ok_or_else(|| CodecError::malformed("conflicted loop count overflow"))?;
         } else if saw_false {
             reverse.extend(component);
         }
@@ -114,19 +120,32 @@ struct LoopVotes {
 }
 
 impl LoopVotes {
-    fn add(&mut self, other: &Self) {
-        self.with += other.with;
-        self.against += other.against;
-        self.near_with += other.near_with;
-        self.near_against += other.near_against;
+    fn add(&mut self, other: &Self) -> Result<(), CodecError> {
+        self.with = self
+            .with
+            .checked_add(other.with)
+            .ok_or_else(|| CodecError::malformed("loop vote count overflow"))?;
+        self.against = self
+            .against
+            .checked_add(other.against)
+            .ok_or_else(|| CodecError::malformed("loop vote count overflow"))?;
+        self.near_with = self
+            .near_with
+            .checked_add(other.near_with)
+            .ok_or_else(|| CodecError::malformed("loop vote count overflow"))?;
+        self.near_against = self
+            .near_against
+            .checked_add(other.near_against)
+            .ok_or_else(|| CodecError::malformed("loop vote count overflow"))?;
+        Ok(())
     }
 
     fn is_empty(&self) -> bool {
-        self.with + self.against + self.near_with + self.near_against == 0
+        self.with == 0 && self.against == 0 && self.near_with == 0 && self.near_against == 0
     }
 
     fn along(&self) -> Option<bool> {
-        let (with, against) = if self.with + self.against > 0 {
+        let (with, against) = if self.with != 0 || self.against != 0 {
             (self.with, self.against)
         } else {
             (self.near_with, self.near_against)
@@ -318,8 +337,18 @@ fn display_loop_votes<'ctx, 'arena: 'ctx>(
             boundary.runs.get(&(start, end)),
             boundary.runs.get(&(end, start)),
         ) {
-            (Some(_), None) => votes.with += 1,
-            (None, Some(_)) => votes.against += 1,
+            (Some(_), None) => {
+                votes.with = votes
+                    .with
+                    .checked_add(1)
+                    .ok_or_else(|| CodecError::malformed("display loop vote count overflow"))?;
+            }
+            (None, Some(_)) => {
+                votes.against = votes
+                    .against
+                    .checked_add(1)
+                    .ok_or_else(|| CodecError::malformed("display loop vote count overflow"))?;
+            }
             (None, None) => {}
             (Some(with), Some(against)) => {
                 let Some(&edge) = index.edges.get(&coedge.edge) else {
@@ -333,8 +362,17 @@ fn display_loop_votes<'ctx, 'arena: 'ctx>(
                     .distance(with, middle)
                     .total_cmp(&boundary.distance(against, middle))
                 {
-                    std::cmp::Ordering::Less => votes.near_with += 1,
-                    std::cmp::Ordering::Greater => votes.near_against += 1,
+                    std::cmp::Ordering::Less => {
+                        votes.near_with = votes.near_with.checked_add(1).ok_or_else(|| {
+                            CodecError::malformed("display loop vote count overflow")
+                        })?;
+                    }
+                    std::cmp::Ordering::Greater => {
+                        votes.near_against =
+                            votes.near_against.checked_add(1).ok_or_else(|| {
+                                CodecError::malformed("display loop vote count overflow")
+                            })?;
+                    }
                     std::cmp::Ordering::Equal => {}
                 }
             }
@@ -516,9 +554,7 @@ fn newell(ring: &[[f64; 3]]) -> [f64; 3] {
     if ring.len() < 3 {
         return normal;
     }
-    for index in 0..ring.len() {
-        let current = ring[index];
-        let next = ring[(index + 1) % ring.len()];
+    for (current, next) in ring.iter().zip(ring.iter().cycle().skip(1)) {
         normal[0] += (current[1] - next[1]) * (current[2] + next[2]);
         normal[1] += (current[2] - next[2]) * (current[0] + next[0]);
         normal[2] += (current[0] - next[0]) * (current[1] + next[1]);

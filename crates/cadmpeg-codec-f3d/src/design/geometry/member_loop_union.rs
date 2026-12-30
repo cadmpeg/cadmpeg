@@ -1,6 +1,8 @@
 // SPDX-License-Identifier: Apache-2.0
 //! Preserve a complete exterior loop across subdivisions by other sketch curves.
 
+#![cfg_attr(not(test), deny(clippy::arithmetic_side_effects))]
+
 use super::{
     box_holds, curve_arrangement_faces, CodecError, DecodeContext, ExcludedIsland, Point2,
     ProfileBoundary, ProfileGeometryWork, SketchArrangementFace,
@@ -209,7 +211,13 @@ fn faces_inside(
         .map(|(_, hole)| hole)
         .collect::<Vec<_>>();
     for (index, (left, left_loop)) in holes.iter().enumerate() {
-        for (right, right_loop) in &holes[index + 1..] {
+        let Some(rest) = index
+            .checked_add(1_usize)
+            .and_then(|start| holes.get(start..))
+        else {
+            continue;
+        };
+        for (right, right_loop) in rest {
             if !boxes_overlap(left_loop.bounds, right_loop.bounds, 0.0) {
                 continue;
             }
@@ -513,11 +521,19 @@ pub(super) fn interior_side(
             work.note(ProfileNotes::ARRANGEMENT_SKIPPED);
             return None;
         }
-        let [a, b, c] = [
-            face.polyline[index],
-            face.polyline[(index + 1) % n],
-            face.polyline[(index + 2) % n],
-        ];
+        let (Some(next), Some(next2)) = (
+            index.checked_add(1_usize).and_then(|i| i.checked_rem(n)),
+            index.checked_add(2_usize).and_then(|i| i.checked_rem(n)),
+        ) else {
+            return None;
+        };
+        let (Some(&a), Some(&b), Some(&c)) = (
+            face.polyline.get(index),
+            face.polyline.get(next),
+            face.polyline.get(next2),
+        ) else {
+            return None;
+        };
         let point = Point2::new(
             a.u / 3.0 + b.u / 3.0 + c.u / 3.0,
             a.v / 3.0 + b.v / 3.0 + c.v / 3.0,

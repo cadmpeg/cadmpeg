@@ -1390,3 +1390,97 @@ fn nested_2d_drawing_transforms_preserve_canceling_terms() {
         start.as_raw()[0]
     );
 }
+
+#[test]
+fn resolves_drawing_layer_names_and_skips_empty_placeholders() {
+    let push_wide_opt = |out: &mut Vec<u8>, text: &str| {
+        let units: Vec<u16> = text.encode_utf16().collect();
+        out.push(0x16);
+        out.extend_from_slice(&u16::try_from(units.len()).unwrap().to_le_bytes());
+        for unit in units {
+            out.extend_from_slice(&unit.to_le_bytes());
+        }
+    };
+    let mut s = Vec::new();
+    push_open(&mut s, "sheet0");
+    push_open(&mut s, "view0");
+    push_open(&mut s, "2dmodel");
+    push_open(&mut s, "layer-1");
+    push_close(&mut s);
+    push_open(&mut s, "layer12345");
+    push_user_option(&mut s, "openstate=`on`,curstate=`on`");
+    push_wide_opt(&mut s, "layername=`DIM_LAYER`");
+    s.push(b'l');
+    push_pt(&mut s, 0.0, 0.0, 0.0);
+    push_pt(&mut s, 0.01, 0.0, 0.0);
+    push_close(&mut s);
+    push_close(&mut s);
+    push_close(&mut s);
+    push_close(&mut s);
+
+    push_open(&mut s, "sheet1");
+    push_open(&mut s, "view0");
+    push_open(&mut s, "2dmodel");
+    push_open(&mut s, "layer99999");
+    push_user_option(&mut s, "openstate=`on`,curstate=`off`");
+    push_wide_opt(&mut s, "layername=`DIM_LAYER`");
+    s.push(b'l');
+    push_pt(&mut s, 0.0, 0.0, 0.0);
+    push_pt(&mut s, 0.02, 0.0, 0.0);
+    push_close(&mut s);
+    push_close(&mut s);
+    push_close(&mut s);
+    push_close(&mut s);
+    s.push(b'z');
+
+    let (ir, losses, transferred) = decode_synthetic(&s);
+    assert!(transferred);
+    assert_eq!(ir.model.presentation_layers.len(), 1);
+    let layer = &ir.model.presentation_layers[0];
+    assert_eq!(layer.name, "DIM_LAYER");
+    assert_eq!(layer.visible, Some(true));
+    assert_eq!(layer.items.len(), 2);
+    assert!(ir.model.attributes.iter().any(|attr| {
+        attr.name == "edrawings.curve_style"
+            && attr
+                .values
+                .get(4)
+                .and_then(Option::as_ref)
+                .is_some_and(|v| {
+                    matches!(v, cadmpeg_ir::attributes::AttributeValue::String(s) if s == "DIM_LAYER")
+                })
+    }));
+    assert!(losses
+        .iter()
+        .any(|l| l.code == EdrawingsLossCode::DrawingsStyleDropped.kind()
+            && l.message.contains("visibility conflict")));
+}
+
+#[test]
+fn charges_assumed_encoding_for_narrow_non_ascii_layername() {
+    let mut s = Vec::new();
+    push_open(&mut s, "sheet0");
+    push_open(&mut s, "view0");
+    push_open(&mut s, "2dmodel");
+    push_open(&mut s, "layer42");
+    let layer_opt = b"layername=Caf\xe9,curstate=on";
+    s.push(b'U');
+    s.extend_from_slice(&u16::try_from(layer_opt.len()).unwrap().to_le_bytes());
+    s.extend_from_slice(layer_opt);
+    s.push(b'l');
+    push_pt(&mut s, 0.0, 0.0, 0.0);
+    push_pt(&mut s, 0.01, 0.0, 0.0);
+    push_close(&mut s);
+    push_close(&mut s);
+    push_close(&mut s);
+    push_close(&mut s);
+    s.push(b'z');
+
+    let (ir, losses, transferred) = decode_synthetic(&s);
+    assert!(transferred);
+    assert_eq!(ir.model.presentation_layers.len(), 1);
+    assert_eq!(ir.model.presentation_layers[0].name, "Caf\u{00e9}");
+    assert!(losses
+        .iter()
+        .any(|l| l.code == EdrawingsLossCode::PropertyEncodingAssumed.kind()));
+}

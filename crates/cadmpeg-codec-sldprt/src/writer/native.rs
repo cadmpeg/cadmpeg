@@ -9,6 +9,8 @@
 //! gives as lengths only are written as zero bytes, which native parts do
 //! not hold in most of them; `writer.native-skeleton-unlaid-runs` names them.
 
+#![cfg_attr(not(test), deny(clippy::arithmetic_side_effects))]
+
 mod archive;
 mod block;
 mod config;
@@ -139,10 +141,13 @@ impl Body {
                 "SLDPRT native skeleton: the body count exceeds the identifier space",
             ));
         };
+        let display_index = index
+            .checked_add(1)
+            .ok_or_else(|| CodecError::malformed("SLDPRT native skeleton: body index overflow"))?;
         Ok(Self {
             id,
             feature_id,
-            name: format!("Imported{}", index + 1),
+            name: format!("Imported{display_index}"),
             guid: guid(part, id),
             sheet,
         })

@@ -1,6 +1,8 @@
 // SPDX-License-Identifier: Apache-2.0
 //! Explicit entries of a byte-counted branch lane with one implicit slot.
 
+#![cfg_attr(not(test), deny(clippy::arithmetic_side_effects))]
+
 use serde::{Deserialize, Deserializer, Serialize};
 
 use super::compact::CountedIndexMembers;
@@ -45,13 +47,8 @@ impl<T> BranchItems<T> {
         self.0.into_iter().collect()
     }
 
-    pub(crate) fn map_indexed<U>(self, mut f: impl FnMut(usize, T) -> U) -> BranchItems<U> {
-        let mut i = 0;
-        BranchItems(self.0.map(|item| {
-            let out = f(i, item);
-            i += 1;
-            out
-        }))
+    pub(crate) fn map_indexed<U>(self, f: impl FnMut(usize, T) -> U) -> BranchItems<U> {
+        BranchItems(self.0.map_indexed(f))
     }
 }
 
@@ -74,7 +71,10 @@ impl BranchItems<PayloadIndexToken> {
             unread = unread.get(token.raw().len()..)?;
             items.push(token);
         }
-        Some((Self::new(items).ok()?, payload.len() - unread.len()))
+        Some((
+            Self::new(items).ok()?,
+            payload.len().checked_sub(unread.len())?,
+        ))
     }
 }
 
@@ -82,19 +82,28 @@ pub(crate) fn read_terminal(payload: &[u8], at: usize) -> Option<(PayloadIndexTo
     let unread = payload.get(at..)?.strip_prefix(&[0xff, 0x01, 0x02])?;
     let terminal = PayloadIndexToken::read(unread)?;
     let unread = unread.get(terminal.raw().len()..)?.strip_prefix(&[0x00])?;
-    Some((terminal, payload.len() - unread.len()))
+    Some((terminal, payload.len().checked_sub(unread.len())?))
 }
 
 pub(crate) fn read_state_lane(payload: &[u8], at: usize) -> Option<(Option<u8>, &[u8], usize)> {
     let (witnessed, start) = match payload.get(at) {
         Some(&0x01) => (
-            Some(payload.get(at + 1).copied().filter(|&c| c >= 2)?),
-            at + 2,
+            Some(
+                payload
+                    .get(at.checked_add(1_usize)?)
+                    .copied()
+                    .filter(|&c| c >= 2)?,
+            ),
+            at.checked_add(2_usize)?,
         ),
         Some(_) => (None, at),
         None => return None,
     };
-    let end = start.checked_add(witnessed.map_or(5, |count| usize::from(count) + 3))?;
+    let lane_len = match witnessed {
+        Some(count) => usize::from(count).checked_add(3_usize)?,
+        None => 5_usize,
+    };
+    let end = start.checked_add(lane_len)?;
     Some((witnessed, payload.get(start..end)?, end))
 }
 
@@ -112,7 +121,7 @@ pub(crate) fn read_branch_frame<'a, L>(
     read_lane: impl FnOnce(&'a [u8], usize, u8) -> Option<(L, usize)>,
 ) -> Option<BranchFrame<L>> {
     let mode = *payload.get(at)?;
-    let (members, cursor) = BranchItems::read(payload, at + 1)?;
+    let (members, cursor) = BranchItems::read(payload, at.checked_add(1_usize)?)?;
     let (lane, cursor) = read_lane(payload, cursor, members.declared_count())?;
     let (terminal, end) = read_terminal(payload, cursor)?;
     Some(BranchFrame {

@@ -601,10 +601,12 @@ fn scan_with_auxiliaries(
                             DistinctSupports::new(primary, secondary?)
                         }),
                         witness.as_ref().and_then(|witness| {
-                            Some((
-                                witness.endpoints,
-                                PositiveReal::new(witness.tolerance() * 1000.0)?,
-                            ))
+                            let tolerance = if is_null_real(witness.tolerance()) {
+                                crate::xt::emitted::carrier::LINEAR_RESOLUTION_MM
+                            } else {
+                                witness.tolerance() * 1000.0
+                            };
+                            Some((witness.endpoints, PositiveReal::new(tolerance)?))
                         }),
                     ) {
                         result.uncharted.push(UnchartedIntersection {

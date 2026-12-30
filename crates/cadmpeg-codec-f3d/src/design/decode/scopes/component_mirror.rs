@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: Apache-2.0
 //! The component-mirror item of a `DerivedInstance` scope: the occurrence
 //! that the step copies, and the mirror plane.
+#![cfg_attr(not(test), deny(clippy::arithmetic_side_effects))]
 
 use cadmpeg_core::decode::{u64_from_index, DecodeContext, View};
 use cadmpeg_core::CodecError;

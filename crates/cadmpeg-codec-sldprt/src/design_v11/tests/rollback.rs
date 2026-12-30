@@ -101,6 +101,11 @@ fn stored_marks_state_how_many_members_are_built() {
         "an unbuilt Sketch2 after the last record sets no mark either"
     );
     assert_eq!(
+        super::super::stated(&features, end("Cut-Extrude1", &["Boss-Extrude1"])),
+        Ok((5, None)),
+        "a suppressed Fillet1 without a record leaves the tree built through its end"
+    );
+    assert_eq!(
         super::super::stated(&features, end("Boss-Extrude2", &[])),
         Err(Unread::FeatureUnresolved {
             name: "Boss-Extrude2".to_owned()

@@ -1,5 +1,6 @@
 // SPDX-License-Identifier: Apache-2.0
 //! The lost references that the status record of a selection names.
+#![cfg_attr(not(test), deny(clippy::arithmetic_side_effects))]
 
 use super::tail_marker::{status_references, tail_status};
 use crate::container::ContainerScan;

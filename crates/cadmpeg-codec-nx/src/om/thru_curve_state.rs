@@ -1,6 +1,8 @@
 // SPDX-License-Identifier: Apache-2.0
 //! Member-count-dependent `THRU_CURVE` branch states.
 
+#![cfg_attr(not(test), deny(clippy::arithmetic_side_effects))]
+
 use super::branch_items::BranchItems;
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -14,7 +16,7 @@ pub(crate) enum ThruCurveBranchItems<T> {
 
 impl<T> ThruCurveBranchItems<T> {
     pub(crate) fn from_parts(members: Vec<T>, lane: &[u8]) -> Result<Self, &'static str> {
-        if lane.len() == members.len() + 4 && lane.iter().all(|&byte| byte == 0) {
+        if lane.len().checked_sub(4) == Some(members.len()) && lane.iter().all(|&byte| byte == 0) {
             return BranchItems::new(members).map(Self::Standard);
         }
         if let [0, 0, 0, 0, 1, 5, a, b, c, d, 1, 5, e, f, g, h, 0, 0] = lane {
@@ -45,7 +47,7 @@ impl<T> ThruCurveBranchItems<T> {
 
     pub(super) fn state_lane_len(&self) -> usize {
         match self {
-            Self::Standard(members) => members.len() + 4,
+            Self::Standard(members) => [members.len(), 4_usize].into_iter().sum(),
             Self::Extended { .. } => 18,
         }
     }
@@ -69,13 +71,11 @@ impl<T> ThruCurveBranchItems<T> {
         match self {
             Self::Standard(members) => ThruCurveBranchItems::Standard(members.map_indexed(f)),
             Self::Extended { members, values } => {
-                let mut index = 0;
-                let members = members.map(|member| {
-                    let mapped = f(index, member);
-                    index += 1;
-                    mapped
-                });
-                ThruCurveBranchItems::Extended { members, values }
+                let [m0, m1, m2, m3] = members;
+                ThruCurveBranchItems::Extended {
+                    members: [f(0, m0), f(1, m1), f(2, m2), f(3, m3)],
+                    values,
+                }
             }
         }
     }

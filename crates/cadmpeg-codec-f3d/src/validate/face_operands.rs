@@ -1,5 +1,6 @@
 // SPDX-License-Identifier: Apache-2.0
 //! Validation of face operands and face source groups.
+#![cfg_attr(not(test), deny(clippy::arithmetic_side_effects))]
 
 use super::fillets::{
     mirror_operand_recipe_admitted, revolve_axis_recipe_kind_admitted,
@@ -271,7 +272,8 @@ pub(super) fn validate_face_operands<'a>(
                             first_node
                                 .byte_offset
                                 .checked_sub(operand.recipe_program_offset)
-                                .and_then(|byte_offset| usize::try_from(byte_offset / 4).ok())
+                                .and_then(|byte_offset| byte_offset.checked_div(4))
+                                .and_then(|word_offset| usize::try_from(word_offset).ok())
                                 .is_some_and(|first_node_index| {
                                     operand
                                         .recipe_nodes
@@ -321,8 +323,9 @@ pub(super) fn validate_face_operands<'a>(
                                 .reference_members()
                                 .values()
                                 .position(|candidate| *candidate == operand.record_index())
-                                .and_then(|ordinal| {
-                                    scope.reference_members().values().nth(ordinal + 1)
+                                .and_then(|ordinal| ordinal.checked_add(1))
+                                .and_then(|next_ordinal| {
+                                    scope.reference_members().values().nth(next_ordinal)
                                 })
                                 .copied()
                         })

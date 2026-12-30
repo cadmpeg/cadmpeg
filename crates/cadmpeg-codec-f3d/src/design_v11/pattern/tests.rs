@@ -917,6 +917,32 @@ fn the_assumed_sense_of_travel_is_charged_where_it_exchanges_the_copies() {
 }
 
 #[test]
+fn a_rectangular_body_group_that_names_a_scope_seeds_the_feature_unless_its_kind_is_bodies() {
+    for (kind, features) in [(0, true), (1, true), (2, false)] {
+        let mut pattern = scope([3, 1], [1.0, 0.0], 8, false);
+        let construction = stored(&mut pattern);
+        let mut distribution = construction.distribution().unwrap().clone();
+        distribution.seed_kind.value = kind;
+        construction.set_distribution(Some(distribution));
+        let mut seed = scope_at(DesignFeatureKind::Extrude, 40);
+        seed.try_edit(|draft| draft.history_state_id = Some(3))
+            .unwrap();
+        let stated = Document::new([pattern, seed])
+            .groups([group(0, 100, &[101], DesignOperandRole::BODIES_B)])
+            .entities([entity(101, 40, None)])
+            .stated();
+        let FeatureOperation::Pattern(pattern) = stated.operation else {
+            panic!("typed pattern");
+        };
+        assert_eq!(
+            matches!(pattern.seeds, PatternSeeds::Features { .. }),
+            features,
+            "{kind}"
+        );
+    }
+}
+
+#[test]
 fn bodies_b_face_operands_emit_face_seeds() {
     use crate::design_v11::body::tests::face_operand;
     use cadmpeg_f3d_native::records::recipes::ConstructionRecipeKind;

@@ -803,7 +803,8 @@ fn an_extrusion_against_its_plane_normal_writes_the_reversed_direction_flag() {
 /// +8 and whose string marker is at +16.
 fn named_header(stream: &[u8], body: usize) -> Option<(String, u32)> {
     let string = crate::declaration::declaration_at(stream, body)
-        .map_or(body + 2, |declaration| declaration.body());
+        .and_then(|declaration| declaration.body())
+        .unwrap_or(body + 2);
     let (name, end) = crate::framed_string::text_at(stream, string)?;
     if stream.get(end + 16..end + 19)? != STRING_MARKER {
         return None;

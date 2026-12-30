@@ -16,11 +16,14 @@ pub(super) fn layouts<'a>(object: &Object<'a>, records: &[&'a Feature]) -> Vec<S
             continue;
         };
         // A class token alone cannot establish the wrapper's class.
-        if payload.get(at..at + 2) != Some(&[0xff, 0xff]) {
+        if at.checked_add(2).and_then(|end| payload.get(at..end)) != Some(&[0xff, 0xff]) {
             continue;
         }
         // The component of a declared wrapper can have a class token. Its record then shows its class.
-        let declared = payload.get(profile..profile + 2) == Some(&[0xff, 0xff]);
+        let declared = profile
+            .checked_add(2)
+            .and_then(|end| payload.get(profile..end))
+            == Some(&[0xff, 0xff]);
         let Some(prefix) = class_body(payload, profile, "moCompProfile_c") else {
             return Vec::new();
         };
@@ -65,15 +68,15 @@ fn reference(bytes: &[u8]) -> Option<(u32, FinitePoint3)> {
     } else {
         tail::KIND
     };
-    let after = |offset: usize| kind + offset - tail::KIND;
-    let frame = bytes.get(..after(tail::LEN))?;
+    let after = |offset: usize| kind.checked_add(offset)?.checked_sub(tail::KIND);
+    let frame = bytes.get(..after(tail::LEN)?)?;
     if frame[..tail::KIND] != [0; 12]
-        || View::u16_le_at(frame, after(tail::SEPARATOR))? != 0
-        || frame[after(tail::ZERO_TAIL)..] != [0; 12]
+        || View::u16_le_at(frame, after(tail::SEPARATOR)?)? != 0
+        || frame[after(tail::ZERO_TAIL)?..] != [0; 12]
     {
         return None;
     }
-    let position = stored::millimetres(stored::triple(frame, after(tail::POINT))?)?;
+    let position = stored::millimetres(stored::triple(frame, after(tail::POINT)?)?)?;
     Some((View::u32_le_at(frame, kind)?, position))
 }
 

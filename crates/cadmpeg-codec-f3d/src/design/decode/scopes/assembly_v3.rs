@@ -1,5 +1,6 @@
 // SPDX-License-Identifier: Apache-2.0
 //! Assemble field grammar for registered scope versions.
+#![cfg_attr(not(test), deny(clippy::arithmetic_side_effects))]
 
 pub(super) mod separate_joint;
 
@@ -215,7 +216,7 @@ pub(crate) fn relation_only(
                 ])
                 .all(|(frame, (reference, matrix))| {
                     frame.reference_offset.checked_sub(scope.byte_offset())
-                        == Some(u64_from_index(reference + 1))
+                        == reference.checked_add(1).map(u64_from_index)
                         && frame.transform_offset.checked_sub(scope.byte_offset())
                             == Some(u64_from_index(matrix))
                 })
@@ -259,15 +260,17 @@ impl VersionLayout {
                 frame_zeros: four_connector::ZEROS_VALUE.len(),
                 reference_width: Some(11),
                 frame_guid: scope.frame_length() == u64_from_index(four_guid::LEN)
-                    && scope.reference_count_offset()
-                        == scope.byte_offset() + u64_from_index(four_guid::REFERENCE_COUNT),
+                    && Some(scope.reference_count_offset())
+                        == scope
+                            .byte_offset()
+                            .checked_add(u64_from_index(four_guid::REFERENCE_COUNT)),
                 angle_zeros: 0,
                 tail_reference: true,
                 tail_marker: true,
             },
             5 => Self {
                 joint_versions: &[6],
-                prologue_zeros: five::ZERO_RUN_26_VALUE.len() - 2,
+                prologue_zeros: five::ZERO_RUN_26_VALUE.len().checked_sub(2)?,
                 frame_zeros: five::FIRST_FRAME_ZEROS_VALUE.len(),
                 reference_width: Some(11),
                 frame_guid: true,
@@ -298,12 +301,17 @@ impl VersionLayout {
         })
     }
 
-    fn extra_span(self, stride: usize) -> usize {
+    fn extra_span(self, stride: usize) -> Option<usize> {
         self.prologue_zeros
-            + 2 * (self.frame_zeros + usize::from(self.frame_guid) * 76)
-            + self.angle_zeros
-            + usize::from(self.tail_reference) * stride
-            + usize::from(self.tail_marker)
+            .checked_add(
+                2_usize.checked_mul(
+                    self.frame_zeros
+                        .checked_add(usize::from(self.frame_guid).checked_mul(76)?)?,
+                )?,
+            )?
+            .checked_add(self.angle_zeros)?
+            .checked_add(usize::from(self.tail_reference).checked_mul(stride)?)?
+            .checked_add(usize::from(self.tail_marker))
     }
 }
 
@@ -604,7 +612,7 @@ fn parse_with_layout(
         fields.reference()?;
     }
     let tail = fields.view;
-    let mut candidates = 0;
+    let mut candidates = 0_usize;
     let mut tail_state = [0; 2];
     let mut tail_marker = None;
     let mut additional_tail_reference = None;
@@ -653,7 +661,7 @@ fn parse_with_layout(
                 (fields.view.position() == end).then_some((state, reference, marker))
             })();
             if let Some((state, reference, marker)) = candidate {
-                candidates += 1;
+                candidates = candidates.checked_add(1)?;
                 tail_state = state;
                 additional_tail_reference = reference;
                 tail_marker = marker;
@@ -777,9 +785,20 @@ fn alignment_layout_with_layout(
         .reference_offset
         .checked_sub(start)?
         .checked_sub(1)?;
-    let expanded = if first == u64_from_index(prefix::LEN + 3 + layout.prologue_zeros) {
+    let expanded = if first
+        == u64_from_index(
+            prefix::LEN
+                .checked_add(3)?
+                .checked_add(layout.prologue_zeros)?,
+        ) {
         0
-    } else if first == u64_from_index(prefix::LEN + 7 + layout.prologue_zeros) {
+    } else if first
+        == u64_from_index(
+            prefix::LEN
+                .checked_add(7)?
+                .checked_add(layout.prologue_zeros)?,
+        )
+    {
         1
     } else {
         return None;
@@ -793,7 +812,7 @@ fn alignment_layout_with_layout(
     ]
     .into_iter()
     .find(|stride| {
-        scope.kind_offset().checked_sub(last_table) == Some(u64_from_index(*stride + 7))
+        scope.kind_offset().checked_sub(last_table) == stride.checked_add(7).map(u64_from_index)
             && last_table.checked_sub(first_table)
                 == table_span.checked_mul(u64_from_index(*stride))
     })?;
@@ -801,9 +820,9 @@ fn alignment_layout_with_layout(
         return None;
     }
     let mut at = usize::try_from(first).ok()?;
-    let mut matrices = 0;
+    let mut matrices = 0_usize;
     for frame in frames {
-        if frame.reference_offset != start.checked_add(u64_from_index(at + 1))? {
+        if frame.reference_offset != start.checked_add(u64_from_index(at.checked_add(1)?))? {
             return None;
         }
         at = at.checked_add(stride)?.checked_add(layout.frame_zeros)?;
@@ -812,9 +831,9 @@ fn alignment_layout_with_layout(
             if frame.transform != SketchPlacementMatrix::IDENTITY {
                 return None;
             }
-        } else if frame.transform_offset == start.checked_add(u64_from_index(at + 1))? {
+        } else if frame.transform_offset == start.checked_add(u64_from_index(at.checked_add(1)?))? {
             at = at.checked_add(129)?;
-            matrices += 1;
+            matrices = matrices.checked_add(1)?;
         } else {
             return None;
         }
@@ -826,7 +845,7 @@ fn alignment_layout_with_layout(
         }
     }
     let unextended_locator = at
-        .checked_add(14 + layout.angle_zeros)?
+        .checked_add(14_usize.checked_add(layout.angle_zeros)?)?
         .checked_add(4_usize.checked_mul(stride)?)?;
     let count_at = unextended_locator.checked_sub(8)?;
     let additional = match &alignment.additional_owner_run {
@@ -880,7 +899,7 @@ fn alignment_layout_with_layout(
             cadmpeg_f3d_native::records::feature::scope_layout::assemble_extended_tail(tail_length),
             Some((_, true))
         ) {
-        stride - 1
+        stride.checked_sub(1)?
     } else {
         0
     };
@@ -916,7 +935,9 @@ fn alignment_layout_with_layout(
                     != scope
                         .feature_ordinal_offset()
                         .checked_add(19)?
-                        .checked_add(u64_from_index(stride.checked_mul(tail_links + 1)?))?
+                        .checked_add(u64_from_index(
+                            stride.checked_mul(tail_links.checked_add(1)?)?,
+                        ))?
                 || !is_additional_tail(types, reference.value)
             {
                 return None;
@@ -934,13 +955,13 @@ fn alignment_layout_with_layout(
                 .checked_add(tail_links)?
                 .checked_mul(stride)?,
         )?
-        .checked_add(128 * matrices)?
-        .checked_add(4 * expanded)?
-        .checked_add(layout.extra_span(stride))?
+        .checked_add(128_usize.checked_mul(matrices)?)?
+        .checked_add(4_usize.checked_mul(expanded)?)?
+        .checked_add(layout.extra_span(stride)?)?
         .checked_add(extra_tail)?
         .checked_add(closing)?
-        .checked_add(2 * scope.source_kind_name().encode_utf16().count())?
-        .checked_sub(2 * ASSEMBLE_NAME_UNITS)?;
+        .checked_add(2_usize.checked_mul(scope.source_kind_name().encode_utf16().count())?)?
+        .checked_sub(2_usize.checked_mul(ASSEMBLE_NAME_UNITS)?)?;
     if !(span..=span.checked_add(usize::from(!layout.tail_reference && extra_tail == 0))?)
         .contains(&usize::try_from(scope.frame_length()).ok()?)
     {
@@ -960,7 +981,7 @@ pub(crate) fn valid_alignment(
         .as_ref()
         .map_or(0, |run| run.references.len());
     if (additional != 0 || version_five(scope, types))
-        && scope.owners_among(owners).count() != 4 + additional
+        && Some(scope.owners_among(owners).count()) != 4_usize.checked_add(additional)
     {
         return false;
     }
@@ -977,7 +998,8 @@ pub(crate) fn valid_alignment(
                     && scope
                         .sole_owner_at(reference.value, owners)
                         .is_some_and(|owner| {
-                            usize::try_from(owner.local_ordinal()) == Ok(4 + ordinal)
+                            usize::try_from(owner.local_ordinal()).ok()
+                                == 4_usize.checked_add(ordinal)
                         })
             })
     }) {
@@ -997,9 +1019,10 @@ pub(crate) fn valid_alignment(
             || alignment.operand_path_refs().is_none()
             || joint.value.checked_add(1) == Some(scope.record_index)
             || Some(joint.offset)
-                != scope
-                    .byte_offset()
-                    .checked_add(u64_from_index(locators[1] + stride))
+                != locators[1]
+                    .checked_add(stride)
+                    .map(u64_from_index)
+                    .and_then(|offset| scope.byte_offset().checked_add(offset))
             || !types
                 .get(u64::from(joint.value))
                 .is_some_and(|(guid, version)| {
@@ -1049,17 +1072,20 @@ pub(crate) fn valid_alignment(
             let (_, backlink, wrapper, _, _) = layout.offsets();
             if !path.admitted_by_type()
                 || Some(link.locator_reference_offset)
-                    != scope
-                        .byte_offset()
-                        .checked_add(u64_from_index(relative + 1))
+                    != relative
+                        .checked_add(1)
+                        .map(u64_from_index)
+                        .and_then(|offset| scope.byte_offset().checked_add(offset))
                 || Some(link.locator_scope_reference_offset)
-                    != link
-                        .locator_byte_offset
-                        .checked_add(u64_from_index(backlink + 1))
+                    != backlink
+                        .checked_add(1)
+                        .map(u64_from_index)
+                        .and_then(|offset| link.locator_byte_offset.checked_add(offset))
                 || Some(link.wrapper_reference_offset)
-                    != link
-                        .locator_byte_offset
-                        .checked_add(u64_from_index(wrapper + 1))
+                    != wrapper
+                        .checked_add(1)
+                        .map(u64_from_index)
+                        .and_then(|offset| link.locator_byte_offset.checked_add(offset))
                 || link.locator_record_index.checked_add(1) != Some(path.record_index)
                 || link
                     .wrapper_record_index

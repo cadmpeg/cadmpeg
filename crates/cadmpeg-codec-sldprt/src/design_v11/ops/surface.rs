@@ -26,6 +26,7 @@ use cadmpeg_ir::design::selection::{
     Members, OrderedSelection, PickTarget, Picks, RuleTerm, SelectionRule, SetSelection,
 };
 use cadmpeg_ir::math::portable::Portable;
+use cadmpeg_ir::math::{Point3, Vector3};
 use cadmpeg_ir::scalar::{
     Angle, FinitePoint3, FiniteReal, Length, NonNegativeLength, PositiveLength, PositiveReal,
     UnitVector3,
@@ -786,10 +787,22 @@ fn worded_helix(reader: &Reader<'_>) -> Option<crate::resolved_features::helix::
     let start_angle = reader.value("D7", &ANGLE, Angle::new)?.0?;
     let (normal, x_axis) = (*normal.as_raw(), *x_axis.as_raw());
     let y_axis = normal.cross(x_axis);
-    let placed = |u: f64, v: f64| origin.get() + x_axis.scale(u) + y_axis.scale(v);
+    let placed = |u: f64, v: f64| {
+        let o = origin.get();
+        Point3::new(
+            o.x + x_axis.x * u + y_axis.x * v,
+            o.y + x_axis.y * u + y_axis.y * v,
+            o.z + x_axis.z * u + y_axis.z * v,
+        )
+    };
     let center = placed(center.u, center.v);
     let (sin, cos) = start_angle.get().portable_sin_cos();
-    let first = center + (x_axis.scale(cos) + y_axis.scale(sin)).scale(radius.get());
+    let r = radius.get();
+    let first = Point3::new(
+        center.x + (x_axis.x * cos + y_axis.x * sin) * r,
+        center.y + (x_axis.y * cos + y_axis.y * sin) * r,
+        center.z + (x_axis.z * cos + y_axis.z * sin) * r,
+    );
     Some(crate::resolved_features::helix::Fit {
         origin: center,
         axis: normal.scale(if words.along_normal { 1.0 } else { -1.0 }),
@@ -825,7 +838,11 @@ fn fitted_frame(fit: &crate::resolved_features::helix::Fit) -> Option<FrameValue
         UnitVector3::normalized(z_axis.perpendicular_part(fit.first.vector_from(fit.origin)))?;
     let (radial, side) = (*radial.as_raw(), z_axis.as_raw().cross(*radial.as_raw()));
     let (sin, cos) = fit.start_angle.get().portable_sin_cos();
-    let x_axis = UnitVector3::normalized(radial.scale(cos) - side.scale(sin))?;
+    let x_axis = UnitVector3::normalized(Vector3::new(
+        radial.x * cos - side.x * sin,
+        radial.y * cos - side.y * sin,
+        radial.z * cos - side.z * sin,
+    ))?;
     FrameValue::from_axes(FinitePoint3::new(fit.origin)?, z_axis, x_axis)
 }
 
