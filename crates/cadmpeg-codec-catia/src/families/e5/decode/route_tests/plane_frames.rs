@@ -323,7 +323,7 @@ fn e5_image_of_a_named_bound_places_a_vertex_before_a_native_end() {
 }
 
 #[test]
-fn e5_conflicting_vertex_candidates_refuse_without_poisoning_valid_faces() {
+fn e5_conflicting_vertex_candidates_keep_one_point_and_refuse_the_faces_that_miss_it() {
     let mut topology = plane_line_topology();
     let add_face = |topology: &mut E5Topology,
                     face_id: u32,
@@ -388,21 +388,22 @@ fn e5_conflicting_vertex_candidates_refuse_without_poisoning_valid_faces() {
     };
     add_face(&mut topology, 2, 11, 21, [32, 33], 5.0);
     let carriers = super::super::E5Carriers::new(&[], vec![xy_plane()]);
+    let mut stated = crate::nurbs::LaneRefusals::new();
     let tie = crate::test_support::with_service_context(|ctx| {
-        super::super::derive_e5_vertices(
-            ctx,
-            &topology,
-            &carriers,
-            &mut crate::nurbs::LaneRefusals::new(),
-        )
+        super::super::derive_e5_vertices(ctx, &topology, &carriers, &mut stated)
     })
     .expect("derive E5 vertices");
+    // Both points have one face: the point of the lowest face record is taken.
     assert_eq!(
         tie,
         Err(super::super::E5Unplaced::Faces(
-            std::collections::HashSet::from([1, 2])
+            std::collections::HashSet::from([2])
         ))
     );
+    assert!(stated
+        .take_notes()
+        .iter()
+        .any(|note| note.code.to_string() == "topology.e5-vertex-tie"));
 
     add_face(&mut topology, 3, 12, 22, [34, 35], 5.0);
     let majority = crate::test_support::with_service_context(|ctx| {
