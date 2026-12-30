@@ -21,7 +21,7 @@ use cadmpeg_ir::assets::{Asset, AssetId};
 use cadmpeg_ir::attributes::{AttributeTarget, AttributeValue, SourceAttribute};
 use cadmpeg_ir::design::ids::ArrangementId;
 use cadmpeg_ir::design::ids::{FeatureId, ParameterId};
-use cadmpeg_ir::design::ids::{SketchEntityId, SketchId};
+use cadmpeg_ir::design::ids::{SketchConstraintId, SketchEntityId, SketchId};
 use cadmpeg_ir::document::CadIr;
 use cadmpeg_ir::ids::{AppearanceBindingId, AppearanceId, AttributeId, BodyId, UnknownId};
 use cadmpeg_ir::native::unknown::UnknownRecord;
@@ -83,8 +83,8 @@ use crate::native::operation::{
     ArrangementRecord, Block, BlockSize, BodyOperand, ChamferRecord, Cylinder, Definition,
     DraftRecord, EdgeBlend, Extrude, ExtrudeForm, History, MirrorFeatureRecord, Operation,
     ParameterUse, PickedEdge, PickedFace, PrimitiveMode, ResultMembers, ResultState, Revolve,
-    ShellRecord, SketchEntityContent, SketchEntityKind, SketchEntityRecord, SketchRecord, Sweep,
-    TubeSection, WaveSource,
+    ShellRecord, SketchConstraintKind, SketchConstraintRecord, SketchEntityContent,
+    SketchEntityKind, SketchEntityRecord, SketchRecord, Sweep, TubeSection, WaveSource,
 };
 use crate::native::segments::BooleanOffsetStoreResolution;
 use crate::scan::Scan;
@@ -2153,6 +2153,7 @@ fn attach_feature_operations(
         let sketch = if label.value == "SKETCH" {
             let id = sketch_id(label)?;
             let resolved_model = model_projection.sketches.get(&label.source_offset);
+            let mut local_entity_ids = BTreeMap::<u32, SketchEntityId>::new();
             let model_entities = resolved_model.and_then(|resolved| {
                 if resolved.entities.is_empty() {
                     return None;
@@ -2167,6 +2168,7 @@ fn attach_feature_operations(
                         "model-",
                         &format!("{sketch_key}-oid-{}", entity.object_id),
                     )?;
+                    local_entity_ids.insert(entity.object_id, entity_id.clone());
                     cadmpeg_core::decode::insert_unique(
                         &mut sketch_curves,
                         entity.object_id,
@@ -2225,11 +2227,56 @@ fn attach_feature_operations(
                 entities_unprojected: !resolved_model.is_some_and(|resolved| {
                     resolved.geom_list_decoded && resolved.unprojected_entity_count == 0
                 }),
+                constraints: Vec::new(),
+                constraint_list_decoded: false,
+                unread_constraint_count: 0,
                 frame: None,
             });
             record.entities_unprojected |= resolved_model.is_some_and(|resolved| {
                 !resolved.geom_list_decoded || resolved.unprojected_entity_count != 0
             });
+            if let Some(resolved) = resolved_model {
+                let sketch_key = label
+                    .id
+                    .strip_prefix("nx:feature-history:operation-label#")
+                    .unwrap_or(label.id.as_str());
+                let mut constraints = Vec::with_capacity(resolved.constraints.len());
+                let mut unread = resolved.unread_constraint_count;
+                for constraint in &resolved.constraints {
+                    let Some(kind) =
+                        SketchConstraintKind::resolve(&constraint.kind, &local_entity_ids)
+                    else {
+                        if let Some(next) = unread.checked_add(1) {
+                            unread = next;
+                        }
+                        continue;
+                    };
+                    let Some(constraint_id) = sketch_constraint_identity(&format!(
+                        "{sketch_key}-oid-{}",
+                        constraint.object_id
+                    )) else {
+                        if let Some(next) = unread.checked_add(1) {
+                            unread = next;
+                        }
+                        continue;
+                    };
+                    annotations.note(
+                        &constraint_id,
+                        &stream,
+                        constraint.source_offset,
+                        Some("SKETCH_CONSTRAINT"),
+                    );
+                    annotations.exactness(&constraint_id, Exactness::Derived);
+                    constraints.push(SketchConstraintRecord {
+                        id: constraint_id,
+                        kind,
+                        source_offset: constraint.source_offset,
+                    });
+                }
+                record.constraints = constraints;
+                record.constraint_list_decoded = resolved.constraint_list_decoded;
+                record.unread_constraint_count = unread;
+            }
             record.frame = sketch_frame::placing_frame(
                 sketch_frames
                     .get(&label.id)
@@ -2946,6 +2993,9 @@ fn note_sketch(
         native_ref: label.id.clone(),
         entities,
         entities_unprojected: false,
+        constraints: Vec::new(),
+        constraint_list_decoded: false,
+        unread_constraint_count: 0,
         frame: None,
     }
 }
@@ -3008,6 +3058,13 @@ fn sketch_entity_identity(prefix: &str, key: &str) -> Option<SketchEntityId> {
     IdScope::native(cadmpeg_ir::identity_component!("feature-history")).try_id(
         &cadmpeg_ir::identity_component!("sketch-entity"),
         format!("{prefix}{key}"),
+    )
+}
+
+fn sketch_constraint_identity(key: &str) -> Option<SketchConstraintId> {
+    IdScope::native(cadmpeg_ir::identity_component!("feature-history")).try_id(
+        &cadmpeg_ir::identity_component!("sketch-constraint"),
+        format!("model-{key}"),
     )
 }
 
