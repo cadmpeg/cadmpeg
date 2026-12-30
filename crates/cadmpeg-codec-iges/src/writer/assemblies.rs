@@ -94,9 +94,45 @@ impl<'a> Graph<'a> {
                 }
             }
         }
-        let mut visiting = BTreeSet::new();
-        for definition in &ir.model.product_definitions {
-            graph.visit(ctx, &definition.id, &mut visiting)?;
+        let defs = &ir.model.product_definitions;
+        let indices: BTreeMap<&ProductDefinitionId, usize> = defs
+            .iter()
+            .enumerate()
+            .map(|(index, definition)| (&definition.id, index))
+            .collect();
+        let children_of = |node: usize| {
+            defs[node]
+                .occurrences
+                .iter()
+                .map(|occ| indices[&graph.occurrences[occ].prototype])
+        };
+        let found = cadmpeg_core::graph::cycles(defs.len(), children_of);
+        if let Some(set) = found.sets.first() {
+            return Err(CodecError::malformed(format_args!(
+                "IGES definition cycle at {}",
+                defs[set[0]].id
+            )));
+        }
+        let order = cadmpeg_core::graph::dependency_order(defs.len(), children_of, |node| node);
+        for node in order {
+            let definition = &defs[node];
+            let depth = definition
+                .occurrences
+                .iter()
+                .map(|occ| {
+                    let proto = &graph.occurrences[occ].prototype;
+                    graph.depths[proto] + 1
+                })
+                .max()
+                .unwrap_or(0);
+            if depth >= crate::native::MAX_PRODUCT_OCCURRENCE_DEPTH {
+                return Err(CodecError::NotImplemented(format!(
+                    "IGES definition {} exceeds the reader subfigure nesting bound",
+                    definition.id
+                )));
+            }
+            graph.depths.insert(&definition.id, depth);
+            graph.order.push(&definition.id);
         }
         let mut pending = graph
             .definitions
@@ -138,38 +174,6 @@ impl<'a> Graph<'a> {
     fn is_active(&self, occurrence: &Occurrence) -> bool {
         occurrence.suppressed != Some(true)
             && self.definitions[&occurrence.prototype].active != Some(false)
-    }
-
-    fn visit(
-        &mut self,
-        ctx: &DecodeContext<'_>,
-        id: &'a ProductDefinitionId,
-        visiting: &mut BTreeSet<&'a ProductDefinitionId>,
-    ) -> Result<usize, CodecError> {
-        if let Some(depth) = self.depths.get(id) {
-            return Ok(*depth);
-        }
-        let _nesting = ctx.enter_nested("iges_writer_subfigure")?;
-        if !visiting.insert(id) {
-            return Err(CodecError::malformed(format_args!(
-                "IGES definition cycle at {id}"
-            )));
-        }
-        let mut depth = 0;
-        let definition = self.definitions[id];
-        for occurrence in &definition.occurrences {
-            let occurrence = self.occurrences[occurrence];
-            depth = depth.max(self.visit(ctx, &occurrence.prototype, visiting)? + 1);
-        }
-        if depth >= crate::native::MAX_PRODUCT_OCCURRENCE_DEPTH {
-            return Err(CodecError::NotImplemented(format!(
-                "IGES definition {id} exceeds the reader subfigure nesting bound"
-            )));
-        }
-        visiting.remove(id);
-        self.depths.insert(id, depth);
-        self.order.push(id);
-        Ok(depth)
     }
 }
 

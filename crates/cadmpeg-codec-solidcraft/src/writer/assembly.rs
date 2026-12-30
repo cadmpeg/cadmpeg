@@ -93,6 +93,27 @@ fn hidden_occurrence_paths(
     if hides.is_empty() {
         return Ok(Vec::new());
     }
+    let mut descent = cadmpeg_core::graph::Descent::new(cadmpeg_core::decode::u64_from_index(
+        MAX_OCCURRENCE_PATH_DEPTH.saturating_add(1),
+    ));
+    descent.start(0_u64);
+    while let Some((parent, index)) =
+        descent.next_edge(|parent| edges_by_parent.get(&parent).map_or(0, Vec::len))
+    {
+        let edge = &edges_by_parent[&parent][index];
+        if edges_by_parent.contains_key(&edge.component) {
+            if let Err(refusal) = descent.enter(edge.component) {
+                return Err(CodecError::NotImplemented(match refusal {
+                    cadmpeg_core::graph::Refusal::Cycle => {
+                        "hidden occurrence paths contain a component cycle".into()
+                    }
+                    cadmpeg_core::graph::Refusal::Depth => {
+                        "hidden occurrence path exceeds the placement depth limit".into()
+                    }
+                }));
+            }
+        }
+    }
     let mut found = BTreeSet::new();
     let mut paths = BTreeSet::new();
     let mut stack = vec![(0_u64, Vec::new())];
@@ -108,11 +129,6 @@ fn hidden_occurrence_paths(
             if placements > MAX_OCCURRENCE_PATHS {
                 return Err(CodecError::NotImplemented(
                     "hidden occurrence paths exceed the placement count limit".into(),
-                ));
-            }
-            if path.contains(&edge.id) {
-                return Err(CodecError::NotImplemented(
-                    "hidden occurrence paths contain a component cycle".into(),
                 ));
             }
             let mut child_path = path.clone();

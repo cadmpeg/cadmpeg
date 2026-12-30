@@ -1148,17 +1148,18 @@ fn orthonormal_x_axis(axis: [f64; 3]) -> [f64; 3] {
         return [1.0, 0.0, 0.0];
     }
     let a = [axis[0] / len, axis[1] / len, axis[2] / len];
-    let reference = if a[0].abs() < 0.9 {
-        [1.0, 0.0, 0.0]
-    } else {
-        [0.0, 1.0, 0.0]
+    let Some(unit) =
+        cadmpeg_ir::scalar::UnitVector3::new(cadmpeg_ir::math::Vector3::new(a[0], a[1], a[2]))
+    else {
+        return [1.0, 0.0, 0.0];
     };
-    let c = cross(a, reference);
-    let clen = (c[0] * c[0] + c[1] * c[1] + c[2] * c[2]).sqrt();
-    if !clen.is_finite() || clen <= 1.0e-15 {
-        [1.0, 0.0, 0.0]
+    let d = *cadmpeg_ir::scalar::ReferenceRule::PARASOLID_AXIS
+        .direction(unit)
+        .as_raw();
+    if d.is_finite() {
+        [d.x, d.y, d.z]
     } else {
-        [c[0] / clen, c[1] / clen, c[2] / clen]
+        [1.0, 0.0, 0.0]
     }
 }
 

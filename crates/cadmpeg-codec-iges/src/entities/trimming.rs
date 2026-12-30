@@ -2641,41 +2641,52 @@ fn select_boundary_edge_from_resolved(
         ctx,
     )
     .map_err(BoundaryEdgeSelectionError::Resource)?;
-    let order = |start: FinitePoint3, end: FinitePoint3| {
-        let (first, last) = chain?;
+    let order = |edge: &Edge,
+                 start: FinitePoint3,
+                 end: FinitePoint3|
+     -> Result<Option<EndOrder>, BoundaryEdgeSelectionError> {
+        let Some((first, last)) = chain else {
+            return Ok(None);
+        };
         let misses = EndMisses::new([first.get(), last.get()], [start.get(), end.get()]);
-        let order = misses.within(pcurve_tolerance)?;
+        let Some(order) = misses.within(pcurve_tolerance) else {
+            return Ok(None);
+        };
         if order == EndOrder::Either
             && !close(start.get(), end.get(), tolerance)
             && !close(first.get(), last.get(), tolerance)
         {
-            return Some(match misses.nearer() {
+            let probed =
+                closed_pcurve_direction(edge, carrier_index, surface_id, pcurves, tolerance, ctx)
+                    .map_err(BoundaryEdgeSelectionError::Resource)?;
+            return Ok(Some(match probed.or_else(|| misses.nearer()) {
                 Some(Sense::Forward) => EndOrder::Along,
                 Some(Sense::Reversed) => EndOrder::Against,
                 None => EndOrder::Either,
-            });
+            }));
         }
-        Some(order)
+        Ok(Some(order))
     };
-    let agreeing_in = |direction: Sense| -> Vec<_> {
-        candidates
-            .iter()
-            .copied()
-            .filter(|&(_, start, end)| {
-                order(start, end)
-                    .is_some_and(|order| order.sense().is_none_or(|sense| sense == direction))
-            })
-            .collect()
+    let agreeing_in = |direction: Sense| -> Result<Vec<_>, BoundaryEdgeSelectionError> {
+        let mut out = Vec::new();
+        for &(edge, start, end) in &candidates {
+            if order(edge, start, end)?
+                .is_some_and(|order| order.sense().is_none_or(|sense| sense == direction))
+            {
+                out.push((edge, start, end));
+            }
+        }
+        Ok(out)
     };
-    let mut agreeing = agreeing_in(sense);
+    let mut agreeing = agreeing_in(sense)?;
     let mut direction = PcurveDirection::Traversal;
     if reversal == PairedSegmentReversal::ReverseModelCurve {
         let opposite = sense.reversed();
         if agreeing.is_empty() {
-            agreeing = agreeing_in(opposite);
+            agreeing = agreeing_in(opposite)?;
             direction = PcurveDirection::ReversedModelCurve;
         } else if let [(edge, start, end)] = agreeing.as_slice() {
-            if order(*start, *end) == Some(EndOrder::Either)
+            if order(edge, *start, *end)? == Some(EndOrder::Either)
                 && closed_pcurve_direction(edge, carrier_index, surface_id, pcurves, tolerance, ctx)
                     .map_err(BoundaryEdgeSelectionError::Resource)?
                     == Some(opposite)
@@ -2685,10 +2696,10 @@ fn select_boundary_edge_from_resolved(
         }
     } else if sense == Sense::Reversed {
         if agreeing.is_empty() {
-            agreeing = agreeing_in(Sense::Forward);
+            agreeing = agreeing_in(Sense::Forward)?;
             direction = PcurveDirection::ModelCurve;
         } else if let [(edge, start, end)] = agreeing.as_slice() {
-            if order(*start, *end) == Some(EndOrder::Either)
+            if order(edge, *start, *end)? == Some(EndOrder::Either)
                 && closed_pcurve_direction(edge, carrier_index, surface_id, pcurves, tolerance, ctx)
                     .map_err(BoundaryEdgeSelectionError::Resource)?
                     == Some(Sense::Forward)
@@ -2698,10 +2709,10 @@ fn select_boundary_edge_from_resolved(
         }
     } else if reversal == PairedSegmentReversal::ReversePcurve {
         if agreeing.is_empty() {
-            agreeing = agreeing_in(Sense::Reversed);
+            agreeing = agreeing_in(Sense::Reversed)?;
             direction = PcurveDirection::ModelCurve;
         } else if let [(edge, start, end)] = agreeing.as_slice() {
-            if order(*start, *end) == Some(EndOrder::Either)
+            if order(edge, *start, *end)? == Some(EndOrder::Either)
                 && closed_pcurve_direction(edge, carrier_index, surface_id, pcurves, tolerance, ctx)
                     .map_err(BoundaryEdgeSelectionError::Resource)?
                     == Some(Sense::Reversed)

@@ -136,3 +136,81 @@ fn a_sampled_blend_fit_faces_away_from_its_ball_centre() {
         assert_eq!(fit.normal_reversed(), reversed, "{direction}");
     }
 }
+
+#[test]
+fn declared_normal_respects_procedural_chart_offset_reversal() {
+    use cadmpeg_ir::geometry::procedural_surfaces::ProceduralSurfaceDefinition;
+    use cadmpeg_ir::geometry::surface_payloads::ParallelOffsetSurfaceConstruction;
+    use cadmpeg_ir::geometry::{ProceduralSurface, SurfaceGeometry};
+    use cadmpeg_ir::ids::ProceduralSurfaceId;
+    use cadmpeg_ir::topology::Sense;
+
+    for reversed in [false, true] {
+        let mut ir = CadIr::empty();
+        let support = SurfaceId::mint("test:model:surface#support").unwrap();
+        let offset = SurfaceId::mint("test:model:surface#offset").unwrap();
+        let construction =
+            ProceduralSurfaceId::mint("test:model:surface-construction#offset").unwrap();
+        let rows = vec![
+            vec![Point3::new(0.0, 0.0, 0.0), Point3::new(0.0, 1.0, 0.0)],
+            vec![Point3::new(1.0, 0.0, 0.0), Point3::new(1.0, 1.0, 0.0)],
+        ];
+        let nurbs = NurbsSurface::new(
+            NurbsSurfaceAxis::new(1, vec![0.0, 0.0, 1.0, 1.0], false),
+            NurbsSurfaceAxis::new(1, vec![0.0, 0.0, 1.0, 1.0], false),
+            NurbsPoleGrid::Polynomial { rows },
+            reversed,
+        )
+        .unwrap();
+        ir.geometry.surfaces.push(Surface::new(
+            support.clone(),
+            SurfaceGeometry::Solved(SolvedSurfaceGeometry::Nurbs(nurbs)),
+        ));
+        ir.geometry.procedural_surfaces.push(ProceduralSurface::new(
+            construction.clone(),
+            ProceduralSurfaceDefinition::ParallelOffset(
+                ParallelOffsetSurfaceConstruction::try_new(support, 2.0, None).unwrap(),
+            ),
+            None,
+        ));
+        let offset_surface = Surface::new(
+            offset.clone(),
+            SurfaceGeometry::Procedural {
+                construction,
+                cache: None,
+            },
+        );
+        ir.geometry.surfaces.push(offset_surface);
+        ir.finalize();
+        let owners = Owners::new(&ir);
+        let surface = owners.surface(offset.as_str()).unwrap();
+        let is_reversed = super::offset_base_normal_reversed(&owners, surface);
+        assert_eq!(is_reversed, reversed);
+        let chart = Chart::Procedural(ProceduralChart {
+            surface: &surface.id,
+            placement: Placement::identity(),
+            periods: [None, None],
+            seeds: [[0.0, 0.0], [0.0, 0.0]],
+            seed_counts: [0, 0],
+            clamps: [None, None],
+            linear_v: false,
+            normal_reversed: is_reversed,
+        });
+        let face = Face::new(
+            cadmpeg_ir::ids::FaceId::mint("test:model:face#offset").unwrap(),
+            cadmpeg_ir::ids::ShellId::mint("test:model:shell#offset").unwrap(),
+            offset,
+            Sense::Forward,
+            cadmpeg_ir::topology::FaceLoops::unspecified(Vec::new()),
+        );
+        let reading = crate::boundary::declared_normal(&face, Some(&chart));
+        assert_eq!(
+            reading,
+            if reversed {
+                crate::report::NormalReading::Reversed
+            } else {
+                crate::report::NormalReading::Surface
+            }
+        );
+    }
+}

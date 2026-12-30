@@ -757,7 +757,10 @@ impl Circle {
 
     fn parameter_of(&self, point: Point3) -> f64 {
         let offset = point.vector_from(self.frame.origin);
-        offset.dot(self.frame.y).atan2(offset.dot(self.frame.x))
+        cadmpeg_ir::numeric::planar::planar_angle(
+            offset.dot(self.frame.x),
+            offset.dot(self.frame.y),
+        )
     }
 }
 

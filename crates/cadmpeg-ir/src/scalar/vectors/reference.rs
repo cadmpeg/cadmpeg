@@ -12,6 +12,8 @@ use crate::math::Vector3;
 enum Seed {
     LeastAligned,
     XUnlessNear,
+    ZUnlessNearX,
+    ZUnlessNearY,
     CyclicAfterLargest,
     FirstAwayFromNormal,
 }
@@ -89,6 +91,24 @@ impl ReferenceRule {
     /// The default reference axis of a STEP XML (STPX) axis placement:
     /// projects +x unless `|axis.x| >= 0.9`, else +y.
     pub const STEP_STPX: Self = Self::new(Seed::XUnlessNear, Square::Projected);
+    /// The reference direction of an NX datum plane without an explicit x axis:
+    /// projects +x unless `|axis.x| >= 0.9`, else +y.
+    pub const NX_DATUM: Self = Self::new(Seed::XUnlessNear, Square::Projected);
+    /// The fallback x axis of a Parasolid record normalization: `axis × +x`
+    /// unless `|axis.x| >= 0.9`, else `axis × +y`.
+    pub const PARASOLID_AXIS: Self = Self::new(Seed::XUnlessNear, Square::NormalCrossSeed);
+    /// The fallback in-plane axis of a SOLIDWORKS tessellation owner index:
+    /// `axis × +x` unless `|axis.x| >= 0.9`, else `axis × +y`.
+    pub const SLDPRT_OWNER_INDEX: Self = Self::new(Seed::XUnlessNear, Square::NormalCrossSeed);
+    /// The fallback plane axis of a Vectorworks profile B-rep: `normal × +x`
+    /// unless `|normal.x| >= 0.9`, else `normal × +y`.
+    pub const VWX_PLANE: Self = Self::new(Seed::XUnlessNear, Square::NormalCrossSeed);
+    /// The frame y axis of a `SketchUp` note derived from an x hint:
+    /// `x × +z` unless `|x.z| > 0.9`, else `x × +y`.
+    pub const SKP_X_HINT: Self = Self::new(Seed::ZUnlessNearY, Square::NormalCrossSeed);
+    /// The frame x axis of a `SketchUp` note derived from a z hint:
+    /// `+z × z` unless `|z.z| > 0.9`, else `+x × z`.
+    pub const SKP_Z_HINT: Self = Self::new(Seed::ZUnlessNearX, Square::SeedCrossNormal);
     /// The default reference axis of a STEP placement (ISO 10303-42
     /// `first_proj_axis`): projects +x unless `|axis.x| >= 1 - 1e-12`, else +y.
     pub const STEP_AXIS: Self = Self {
@@ -115,6 +135,10 @@ impl ReferenceRule {
                     Seed::LeastAligned => least_aligned(normal.0),
                     Seed::XUnlessNear if normal.0.x.abs() < NEAR_X => Vector3::new(1.0, 0.0, 0.0),
                     Seed::XUnlessNear => Vector3::new(0.0, 1.0, 0.0),
+                    Seed::ZUnlessNearY if normal.0.z.abs() > NEAR_X => Vector3::new(0.0, 1.0, 0.0),
+                    Seed::ZUnlessNearY => Vector3::new(0.0, 0.0, 1.0),
+                    Seed::ZUnlessNearX if normal.0.z.abs() > NEAR_X => Vector3::new(1.0, 0.0, 0.0),
+                    Seed::ZUnlessNearX => Vector3::new(0.0, 0.0, 1.0),
                     Seed::CyclicAfterLargest => {
                         let [x, y, z] = [normal.0.x.abs(), normal.0.y.abs(), normal.0.z.abs()];
                         if x >= y && x >= z {
@@ -352,6 +376,23 @@ mod tests {
                 .as_raw();
             assert!((direction - expected).norm() < 1.0e-15, "{normal:?}");
         }
+    }
+
+    #[test]
+    fn skp_hint_rules_switch_strictly_above_nine_tenths() {
+        let with_z = |z: f64| UnitVector3::new(Vector3::new((1.0 - z * z).sqrt(), 0.0, z)).unwrap();
+        let exact = with_z(0.9);
+        let above = with_z(0.901);
+        assert_eq!(
+            ReferenceRule::SKP_X_HINT.direction(exact),
+            UnitVector3::new(Vector3::new(0.0, -1.0, 0.0)).unwrap()
+        );
+        assert!(ReferenceRule::SKP_X_HINT.direction(above).as_raw().z > 0.0);
+        assert!(ReferenceRule::SKP_Z_HINT.direction(exact).as_raw().y > 0.0);
+        assert_eq!(
+            ReferenceRule::SKP_Z_HINT.direction(above),
+            UnitVector3::new(Vector3::new(0.0, -1.0, 0.0)).unwrap()
+        );
     }
 
     #[test]

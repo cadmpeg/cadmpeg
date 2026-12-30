@@ -450,24 +450,20 @@ pub(super) fn frame_from_x_hint(origin: FinitePoint3, x_raw: Vector3) -> Option<
     let x = (x_raw.norm() > MIN_DIR_NORM)
         .then(|| x_raw.unit())
         .flatten()?;
-    let hint = if x.dot(Vector3::new(0.0, 0.0, 1.0)).abs() > 0.9 {
-        Vector3::new(0.0, 1.0, 0.0)
-    } else {
-        Vector3::new(0.0, 0.0, 1.0)
-    };
-    finish_frame(origin, x.cross(hint).unit()?, x)
+    let y = *cadmpeg_ir::scalar::ReferenceRule::SKP_X_HINT
+        .direction(UnitVector3::new(x)?)
+        .as_raw();
+    finish_frame(origin, y, x)
 }
 
 pub(super) fn frame_from_z_hint(origin: FinitePoint3, z_raw: Vector3) -> Option<FrameValue> {
     let z = (z_raw.norm() > MIN_DIR_NORM)
         .then(|| z_raw.unit())
         .flatten()?;
-    let hint = if z.dot(Vector3::new(0.0, 0.0, 1.0)).abs() > 0.9 {
-        Vector3::new(1.0, 0.0, 0.0)
-    } else {
-        Vector3::new(0.0, 0.0, 1.0)
-    };
-    finish_frame(origin, z, hint.cross(z).unit()?)
+    let x = *cadmpeg_ir::scalar::ReferenceRule::SKP_Z_HINT
+        .direction(UnitVector3::new(z)?)
+        .as_raw();
+    finish_frame(origin, z, x)
 }
 
 #[cfg(test)]
