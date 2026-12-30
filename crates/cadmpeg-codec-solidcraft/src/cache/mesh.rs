@@ -8,6 +8,8 @@
 //! them, three corner normals of three binary64 per triangle, all
 //! little-endian. The counts account for every byte after the header.
 
+#![cfg_attr(not(test), deny(clippy::arithmetic_side_effects))]
+
 use cadmpeg_core::decode::{DecodeContext, View};
 use cadmpeg_core::CodecError;
 use cadmpeg_ir::math::{Point3, Vector3};
@@ -71,10 +73,10 @@ pub(super) fn read(ctx: &DecodeContext<'_>, slice: View<'_>) -> Result<MeshBody,
     if expected != view.remaining() {
         return Err(malformed("the counts do not account for the slice"));
     }
-    ctx.charge_entities(
-        cadmpeg_core::decode::u64_from_index(positions + triangles),
-        "solidcraft mesh body",
-    )?;
+    let count = cadmpeg_core::decode::u64_from_index(positions)
+        .checked_add(cadmpeg_core::decode::u64_from_index(triangles))
+        .ok_or_else(|| malformed("counts"))?;
+    ctx.charge_entities(count, "solidcraft mesh body")?;
     let mut vertices = Vec::with_capacity(positions);
     for _ in 0..positions {
         let [x, y, z] = point(&mut view)?;

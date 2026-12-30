@@ -18,6 +18,18 @@ A 3D PDF embeds a U3D stream in one of two PDF stream structures:
 
 PDF files that contain neither a `/Subtype /U3D` stream nor an embedded stream opening with a valid U3D File Header Block (including ordinary 2D PDFs and PRC-only 3D PDFs with `/Subtype /PRC`) are outside the U3D format.
 
+### 1.2 3D PDF annotations, views, and occurrence identity
+
+Alongside `/Subtype /U3D` streams, 3D PDF containers carry ISO 32000-1 §13.6 indirect dictionaries:
+
+- **3D annotations (`/Subtype /3D`):** Reference a 3D stream via `/3DD N G R`, optional activation settings via `/3DA`, a default view via `/3DV N G R`, and a view array via `/3DVA [ N G R ... ]`.
+- **3D views (`/Type /3DView`):** Carry display names (`/XN`, `/IN`), camera-to-world basis and eye position (`/C2W`), center of orbit (`/CO`), projection (`/P`, perspective `/FOV` or orthographic `/OS`), node overrides (`/NA` referencing `/Type /3DNode` dictionaries with `/N`, `/V`, `/O`, `/M`), and cross-sections (`/SA` referencing `/Type /3DCrossSection` dictionaries with `/C`, `/O`, `/PO`, `/IV`).
+- **Graphic callouts:** Markup annotations (`/FreeText`, `/Text`, `/Callout`, `/Markup`, `/Highlight`) may reference `/3DV` and `/3DNode`, but remain graphic-only and never establish semantic PMI requirements.
+
+Stream, annotation, view, node, and cross-section identity follows owning PDF object numbers `(obj, gen)` and indirect references resolved over the document object index regardless of object order. Missing or failed targets are reported explicitly without substituting another readable stream or view. In mixed containers, non-U3D 3D payloads (such as `/Subtype /PRC` or other `/Type /3D` subtypes) are recorded separately from U3D streams.
+
+When comparing a selected 3D PDF view against an external product assembly (such as a STEP AP242 delivery), association requires explicit persistent-ID mappings. Matching filenames, part labels, camera display names, callout text, or spatial proximity never establish or reattach an occurrence association. Exact geometry, semantic PMI, and occurrence association losses are tracked separately. The U3D codec is currently decode-only and refuses unsupported lossless write requests.
+
 ## 2. U3D binary framing
 
 All fixed-width integer and IEEE-754 floating-point fields in ECMA-363 are little-endian. Strings are encoded as a `u16` byte length followed by raw character bytes with no null terminator (`character_encoding = 106` denotes UTF-8).

@@ -1,5 +1,6 @@
 // SPDX-License-Identifier: Apache-2.0
 //! Validate Sketch placement and profile links.
+#![cfg_attr(not(test), deny(clippy::arithmetic_side_effects))]
 
 use cadmpeg_core::decode::u64_from_index;
 
@@ -95,7 +96,7 @@ pub(super) fn profile_region_link(
         let mut cursor = selection.region_count_offset;
         let mut start = 0;
         let mut ordinal = 0;
-        let mut atomic_seen = 0;
+        let mut atomic_seen = 0_usize;
         while start < selection.regions.len() {
             let own = selection
                 .regions
@@ -115,7 +116,7 @@ pub(super) fn profile_region_link(
                     return None;
                 }
                 cursor = loops_end(cursor, &atomic.loops.iter().collect::<Vec<_>>(), member_len)?;
-                atomic_seen += 1;
+                atomic_seen = atomic_seen.checked_add(1)?;
             }
             ordinal = ordinal.checked_add(1)?;
         }

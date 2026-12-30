@@ -141,7 +141,6 @@ pub(super) fn prepare_shell_wall_selections(
     histories: &[AsmHistory],
 ) -> (ShellWallPlan, Vec<(usize, usize, ShellWallJob)>) {
     let mut jobs = Vec::new();
-    let mut entry_index = 0usize;
     for scope in scopes {
         let DesignScopePayload::Shell(Some(stored)) = scope.payload() else {
             continue;
@@ -186,7 +185,7 @@ pub(super) fn prepare_shell_wall_selections(
             found.history,
             found.previous,
             ShellWallJob {
-                entry_index,
+                entry_index: jobs.len(),
                 state_index: found.state,
                 scope_id: scope.id.clone(),
                 group_index,
@@ -195,9 +194,8 @@ pub(super) fn prepare_shell_wall_selections(
                 offset,
             },
         ));
-        entry_index += 1;
     }
-    (ShellWallPlan { count: entry_index }, jobs)
+    (ShellWallPlan { count: jobs.len() }, jobs)
 }
 
 pub(super) fn visit_shell_wall_job(

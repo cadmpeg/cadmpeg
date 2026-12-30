@@ -209,6 +209,53 @@ fn the_sketch_frame_places_the_solver_lines_of_an_angle_that_several_fits_place_
     ));
 }
 
+/// `docs/formats/sldprt.md`: the stream of another configuration places no line of the drawn sketch.
+#[test]
+fn a_stream_of_another_configuration_places_no_solver_line() {
+    let angle = dimension(ParameterValue::Angle(
+        Angle::new(std::f64::consts::FRAC_PI_4).unwrap(),
+    ));
+    for (configuration, count) in [("1", 2), ("2", 0)] {
+        let mut fixture = Symmetric::new();
+        fixture.sketch.native_ref = Some("drawn".into());
+        let drawn = FeatureInputLane {
+            configuration: Some("1".into()),
+            ..crate::test_support::records::feature_lane("drawn", Vec::new())
+        };
+        fixture.lane.configuration = Some(configuration.into());
+        project_relation_solved_line_geometry(
+            &mut fixture.entities,
+            std::slice::from_ref(&fixture.sketch),
+            std::slice::from_ref(&fixture.node),
+            std::slice::from_ref(&angle),
+            &[drawn, fixture.lane],
+        );
+        assert_eq!(lines(&fixture.entities).len(), count, "{configuration}");
+    }
+}
+
+/// The projection of one configuration has only the stream of that configuration.
+#[test]
+fn a_stream_of_another_configuration_places_no_solver_line_where_it_is_the_only_stream() {
+    let angle = dimension(ParameterValue::Angle(
+        Angle::new(std::f64::consts::FRAC_PI_4).unwrap(),
+    ));
+    for (configuration, count) in [("1", 2), ("2", 0)] {
+        let mut fixture = Symmetric::new();
+        fixture.sketch.native_ref = Some("drawn".into());
+        fixture.sketch.configuration = Some("1".into());
+        fixture.lane.configuration = Some(configuration.into());
+        project_relation_solved_line_geometry(
+            &mut fixture.entities,
+            std::slice::from_ref(&fixture.sketch),
+            std::slice::from_ref(&fixture.node),
+            std::slice::from_ref(&angle),
+            std::slice::from_ref(&fixture.lane),
+        );
+        assert_eq!(lines(&fixture.entities).len(), count, "{configuration}");
+    }
+}
+
 #[test]
 fn a_curve_marker_that_a_relation_names_is_drawn_by_the_sketch_frame_or_charged() {
     for framed in [true, false] {

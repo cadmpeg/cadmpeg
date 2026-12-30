@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: Apache-2.0
 //! Bounded ISO 14739-1 PRC binary header, file-structure table, section
 //! framing, and `ModelFileData` bitstream metadata reader.
+#![cfg_attr(not(test), deny(clippy::arithmetic_side_effects))]
 
 use cadmpeg_core::decode::{u64_from_index, ParseError, View};
 use cadmpeg_core::CodecError;
@@ -157,11 +158,12 @@ pub(crate) struct SectionSpan {
     pub(crate) kind: SectionKind,
     pub(crate) start: usize,
     pub(crate) end: usize,
+    len: usize,
 }
 
 impl SectionSpan {
     pub(crate) const fn len(self) -> usize {
-        self.end - self.start
+        self.len
     }
 }
 
@@ -236,7 +238,10 @@ pub(crate) fn looks_like_prc_header(bytes: &[u8]) -> bool {
         }
         let mut prev_offset = None;
         for slot in 0..n_sec {
-            let Some(pos) = after_n_sec.checked_add(slot * 4) else {
+            let Some(slot_offset) = slot.checked_mul(4) else {
+                return false;
+            };
+            let Some(pos) = after_n_sec.checked_add(slot_offset) else {
                 return false;
             };
             let Some(offset) = View::u32_le_at(bytes, pos) else {
@@ -264,7 +269,10 @@ pub(crate) fn looks_like_prc_header(bytes: &[u8]) -> bool {
         let Some(model_file_offset) = View::u32_le_at(bytes, cursor) else {
             return false;
         };
-        let Some(file_size) = View::u32_le_at(bytes, cursor + 4) else {
+        let Some(file_size_offset) = cursor.checked_add(4) else {
+            return false;
+        };
+        let Some(file_size) = View::u32_le_at(bytes, file_size_offset) else {
             return false;
         };
         if file_size == 0 || model_file_offset >= file_size {
@@ -432,7 +440,10 @@ pub(crate) fn structure_section_spans(
     let effective_limit = usize::try_from(header.file_size)
         .unwrap_or(stream_len)
         .min(stream_len);
-    let structure_end = if let Some(next) = header.file_structures.get(index + 1) {
+    let structure_end = if let Some(next) = index
+        .checked_add(1)
+        .and_then(|next_idx| header.file_structures.get(next_idx))
+    {
         let next_start = next.section_offsets.first().copied().ok_or_else(|| {
             CodecError::Malformed("next PRC file structure has no sections".into())
         })?;
@@ -451,13 +462,21 @@ pub(crate) fn structure_section_spans(
     for (slot, &raw_start) in info.section_offsets.iter().enumerate() {
         let start = usize::try_from(raw_start)
             .map_err(|_| CodecError::Malformed("PRC section offset overflows usize".into()))?;
-        let end = if let Some(&raw_next) = info.section_offsets.get(slot + 1) {
+        let end = if let Some(&raw_next) = slot
+            .checked_add(1)
+            .and_then(|next_slot| info.section_offsets.get(next_slot))
+        {
             usize::try_from(raw_next)
                 .map_err(|_| CodecError::Malformed("PRC section offset overflows usize".into()))?
         } else {
             structure_end
         };
-        if start < header.header_end || end < start || end > effective_limit {
+        let Some(len) = end.checked_sub(start) else {
+            return Err(CodecError::Malformed(format!(
+                "PRC file structure {index} section {slot} span {start}..{end} is invalid for stream length {effective_limit}"
+            )));
+        };
+        if start < header.header_end || end > effective_limit {
             return Err(CodecError::Malformed(format!(
                 "PRC file structure {index} section {slot} span {start}..{end} is invalid for stream length {effective_limit}"
             )));
@@ -466,6 +485,7 @@ pub(crate) fn structure_section_spans(
             kind: SectionKind::from_index(slot),
             start,
             end,
+            len,
         });
     }
     Ok(spans)
@@ -670,8 +690,12 @@ impl<'a> BitReader<'a> {
     }
 
     fn read_bit(&mut self) -> Result<bool, CodecError> {
+        const BIT_MASKS: [u8; 8] = [0x80, 0x40, 0x20, 0x10, 0x08, 0x04, 0x02, 0x01];
         let byte_index = self.bit_pos >> 3;
-        let bit_offset = 7 - (self.bit_pos & 7);
+        let mask = BIT_MASKS
+            .get(self.bit_pos & 7)
+            .copied()
+            .ok_or_else(|| CodecError::Malformed("PRC bit offset out of range".into()))?;
         let byte = *self
             .bytes
             .get(byte_index)
@@ -680,7 +704,7 @@ impl<'a> BitReader<'a> {
             .bit_pos
             .checked_add(1)
             .ok_or_else(|| CodecError::Malformed("PRC bitstream position overflow".into()))?;
-        Ok(((byte >> bit_offset) & 1) != 0)
+        Ok((byte & mask) != 0)
     }
 
     fn read_byte(&mut self) -> Result<u8, CodecError> {
@@ -704,8 +728,13 @@ impl<'a> BitReader<'a> {
                 ));
             }
             let byte = self.read_byte()?;
-            value |= u32::from(byte) << shift;
-            shift += 8;
+            let shifted = u32::from(byte).checked_shl(shift).ok_or_else(|| {
+                CodecError::Malformed("PRC unsigned integer exceeds 32 bits".into())
+            })?;
+            value |= shifted;
+            shift = shift.checked_add(8).ok_or_else(|| {
+                CodecError::Malformed("PRC unsigned integer exceeds 32 bits".into())
+            })?;
         }
         Ok(value)
     }
@@ -725,14 +754,24 @@ impl<'a> BitReader<'a> {
                 ));
             }
             last = self.read_byte()?;
-            raw |= u32::from(last) << shift;
-            shift += 8;
+            let shifted = u32::from(last).checked_shl(shift).ok_or_else(|| {
+                CodecError::Malformed("PRC signed integer exceeds 32 bits".into())
+            })?;
+            raw |= shifted;
+            shift = shift.checked_add(8).ok_or_else(|| {
+                CodecError::Malformed("PRC signed integer exceeds 32 bits".into())
+            })?;
         }
         if shift > 0 && shift < 32 && (last & 0x80) != 0 {
-            raw |= !0_u32 << shift;
+            let sign_mask = (!0_u32)
+                .checked_shl(shift)
+                .ok_or_else(|| CodecError::Malformed("PRC signed integer shift overflow".into()))?;
+            raw |= sign_mask;
         }
         let signed = if (raw & 0x8000_0000) != 0 {
-            i64::from(raw) - (1_i64 << 32)
+            i64::from(raw)
+                .checked_sub(1_i64 << 32)
+                .ok_or_else(|| CodecError::Malformed("PRC signed integer overflow".into()))?
         } else {
             i64::from(raw)
         };

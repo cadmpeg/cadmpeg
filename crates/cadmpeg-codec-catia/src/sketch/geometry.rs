@@ -7,6 +7,8 @@
 //! projected elements lists them. The curves stay in sketch coordinates. A
 //! support chart does not place them.
 
+#![cfg_attr(not(test), deny(clippy::arithmetic_side_effects))]
+
 use std::collections::{HashMap, HashSet};
 
 use cadmpeg_core::decode::DecodeContext;

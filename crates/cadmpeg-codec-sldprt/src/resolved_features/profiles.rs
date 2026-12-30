@@ -306,6 +306,18 @@ impl ExactProfiles {
             .map(|held| held.1)
     }
 
+    /// The parts of a structural member in `span` of the lane `lane`, in stream order.
+    pub(crate) fn member_parts(
+        &self,
+        lane: &str,
+        span: &std::ops::Range<usize>,
+    ) -> &[(usize, crate::carchive::reader::MemberPart)] {
+        let parts = self.slice(lane, |walk| &walk.member_parts);
+        let [first, last] =
+            [span.start, span.end].map(|at| parts.partition_point(|part| part.0 < at));
+        parts.get(first..last).unwrap_or_default()
+    }
+
     pub(crate) fn lines(
         &self,
         lane: &str,
@@ -921,6 +933,17 @@ impl ExactProfiles {
         projections.get(index.ok()?)
     }
 
+    /// The one profile feature whose sketch the profile feature `name` reuses, in each of `lanes`
+    /// that states one.
+    pub(crate) fn reused_profile(&self, lanes: &[FeatureInputLane], name: &str) -> Option<&str> {
+        let stated = lanes.iter().flat_map(|lane| {
+            let reused = self.slice(&lane.id, |walk| &walk.reused_profiles).iter();
+            reused.filter(|(reuse, _)| reuse == name)
+        });
+        let bases = stated.map(|(_, base)| base.as_str());
+        sole::sole(bases.collect::<std::collections::BTreeSet<_>>())
+    }
+
     /// The sketch object that the profile feature `name` of the lane `lane` has in the earlier
     /// stream `config`.
     pub(crate) fn shared_sketch(
@@ -935,13 +958,17 @@ impl ExactProfiles {
         sole::sole_in(sketches, |sketch| sketch.index == Some(*index))
     }
 
-    /// The first record of each sketch object of the earlier stream `config` that profile features
-    /// of the lane `lane` have, with the name of the feature.
-    pub(crate) fn shared_sketch_owners(&self, lane: &str, config: &str) -> Vec<(usize, &str)> {
+    /// Each sketch object of the stream `config` that profile features of the lane `lane` name, with
+    /// the name of the feature.
+    pub(crate) fn shared_sketch_owners(
+        &self,
+        lane: &str,
+        config: &str,
+    ) -> Vec<(&crate::carchive::reader::WalkedSketch, &str)> {
         let shared = self.slice(lane, |walk| &walk.shared_sketches).iter();
         let owned = shared.filter_map(|(name, _)| {
             let sketch = self.shared_sketch(lane, config, name)?;
-            Some((sketch.records.first()?.0, name.as_str()))
+            Some((sketch, name.as_str()))
         });
         owned.collect()
     }

@@ -101,11 +101,12 @@ use crate::xt::policy::{
 use crate::xt::project::{
     annotate_node, bound_trim_range_solved, canonical_pcurve_trim_range, classify_body_kinds,
     copy_endpoint_witnesses, curve_tag, decoded_tolerance, emit_topology,
-    extend_endpoint_witnesses, extend_linear_pcurve_domains, finalize_point_topology,
-    move_trims_into_pcurve_domains, ordered_curve_candidates, ordered_surface_candidates,
-    retain_live_unknown_links, retain_unresolved_topology_carriers, surface_tag,
-    unknown_stream_record, ChainCutLoops, DerivedBodyKind, OffsetEmitter, TopologyBudgets,
-    TopologyLosses, TopologyProjection, TopologyStream, UnresolvedTopologyStream, XtProjectionHost,
+    extend_closed_pcurve_domains, extend_endpoint_witnesses, extend_linear_pcurve_domains,
+    finalize_point_topology, move_trims_into_pcurve_domains, ordered_curve_candidates,
+    ordered_surface_candidates, retain_live_unknown_links, retain_unresolved_topology_carriers,
+    surface_tag, unknown_stream_record, ChainCutLoops, DerivedBodyKind, OffsetEmitter,
+    TopologyBudgets, TopologyLosses, TopologyProjection, TopologyStream, UnresolvedTopologyStream,
+    XtProjectionHost,
 };
 use crate::xt::record::FixedLayout;
 use crate::xt::topology::{
@@ -3196,9 +3197,12 @@ fn settle_stream_carriers(
         pcurve_supports_by_xmt,
         trim_ranges,
     )?;
+    let (_closed_extended, closed_original_domains) =
+        extend_closed_pcurve_domains(ir, pcurves_by_xmt, pcurve_supports_by_xmt, trim_ranges);
     let (extended_pcurves, original_domains) =
         extend_linear_pcurve_domains(ir, pcurves_by_xmt, trim_ranges)?;
-    *extended_pcurve_domains = original_domains;
+    *extended_pcurve_domains = closed_original_domains;
+    extended_pcurve_domains.extend(original_domains);
     if extended_pcurves > 0 {
         native_facts.push(XtLoss::PcurveDomainExtended {
             stream: si,

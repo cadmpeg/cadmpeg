@@ -1,5 +1,6 @@
 // SPDX-License-Identifier: Apache-2.0
 //! ACIS text layouts with versioned base fields and geometry tails.
+#![cfg_attr(not(test), deny(clippy::arithmetic_side_effects))]
 
 use super::{take_slot, Cur, Prim, Slot, Token, TypedRecordFailure};
 use cadmpeg_core::decode::DecodeContext;
@@ -113,7 +114,8 @@ pub(super) fn type_record(
                 if head == "cone" && index == 5 && save_format < 106 {
                     continue;
                 }
-                if head == "cone" && save_format < 103 && index == slots.len() - 1 {
+                if head == "cone" && save_format < 103 && slots.len().checked_sub(1) == Some(index)
+                {
                     cur.push_token(out, Token::False);
                     continue;
                 }

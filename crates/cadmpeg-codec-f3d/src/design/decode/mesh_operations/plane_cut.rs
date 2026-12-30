@@ -1,3 +1,5 @@
+#![cfg_attr(not(test), deny(clippy::arithmetic_side_effects))]
+
 use super::{read_reference_slot, MeshOperationFraming, MeshOperationRecords, MeshReference};
 use crate::layout::mesh_operation_scope_prefix as prefix;
 use crate::layout::mesh_plane_cut_scope_prefix as cut;
@@ -100,6 +102,7 @@ pub(crate) fn read_scope(frame: View<'_>) -> MeshPlaneCutScope<'_> {
     };
     let mut cursor = frame;
     let result = (|| {
+        const MATRIX_LEN: usize = (cut::FILL_SELECTOR - cut::MATRIX) / 8;
         let at = frame
             .start()
             .checked_add(prefix::FLAG)
@@ -129,7 +132,7 @@ pub(crate) fn read_scope(frame: View<'_>) -> MeshPlaneCutScope<'_> {
             .u32_le()
             .ok_or(MeshOperationFraming("plane cut matrix count"))?;
         parsed.matrix_count = Some(count);
-        if usize::try_from(count).ok() != Some((cut::FILL_SELECTOR - cut::MATRIX) / 8) {
+        if usize::try_from(count).ok() != Some(MATRIX_LEN) {
             return Err(MeshOperationFraming("plane cut matrix count"));
         }
         for bits in &mut parsed.matrix {

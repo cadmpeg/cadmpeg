@@ -1,6 +1,8 @@
 // SPDX-License-Identifier: Apache-2.0
 //! Exact thicken and shell scope frames.
 
+#![cfg_attr(not(test), deny(clippy::arithmetic_side_effects))]
+
 use super::shared_frames::extrude_operation_at;
 use super::shared_frames::{exact_fixed_scalar, zero_run_end};
 use crate::design::decode::text::fixed_guid_end;
@@ -206,10 +208,12 @@ fn materialize_thicken_references(
     if !bytes.len().is_multiple_of(width) {
         return Ok(None);
     }
-    let Some(count) = View::over_retained(bytes).counted(
-        cadmpeg_core::decode::u64_from_index(bytes.len() / width),
-        width,
-    ) else {
+    let Some(element_count) = bytes.len().checked_div(width) else {
+        return Ok(None);
+    };
+    let Some(count) = View::over_retained(bytes)
+        .counted(cadmpeg_core::decode::u64_from_index(element_count), width)
+    else {
         return Ok(None);
     };
     let mut values = ctx.alloc_filled_bounded(count, 0u32, "F3D Thicken references")?;

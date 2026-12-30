@@ -2,6 +2,8 @@
 //! MFC `CString` text: a UTF-16LE marker, a prefixed length, and UTF-16LE
 //! code units.
 
+#![cfg_attr(not(test), deny(clippy::arithmetic_side_effects))]
+
 use cadmpeg_core::decode::{index_from_u32, utf16le, View};
 
 pub(crate) const MFC_UTF16_MARKER: [u8; 3] = [0xFF, 0xFE, 0xFF];

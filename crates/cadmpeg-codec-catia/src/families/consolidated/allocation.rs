@@ -1,6 +1,8 @@
 // SPDX-License-Identifier: Apache-2.0
 //! Source-scoped addresses of consolidated allocations.
 
+#![cfg_attr(not(test), deny(clippy::arithmetic_side_effects))]
+
 use std::collections::hash_map::Entry;
 use std::collections::{HashMap, HashSet};
 
@@ -60,9 +62,9 @@ impl<'a> AllocationJournal<'a> {
         for (index, record) in records.iter().enumerate() {
             let key = (record.source_index(), record.source_range().start);
             repeated.extend(claim(indices.entry(key), index).into_iter().flatten());
-            if index == 0 || !records_are_contiguous(&records[index - 1..=index]) {
-                let previous = index
-                    .checked_sub(1)
+            let previous_index = index.checked_sub(1);
+            if previous_index.is_none_or(|prev| !records_are_contiguous(&records[prev..=index])) {
+                let previous = previous_index
                     .map(|previous| &records[previous])
                     .filter(|previous| previous.source_index() == record.source_index());
                 let bridged_increment = backing.and_then(|(data, sources)| {

@@ -1,6 +1,8 @@
 // SPDX-License-Identifier: Apache-2.0
 //! The geometry that a source shape aspect groups (`catia.md` §7.3.1).
 
+#![cfg_attr(not(test), deny(clippy::arithmetic_side_effects))]
+
 use std::collections::{BTreeMap, HashSet};
 
 use cadmpeg_core::decode::DecodeContext;
@@ -37,7 +39,12 @@ impl Targets {
             CodecError::malformed("a CATIA shape aspect names an entity of another kind")
         })?;
         if self.stated.insert(key.to_owned()) {
-            self.unresolved += usize::from(target.unresolved_text().is_some());
+            self.unresolved = self
+                .unresolved
+                .checked_add(usize::from(target.unresolved_text().is_some()))
+                .ok_or_else(|| {
+                    CodecError::malformed("CATIA shape aspect unresolved target count overflow")
+                })?;
             self.found.push(target);
         }
         Ok(())

@@ -202,7 +202,7 @@ fn derived_parser_dispatches_malformed_v19_component_for_issue_reporting() {
     let parse_fn = super::parser(super::COMPONENT_TYPE, 19)
         .expect("v19 component type must dispatch for issue reporting");
     assert!(matches!(
-        parse_fn(&ctx, root, 19),
+        parse_fn.parse(&ctx, root, 19),
         Err(cadmpeg_core::CodecError::Malformed(_))
     ));
 }

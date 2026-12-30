@@ -1,6 +1,8 @@
 // SPDX-License-Identifier: Apache-2.0
 //! Name records and the generated-name attributes of the active body.
 
+#![cfg_attr(not(test), deny(clippy::arithmetic_side_effects))]
+
 use cadmpeg_ir::index::records::TopologyRecords;
 use std::collections::{HashMap, HashSet};
 
@@ -444,7 +446,10 @@ fn edge_name_prefix<'a>(
     let near = usize::try_from(cursor.u32(labels.near_count)?).map_err(|_| {
         CodecError::malformed(format!("Inventor {} near count is too large", labels.label))
     })?;
-    if near > cursor.remaining() / 9 {
+    if near
+        .checked_mul(9)
+        .is_none_or(|bytes| bytes > cursor.remaining())
+    {
         return Err(CodecError::malformed(format!(
             "Inventor {} near count exceeds the record",
             labels.label

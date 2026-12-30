@@ -1,5 +1,6 @@
 // SPDX-License-Identifier: Apache-2.0
 //! Direct edge operands in the stored input revision namespace.
+#![cfg_attr(not(test), deny(clippy::arithmetic_side_effects))]
 
 use std::collections::{HashMap, HashSet};
 
@@ -412,7 +413,9 @@ pub(crate) fn project(
             for (selected_source, edge, from_state) in samples {
                 revision_sources.insert((from_state, edge.owner), selected_source);
                 projected.push((from_state, edge.geometry.clone(), selected_source));
-                owners += 1;
+                owners = owners.checked_add(1).ok_or_else(|| {
+                    CodecError::malformed("Inventor historical edge owner count overflow")
+                })?;
                 edges.push(InputEdge {
                     selector: selected_source,
                     sample: edge.geometry.clone(),
@@ -426,7 +429,10 @@ pub(crate) fn project(
         if owners == 0 {
             continue;
         }
-        ctx.charge_entities(1 + owners, "project Inventor historical treatment edges")?;
+        let charge = 1_u64.checked_add(owners).ok_or_else(|| {
+            CodecError::malformed("Inventor historical edge entity charge overflow")
+        })?;
+        ctx.charge_entities(charge, "project Inventor historical treatment edges")?;
     }
     Ok(())
 }

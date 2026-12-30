@@ -1,6 +1,8 @@
 // SPDX-License-Identifier: Apache-2.0
 //! Decode `TSplines.BlobParts/*.tsm` Form control cages.
 
+#![cfg_attr(not(test), deny(clippy::arithmetic_side_effects))]
+
 use cadmpeg_core::decode::index_from_u32;
 use cadmpeg_core::text::write_separated;
 
@@ -383,7 +385,11 @@ fn agreed_radial_index(id: u64, slots: &[Option<u32>], live_count: usize) -> Opt
     (index < live_count && raw_slot == compact_index).then_some(raw_slot)
 }
 
-fn project_radial_pairs(pairs: &[[u64; 2]], slots: &[Option<u32>]) -> (Vec<[u32; 2]>, usize) {
+fn project_radial_pairs(
+    name: &str,
+    pairs: &[[u64; 2]],
+    slots: &[Option<u32>],
+) -> Result<(Vec<[u32; 2]>, usize), CodecError> {
     let live_count = slots.iter().flatten().count();
     let candidates: Vec<Option<[u32; 2]>> = pairs
         .iter()
@@ -397,46 +403,55 @@ fn project_radial_pairs(pairs: &[[u64; 2]], slots: &[Option<u32>]) -> (Vec<[u32;
     let unique_targets =
         cadmpeg_core::decode::unique_keys(candidates.iter().flatten().map(|pair| pair[1]));
     let mut resolved = Vec::new();
-    let mut unresolved = 0;
+    let mut unresolved = 0_usize;
     for pair in candidates {
         match pair {
             Some(pair) if unique_targets.contains(&pair[1]) => resolved.push(pair),
-            _ => unresolved += 1,
+            _ => {
+                unresolved = unresolved
+                    .checked_add(1)
+                    .ok_or_else(|| malformed(name, "radial pair unresolved count overflows"))?;
+            }
         }
     }
-    (resolved, unresolved)
+    Ok((resolved, unresolved))
 }
 
 fn mutual_radial_pairs(
+    name: &str,
     forward: Vec<[u32; 2]>,
     reverse: &[[u32; 2]],
     unresolved: &mut usize,
-) -> Vec<[u32; 2]> {
+) -> Result<Vec<[u32; 2]>, CodecError> {
     let forward_set: BTreeSet<_> = forward.iter().copied().collect();
     let reverse_set: BTreeSet<_> = reverse.iter().copied().collect();
-    *unresolved += reverse
+    let unmatched_reverse = reverse
         .iter()
         .filter(|[source, target]| !forward_set.contains(&[*target, *source]))
         .count();
-    forward
-        .into_iter()
-        .filter(|[source, target]| {
-            if reverse_set.contains(&[*target, *source]) {
-                true
-            } else {
-                *unresolved += 1;
-                false
-            }
-        })
-        .collect()
+    *unresolved = unresolved
+        .checked_add(unmatched_reverse)
+        .ok_or_else(|| malformed(name, "radial pair unresolved count overflows"))?;
+    let mut mutual = Vec::new();
+    for [source, target] in forward {
+        if reverse_set.contains(&[target, source]) {
+            mutual.push([source, target]);
+        } else {
+            *unresolved = unresolved
+                .checked_add(1)
+                .ok_or_else(|| malformed(name, "radial pair unresolved count overflows"))?;
+        }
+    }
+    Ok(mutual)
 }
 
 fn project_radial_maps(
+    name: &str,
     maps: &[SubdRadialSymmetryMap],
     faces: &[Option<u32>],
     edges: &[Option<u32>],
     vertices: &[Option<u32>],
-) -> ProjectedRadialPairs {
+) -> Result<ProjectedRadialPairs, CodecError> {
     let mut projected = ProjectedRadialPairs::default();
     let mut reverse_face = Vec::new();
     let mut reverse_edge = Vec::new();
@@ -447,8 +462,11 @@ fn project_radial_maps(
             SubdRadialMapSelector::Ff | SubdRadialMapSelector::Fr => faces,
             SubdRadialMapSelector::Vf | SubdRadialMapSelector::Vr => vertices,
         };
-        let (pairs, unresolved) = project_radial_pairs(&map.pairs, slots);
-        projected.unresolved += unresolved;
+        let (pairs, unresolved) = project_radial_pairs(name, &map.pairs, slots)?;
+        projected.unresolved = projected
+            .unresolved
+            .checked_add(unresolved)
+            .ok_or_else(|| malformed(name, "radial pair unresolved count overflows"))?;
         match map.selector {
             SubdRadialMapSelector::Ef => projected.edge = pairs,
             SubdRadialMapSelector::Ff => projected.face = pairs,
@@ -458,11 +476,25 @@ fn project_radial_maps(
             SubdRadialMapSelector::Vr => reverse_vertex = pairs,
         }
     }
-    projected.face = mutual_radial_pairs(projected.face, &reverse_face, &mut projected.unresolved);
-    projected.edge = mutual_radial_pairs(projected.edge, &reverse_edge, &mut projected.unresolved);
-    projected.vertex =
-        mutual_radial_pairs(projected.vertex, &reverse_vertex, &mut projected.unresolved);
-    projected
+    projected.face = mutual_radial_pairs(
+        name,
+        projected.face,
+        &reverse_face,
+        &mut projected.unresolved,
+    )?;
+    projected.edge = mutual_radial_pairs(
+        name,
+        projected.edge,
+        &reverse_edge,
+        &mut projected.unresolved,
+    )?;
+    projected.vertex = mutual_radial_pairs(
+        name,
+        projected.vertex,
+        &reverse_vertex,
+        &mut projected.unresolved,
+    )?;
+    Ok(projected)
 }
 
 fn parse_pairs<'a>(
@@ -474,7 +506,7 @@ fn parse_pairs<'a>(
     for value in fields {
         values.push(parse_int::<usize>(name, Some(value), record)?);
     }
-    if values.len() % 2 != 0 {
+    if values.len() & 1 != 0 {
         return Err(malformed(
             name,
             format_args!("{record} has an unpaired index"),
@@ -504,7 +536,7 @@ fn parse_radial_pairs<'a>(
             .map_err(|_| malformed(name, "invalid radial symmetry map index"))?;
         values.push(index);
     }
-    if values.len() % 2 != 0 {
+    if values.len() & 1 != 0 {
         return Err(malformed(name, "radial symmetry map has an unpaired index"));
     }
     Ok(values
@@ -678,10 +710,11 @@ fn build_fan(
         }
     }
     if let Some(gap) = gap {
-        let phantom_count = if fan.len() < 4 { 4 - fan.len() } else { 0 };
-
-        for _ in 0..phantom_count {
-            fan.insert(gap + 1, FanSlot::Phantom);
+        let insert_at = gap
+            .checked_add(1)
+            .ok_or_else(|| malformed(name, "vertex half-edge fan gap index overflows"))?;
+        while fan.len() < 4 {
+            fan.insert(insert_at, FanSlot::Phantom);
         }
     }
     Ok(fan)
@@ -764,9 +797,12 @@ fn build_secondary_layouts(
         ctx.alloc_filled(vertex_live.len(), 0usize, "f3d subd secondary-grip counts")?;
     for marker in grip_vertices {
         if let GripVertexMarker::Secondary(Some(vertex)) = marker {
-            *secondary_counts
+            let count = secondary_counts
                 .get_mut(*vertex)
-                .ok_or_else(|| malformed(name, "secondary grip vertex is out of range"))? += 1;
+                .ok_or_else(|| malformed(name, "secondary grip vertex is out of range"))?;
+            *count = count
+                .checked_add(1)
+                .ok_or_else(|| malformed(name, "secondary grip count overflows"))?;
         }
     }
 
@@ -799,12 +835,18 @@ fn build_secondary_layouts(
         let mut cursor = 0usize;
         let mut wedges = Vec::new();
         for (wedge, &spoke_count) in connectivity.spoke_lengths.iter().enumerate() {
+            let next_wedge = wedge
+                .checked_add(1)
+                .and_then(|next| next.checked_rem(connectivity.spoke_lengths.len()))
+                .ok_or_else(|| malformed(name, "derived-grip wedge index overflows"))?;
             let sector_count = spoke_count
-                .checked_mul(
-                    connectivity.spoke_lengths[(wedge + 1) % connectivity.spoke_lengths.len()],
-                )
+                .checked_mul(connectivity.spoke_lengths[next_wedge])
                 .ok_or_else(|| malformed(name, "derived-grip sector arity overflows"))?;
-            let slot = fan[(wedge + offset) % fan.len()];
+            let slot_index = wedge
+                .checked_add(offset)
+                .and_then(|next| next.checked_rem(fan.len()))
+                .ok_or_else(|| malformed(name, "derived-grip fan index overflows"))?;
+            let slot = fan[slot_index];
             let FanSlot::Slot { half_edge, face } = slot else {
                 if spoke_count != 0 {
                     return Err(malformed(
@@ -922,7 +964,7 @@ fn parse(ctx: &DecodeContext<'_>, name: &str, bytes: &[u8]) -> Result<ParsedCage
     let mut symmetry_blocks = Vec::new();
     let mut current_symmetry: Option<PartialSymmetryBlock> = None;
     let mut terminal_declarations = BTreeSet::new();
-    let mut unknown_record_kinds = BTreeMap::new();
+    let mut unknown_record_kinds = BTreeMap::<String, usize>::new();
     for line in text.lines().map(str::trim).filter(|line| !line.is_empty()) {
         let mut fields = line.split_ascii_whitespace();
         let record_kind = fields.next();
@@ -1100,8 +1142,14 @@ fn parse(ctx: &DecodeContext<'_>, name: &str, bytes: &[u8]) -> Result<ParsedCage
                     let grip_count = spoke_lengths.iter().enumerate().try_fold(
                         0usize,
                         |count, (wedge, &spoke_count)| {
+                            let next_wedge = wedge
+                                .checked_add(1)
+                                .and_then(|next| next.checked_rem(spoke_lengths.len()))
+                                .ok_or_else(|| {
+                                    malformed(name, "derived-grip wedge index overflows")
+                                })?;
                             let cross = spoke_count
-                                .checked_mul(spoke_lengths[(wedge + 1) % spoke_lengths.len()])
+                                .checked_mul(spoke_lengths[next_wedge])
                                 .ok_or_else(|| malformed(name, "derived-grip arity overflows"))?;
                             count
                                 .checked_add(spoke_count)
@@ -1290,7 +1338,9 @@ fn parse(ctx: &DecodeContext<'_>, name: &str, bytes: &[u8]) -> Result<ParsedCage
             }
             Some(kind) => {
                 if let Some(count) = unknown_record_kinds.get_mut(kind) {
-                    *count += 1;
+                    *count = count
+                        .checked_add(1)
+                        .ok_or_else(|| malformed(name, "unknown record count overflows"))?;
                 } else {
                     let key = kind.to_owned();
                     unknown_record_kinds.insert(key, 1);
@@ -1313,7 +1363,9 @@ fn parse(ctx: &DecodeContext<'_>, name: &str, bytes: &[u8]) -> Result<ParsedCage
             .all(|(value, edge)| value.get() == -1.0 || edge.is_some() && value.get() >= 0.0);
     if !edge_knot_records.is_empty() && !edge_user_knots_valid {
         if let Some(count) = unknown_record_kinds.get_mut("106ek") {
-            *count += edge_knot_records.len();
+            *count = count
+                .checked_add(edge_knot_records.len())
+                .ok_or_else(|| malformed(name, "unknown record count overflows"))?;
         } else {
             unknown_record_kinds.insert("106ek".to_owned(), edge_knot_records.len());
         }
@@ -1513,7 +1565,7 @@ fn parse(ctx: &DecodeContext<'_>, name: &str, bytes: &[u8]) -> Result<ParsedCage
     let edge_ir = compact(edge_roots.iter().map(Option::is_some))?;
     let face_ir = compact(face_roots.iter().map(Option::is_some))?;
     let mut symmetries = Vec::new();
-    let mut unresolved_radial_pairs = 0;
+    let mut unresolved_radial_pairs = 0_usize;
     for block in typed_symmetry_blocks {
         let plane = symmetry_plane(name, block.plane)?;
         let (kind, face_pairs, edge_pairs, vertex_pairs) = match block.kind {
@@ -1528,8 +1580,10 @@ fn parse(ctx: &DecodeContext<'_>, name: &str, bytes: &[u8]) -> Result<ParsedCage
                 sweep,
                 maps,
             } => {
-                let projected = project_radial_maps(&maps, &face_ir, &edge_ir, &vertex_ir);
-                unresolved_radial_pairs += projected.unresolved;
+                let projected = project_radial_maps(name, &maps, &face_ir, &edge_ir, &vertex_ir)?;
+                unresolved_radial_pairs = unresolved_radial_pairs
+                    .checked_add(projected.unresolved)
+                    .ok_or_else(|| malformed(name, "radial pair unresolved count overflows"))?;
                 (
                     SubdSymmetryKind::Radial(SubdRadialSymmetry {
                         radial_maps: maps,
@@ -1559,7 +1613,7 @@ fn parse(ctx: &DecodeContext<'_>, name: &str, bytes: &[u8]) -> Result<ParsedCage
     };
 
     let mut vertex_points = BTreeMap::new();
-    let mut weighted_vertices = 0;
+    let mut weighted_vertices = 0_usize;
     if grip_vertices.is_empty() {
         if grip_points.len() != vertex_live.len() {
             return Err(malformed(name, "positional grip vertex map is incomplete"));
@@ -1567,7 +1621,9 @@ fn parse(ctx: &DecodeContext<'_>, name: &str, bytes: &[u8]) -> Result<ParsedCage
         for (slot, point) in grip_points.iter().enumerate() {
             if let (true, Some(point)) = (vertex_live[slot], point) {
                 let vertex = vertex_of(slot)?;
-                weighted_vertices += usize::from(point.is_weighted());
+                weighted_vertices = weighted_vertices
+                    .checked_add(usize::from(point.is_weighted()))
+                    .ok_or_else(|| malformed(name, "weighted vertex count overflows"))?;
                 vertex_points.insert(vertex, point.point);
             }
         }
@@ -1580,7 +1636,9 @@ fn parse(ctx: &DecodeContext<'_>, name: &str, bytes: &[u8]) -> Result<ParsedCage
             if vertex_points.contains_key(&vertex) {
                 return Err(malformed(name, "primary grip vertex map is inconsistent"));
             }
-            weighted_vertices += usize::from(point.is_weighted());
+            weighted_vertices = weighted_vertices
+                .checked_add(usize::from(point.is_weighted()))
+                .ok_or_else(|| malformed(name, "weighted vertex count overflows"))?;
             vertex_points.insert(vertex, point.point);
         }
     }
@@ -1661,8 +1719,14 @@ fn parse(ctx: &DecodeContext<'_>, name: &str, bytes: &[u8]) -> Result<ParsedCage
             .flatten()
             .and_then(|edge| edge_vertices.get(index_from_u32(edge)))
             .ok_or_else(|| malformed(name, "crease edge is out of range"))?;
-        crease_incidence[index_from_u32(vertices[0])] += 1;
-        crease_incidence[index_from_u32(vertices[1])] += 1;
+        crease_incidence[index_from_u32(vertices[0])] = crease_incidence
+            [index_from_u32(vertices[0])]
+        .checked_add(1)
+        .ok_or_else(|| malformed(name, "crease incidence count overflows"))?;
+        crease_incidence[index_from_u32(vertices[1])] = crease_incidence
+            [index_from_u32(vertices[1])]
+        .checked_add(1)
+        .ok_or_else(|| malformed(name, "crease incidence count overflows"))?;
     }
     let corners = listed_vertices
         .iter()

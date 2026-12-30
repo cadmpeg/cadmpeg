@@ -2,6 +2,7 @@
 //! A formula as `FreeCAD`'s `ExpressionParser` reads it, and the kind of its
 //! result as `FreeCAD` computes it: the unit rules of its operators and
 //! functions over the kinds of the properties it references.
+#![cfg_attr(not(test), deny(clippy::arithmetic_side_effects))]
 
 use cadmpeg_ir::design::units::{Quantity, ValueKind};
 
@@ -209,6 +210,7 @@ pub(crate) trait Scope {
 pub(crate) fn parse(text: &str) -> Result<Node<'_>, Unparsed> {
     let lexemes = lex(text)?;
     let mut parser = Parser {
+        source: text,
         lexemes,
         at: 0,
         nesting: 0,
@@ -754,22 +756,24 @@ struct Lexeme<'a> {
 
 fn lex(text: &str) -> Result<Vec<Lexeme<'_>>, Unparsed> {
     let mut lexemes = Vec::new();
-    let mut at = 0;
-    while let Some(ch) = text[at..].chars().next() {
+    let mut at: usize = 0;
+    while let Some(ch) = text.get(at..).and_then(|rest| rest.chars().next()) {
         if ch.is_whitespace() {
-            at += ch.len_utf8();
+            at = at.checked_add(ch.len_utf8()).ok_or(Unparsed::Limit)?;
             continue;
         }
         if lexemes.len() == MAX_TOKENS {
             return Err(Unparsed::Limit);
         }
-        let (token, length) = lexeme(&text[at..]).ok_or(Unparsed::Syntax)?;
+        let (token, length) =
+            lexeme(text.get(at..).ok_or(Unparsed::Syntax)?).ok_or(Unparsed::Syntax)?;
+        let end = at.checked_add(length).ok_or(Unparsed::Limit)?;
         lexemes.push(Lexeme {
             token,
             start: at,
-            end: at + length,
+            end,
         });
-        at += length;
+        at = end;
     }
     Ok(lexemes)
 }
@@ -822,7 +826,12 @@ fn string(rest: &str) -> Option<usize> {
             '\\' => {
                 chars.next()?;
             }
-            '>' => return rest[at..].starts_with(">>").then_some(at + 2),
+            '>' => {
+                return rest
+                    .get(at..)
+                    .filter(|s| s.starts_with(">>"))
+                    .and_then(|_| at.checked_add(2))
+            }
             '\n' => return None,
             _ => {}
         }
@@ -860,17 +869,18 @@ fn cell_address(rest: &str) -> Option<usize> {
     if !(1..=2).contains(&letters) {
         return None;
     }
-    at += letters;
+    at = at.checked_add(letters)?;
     let dollar = bytes.get(at) == Some(&b'$');
     if !dollar && bytes.first() != Some(&b'$') {
         return None;
     }
-    at += usize::from(dollar);
-    let digits = bytes[at..]
+    at = at.checked_add(usize::from(dollar))?;
+    let digits = bytes
+        .get(at..)?
         .iter()
         .take_while(|byte| byte.is_ascii_digit())
         .count();
-    (digits > 0).then_some(at + digits)
+    (digits > 0).then(|| at.checked_add(digits)).flatten()
 }
 
 fn word(rest: &str) -> (Token<'_>, usize) {
@@ -886,7 +896,12 @@ fn word(rest: &str) -> (Token<'_>, usize) {
         let after = rest[run..].trim_start_matches([' ', '\t']);
         after
             .starts_with('(')
-            .then_some(rest.len() - after.len() + 1)
+            .then(|| {
+                rest.len()
+                    .checked_sub(after.len())
+                    .and_then(|n| n.checked_add(1))
+            })
+            .flatten()
     });
     let word = &rest[..identifier];
     let constant = math_constant(word).or(match word {
@@ -913,6 +928,7 @@ fn word(rest: &str) -> (Token<'_>, usize) {
 }
 
 struct Parser<'a> {
+    source: &'a str,
     lexemes: Vec<Lexeme<'a>>,
     at: usize,
     nesting: usize,
@@ -926,12 +942,16 @@ impl<'a> Parser<'a> {
 
     fn peek_at(&self, offset: usize) -> Option<&Token<'a>> {
         self.lexemes
-            .get(self.at + offset)
+            .get(self.at.checked_add(offset)?)
             .map(|lexeme| &lexeme.token)
     }
 
+    fn advance(&mut self, count: usize) {
+        self.at = self.at.checked_add(count).unwrap_or(self.lexemes.len());
+    }
+
     fn done(&self) -> bool {
-        self.at == self.lexemes.len()
+        self.at >= self.lexemes.len()
     }
 
     fn symbol(&self, expected: char) -> bool {
@@ -941,7 +961,7 @@ impl<'a> Parser<'a> {
     fn eat(&mut self, expected: char) -> bool {
         let found = self.symbol(expected);
         if found {
-            self.at += 1;
+            self.advance(1);
         }
         found
     }
@@ -970,9 +990,10 @@ impl<'a> Parser<'a> {
         if self.nesting == MAX_NESTING {
             return Err(Unparsed::Limit);
         }
-        self.nesting += 1;
+        let previous = self.nesting;
+        self.nesting = previous.checked_add(1).ok_or(Unparsed::Limit)?;
         let node = rule(self);
-        self.nesting -= 1;
+        self.nesting = previous;
         node
     }
 
@@ -999,16 +1020,17 @@ impl<'a> Parser<'a> {
         if level > 4 {
             return self.unary();
         }
-        let mut left = self.binary(level + 1)?;
+        let next_level = level.checked_add(1).ok_or(Unparsed::Limit)?;
+        let mut left = self.binary(next_level)?;
         loop {
             let op = match (level, self.peek()) {
                 (1, Some(Token::Compare(comparison))) => {
                     let comparison = *comparison;
-                    self.at += 1;
+                    self.advance(1);
                     left = Node::Compare {
                         comparison,
                         left: Box::new(left),
-                        right: Box::new(self.binary(level + 1)?),
+                        right: Box::new(self.binary(next_level)?),
                     };
                     continue;
                 }
@@ -1020,13 +1042,13 @@ impl<'a> Parser<'a> {
                 (4, Some(Token::Symbol('^'))) => Operator::Power,
                 _ => return Ok(left),
             };
-            self.at += 1;
+            self.advance(1);
             let right = match op {
                 Operator::Divide => match self.attempt(Self::unit_suffix) {
                     Some((unit, _)) => Node::Unit(unit),
-                    None => self.binary(level + 1)?,
+                    None => self.binary(next_level)?,
                 },
-                _ => self.binary(level + 1)?,
+                _ => self.binary(next_level)?,
             };
             left = Node::Binary {
                 op,
@@ -1039,11 +1061,11 @@ impl<'a> Parser<'a> {
     fn unary(&mut self) -> Result<Node<'a>, Unparsed> {
         match self.peek() {
             Some(Token::Minus) => {
-                self.at += 1;
+                self.advance(1);
                 Ok(Node::Negate(Box::new(self.nested(Self::unary)?)))
             }
             Some(Token::Symbol('+')) => {
-                self.at += 1;
+                self.advance(1);
                 Ok(Node::Plus(Box::new(self.nested(Self::unary)?)))
             }
             _ => self.primary(),
@@ -1054,27 +1076,27 @@ impl<'a> Parser<'a> {
         let token = self.peek().cloned().ok_or(Unparsed::Syntax)?;
         match token {
             Token::Number { text, .. } => {
-                self.at += 1;
+                self.advance(1);
                 Ok(self.number(text))
             }
             Token::Constant { name, value } => {
-                self.at += 1;
+                self.advance(1);
                 let unit = self.attempt(Self::unit_suffix).map(|(unit, _)| unit);
                 Ok(Node::Constant { name, value, unit })
             }
             Token::Text(quoted) if !matches!(self.peek_at(1), Some(Token::Symbol('.' | '#'))) => {
-                self.at += 1;
+                self.advance(1);
                 Ok(Node::Text(quoted))
             }
             Token::Text(_) | Token::Identifier(_) | Token::Cell(_) | Token::Symbol('.') => {
                 self.path()
             }
             Token::Function(name) => {
-                self.at += 1;
+                self.advance(1);
                 self.nested(|parser| parser.call(name))
             }
             Token::Symbol('(') => {
-                self.at += 1;
+                self.advance(1);
                 let inner = self.expression()?;
                 self.require(')')?;
                 Ok(Node::Group(Box::new(inner)))
@@ -1098,7 +1120,7 @@ impl<'a> Parser<'a> {
                 text: second,
                 unit: Some(unit.clone()),
             };
-            self.at += 2;
+            self.advance(2);
             return Node::Binary {
                 op: Operator::Add,
                 left: Box::new(first),
@@ -1125,26 +1147,30 @@ impl<'a> Parser<'a> {
     fn call(&mut self, name: &'a str) -> Result<Node<'a>, Unparsed> {
         let mut args = Vec::new();
         loop {
-            let range = self.lexemes.get(self.at..self.at + 3).and_then(|tokens| {
-                let [first, colon, last] = tokens else {
-                    return None;
-                };
-                let (
-                    Token::Identifier(from) | Token::Cell(from),
-                    Token::Symbol(':'),
-                    Token::Identifier(to) | Token::Cell(to),
-                ) = (&first.token, &colon.token, &last.token)
-                else {
-                    return None;
-                };
-                Some(CellRange {
-                    endpoints: [from, to],
-                    spans: [first.start..first.end, last.start..last.end],
-                })
-            });
+            let range = self
+                .at
+                .checked_add(3)
+                .and_then(|end| self.lexemes.get(self.at..end))
+                .and_then(|tokens| {
+                    let [first, colon, last] = tokens else {
+                        return None;
+                    };
+                    let (
+                        Token::Identifier(from) | Token::Cell(from),
+                        Token::Symbol(':'),
+                        Token::Identifier(to) | Token::Cell(to),
+                    ) = (&first.token, &colon.token, &last.token)
+                    else {
+                        return None;
+                    };
+                    Some(CellRange {
+                        endpoints: [from, to],
+                        spans: [first.start..first.end, last.start..last.end],
+                    })
+                });
             if let Some(range) = range {
                 args.push(Argument::Range(range));
-                self.at += 3;
+                self.advance(3);
             } else {
                 args.push(Argument::Value(self.expression()?));
             }
@@ -1173,15 +1199,13 @@ impl<'a> Parser<'a> {
                 if !matches!(self.peek(), Some(Token::Text(_) | Token::Identifier(_))) {
                     return Err(Unparsed::Syntax);
                 }
-                self.at += 2;
+                self.advance(2);
                 path.origin = Origin::Outside;
             }
             let label = matches!(self.peek(), Some(Token::Text(_)));
             self.object(&mut path)?;
-            let named = matches!(
-                self.peek_at(1),
-                Some(Token::Text(_) | Token::Identifier(_) | Token::Cell(_))
-            );
+            let named =
+                matches!(self.peek_at(1), Some(Token::Text(_))) || self.member_name_at(1).is_some();
             if label || path.origin == Origin::Outside || (self.symbol('.') && named) {
                 self.require('.')?;
                 self.sub_object(&mut path);
@@ -1189,8 +1213,8 @@ impl<'a> Parser<'a> {
             }
         }
         loop {
-            if self.symbol('.') && matches!(self.peek_at(1), Some(Token::Identifier(_))) {
-                self.at += 1;
+            if self.symbol('.') && self.member_name_at(1).is_some() {
+                self.advance(1);
                 path.components.push(self.id_or_cell()?);
             } else if self.eat('[') {
                 path.indexed = true;
@@ -1222,7 +1246,7 @@ impl<'a> Parser<'a> {
             Some(Token::Identifier(name) | Token::Cell(name)) => (*name).to_owned(),
             _ => return Err(Unparsed::Syntax),
         };
-        self.at += 1;
+        self.advance(1);
         path.components.push(name);
         Ok(())
     }
@@ -1231,20 +1255,32 @@ impl<'a> Parser<'a> {
         if matches!(self.peek(), Some(Token::Text(_)))
             && matches!(self.peek_at(1), Some(Token::Symbol('.')))
         {
-            self.at += 2;
+            self.advance(2);
             path.origin = Origin::Outside;
         }
     }
 
-    fn id_or_cell(&mut self) -> Result<String, Unparsed> {
-        match self.peek() {
-            Some(Token::Identifier(name) | Token::Cell(name)) => {
-                let name = (*name).to_owned();
-                self.at += 1;
-                Ok(name)
+    fn member_name_at(&self, offset: usize) -> Option<&'a str> {
+        let at = self.at.checked_add(offset)?;
+        let lexeme = self.lexemes.get(at)?;
+        match &lexeme.token {
+            Token::Identifier(name) | Token::Cell(name) => Some(*name),
+            Token::Constant { name, .. } => Some(*name),
+            Token::Unit(_) => {
+                let name = self.source.get(lexeme.start..lexeme.end)?;
+                name.chars()
+                    .next()
+                    .is_some_and(|ch| ch.is_alphabetic() || ch == '_')
+                    .then_some(name)
             }
-            _ => Err(Unparsed::Syntax),
+            _ => None,
         }
+    }
+
+    fn id_or_cell(&mut self) -> Result<String, Unparsed> {
+        let name = self.member_name_at(0).ok_or(Unparsed::Syntax)?.to_owned();
+        self.advance(1);
+        Ok(name)
     }
 }
 
@@ -1255,13 +1291,13 @@ impl UnitCursor for Parser<'_> {
             Token::UsUnit(unit) => (unit.clone(), true),
             _ => return None,
         };
-        self.at += 1;
+        self.advance(1);
         Some(result)
     }
 
     fn eat(&mut self, ch: char) -> bool {
         if ch == '-' && matches!(self.peek(), Some(Token::Minus)) {
-            self.at += 1;
+            self.advance(1);
             return true;
         }
         Self::eat(self, ch)
@@ -1276,7 +1312,7 @@ impl UnitCursor for Parser<'_> {
             return None;
         };
         let power = *power;
-        self.at += 1;
+        self.advance(1);
         Some(power)
     }
 

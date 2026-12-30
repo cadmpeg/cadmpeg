@@ -4,6 +4,7 @@
 //! class identifier. Edge and face picks carry their stored analytic geometry.
 //!
 //! Stored lengths are metres; the design states millimetres.
+#![cfg_attr(not(test), deny(clippy::arithmetic_side_effects))]
 
 use std::collections::{BTreeMap, BTreeSet};
 
@@ -82,7 +83,12 @@ pub(crate) struct EdgeLine {
 
 impl EdgeLine {
     pub(crate) fn end(&self) -> Vector3 {
-        self.start + self.direction.scale(self.length)
+        let offset = self.direction.scale(self.length);
+        Vector3::new(
+            self.start.x + offset.x,
+            self.start.y + offset.y,
+            self.start.z + offset.z,
+        )
     }
 }
 
@@ -93,7 +99,7 @@ fn geometry_records(bytes: &[u8]) -> impl Iterator<Item = usize> + '_ {
         .windows(GEOMETRY_TAIL.len())
         .enumerate()
         .filter(|(_, window)| *window == GEOMETRY_TAIL)
-        .map(|(at, _)| at + GEOMETRY_TAIL.len())
+        .map_while(|(at, _)| at.checked_add(GEOMETRY_TAIL.len()))
 }
 
 fn geometry_at(bytes: &[u8]) -> Option<usize> {
@@ -125,16 +131,30 @@ pub(crate) fn listed_faces(bytes: &[u8]) -> Option<usize> {
     (count == stated).then_some(count)
 }
 
+const EXTENDED_HEADER_FLAG: u32 = 0x8000_0000;
+const EXTENDED_HEADER_SHIFT: usize = 4;
+
 /// The body identifier (§12.1) of the whole body that a proxy picks. `None`
-/// where the proxy picks another entity or names a face (§7.6).
+/// where the proxy picks another entity or names a face (§7.6). Handles the
+/// four-byte extended header shift when bit `0x80000000` is set in the
+/// offset-8 flags word.
 pub(crate) fn picked_body(bytes: &[u8]) -> Option<u32> {
-    if bytes.get(topology_proxy::MARKER) != Some(&topology_proxy::MARKER_VALUE)
-        || bytes.get(topology_proxy::ENTITY_KIND) != Some(&ENTITY_BODY)
-        || View::u32_le_at(bytes, topology_proxy::FACE_NAME_COUNT)? != 0
+    let shift = if View::u32_le_at(bytes, 8)? & EXTENDED_HEADER_FLAG != 0 {
+        EXTENDED_HEADER_SHIFT
+    } else {
+        0
+    };
+    let marker = topology_proxy::MARKER.checked_add(shift)?;
+    let kind = topology_proxy::ENTITY_KIND.checked_add(shift)?;
+    let face_count = topology_proxy::FACE_NAME_COUNT.checked_add(shift)?;
+    let body_key = topology_proxy::BODY_KEY.checked_add(shift)?;
+    if bytes.get(marker) != Some(&topology_proxy::MARKER_VALUE)
+        || bytes.get(kind) != Some(&ENTITY_BODY)
+        || View::u32_le_at(bytes, face_count)? != 0
     {
         return None;
     }
-    View::u32_le_at(bytes, topology_proxy::BODY_KEY)
+    View::u32_le_at(bytes, body_key)
 }
 
 /// The offset of the geometry record of an object that holds only one.
@@ -189,7 +209,7 @@ pub(crate) fn holds_one_record(bytes: &[u8]) -> bool {
 /// Whether a proxy selects one edge and holds each record that it states.
 pub(crate) fn selects_one_edge(proxy: &Object<'_>) -> bool {
     let (picks, unread, count_matches) = edge_picks(proxy);
-    count_matches && picks.len() + unread.len() == 1
+    count_matches && picks.len().checked_add(unread.len()) == Some(1)
 }
 
 fn vector(bytes: &[u8], at: usize) -> Option<Vector3> {
@@ -299,7 +319,14 @@ fn edge_witness(bytes: &[u8], at: usize) -> Option<Witness> {
     let endpoints = match angles {
         Some((start, end)) => {
             let axis = *curve.frame().axis();
-            let at = |angle| FinitePoint3::new(origin + Turn::new(axis, angle).vector(radial));
+            let at = |angle| {
+                let offset = Turn::new(axis, angle).vector(radial);
+                FinitePoint3::new(Point3::new(
+                    origin.x + offset.x,
+                    origin.y + offset.y,
+                    origin.z + offset.z,
+                ))
+            };
             Some([at(start)?, at(end)?])
         }
         None => None,
@@ -388,7 +415,7 @@ fn spline_edge_witness(bytes: &[u8], at: usize) -> Option<Witness> {
         POLE,
     )?;
     let coordinates = finite_reals(poles)?;
-    let count = poles.len() / POLE;
+    let count = poles.len().checked_div(POLE)?;
     if View::u32_le_at(bytes, flag_at)? != 0 {
         return None;
     }
@@ -626,15 +653,15 @@ pub(crate) fn counted_name_ends<'a>(
     bytes
         .windows(name.len())
         .enumerate()
-        .filter_map(move |(at, value)| {
-            (value == name
+        .filter(move |&(at, value)| {
+            value == name
                 && at
                     .checked_sub(4)
                     .and_then(|start| View::u32_le_at(bytes, start))
                     .and_then(|count| usize::try_from(count).ok())
-                    == Some(name.len()))
-            .then_some(at.checked_add(name.len())?)
+                    == Some(name.len())
         })
+        .map_while(move |(at, _)| at.checked_add(name.len()))
 }
 
 pub(crate) fn counted_name_end(bytes: &[u8], name: &[u8]) -> Option<usize> {

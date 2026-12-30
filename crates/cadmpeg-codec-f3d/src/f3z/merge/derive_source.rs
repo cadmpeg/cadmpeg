@@ -46,7 +46,7 @@ pub(crate) fn charge_insertion_frames(
         (tables, superseded),
         &mut unused,
     )?;
-    frames.charge(&ir.model, &before, &posed, losses);
+    frames.charge(&ir.model, &before, &posed, losses)?;
     ir.model.occurrences = occurrences;
     if let Some(native) = ir.native.own_get_mut(token) {
         for (name, records) in POSED_ARENAS.into_iter().zip(arenas) {

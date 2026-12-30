@@ -1,6 +1,8 @@
 // SPDX-License-Identifier: Apache-2.0
 //! Project dimension constraint relations.
 
+#![cfg_attr(not(test), deny(clippy::arithmetic_side_effects))]
+
 use crate::design::constraints::scalar_close;
 use crate::design::curve_offset::{
     curve_offset, line_or_arc_offset, offset_of_pairs, parallel_line_offset, CurveOffset, Round,
@@ -756,9 +758,10 @@ fn repeated_measure_members(
         Definition::RepeatedDistance { measurements, .. } => {
             Some(MeasuredMembers::Pairs(measurements.len()))
         }
-        Definition::ParallelLineSetDistance { first, second, .. } => {
-            Some(MeasuredMembers::CarrierLines(first.len() + second.len()))
-        }
+        Definition::ParallelLineSetDistance { first, second, .. } => first
+            .len()
+            .checked_add(second.len())
+            .map(MeasuredMembers::CarrierLines),
         _ => None,
     }
 }
@@ -2600,10 +2603,10 @@ fn text_style(bytes: &[u8], parameter: &DesignParameter) -> Option<u8> {
         TANGENT_DIMENSION_KIND if is_tangent_measurement(bytes) => tangent_measurement::LEN,
         _ => return None,
     };
-    let style = *bytes.get(at + text_frame::STYLE_BYTE)?;
+    let style = *bytes.get(at.checked_add(text_frame::STYLE_BYTE)?)?;
     (style <= DRIVEN_TEXT_STYLE
-        && matches!(bytes.get(at + text_frame::MARKER), Some(0 | 1))
-        && bytes.get(at + text_frame::ZERO_BYTE) == Some(&0))
+        && matches!(bytes.get(at.checked_add(text_frame::MARKER)?), Some(0 | 1))
+        && bytes.get(at.checked_add(text_frame::ZERO_BYTE)?) == Some(&0))
     .then_some(style)
 }
 
@@ -2783,7 +2786,12 @@ fn tangent_side(
                 ..
             },
         ) => {
-            let distance = (first_center - second_center).norm();
+            let distance = Vector3::new(
+                first_center.x - second_center.x,
+                first_center.y - second_center.y,
+                first_center.z - second_center.z,
+            )
+            .norm();
             let sum = first_radius + second_radius;
             let difference = (first_radius - second_radius).abs();
             if distance <= difference {
@@ -3082,25 +3090,18 @@ fn concentric_circle_dimension_definition(
         .collect::<Vec<_>>();
     let mut pairs = Vec::new();
     let mut paired_entities = HashSet::new();
-    for first in 0..circles.len() {
-        for second in first + 1..circles.len() {
-            if !concentric_circle_separation(
-                circles[first],
-                circles[second],
-                evaluated_mm,
-                linear_tolerance,
-            ) {
-                continue;
-            }
-            let first_id = circles[first].id();
-            let second_id = circles[second].id();
-            if paired_entities.contains(first_id) || paired_entities.contains(second_id) {
-                return None;
-            }
-            paired_entities.insert(first_id);
-            paired_entities.insert(second_id);
-            pairs.push((circles[first], circles[second]));
+    for (first, second) in measure::unordered_pairs(circles.iter().copied()) {
+        if !concentric_circle_separation(first, second, evaluated_mm, linear_tolerance) {
+            continue;
         }
+        let first_id = first.id();
+        let second_id = second.id();
+        if paired_entities.contains(first_id) || paired_entities.contains(second_id) {
+            return None;
+        }
+        paired_entities.insert(first_id);
+        paired_entities.insert(second_id);
+        pairs.push((first, second));
     }
     match pairs.as_slice() {
         [] => None,
@@ -3291,10 +3292,19 @@ fn unique_point_class_dimension_definition(
     let places = measure::places(sketch_shapes(entities, sketch).points, linear_tolerance);
     let (first, second) = sole(measure::unordered_pairs(places.iter()).filter(
         |(first, second)| {
-            linear_measurement_matches((second.1 - first.1).norm(), expected, linear_tolerance)
+            let across = Vector3::new(
+                second.1.x - first.1.x,
+                second.1.y - first.1.y,
+                second.1.z - first.1.z,
+            );
+            linear_measurement_matches(across.norm(), expected, linear_tolerance)
         },
     ))?;
-    let across = second.1 - first.1;
+    let across = Vector3::new(
+        second.1.x - first.1.x,
+        second.1.y - first.1.y,
+        second.1.z - first.1.z,
+    );
     let tolerance = measure::length_tolerance(across.norm().max(expected.abs()), linear_tolerance);
     let first = SketchLocus::Entity(first.0.clone());
     let second = SketchLocus::Entity(second.0.clone());
@@ -3536,11 +3546,11 @@ pub(crate) fn bind_offset_dimension_parameters(
             removed.insert(dimension_index);
         }
     }
-    let mut index = 0usize;
+    let mut indices = 0..constraints.len();
     constraints.retain(|_| {
-        let keep = !removed.contains(&index);
-        index += 1;
-        keep
+        indices
+            .next()
+            .is_some_and(|index| !removed.contains(&index))
     });
 }
 
@@ -4188,9 +4198,10 @@ fn repeated_spatial_measure_members(
         Definition::RepeatedParallelLineDistance { pairs, .. } => {
             Some(MeasuredMembers::Pairs(pairs.len()))
         }
-        Definition::ParallelLineSetDistance { first, second, .. } => {
-            Some(MeasuredMembers::CarrierLines(first.len() + second.len()))
-        }
+        Definition::ParallelLineSetDistance { first, second, .. } => first
+            .len()
+            .checked_add(second.len())
+            .map(MeasuredMembers::CarrierLines),
         _ => None,
     }
 }
@@ -4494,9 +4505,13 @@ fn owner_scoped_spatial_repeated_profile_line_distance_definition(
         if profile.boundary.len() < 4 {
             continue;
         }
-        for index in 0..profile.boundary.len() {
-            let first_id = &profile.boundary[index].entity;
-            let second_id = &profile.boundary[(index + 2) % profile.boundary.len()].entity;
+        for (first_member, second_member) in profile
+            .boundary
+            .iter()
+            .zip(profile.boundary.iter().cycle().skip(2))
+        {
+            let first_id = &first_member.entity;
+            let second_id = &second_member.entity;
             let key = if first_id < second_id {
                 (first_id, second_id)
             } else {
@@ -4584,9 +4599,9 @@ fn spatial_reflection_symmetry(
     if owners.next().is_some() {
         return None;
     }
-    if !operand_role(owner).is_some_and(|role| {
+    if operand_role(owner).is_none_or(|role| {
         cadmpeg_f3d_native::records::sketch_relations::constraint_kinds_iter(u64::from(role))
-            .any(|kind| kind == SketchConstraintKind::Symmetry)
+            .all(|kind| kind != SketchConstraintKind::Symmetry)
     }) {
         return None;
     }
@@ -4613,14 +4628,13 @@ fn spatial_reflection_symmetry(
         return None;
     }
     let mut points = [None; 2];
-    let mut point_count = 0;
+    let mut point_slots = points.iter_mut();
     let mut axis = None;
     for entity in entities {
         match entity.geometry {
             SpatialSketchGeometry::Point { position } => {
-                let slot = points.get_mut(point_count)?;
+                let slot = point_slots.next()?;
                 *slot = Some((entity, position.get()));
-                point_count += 1;
             }
             SpatialSketchGeometry::Line { start, end } if axis.is_none() => {
                 axis = Some((entity, start.get(), end.get()));
@@ -4680,8 +4694,7 @@ fn spatial_counted_offset_dimension_definition(
         .take_while(|operand| operand_field(operand) == Some("locus"))
         .count();
     let loci = &operands[..owner_position];
-    let owner = operands.get(owner_position)?;
-    let returns = operands.get(owner_position + 1..)?;
+    let (owner, returns) = operands.get(owner_position..)?.split_first()?;
     if operand_field(owner) != Some("owner")
         || owner.native_kind != "record"
         || operand_role(owner) != Some(0)
@@ -4701,7 +4714,7 @@ fn spatial_counted_offset_dimension_definition(
         .iter()
         .position(|operand| operand_role(operand) == Some(0))?;
     if source_count == 0
-        || source_count * 2 != loci.len()
+        || source_count.checked_mul(2_usize) != Some(loci.len())
         || loci[..source_count]
             .iter()
             .any(|operand| operand_role(operand) == Some(0))
@@ -5294,7 +5307,7 @@ fn curve_measures(geometry: &SketchGeometry) -> Vec<f64> {
             radius, start, end, ..
         }) => {
             let radius = radius.get();
-            let sweep = (end.get() - start.get()).rem_euclid(TAU);
+            let sweep = f64::rem_euclid(end.get() - start.get(), TAU);
             vec![
                 radius,
                 2.0 * radius * (sweep / 2.0).sin().abs(),
@@ -6093,7 +6106,10 @@ fn angular_frame_sweep(
 ) -> Option<crate::design::sketches::AngleSweep> {
     let [first, second] = [lines[0].straight()?, lines[1].straight()?];
     let position = |at: usize| {
-        let position = Point2::new(View::f64_le_at(bytes, at)?, View::f64_le_at(bytes, at + 8)?);
+        let position = Point2::new(
+            View::f64_le_at(bytes, at)?,
+            View::f64_le_at(bytes, at.checked_add(8_usize)?)?,
+        );
         position
             .is_finite()
             .then(|| Vector3::new(position.u, position.v, 0.0))
@@ -6307,29 +6323,24 @@ fn recipe_linear_dimension_candidates(
         ends.into_iter().any(|end| points_close(position, end, 0.0))
     };
     let mut candidates = Vec::new();
-    for first in 0..points.len() {
-        for second in first + 1..points.len() {
-            let subsumed_by_line_pair =
-                line_pairs
-                    .iter()
-                    .any(|((_, first_line), (_, second_line))| {
-                        (at_an_end(points[first].1, *first_line)
-                            && at_an_end(points[second].1, *second_line))
-                            || (at_an_end(points[first].1, *second_line)
-                                && at_an_end(points[second].1, *first_line))
-                    });
-            if subsumed_by_line_pair {
-                continue;
-            }
-            if let Some(definition) = directional_point_dimension(
-                &[points[first].0, points[second].0],
-                evaluated_mm,
-                parameter.clone(),
-                0.0,
-                None,
-            ) {
-                candidates.push(definition);
-            }
+    for (first, second) in measure::unordered_pairs(points.iter().copied()) {
+        let subsumed_by_line_pair = line_pairs
+            .iter()
+            .any(|((_, first_line), (_, second_line))| {
+                (at_an_end(first.1, *first_line) && at_an_end(second.1, *second_line))
+                    || (at_an_end(first.1, *second_line) && at_an_end(second.1, *first_line))
+            });
+        if subsumed_by_line_pair {
+            continue;
+        }
+        if let Some(definition) = directional_point_dimension(
+            &[first.0, second.0],
+            evaluated_mm,
+            parameter.clone(),
+            0.0,
+            None,
+        ) {
+            candidates.push(definition);
         }
     }
     for ((first, _), (second, _)) in line_pairs {
@@ -6919,7 +6930,7 @@ fn exact_counted_offset(
     if loci.len() != entities.len() || loci.len() < 2 || !loci.len().is_multiple_of(2) {
         return None;
     }
-    let source_count = loci.len() / 2;
+    let source_count = loci.len().checked_div(2_usize)?;
     let role_partition = loci[..source_count].iter().all(|locus| locus.role != 0)
         && loci[source_count..].iter().all(|locus| locus.role == 0);
     let identity_partition = loci.iter().all(|locus| locus.role != 0)
@@ -7083,7 +7094,7 @@ pub(super) fn exact_offset_constraint(
 fn grouped_offset_pairs<'a>(
     members: &[(u64, &'a crate::design::sketches::SketchEntity)],
 ) -> Option<Vec<[&'a crate::design::sketches::SketchEntity; 2]>> {
-    let (sources, results) = members.split_at(members.len() / 2);
+    let (sources, results) = members.split_at(members.len().checked_div(2_usize)?);
     (sources.len() > 1
         && sources.iter().all(|(secondary, _)| *secondary == 0)
         && results.iter().all(|(secondary, _)| *secondary != 0))
@@ -7158,7 +7169,12 @@ fn reflected_carriers_match(
             };
             angle_matches(reflected, target, 0.0, 0.0)
                 && reflected_ends.into_iter().all(|point| {
-                    let projected = target.through + target.direction.scale(target.along(point));
+                    let offset = target.direction.scale(target.along(point));
+                    let projected = Vector3::new(
+                        target.through.x + offset.x,
+                        target.through.y + offset.y,
+                        target.through.z + offset.z,
+                    );
                     let projected = Point2::new(projected.x, projected.y);
                     projected.is_finite()
                         && points_close(Point2::new(point.x, point.y), projected, 0.0)

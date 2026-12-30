@@ -8,6 +8,8 @@
 //! neutral B-rep of the member's exact-geometry stream (§8) when that stream
 //! decodes, and the member's tessellations and appearances.
 
+#![cfg_attr(not(test), deny(clippy::arithmetic_side_effects))]
+
 use std::collections::BTreeMap;
 
 use cadmpeg_core::decode::{ArenaClass, DecodeContext, View};
@@ -179,7 +181,7 @@ fn decode_model(
                 None => part,
             });
         }
-        residue.absorb(name, &geometry.residue);
+        residue.absorb(name, &geometry.residue)?;
         let exact = if geometry.has_exact {
             let member = MemberView { name, view: member };
             exact_geometry(
@@ -264,7 +266,7 @@ fn exact_geometry(
     if streams.len() > 1 {
         let count = streams.len();
         for stream in streams {
-            let mut part = crate::ol::stream_part(name, member.view, stream.stored);
+            let mut part = crate::ol::stream_part(name, member.view, stream.stored)?;
             if let Some(owner) = owner {
                 part = part.contained_in(owner.clone());
             }
@@ -314,7 +316,7 @@ fn exact_geometry(
             Ok(bodies)
         }
         Err(error) => {
-            let mut part = crate::ol::stream_part(name, member.view, stored.stored);
+            let mut part = crate::ol::stream_part(name, member.view, stored.stored)?;
             if let Some(owner) = owner {
                 part = part.contained_in(owner.clone());
             }

@@ -1,6 +1,8 @@
 // SPDX-License-Identifier: Apache-2.0
 //! Preserve cap-envelope bodies whose chart and scalar roles are unresolved.
 
+#![cfg_attr(not(test), deny(clippy::arithmetic_side_effects))]
+
 use std::collections::BTreeSet;
 
 use cadmpeg_core::decode::DecodeContext;
@@ -45,7 +47,9 @@ fn signed_companion_origin(record: &SurfaceParameterRecord) -> Option<Positional
         if bytes[0] != 0xe3 || !support_images.iter().any(|image| bytes[1..] == *image) {
             continue;
         }
-        let mut cursor = offset + 8;
+        let Some(mut cursor) = offset.checked_add(8) else {
+            continue;
+        };
         if body.get(cursor) != Some(&0x41) {
             continue;
         }
@@ -102,19 +106,19 @@ fn complete_cap_envelope_body(body: &[u8]) -> Option<()> {
         return Some(());
     }
     (body.get(cursor) == Some(&0xe3)).then_some(())?;
-    cursor += 1;
+    cursor = cursor.checked_add(1)?;
     let support = body.get(cursor..cursor.checked_add(7)?)?;
     CAP_SUPPORT_IMAGES
         .contains(&support.try_into().ok()?)
         .then_some(())?;
-    cursor += support.len();
+    cursor = cursor.checked_add(support.len())?;
     for field in 0..4 {
         if field == 0 && body.get(cursor) == Some(&0x0d) {
-            cursor += 1;
+            cursor = cursor.checked_add(1)?;
         } else if field == 1 && body.get(cursor..cursor.checked_add(3)?) == Some(&[0, 4, 0xdc]) {
-            cursor += 3;
+            cursor = cursor.checked_add(3)?;
         } else if field == 3 && body.get(cursor..) == Some(&[0x18]) {
-            cursor += 1;
+            cursor = cursor.checked_add(1)?;
         } else {
             cursor = next_scalar(cursor)?;
         }

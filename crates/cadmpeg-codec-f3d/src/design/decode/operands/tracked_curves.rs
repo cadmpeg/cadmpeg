@@ -1,5 +1,6 @@
 // SPDX-License-Identifier: Apache-2.0
 //! Read the Sketch curves that the tracked-results table of an Extrude names.
+#![cfg_attr(not(test), deny(clippy::arithmetic_side_effects))]
 
 use crate::container::ContainerScan;
 use crate::design::decode::meta::metadata_for_bulk_stream;
@@ -75,7 +76,7 @@ impl<'a> Records<'a> {
         (table.take(10)? == [0; 10]).then_some(())?;
         let count = table.u32_le()?;
         let count = table
-            .counted(u64::from(count), REFERENCE_LENGTHS[0] + 8)?
+            .counted(u64::from(count), REFERENCE_LENGTHS[0].checked_add(8_usize)?)?
             .get();
         let mut curves = Vec::new();
         for _ in 0..count {

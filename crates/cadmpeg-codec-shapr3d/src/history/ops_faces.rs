@@ -2,6 +2,7 @@
 //! Face, edge, shell, and construction-plane history operation readers:
 //! `OffsetFace`, `Fillet`, `Chamfer`, `Shell`, `CreateCGPlaneWithFaceOffset`,
 //! and `CreateCGPlaneWithMidPlane`.
+#![cfg_attr(not(test), deny(clippy::arithmetic_side_effects))]
 
 use cadmpeg_ir::design::construction::{
     Construction, ConstructionInput, InputReference, InputRole, PlaneValue, Relation,
@@ -106,7 +107,14 @@ pub(crate) fn read_offset_face(ctx: &mut HistoryContext<'_>, step: &StepNode) ->
                         }
                     }
                     _ => {
-                        ref_unresolved += 1;
+                        let Some(next) = ref_unresolved.checked_add(1) else {
+                            return emit_native_step(
+                                ctx,
+                                step,
+                                "unresolved reference count overflow",
+                            );
+                        };
+                        ref_unresolved = next;
                         entries.push(NativeOption::text(format!("name:{ref_id}")));
                     }
                 }
@@ -312,14 +320,17 @@ pub(crate) fn read_chamfer(ctx: &mut HistoryContext<'_>, step: &StepNode) -> Ste
 
     let (edges, unresolved_edges) = ctx.select(&edge_ids, TargetKind::Edge);
     let mut unresolved_total = unresolved_edges;
-    let reference = ctx
-        .param_literal(step, 1)
-        .and_then(TypedValue::as_name_id)
-        .map(|ref_id| {
+    let reference = match ctx.param_literal(step, 1).and_then(TypedValue::as_name_id) {
+        Some(ref_id) => {
             let (sel, u) = ctx.select(&[ref_id], TargetKind::Face);
-            unresolved_total += u;
-            sel
-        });
+            let Some(next) = unresolved_total.checked_add(u) else {
+                return emit_native_step(ctx, step, "unresolved reference count overflow");
+            };
+            unresolved_total = next;
+            Some(sel)
+        }
+        None => None,
+    };
 
     let mut native_options = NativeOptions::new();
     if let Some(ref2_id) = ctx.param_literal(step, 2).and_then(TypedValue::as_name_id) {
@@ -334,7 +345,10 @@ pub(crate) fn read_chamfer(ctx: &mut HistoryContext<'_>, step: &StepNode) -> Ste
                     .collect(),
             ),
             _ => {
-                unresolved_total += 1;
+                let Some(next) = unresolved_total.checked_add(1) else {
+                    return emit_native_step(ctx, step, "unresolved reference count overflow");
+                };
+                unresolved_total = next;
                 NativeOption::text(format!("name:{ref2_id}"))
             }
         };

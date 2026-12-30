@@ -5,6 +5,8 @@
 //! persistent selection identities, the profile selection, and the tracked
 //! results of the side faces and the body.
 
+#![cfg_attr(not(test), deny(clippy::arithmetic_side_effects))]
+
 use cadmpeg_core::CodecError;
 
 use super::super::base_feature::{
@@ -35,6 +37,7 @@ const HOLE_SENSE: u32 = u32::MAX;
 /// profile selection's is the next (f3d.md §3.1, "Persistent selection
 /// identities": consecutive).
 pub(super) const FIRST_SELECTION_IDENTITY: u64 = 4;
+pub(super) const SECOND_SELECTION_IDENTITY: u64 = FIRST_SELECTION_IDENTITY + 1;
 const FIRST_SIDE_KEY: u64 = 3;
 
 pub(super) fn open_curve_entry(regions: u32) -> String {
@@ -75,8 +78,7 @@ pub(super) struct SweptTopology {
 
 impl SweptTopology {
     pub(super) fn owners(&self, sort: bool) -> Vec<u32> {
-        let mut owners =
-            Vec::with_capacity(self.selections.len() * 2 + self.param_owners.len() + 2);
+        let mut owners = Vec::new();
         for &(group, selection) in &self.selections {
             owners.extend([group, selection]);
         }
@@ -90,8 +92,7 @@ impl SweptTopology {
     }
 
     pub(super) fn context_members(&self) -> Vec<u32> {
-        let mut members =
-            Vec::with_capacity(self.selections.len() * 2 + self.param_owners.len() + 2);
+        let mut members = Vec::new();
         for &(group, selection) in &self.selections {
             members.extend([selection, group]);
         }
@@ -600,7 +601,7 @@ impl<'a> Swept<'a> {
         }
         out.u32(0);
         out.header(&classes.object, records.regions).zeros(8);
-        self.identity(out, records.identity, FIRST_SELECTION_IDENTITY + 1)
+        self.identity(out, records.identity, SECOND_SELECTION_IDENTITY)
     }
 
     fn curve_entry(
@@ -641,16 +642,24 @@ impl<'a> Swept<'a> {
         let classes = &self.classes;
         let tracked = self.scope.tracked;
         let sides = count(records.sides.len())?;
+        let tracked_count = sides
+            .checked_add(1)
+            .ok_or_else(|| CodecError::NotImplemented("tracked result count overflow".into()))?;
         out.record(&classes.tracked, tracked)
             .zeros(10)
-            .u32(sides + 1);
+            .u32(tracked_count);
         for (key, [entry, _]) in (FIRST_SIDE_KEY..).zip(&records.sides) {
             out.reference(*entry).u64(key);
         }
-        let body_key = FIRST_SIDE_KEY + u64::from(sides);
+        let body_key = FIRST_SIDE_KEY
+            .checked_add(u64::from(sides))
+            .ok_or_else(|| CodecError::NotImplemented("tracked result key overflow".into()))?;
+        let next_key = body_key
+            .checked_add(1)
+            .ok_or_else(|| CodecError::NotImplemented("tracked result key overflow".into()))?;
         out.reference(records.body)
             .u64(body_key)
-            .u64(body_key + 1)
+            .u64(next_key)
             .header(&classes.object, tracked)
             .zeros(9);
         for ((profile_loop, position), [entry, curve]) in entries.into_iter().zip(&records.sides) {
@@ -684,17 +693,23 @@ impl<'a> Swept<'a> {
         let mut sorted = tokens.iter().map(String::as_str).collect::<Vec<_>>();
         sorted.sort_unstable();
         let text = sorted.concat();
+        let offset_count = sorted
+            .len()
+            .checked_add(1)
+            .ok_or_else(|| CodecError::NotImplemented("Design run exceeds u32".into()))?;
         out.record(&classes.body, records.body)
             .zeros(11)
             .lp_utf16(&self.node_guid)?
             .u32(0)
             .u32(1)
             .lp_ascii(&text)?
-            .u32(count(sorted.len() + 1)?);
-        let mut offset = 0usize;
+            .u32(count(offset_count)?);
+        let mut offset = 0_usize;
         for token in &sorted {
             out.u32(count(offset)?);
-            offset += token.len();
+            offset = offset
+                .checked_add(token.len())
+                .ok_or_else(|| CodecError::NotImplemented("token offset overflow".into()))?;
         }
         out.u32(count(offset)?)
             .u64(self.identity)
@@ -721,8 +736,24 @@ impl<'a> Swept<'a> {
         if matches!(curve.geometry, CurveGeometry::Circle { .. }) {
             return Ok([Vec::new(), Vec::new()]);
         }
-        let before = ring[(position + ring.len() - 1) % ring.len()].curve;
-        let after = ring[(position + 1) % ring.len()].curve;
+        let before_index = match position.checked_sub(1) {
+            Some(prev) => prev,
+            None => ring
+                .len()
+                .checked_sub(1)
+                .ok_or_else(|| CodecError::Malformed("empty profile loop".into()))?,
+        };
+        let after_index = match position.checked_add(1) {
+            Some(next) if next < ring.len() => next,
+            Some(_) => 0,
+            None => {
+                return Err(CodecError::NotImplemented(
+                    "profile loop index overflow".into(),
+                ));
+            }
+        };
+        let before = ring[before_index].curve;
+        let after = ring[after_index].curve;
         let (before, after) = (self.curve_identity(before)?, self.curve_identity(after)?);
         Ok(if profile_loop.exterior && entry.reversed {
             [vec![after], vec![before]]

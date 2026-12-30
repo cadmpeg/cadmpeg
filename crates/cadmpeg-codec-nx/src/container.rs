@@ -9,6 +9,8 @@
 //! `/Root/UG_PART/UG_PART` span or the opened legacy `UG_PART/UG_PART` stream
 //! to locate Parasolid data.
 
+#![cfg_attr(not(test), deny(clippy::arithmetic_side_effects))]
+
 use cadmpeg_core::container::ContainerRole;
 
 mod extref_entries;
@@ -228,8 +230,11 @@ pub(crate) struct RmFastLoadObjectIdTable {
 }
 
 impl RmFastLoadObjectIdTable {
-    pub(crate) fn member_offset(&self, ordinal: usize) -> usize {
-        self.count_offset + 4 + ordinal * 4
+    pub(crate) fn member_offset(&self, ordinal: usize) -> Option<usize> {
+        ordinal
+            .checked_mul(4_usize)
+            .and_then(|bytes| bytes.checked_add(4_usize))
+            .and_then(|offset| self.count_offset.checked_add(offset))
     }
 }
 
@@ -362,20 +367,23 @@ impl<'a> Container<'a> {
     }
 
     pub(crate) fn segment_index(&self) -> Option<(&DirEntry, SegmentIndex<'_>)> {
+        const TWO_INDEX_ROWS: usize = index_row::LEN * 2;
         let entry = self.part_entry()?;
         let (_, payload) = entry.payload_in(&self.data)?;
-        let row_one = payload.get(index_row::LEN..index_row::LEN * 2)?;
+        let row_one = payload.get(index_row::LEN..TWO_INDEX_ROWS)?;
         let type_code = View::u32_le_at(row_one, index_row::TYPE_CODE)?;
         let subtype_code = View::u32_le_at(row_one, index_row::SUBTYPE_CODE)?;
         let byte_len = usize::try_from(View::u32_le_at(row_one, index_row::VALUE)?).ok()?;
         if type_code != 1
             || subtype_code != 1
-            || !(index_row::LEN * 2..=payload.len()).contains(&byte_len)
+            || !(TWO_INDEX_ROWS..=payload.len()).contains(&byte_len)
         {
             return None;
         }
-        let complete_len = byte_len / index_row::LEN * index_row::LEN;
-        let rows = &payload[..complete_len];
+        let complete_len = byte_len
+            .checked_div(index_row::LEN)?
+            .checked_mul(index_row::LEN)?;
+        let rows = payload.get(..complete_len)?;
         rows.chunks_exact(index_row::LEN)
             .try_for_each(|row| SegmentIndex::parse_row(row).map(|_| ()))?;
         Some((
@@ -559,21 +567,23 @@ impl<'a> Container<'a> {
                         .get(*entry_index)
                         .and_then(crate::container::DirEntry::file_span)
                         .map_or(0, |(offset, _)| offset);
-                    blocks.insert(
-                        OffsetBlockId::mint(section_ordinal, 0),
-                        (
-                            control.bytes,
-                            entry_offset + cadmpeg_core::decode::u64_from_index(control.offset),
-                        ),
-                    );
-                    for (ordinal, block) in (1..).zip(records) {
+                    if let Some(abs_control) = entry_offset
+                        .checked_add(cadmpeg_core::decode::u64_from_index(control.offset))
+                    {
                         blocks.insert(
-                            OffsetBlockId::mint(section_ordinal, ordinal),
-                            (
-                                block.bytes,
-                                entry_offset + cadmpeg_core::decode::u64_from_index(block.offset),
-                            ),
+                            OffsetBlockId::mint(section_ordinal, 0),
+                            (control.bytes, abs_control),
                         );
+                    }
+                    for (ordinal, block) in (1_usize..).zip(records) {
+                        if let Some(abs_block) = entry_offset
+                            .checked_add(cadmpeg_core::decode::u64_from_index(block.offset))
+                        {
+                            blocks.insert(
+                                OffsetBlockId::mint(section_ordinal, ordinal),
+                                (block.bytes, abs_block),
+                            );
+                        }
                     }
                 }
                 let control_forms = sections
@@ -707,11 +717,15 @@ impl<'a> Container<'a> {
             if indices.len() <= 1 {
                 continue;
             }
-            let mut next = 0usize;
+            let mut next = 0_usize;
             for index in indices {
                 let candidate = loop {
                     let s = format!("{name}-{next}");
-                    next += 1;
+                    if let Some(after) = next.checked_add(1_usize) {
+                        next = after;
+                    } else {
+                        break s;
+                    }
                     if !all_names.contains(s.as_str()) {
                         break s;
                     }
@@ -862,7 +876,12 @@ impl<'a> Container<'a> {
         };
         let mut object_ids = Vec::new();
         for ordinal in 0..count {
-            let offset = ids_start + ordinal * 4;
+            let offset = ordinal
+                .checked_mul(4_usize)
+                .and_then(|bytes| ids_start.checked_add(bytes))
+                .ok_or_else(|| {
+                    CodecError::Malformed("FastLoad object ID offset overflow".into())
+                })?;
             let object_id = View::u32_le_at(bytes, offset).ok_or_else(|| {
                 CodecError::Malformed("FastLoad object ID span is inconsistent".into())
             })?;
@@ -923,8 +942,7 @@ fn extref_text_scalar_width(payload: &[u8], at: usize) -> Option<usize> {
 
 fn locate_extref_string_table(payload: &[u8]) -> Option<(usize, usize, usize)> {
     let len = payload.len();
-    let window = len.min(EXTREF_ENTRY_REACH) + 1;
-    let slot = |offset: usize| offset % window;
+    let window = len.min(EXTREF_ENTRY_REACH).checked_add(1_usize)?;
     let mut reach = Vec::new();
     reach.resize(
         window,
@@ -934,32 +952,36 @@ fn locate_extref_string_table(payload: &[u8]) -> Option<(usize, usize, usize)> {
         },
     );
     for at in (0..len).rev() {
-        let text_end = extref_text_scalar_width(payload, at)
-            .map_or(at, |width| reach[slot(at + width)].text_end);
+        let text_end = match extref_text_scalar_width(payload, at) {
+            Some(width) => reach[at.checked_add(width)?.checked_rem(window)?].text_end,
+            None => at,
+        };
         let entries_to_end = (|| {
             let length = usize::from(View::u16_le_at(payload, at)?);
-            let text = at + 2;
+            let text = at.checked_add(2_usize)?;
             let end = text.checked_add(length)?;
-            let run_end = reach[slot(text)].text_end;
+            let run_end = reach[text.checked_rem(window)?].text_end;
             let whole_scalars = end == run_end
                 || (end < run_end && extref_text_scalar_width(payload, end).is_some());
             if !whole_scalars {
                 return None;
             }
-            reach[slot(end)].entries_to_end?.checked_add(1)
+            reach[end.checked_rem(window)?]
+                .entries_to_end?
+                .checked_add(1_usize)
         })();
-        reach[slot(at)] = ExtrefReach {
+        reach[at.checked_rem(window)?] = ExtrefReach {
             text_end,
             entries_to_end,
         };
         if payload[at] != 1 {
             continue;
         }
-        let Some(count) = View::u32_le_at(payload, at + 1) else {
+        let Some(count) = View::u32_le_at(payload, at.checked_add(1_usize)?) else {
             continue;
         };
-        let start = at + 5;
-        if let Some(entries) = reach[slot(start)].entries_to_end {
+        let start = at.checked_add(5_usize)?;
+        if let Some(entries) = reach[start.checked_rem(window)?].entries_to_end {
             if u64::try_from(entries) == Ok(u64::from(count)) {
                 return Some((at, entries, start));
             }
@@ -1044,10 +1066,13 @@ fn parse_extref_records(payload: &[u8]) -> Vec<ExtrefRecord> {
             let Ok(handles) = ExtrefHandles::new(handles) else {
                 continue;
             };
+            let Some(offset) = record.offset.checked_add(entry.entry_offset) else {
+                continue;
+            };
             out.push(ExtrefRecord {
                 record_id: record.record_id,
                 entry_ordinal,
-                offset: record.offset + entry.entry_offset,
+                offset,
                 declared_count: parsed.declared_count,
                 id_slots: entry.id_slots,
                 handles,
@@ -1065,10 +1090,10 @@ fn parse_extref_record_index(payload: &[u8]) -> Option<Vec<ExtrefIndexedRecord>>
     let (string_table, _, _) = locate_extref_string_table(payload)?;
     let mut directory = Vec::new();
     let mut record_ids = std::collections::BTreeSet::new();
-    let mut at = 25usize;
+    let mut at = 25_usize;
     loop {
         let record_id = View::u32_le_at(payload, at)?;
-        at += 4;
+        at = at.checked_add(4_usize)?;
         if record_id == 0 {
             break;
         }
@@ -1076,7 +1101,7 @@ fn parse_extref_record_index(payload: &[u8]) -> Option<Vec<ExtrefIndexedRecord>>
             return None;
         }
         let offset = usize::try_from(View::u32_le_at(payload, at)?).ok()?;
-        at += 4;
+        at = at.checked_add(4_usize)?;
         if offset >= string_table {
             return None;
         }
@@ -1090,8 +1115,9 @@ fn parse_extref_record_index(payload: &[u8]) -> Option<Vec<ExtrefIndexedRecord>>
     }
     let mut records = Vec::new();
     for (index, (record_id, offset)) in directory.iter().copied().enumerate() {
-        let end = directory
-            .get(index + 1)
+        let end = index
+            .checked_add(1_usize)
+            .and_then(|next| directory.get(next))
             .map_or(string_table, |(_, offset)| *offset);
         let byte_len = end.checked_sub(offset)?;
         records.push(ExtrefIndexedRecord {
@@ -1129,9 +1155,15 @@ pub(crate) fn parse_extref_reference_pairs(
         })();
         if let Some((handle, tagged_reference)) = pair {
             pairs.push((at, handle, tagged_reference));
-            at += 9;
+            let Some(next) = at.checked_add(9_usize) else {
+                break;
+            };
+            at = next;
         } else {
-            at += 1;
+            let Some(next) = at.checked_add(1_usize) else {
+                break;
+            };
+            at = next;
         }
     }
     pairs
@@ -1284,9 +1316,10 @@ impl OffsetBlockId {
         let (section, block) = Self::split_section(id)?;
         let parse = |text: &str| {
             let value = text.parse::<usize>().ok()?;
-            let digits = value
-                .checked_ilog10()
-                .map_or(1, |d| cadmpeg_core::decode::index_from_u32(d) + 1);
+            let digits = match value.checked_ilog10() {
+                Some(d) => cadmpeg_core::decode::index_from_u32(d).checked_add(1_usize)?,
+                None => 1_usize,
+            };
             (text.len() == digits).then_some(value)
         };
         Some((parse(section)?, parse(block)?))
@@ -1713,7 +1746,9 @@ fn try_entry(
     let name = value.to_owned();
     let body = match (
         View::u64_le_at(data, payload),
-        View::u64_le_at(data, payload + file_payload::SIZE),
+        payload
+            .checked_add(file_payload::SIZE)
+            .and_then(|off| View::u64_le_at(data, off)),
     ) {
         (Some(off), Some(size)) if !name.ends_with('/') && size > 0 => {
             let file_len = cadmpeg_core::decode::u64_from_index(data.len());

@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: Apache-2.0
 //! Bounded XML detection and metadata extraction for `SpaceClaim` / Discovery
 //! OPC package parts.
+#![cfg_attr(not(test), deny(clippy::arithmetic_side_effects))]
 
 use cadmpeg_core::decode::{u64_from_index, DecodeContext};
 use cadmpeg_core::CodecError;
@@ -300,23 +301,25 @@ pub(crate) fn parse_document(
         if !node.is_element() {
             continue;
         }
-        seen += 1;
+        seen = seen
+            .checked_add(1)
+            .ok_or_else(|| CodecError::malformed("SpaceClaim document element count overflow"))?;
         if seen > MAX_DOCUMENT_ELEMENTS {
             inventory.scan_capped = true;
             break;
         }
         match node.tag_name().name() {
-            "PartDef" => inventory.part_count += 1,
-            "NominalBodyDef" => inventory.body_count += 1,
-            "NominalMidsurfaceBodyDef" => inventory.midsurface_body_count += 1,
-            "NominalFaceDef" => inventory.face_count += 1,
-            "NominalEdgeDef" => inventory.edge_count += 1,
-            "ComponentDef" => inventory.component_count += 1,
-            "NamedSelectionDef" => inventory.named_selection_count += 1,
-            "LayerDef" => inventory.layer_count += 1,
-            "MaterialDef" => inventory.material_count += 1,
-            "PhysicsObjectDef" => inventory.physics_object_count += 1,
-            "DrawingDef" => inventory.drawing_count += 1,
+            "PartDef" => inc_u64(&mut inventory.part_count)?,
+            "NominalBodyDef" => inc_u64(&mut inventory.body_count)?,
+            "NominalMidsurfaceBodyDef" => inc_u64(&mut inventory.midsurface_body_count)?,
+            "NominalFaceDef" => inc_u64(&mut inventory.face_count)?,
+            "NominalEdgeDef" => inc_u64(&mut inventory.edge_count)?,
+            "ComponentDef" => inc_u64(&mut inventory.component_count)?,
+            "NamedSelectionDef" => inc_u64(&mut inventory.named_selection_count)?,
+            "LayerDef" => inc_u64(&mut inventory.layer_count)?,
+            "MaterialDef" => inc_u64(&mut inventory.material_count)?,
+            "PhysicsObjectDef" => inc_u64(&mut inventory.physics_object_count)?,
+            "DrawingDef" => inc_u64(&mut inventory.drawing_count)?,
             "EncryptedData" => inventory.has_encrypted_data_element = true,
             "RootCaptionDef" => {
                 if inventory.design_name.is_none() {
@@ -331,6 +334,13 @@ pub(crate) fn parse_document(
     }
 
     Ok(inventory)
+}
+
+fn inc_u64(count: &mut u64) -> Result<(), CodecError> {
+    *count = count
+        .checked_add(1)
+        .ok_or_else(|| CodecError::malformed("SpaceClaim document element count overflow"))?;
+    Ok(())
 }
 
 fn parse_document_units(node: Node<'_, '_>, units: &mut DocumentUnits) {
@@ -386,13 +396,13 @@ fn skip_xml_prologue(bytes: &[u8]) -> Option<&[u8]> {
         if steps >= MAX_PROLOGUE_SKIP {
             return None;
         }
-        steps += 1;
+        steps = steps.checked_add(1)?;
         if rest.starts_with(b"<?") {
             let close = find_subslice(rest, b"?>")?;
-            rest = trim_leading_ascii_ws(rest.get(close + 2..)?);
+            rest = trim_leading_ascii_ws(rest.get(close..)?.get(2..)?);
         } else {
             let close = find_subslice(rest, b"-->")?;
-            rest = trim_leading_ascii_ws(rest.get(close + 3..)?);
+            rest = trim_leading_ascii_ws(rest.get(close..)?.get(3..)?);
         }
     }
     Some(rest)

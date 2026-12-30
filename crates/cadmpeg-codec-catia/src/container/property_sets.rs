@@ -1,5 +1,6 @@
 // SPDX-License-Identifier: Apache-2.0
 //! Typed property-set parser for outer `CATPropertySets` streams (§3.3).
+#![cfg_attr(not(test), deny(clippy::arithmetic_side_effects))]
 
 use cadmpeg_core::bytes::find;
 use cadmpeg_core::decode::{bounded_len, index_from_u32};
@@ -123,19 +124,19 @@ struct Reader<'a> {
 impl<'a> Reader<'a> {
     fn read_u8(&mut self) -> Option<u8> {
         let value = *self.data.get(self.at)?;
-        self.at += 1;
+        self.at = self.at.checked_add(1)?;
         Some(value)
     }
 
     fn read_u16(&mut self) -> Option<u16> {
         let value = self.endian.u16_at(self.data, self.at)?;
-        self.at += 2;
+        self.at = self.at.checked_add(2)?;
         Some(value)
     }
 
     fn read_u32(&mut self) -> Option<u32> {
         let value = self.endian.u32_at(self.data, self.at)?;
-        self.at += 4;
+        self.at = self.at.checked_add(4)?;
         Some(value)
     }
 
@@ -175,7 +176,7 @@ impl<'a> Reader<'a> {
                 )?;
                 for _ in 0..count {
                     let elem_type = self.read_u32()?;
-                    self.read_value(elem_type, depth + 1)?;
+                    self.read_value(elem_type, depth.checked_add(1)?)?;
                 }
                 Some(PropertyValue::Skipped)
             }
@@ -356,9 +357,9 @@ pub(crate) fn parse_save_version(data: &[u8]) -> Option<SaveVersion> {
 }
 
 fn tagged_ascii<'a>(data: &'a [u8], open: &[u8], close: &[u8]) -> Option<&'a str> {
-    let start = find(data, open)? + open.len();
-    let relative_end = find(&data[start..], close)?;
-    let value = data.get(start..start + relative_end)?;
+    let start = find(data, open)?.checked_add(open.len())?;
+    let relative_end = find(data.get(start..)?, close)?;
+    let value = data.get(start..start.checked_add(relative_end)?)?;
     value
         .is_ascii()
         .then(|| std::str::from_utf8(value).ok())

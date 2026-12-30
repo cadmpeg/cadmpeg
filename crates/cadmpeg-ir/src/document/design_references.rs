@@ -45,7 +45,7 @@ macro_rules! for_each_design_ref_arena {
             $mode!(@target $record.target)
         });
         $visit!("articulations", $model.articulations, |$record| {
-            $mode!(@target $record.root)
+            $mode!(@articulation $record)
         });
         $visit!("solver_settings", $model.solver_settings, |$record| {
             $mode!(@solver $record)
@@ -73,6 +73,7 @@ macro_rules! check_mode {
             || pmi_definition_reads_design(&$r.definition)
     };
     (@layer $r:expr) => { layer_reads_design($r) };
+    (@articulation $r:expr) => { $r.root.reads_design() || $r.joint.is_some() };
     (@solver $r:expr) => {
         solver_target_reads_design(&$r.target)
             || $r.values.values().any(|value| {
@@ -109,6 +110,10 @@ macro_rules! strip_mode {
         let mut changed = false;
         $r.each_item_mut(|item| changed |= target(item));
         kept_if(changed)
+    }};
+    (@articulation $r:expr) => {{
+        let held = $r.joint.take().is_some();
+        kept_if(target(&mut $r.root) || held)
     }};
     (@solver $r:expr) => {{
         if matches!($r.target.entity, SolverTarget::Joint { .. }) {

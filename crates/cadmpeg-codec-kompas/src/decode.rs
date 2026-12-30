@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: Apache-2.0
 //! ASCON KOMPAS-3D L0 CADIR v11 decode: metadata projection, external
 //! assembly/drawing references, drawing sheet stubs, and explicit typed losses.
+#![cfg_attr(not(test), deny(clippy::arithmetic_side_effects))]
 
 use std::collections::BTreeMap;
 
@@ -452,8 +453,11 @@ fn emit_drawings(
         drawing.name = Some(name.clone());
         drawing.unstated = Some(Unstated::Members);
         ir.model.drawings.push(drawing);
+        let number = idx
+            .checked_add(1)
+            .ok_or_else(|| CodecError::malformed("KOMPAS drawing sheet index overflow"))?;
         sheet_refs.push(SetSheet {
-            number: NonBlankString::new((idx + 1).to_string()),
+            number: NonBlankString::new(number.to_string()),
             ..SetSheet::new(id)
         });
     }

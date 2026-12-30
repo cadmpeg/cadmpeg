@@ -174,19 +174,6 @@ pub(super) const EXTENT_TYPE: [u8; 16] = [
     0xb8, 0x0c, 0xb1, 0x4f, 0xd2, 0x11, 0x58, 0xd6, 0x60, 0x00, 0x13, 0xa9, 0x9d, 0xcc, 0xef, 0xb0,
 ];
 
-pub(super) fn parse_extent(
-    _: &cadmpeg_core::decode::DecodeContext<'_>,
-    source: cadmpeg_core::decode::View<'_>,
-    version: u8,
-) -> Result<super::PmDcFeaturePropertyPayload, cadmpeg_core::CodecError> {
-    super::parse_terminated_enumeration(
-        source,
-        version,
-        "coil extent",
-        PmDcFeatureEnumFamily::Auxiliary,
-    )
-}
-
 pub(super) fn project(
     ctx: &cadmpeg_core::decode::DecodeContext<'_>,
     source: &PmDcFeature,
@@ -201,10 +188,7 @@ pub(super) fn project(
         return None;
     }
     let property = |slot| super::slot_property(source, slot, index);
-    let boolean = |slot| match property(slot)?.kind {
-        PmDcFeaturePropertyKind::Boolean { value, .. } => Some(value),
-        _ => None,
-    };
+    let boolean = |slot| index.slot_boolean(source, slot);
     let op = super::operation::BodyBoolean::from_code(property(0)?.part_operation()?)?;
     let PmDcFeaturePropertyKind::Enumeration {
         family: PmDcFeatureEnumFamily::Auxiliary,
@@ -234,7 +218,7 @@ pub(super) fn project(
     };
     let placement = axis_frame(*origin, *span, boolean(3)?)?;
     let options = end_options(boolean, |slot| super::angle_parameter(source, slot, index))?;
-    let boundary = super::BoundaryProfile::new(source, label, 1, index)?;
+    let boundary = super::BoundaryProfile::new(source, label, 1, index, false)?;
     let result = match super::feature_result(ctx, source, 19, index)? {
         Ok(result) => result,
         Err(error) => return Some(Err(error)),

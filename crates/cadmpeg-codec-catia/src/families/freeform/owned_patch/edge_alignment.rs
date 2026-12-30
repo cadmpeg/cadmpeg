@@ -1,6 +1,8 @@
 // SPDX-License-Identifier: Apache-2.0
 //! Parameter alignment for two occurrences of the same native edge.
 
+#![cfg_attr(not(test), deny(clippy::arithmetic_side_effects))]
+
 use cadmpeg_ir::eval::{self, admission::EvaluationAdmission};
 use cadmpeg_ir::geometry::nurbs::{NurbsCurve, NurbsSurface};
 use cadmpeg_ir::geometry::pcurve::{PcurveGeometry, PcurveNurbs};
@@ -125,7 +127,9 @@ fn align_with_tolerance(
                 && i.checked_sub(1)
                     .and_then(|j| ranked.get(j))
                     .is_none_or(|&(_, d)| distance < d)
-                && ranked.get(i + 1).is_none_or(|&(_, d)| distance <= d)
+                && i.checked_add(1)
+                    .and_then(|j| ranked.get(j))
+                    .is_none_or(|&(_, d)| distance <= d)
         }) {
             return None;
         }

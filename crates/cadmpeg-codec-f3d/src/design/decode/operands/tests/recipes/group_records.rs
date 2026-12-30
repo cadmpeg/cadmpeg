@@ -584,6 +584,7 @@ fn an_edge_recipe_ends_at_the_header_after_its_record_whatever_index_that_has() 
         DesignFeatureKind::Sweep,
         DesignFeatureKind::Pipe,
         DesignFeatureKind::Loft,
+        DesignFeatureKind::PathPattern,
         DesignFeatureKind::Fillet,
         DesignFeatureKind::Chamfer,
     ] {

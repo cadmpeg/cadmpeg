@@ -1,6 +1,8 @@
 // SPDX-License-Identifier: Apache-2.0
 //! Read relation mask semantics without allocating kind collections.
 
+#![cfg_attr(not(test), deny(clippy::arithmetic_side_effects))]
+
 use cadmpeg_f3d_native::records::sketch_relations::{
     constraint_kinds_iter, SketchConstraintKind, SketchRelation,
 };
@@ -9,8 +11,10 @@ use std::sync::OnceLock;
 pub(super) fn unknown_constraint_bits(state: u64) -> u64 {
     static MASK: OnceLock<u64> = OnceLock::new();
     let mask = MASK.get_or_init(|| {
-        (0..u64::BITS).fold(0, |mask, bit| {
-            let flag = 1u64 << bit;
+        (0..u64::BITS).fold(0_u64, |mask, bit| {
+            let Some(flag) = 1_u64.checked_shl(bit) else {
+                return mask;
+            };
             if constraint_kinds_iter(flag).next().is_some() {
                 mask | flag
             } else {

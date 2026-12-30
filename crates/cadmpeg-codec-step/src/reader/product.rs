@@ -1,5 +1,6 @@
 // SPDX-License-Identifier: Apache-2.0
 //! STEP product prototypes, occurrence identity, and relative placement.
+#![cfg_attr(not(test), deny(clippy::arithmetic_side_effects))]
 
 use crate::ids::{key_word, kind};
 use std::collections::{BTreeMap, BTreeSet, HashSet};
@@ -435,7 +436,11 @@ pub(super) fn decode(
                 output_truncated_at = Some((
                     format!("root PRODUCT_DEFINITION #{}", roots[stopped].0),
                     None,
-                    roots.len() - stopped,
+                    if roots.len() >= stopped {
+                        roots.len().abs_diff(stopped)
+                    } else {
+                        0
+                    },
                 ));
             }
             owned.entry(document).or_default();

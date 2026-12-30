@@ -1,5 +1,6 @@
 // SPDX-License-Identifier: Apache-2.0
 //! Decode state, decompression limits, and session lifecycle.
+#![cfg_attr(not(test), deny(clippy::arithmetic_side_effects))]
 
 use std::cell::Cell;
 use std::io::SeekFrom;
@@ -136,7 +137,7 @@ impl<'a> DecodeContext<'a> {
                 reason: ResourceFailure::BudgetExceeded,
                 limit: policy.limits.max_input_bytes,
                 used: length,
-                additional: length - policy.limits.max_input_bytes,
+                additional: length.abs_diff(policy.limits.max_input_bytes),
                 operation: "read_root",
             }
             .into());
@@ -381,7 +382,7 @@ impl<'a> DecodeContext<'a> {
             *admitted = current;
             return Ok(());
         }
-        let additional = current - *admitted;
+        let additional = current.abs_diff(*admitted);
         self.charge_entities(additional, operation)?;
         *admitted = current;
         Ok(())

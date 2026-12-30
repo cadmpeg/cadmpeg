@@ -1163,6 +1163,12 @@ fn unprojected_sketch_relation_records(
         .sketch_constraints
         .iter()
         .map(|constraint| constraint.id.as_str())
+        .chain(
+            read.row_relations
+                .spatial
+                .iter()
+                .map(|row| row.row.as_str()),
+        )
         .collect::<HashSet<_>>();
     let sketch_feature_refs = read
         .nodes
@@ -1217,6 +1223,10 @@ fn unprojected_sketch_relation_records(
                     && owned_instances.contains_key(&relation.id)
                     && !projected.contains(relation.id.as_str())
                     && !read.row_relations.unapplied.contains(&relation.id)
+                    && !read
+                        .row_relations
+                        .repeated_dimensions
+                        .contains_key(&relation.id)
             })
             .count();
         let bindings = lane
@@ -1265,7 +1275,10 @@ fn unprojected_sketch_relation_records(
         let unowned = |row: &&crate::design_read::relations::UnownedRow| {
             let of_sketch = row.feature.as_deref();
             let counts = of_sketch.is_none_or(|feature| sketch_feature_refs.contains(feature));
-            row.applied && counts && !constraint_ids.contains(row.id.as_str())
+            row.applied
+                && counts
+                && !constraint_ids.contains(row.id.as_str())
+                && !read.row_relations.repeated_rows.contains(&row.id)
         };
         let walked = read.row_relations.unowned.get(&lane.id);
         let walked = walked.map(|rows| rows.iter().filter(unowned).count());
@@ -1804,16 +1817,88 @@ fn try_decode_brep(
     let active_site = container::select_active_parasolid_site(scan).map(|site| site.site_key());
     let solves = ReplaySolves::default();
     let mut decoded_sites = Vec::new();
-    for (site, indices) in &sites {
+    let site_list: Vec<(&String, &Vec<usize>)> = sites.iter().collect();
+    let workers = cadmpeg_core::parallelism();
+    let mut pos = 0;
+    while pos < site_list.len() {
+        let (site, indices) = site_list[pos];
+        let is_active = active_site.as_ref() == Some(site);
+        if !is_active && workers > 1 && site_list.len() >= 2 {
+            let run_end = site_list[pos..]
+                .iter()
+                .position(|(candidate, _)| active_site.as_ref() == Some(*candidate))
+                .map_or(site_list.len(), |len| pos + len);
+            let run = &site_list[pos..run_end];
+            if run.len() >= 2 {
+                let forked = ctx.fork_each(workers, run, |fork_ctx, &(_, indices)| {
+                    let first = indices[0];
+                    let bodies = indices
+                        .iter()
+                        .map(|&index| streams[index].body_stream())
+                        .collect::<Vec<_>>();
+                    let mut decoded = fork_ctx
+                        .run_part(|| {
+                            decode_bodies_with_solves(
+                                fork_ctx,
+                                &bodies,
+                                streams[first].source_stream(),
+                                None,
+                            )
+                        })
+                        .ok()?
+                        .ok()?;
+                    append_missing_body_loss(&bodies, &mut decoded).ok()?;
+                    Some(decoded)
+                });
+                let mut committed = 0usize;
+                for ((site, indices), result) in run.iter().zip(forked) {
+                    if !ctx.commit_fork(&result) {
+                        break;
+                    }
+                    decoded_sites.push(((*site).clone(), indices[0], result.value));
+                    committed += 1;
+                }
+                for &(site, indices) in &run[committed..] {
+                    let first = indices[0];
+                    let bodies = indices
+                        .iter()
+                        .map(|&index| streams[index].body_stream())
+                        .collect::<Vec<_>>();
+                    match ctx.run_part(|| {
+                        decode_bodies_with_solves(
+                            ctx,
+                            &bodies,
+                            streams[first].source_stream(),
+                            None,
+                        )
+                    })? {
+                        Ok(mut decoded) => {
+                            append_missing_body_loss(&bodies, &mut decoded)?;
+                            decoded_sites.push((site.clone(), first, decoded));
+                        }
+                        Err(error) => {
+                            let cause = cadmpeg_ir::unknown::part::Cause::Unreadable.of(&error);
+                            given_up.push(ctx.give_up_part(
+                                site_part(streams, indices),
+                                cause,
+                                error,
+                            )?);
+                        }
+                    }
+                }
+                pos = run_end;
+                continue;
+            }
+        }
         let first = indices[0];
         let replayed = ctx.wants(Product::StoredStates)
-            && active_site.as_ref() == Some(site)
+            && is_active
             && indices.iter().any(|&index| {
                 contains_ascii_case_insensitive(&streams[index].header.description, "deltas")
             });
         let decode = || {
             if let ScannedPart::Retained(source) = scan {
-                if active_site.as_ref() == Some(site) {
+                if is_active {
                     let group = indices
                         .iter()
                         .map(|&index| streams[index])
@@ -1846,6 +1931,7 @@ fn try_decode_brep(
                 given_up.push(ctx.give_up_part(site_part(streams, indices), cause, error)?);
             }
         }
+        pos += 1;
     }
     let given_up_partitions = partitions_given_up(scan, given_up);
     if decoded_sites.is_empty() {
@@ -3396,6 +3482,7 @@ fn build_ir(
             &mut read.nodes,
             &read.sketches,
             &histories,
+            |name| exact_profiles.reused_profile(sketch_lanes, name),
         );
         let chosen = |name: &str| {
             let mut lanes = sketch_lanes.iter();
@@ -3490,6 +3577,12 @@ fn build_ir(
             &read.nodes,
             &read.parameters,
             sketch_lanes,
+        );
+        crate::resolved_features::spatial_rows::project(
+            &mut read.row_relations,
+            &read.nodes,
+            &read.spatial_sketch_entities,
+            &mut read.spatial_sketch_constraints,
         );
         (relation_points, unbound_readings, outside_profile)
     } else {
@@ -3764,7 +3857,7 @@ fn build_ir(
             eligible_features: &native_appearance_plan.feature_sources,
             configurations: &read.configurations,
         },
-        cadmpeg_core::parallelism::Schedule::default(),
+        Schedule::at_once(cadmpeg_core::parallelism()),
     )?;
     for appearance in &ir.model.appearances {
         appearance_ids.insert(appearance.id.clone());
@@ -4347,7 +4440,7 @@ fn finish_design_projection(
     let replaced = projection
         .left_out_relations
         .iter()
-        .map(cadmpeg_ir::design::ids::SketchConstraintId::as_str)
+        .map(String::as_str)
         .collect::<HashSet<_>>();
     annotations.retain_provenance(|id| !replaced.contains(id));
     let mut builder = AnnotationBuilder::resume(std::mem::take(annotations));

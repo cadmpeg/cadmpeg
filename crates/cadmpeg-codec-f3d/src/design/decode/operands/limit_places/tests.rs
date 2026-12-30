@@ -207,6 +207,7 @@ fn the_letter_case_of_a_key_makes_no_other_occurrence() {
     let places = LimitPlaces {
         own: place("aaaaaaaa-1111-1111-1111-111111111111"),
         target: place("AAAAAAAA-1111-1111-1111-111111111111"),
+        confirmed: None,
     };
     assert_ne!(places.own.place.keys, places.target.place.keys);
     assert!(!places.apart());

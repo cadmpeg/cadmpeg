@@ -8,6 +8,7 @@
 //! loci, persistent identity links, and the ASM history graph. It returns the
 //! [`Finding`] values in a fixed emission order; callers append them to the
 //! generic IR validation report.
+#![cfg_attr(not(test), deny(clippy::arithmetic_side_effects))]
 
 use crate::history;
 use assembly::{validate_component_occurrences, validate_joint_activations};

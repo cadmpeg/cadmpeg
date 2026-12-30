@@ -3,6 +3,8 @@
 //! coordinate systems (`UCS`), tiled viewports (`VPORT`), and geographic data
 //! (`GEODATA`).
 
+#![cfg_attr(not(test), deny(clippy::arithmetic_side_effects))]
+
 use std::collections::BTreeMap;
 
 use cadmpeg_core::decode::DecodeContext;

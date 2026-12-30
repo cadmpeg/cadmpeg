@@ -1,5 +1,6 @@
 // SPDX-License-Identifier: Apache-2.0
 //! Validation of construction operand groups and identities.
+#![cfg_attr(not(test), deny(clippy::arithmetic_side_effects))]
 
 use super::fillets::mirror_group_role_admitted;
 use super::path_features::is_path_seed_group;

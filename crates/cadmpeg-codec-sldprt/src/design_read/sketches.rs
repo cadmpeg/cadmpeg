@@ -191,7 +191,8 @@ pub(crate) struct SketchEntityUse {
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub(crate) enum Helper {
     /// A point, a line, an arc or a circle that the sketch deleted: its
-    /// selector has bits 0 and 2 set. It stays in the sketch only where a
+    /// selector has bits 0 and 2 set. Or a line, an arc or a circle of selector
+    /// `0`, a copy that a pattern leaves out. It stays in the sketch only where a
     /// profile loop, a relation or a feature names it.
     Deleted,
     /// A text's record; a point record whose selector has bit 0 set; a line,

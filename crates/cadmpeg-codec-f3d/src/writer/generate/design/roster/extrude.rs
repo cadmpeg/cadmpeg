@@ -6,6 +6,8 @@
 //! the profile group and selection, and the tracked results of the side
 //! faces and the body.
 
+#![cfg_attr(not(test), deny(clippy::arithmetic_side_effects))]
+
 use cadmpeg_core::CodecError;
 
 use super::super::base_feature::{DURATION, EPOCH};
@@ -16,6 +18,7 @@ use super::owned::Owned;
 use super::swept::{
     allocator, profile_has_arc, GroupRecords, Place, ResultRecords, ScopeRecords, SelectionRecords,
     StartRecords, Swept, SweptTopology, FIRST_SELECTION_IDENTITY, PROFILE_ROLE,
+    SECOND_SELECTION_IDENTITY,
 };
 use super::{Context, PARAMETER_DISCRIMINATOR};
 use crate::writer::generate::presentation::TypeRow;
@@ -210,10 +213,9 @@ pub(super) fn losses(
             PARAMETER_DISCRIMINATOR.code()
         ),
         format!(
-            "records {} and {} (persistent selection identities: local identities {FIRST_SELECTION_IDENTITY} and {})",
+            "records {} and {} (persistent selection identities: local identities {FIRST_SELECTION_IDENTITY} and {SECOND_SELECTION_IDENTITY})",
             records.start.identity,
             records.selection.identity,
-            FIRST_SELECTION_IDENTITY + 1
         ),
         format!(
             "records {}, {} and {} (record-timestamp tables of the start record, profile group and profile selection: the prefix 01 01)",

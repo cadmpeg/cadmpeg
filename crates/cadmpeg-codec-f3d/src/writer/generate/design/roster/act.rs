@@ -4,6 +4,8 @@
 //! aspect entry for each of them and for each body-reference record (f3d.md
 //! §3.1, "ACT segment of a Base Feature design").
 
+#![cfg_attr(not(test), deny(clippy::arithmetic_side_effects))]
+
 use cadmpeg_core::CodecError;
 
 use super::super::frames::{Bind, DesignRecords};

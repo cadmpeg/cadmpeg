@@ -5,6 +5,8 @@
 //! the rows of an extrude after the shared rows of [`super::item`], and the
 //! names of its result.
 
+#![cfg_attr(not(test), deny(clippy::arithmetic_side_effects))]
+
 use std::collections::HashMap;
 
 use cadmpeg_ir::design::dimension::Dimension;
@@ -70,14 +72,13 @@ pub(super) fn entries(
 ) -> impl Iterator<Item = (&ProfileLoop, usize)> {
     profile.iter().flat_map(move |profile_loop| {
         let count = profile_loop.entries.len();
-        (0..count).map(move |step| {
-            let at = if reversed {
-                (count - step) % count
-            } else {
-                step
-            };
-            (profile_loop, at)
-        })
+        let forward = 0..(if reversed { 0 } else { count });
+        let backward_head = (reversed && count > 0).then_some(0).into_iter();
+        let backward_tail = (1..(if reversed { count } else { 1 })).rev();
+        forward
+            .chain(backward_head)
+            .chain(backward_tail)
+            .map(move |at| (profile_loop, at))
     })
 }
 

@@ -8,6 +8,7 @@
 //! poles of the rows. A direction that every coefficient has is thus the
 //! direction of the derivative along the whole section, and not only at the
 //! points of a sample.
+#![cfg_attr(not(test), deny(clippy::arithmetic_side_effects))]
 
 use std::f64::consts::TAU;
 
@@ -152,8 +153,16 @@ pub(crate) fn prove(
             SolvedSurfaceGeometry::Plane(_) => {
                 let on = sections.map(|section| is_plane_of(face, section, resolution));
                 match on {
-                    [true, false] => caps[0] += 1,
-                    [false, true] => caps[1] += 1,
+                    [true, false] => {
+                        caps[0] = caps[0]
+                            .checked_add(1)
+                            .ok_or(Unproven::Reason("too many flat stored faces"))?;
+                    }
+                    [false, true] => {
+                        caps[1] = caps[1]
+                            .checked_add(1)
+                            .ok_or(Unproven::Reason("too many flat stored faces"))?;
+                    }
                     _ => {
                         return Err(Unproven::Reason(
                             "a flat stored face lies on the plane of neither section",
@@ -207,7 +216,7 @@ pub(crate) fn prove(
         .iter()
         .filter(|[first, last]| {
             centres.is_some_and(|(from, to)| {
-                let first_centred = *first + to.vector_from(from);
+                let first_centred = first.translated(to.vector_from(from), 1.0);
                 let reach = first_centred.distance(*last);
                 is_end(0, *first)
                     && is_end(1, *last)
@@ -234,9 +243,10 @@ fn middle(points: &[Point3]) -> Option<Point3> {
     let sum = points
         .iter()
         .fold(Vector3::new(0.0, 0.0, 0.0), |sum, point| {
-            sum + point.vector_from(*first)
+            let delta = point.vector_from(*first);
+            Vector3::new(sum.x + delta.x, sum.y + delta.y, sum.z + delta.z)
         });
-    Some(*first + sum.scale(1.0 / count))
+    Some(first.translated(sum, 1.0 / count))
 }
 
 fn distance_between([first, last]: [&Sketch; 2], resolution: f64) -> Option<f64> {
@@ -354,7 +364,10 @@ fn clamped(knots: &[f64], degree: u32) -> Option<Clamped> {
     let degree = f64::from(degree);
     let stations = (0..poles)
         .map(|pole| {
-            let sum: f64 = knots.get(pole + 1..pole + order)?.iter().sum();
+            let sum: f64 = knots
+                .get(pole.checked_add(1)?..pole.checked_add(order)?)?
+                .iter()
+                .sum();
             Some((sum / degree - start) / width)
         })
         .collect::<Option<_>>()?;
@@ -431,7 +444,12 @@ fn departure(sides: &[Side], section: &Sketch, end: usize) -> End {
             if departure.dot(direction) <= 0.0 {
                 return End::Other;
             }
-            let aside = departure - normal.scale(departure.dot(normal));
+            let proj = normal.scale(departure.dot(normal));
+            let aside = Vector3::new(
+                departure.x - proj.x,
+                departure.y - proj.y,
+                departure.z - proj.z,
+            );
             upright &= aside.norm() <= side.tolerance;
             parallel &= departure.cross(direction).norm() <= side.tolerance;
             let length = departure.norm() * side.rates[end];
@@ -451,25 +469,25 @@ fn departure(sides: &[Side], section: &Sketch, end: usize) -> End {
 }
 
 fn joints(sides: &[Side]) -> Result<Vec<[Point3; 2]>, Unproven> {
-    let open = Unproven::Reason("the side faces do not close round the sections");
+    let open = || Unproven::Reason("the side faces do not close round the sections");
     let mut joints: Vec<([Point3; 2], usize)> = Vec::new();
     for side in sides {
         for row in [side.rows.first(), side.rows.last()] {
             let Some([first, .., last]) = row.map(Vec::as_slice) else {
-                return Err(open);
+                return Err(open());
             };
             let known = joints.iter_mut().find(|(joint, _)| {
                 joint[0].distance(*first) <= side.tolerance
                     && joint[1].distance(*last) <= side.tolerance
             });
             match known {
-                Some((_, uses)) => *uses += 1,
+                Some((_, uses)) => *uses = uses.checked_add(1).ok_or_else(open)?,
                 None => joints.push(([*first, *last], 1)),
             }
         }
     }
     if joints.iter().any(|(_, uses)| *uses != 2) {
-        return Err(open);
+        return Err(open());
     }
     Ok(joints.into_iter().map(|(joint, _)| joint).collect())
 }

@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: Apache-2.0
 //! The signed distance between a sketch curve and its offset, and the one
 //! distance of a list of such pairs.
+#![cfg_attr(not(test), deny(clippy::arithmetic_side_effects))]
 
 use crate::design::sketches::{
     SketchEntity, SketchGeometry, SketchOffsetPair, SpatialSketchGeometry, SpatialSketchProfile,
@@ -170,7 +171,14 @@ pub(super) fn parallel_line_offset(
 ) -> Option<f64> {
     let (source, result) = (source.straight()?, result.straight()?);
     separation(Shape::Line(source), Shape::Line(result))?;
-    let offset = |point: Vector3| source.direction.cross(point - source.through).z;
+    let offset = |point: Vector3| {
+        let delta = Vector3::new(
+            point.x - source.through.x,
+            point.y - source.through.y,
+            point.z - source.through.z,
+        );
+        source.direction.cross(delta).z
+    };
     let (start, end) = (offset(result.through), offset(result.end()?));
     let scale = 1.0 + start.abs().max(end.abs());
     ((start - end).abs() <= scale * EPS_PARALLEL_LINE).then_some(start)
