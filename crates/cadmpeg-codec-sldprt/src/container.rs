@@ -501,6 +501,60 @@ enum InflatedOutcome {
 }
 
 impl InflatedBlock {
+    fn from_bytes(
+        bytes: &[u8],
+        offset: usize,
+        frame: BlockFrame,
+        payload_start: usize,
+        payload_end: usize,
+        payload: Vec<u8>,
+    ) -> Self {
+        let preamble = offset
+            .checked_add(block_hdr::LEN)
+            .and_then(|start| bytes.get(start..payload_start))
+            .unwrap_or(&[]);
+        Self {
+            offset,
+            frame,
+            payload_end,
+            section: nibble_swap_name(preamble),
+            payload,
+        }
+    }
+
+    fn admit(
+        self,
+        ctx: &DecodeContext<'_>,
+        bytes: &[u8],
+        given_up: &mut Vec<GivenUpPart>,
+    ) -> Result<RawBlock, CodecError> {
+        let mut part = Part::at(
+            "sldprt",
+            PARASOLID_STREAMS_PART,
+            u64_from_index(self.offset),
+            bytes.get(self.offset..self.payload_end).unwrap_or_default(),
+            SECTION_HOLDS,
+        )
+        .digest_only();
+        if let Some(name) = &self.section {
+            part = part.named(name.as_str());
+        }
+        let stream = self
+            .section
+            .as_ref()
+            .and_then(|name| cadmpeg_ir::StreamName::try_from(name.clone()).ok())
+            .unwrap_or_else(|| cadmpeg_ir::stream_name!("block@").with_suffix(self.offset));
+        let extracted = extract_streams_for_owner(
+            ctx,
+            &self.payload,
+            &stream,
+            self.section.as_deref(),
+            part,
+            given_up,
+        )?;
+        Ok(self.into_raw_block(extracted))
+    }
+
     fn into_raw_block(self, extracted: crate::parasolid::ExtractedStreams) -> RawBlock {
         let family = if extracted.streams.is_empty() {
             payload_family(&self.payload)
@@ -564,17 +618,14 @@ fn inflate_native_block_payload(
     if crc32fast::hash(&inflated) != frame.crc {
         return Ok(InflatedOutcome::Mismatched(inflated));
     }
-    let preamble = off
-        .checked_add(block_hdr::LEN)
-        .and_then(|start| bytes.get(start..payload_start))
-        .unwrap_or(&[]);
-    Ok(InflatedOutcome::Valid(InflatedBlock {
-        offset: off,
+    Ok(InflatedOutcome::Valid(InflatedBlock::from_bytes(
+        bytes,
+        off,
         frame,
+        payload_start,
         payload_end,
-        section: nibble_swap_name(preamble),
-        payload: inflated,
-    }))
+        inflated,
+    )))
 }
 
 fn try_block_fork(ctx: &DecodeContext<'_>, root: View<'_>, off: usize) -> Option<ForkedBlock> {
@@ -827,13 +878,15 @@ impl Walk<'_> {
         let mut read = Vec::new();
         let mut unread = Vec::new();
         for (offset, payload) in mismatched {
-            let Some((frame, _, end)) = read_block_frame(bytes, offset) else {
+            let Some((frame, payload_start, end)) = read_block_frame(bytes, offset) else {
                 continue;
             };
             ends.insert(offset, end);
             let mut parts = Vec::new();
-            let block =
-                ctx.run_part(|| admit_block(ctx, bytes, offset, &frame, payload, &mut parts))?;
+            let block = ctx.run_part(|| {
+                InflatedBlock::from_bytes(bytes, offset, frame, payload_start, end, payload)
+                    .admit(ctx, bytes, &mut parts)
+            })?;
             match block {
                 Ok(block) => {
                     read.push(block.into_block());
@@ -1411,33 +1464,9 @@ fn try_block(
         InflatedOutcome::Mismatched(payload) => return Ok(LocalFrame::Mismatched(payload)),
         InflatedOutcome::Unread => return Ok(LocalFrame::Unread),
     };
-    let mut part = Part::at(
-        "sldprt",
-        PARASOLID_STREAMS_PART,
-        u64_from_index(block.offset),
-        root.window()
-            .get(block.offset..block.payload_end)
-            .unwrap_or_default(),
-        SECTION_HOLDS,
-    )
-    .digest_only();
-    if let Some(name) = &block.section {
-        part = part.named(name.as_str());
-    }
-    let stream = block
-        .section
-        .as_ref()
-        .and_then(|name| cadmpeg_ir::StreamName::try_from(name.clone()).ok())
-        .unwrap_or_else(|| cadmpeg_ir::stream_name!("block@").with_suffix(block.offset));
-    let extracted = extract_streams_for_owner(
-        ctx,
-        &block.payload,
-        &stream,
-        block.section.as_deref(),
-        part,
-        given_up,
-    )?;
-    Ok(LocalFrame::Valid(block.into_raw_block(extracted)))
+    block
+        .admit(ctx, root.window(), given_up)
+        .map(LocalFrame::Valid)
 }
 
 fn try_cache_cell(bytes: &[u8], off: usize) -> Option<CacheCell> {
