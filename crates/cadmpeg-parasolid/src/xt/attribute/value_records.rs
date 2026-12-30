@@ -38,6 +38,8 @@ pub struct EntityValueRecords<'a> {
     pub doubles: Vec<ValueRecord<CountedValues<f64>>>,
     /// Type-84 character string value records.
     pub strings: Vec<ValueRecord<PrintableString<&'a str>>>,
+    /// Type-84 character string value records carrying non-ASCII printable bytes.
+    pub raw_strings: Vec<ValueRecord<Vec<u8>>>,
     /// Type-85 point value records.
     pub points: Vec<ValueRecord<CountedValues<[f64; 3]>>>,
     /// Type-86 vector value records.
@@ -160,6 +162,7 @@ enum ValuePayload<'a> {
     Integers(BorrowedValues<'a, u32>),
     Doubles(BorrowedValues<'a, f64>),
     String(PrintableString<&'a str>),
+    RawString(&'a [u8]),
     Points(BorrowedValues<'a, [f64; 3]>),
     Vectors(BorrowedValues<'a, [f64; 3]>),
     Axes(BorrowedValues<'a, [[f64; 3]; 2]>),
@@ -187,7 +190,10 @@ fn value_record_frame_at(bytes: &[u8], offset: usize) -> Option<ValueRecordFrame
     let at = header.payload_offset;
     let end = at.checked_add(header.count.checked_mul(value_width(tag)?)?)?;
     let payload = value_payload(tag, bytes.get(at..end)?)?;
-    if matches!(payload, ValuePayload::String(_)) {
+    if matches!(
+        payload,
+        ValuePayload::String(_) | ValuePayload::RawString(_)
+    ) {
         (bytes.get(end) == Some(&0)).then_some(())?;
     }
     Some(ValueRecordFrame {
@@ -223,7 +229,11 @@ fn value_payload(tag: u8, raw: &[u8]) -> Option<ValuePayload<'_>> {
         0x54 => std::str::from_utf8(raw)
             .ok()
             .and_then(|text| PrintableString::new(text).ok())
-            .map(ValuePayload::String),
+            .map(ValuePayload::String)
+            .or_else(|| {
+                (!raw.is_empty() && raw.iter().all(|byte| *byte >= 0x20 && *byte != 0x7f))
+                    .then_some(ValuePayload::RawString(raw))
+            }),
         0x55 => BorrowedValues::new(raw).map(ValuePayload::Points),
         0x56 => BorrowedValues::new(raw).map(ValuePayload::Vectors),
         0x57 => BorrowedValues::new(raw).map(ValuePayload::Axes),
@@ -296,6 +306,11 @@ fn append_value_record<'a>(
         }
         ValuePayload::String(value) => {
             records.strings.push(retained(offset, byte_len, xmt, value));
+        }
+        ValuePayload::RawString(value) => {
+            records
+                .raw_strings
+                .push(retained(offset, end, xmt, value.to_vec()));
         }
         ValuePayload::Points(value) => {
             records
