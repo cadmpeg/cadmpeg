@@ -21,6 +21,7 @@ use cadmpeg_ir::units::Tolerances;
 use super::reach_witness::{EdgeId as ReachEdgeId, NodeId, WitnessReachGraph};
 use super::row_snapshot::{PagedArcIrArenas, PagedRowArena, RowOrderKey, RowSnapshot};
 use super::subset_spring::RetentionAdmissionState;
+use crate::geometry_admission::Note;
 
 /// Row arenas that participate in the F3D retention graph.
 const RETENTION_ARENAS: [ArenaKind; 16] = [
