@@ -198,7 +198,7 @@ pub(crate) fn extract_preview(
 
     let image = match best_entry {
         Some((_, code, start_abs, size)) => {
-            extract_preview_payload(ctx, root, code, start_abs, size)?
+            extract_preview_payload(ctx, root, code, start_abs, size)
         }
         None => None,
     };
@@ -587,49 +587,35 @@ fn extract_preview_payload(
     code: u8,
     start_abs: u32,
     size: u32,
-) -> Result<Option<PreviewImage>, CodecError> {
+) -> Option<PreviewImage> {
     let start = index_from_u32(start_abs);
     let len = index_from_u32(size);
     if len == 0 || len > MAX_PREVIEW_ASSET_BYTES {
-        return Ok(None);
+        return None;
     }
-    let Some(slice) = start
+    let slice = start
         .checked_add(len)
-        .and_then(|end| root.window().get(start..end))
-    else {
-        return Ok(None);
-    };
+        .and_then(|end| root.window().get(start..end))?;
     let len_u64 = u64_from_index(slice.len());
     if len_u64 > ctx.per_expand_allowance() {
-        return Ok(None);
+        return None;
     }
     match code {
         6 if slice.get(..4) == Some(PNG_SIGNATURE.as_slice()) => {
-            if ctx.admit_optional(len_u64, 1, "dwg preview png").is_err() {
-                return Ok(None);
-            }
-            Ok(Some(("preview.png", "image/png", slice.to_vec())))
+            ctx.admit_optional(len_u64, 1, "dwg preview png").ok()?;
+            Some(("preview.png", "image/png", slice.to_vec()))
         }
         2 if slice.get(..4) == Some(DIB_HEADER_SIZE_LE.as_slice()) => {
-            let Ok(out) = cadmpeg_ir::assets::wrap_dib_as_bmp(slice, MAX_PREVIEW_ASSET_BYTES)
-            else {
-                return Ok(None);
-            };
-            if ctx
-                .admit_optional(u64_from_index(out.len()), 1, "dwg preview bmp")
-                .is_err()
-            {
-                return Ok(None);
-            }
-            Ok(Some(("preview.bmp", "image/bmp", out)))
+            let out = cadmpeg_ir::assets::wrap_dib_as_bmp(slice, MAX_PREVIEW_ASSET_BYTES).ok()?;
+            ctx.admit_optional(u64_from_index(out.len()), 1, "dwg preview bmp")
+                .ok()?;
+            Some(("preview.bmp", "image/bmp", out))
         }
         3 => {
-            if ctx.admit_optional(len_u64, 1, "dwg preview wmf").is_err() {
-                return Ok(None);
-            }
-            Ok(Some(("preview.wmf", "image/wmf", slice.to_vec())))
+            ctx.admit_optional(len_u64, 1, "dwg preview wmf").ok()?;
+            Some(("preview.wmf", "image/wmf", slice.to_vec()))
         }
-        _ => Ok(None),
+        _ => None,
     }
 }
 
