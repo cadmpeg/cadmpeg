@@ -19,6 +19,7 @@
 //!
 //! Description bytes come back as stored. Each host keeps its own text policy,
 //! and [`description_kind`] classifies the bytes without one.
+#![cfg_attr(not(test), deny(clippy::arithmetic_side_effects))]
 
 use cadmpeg_core::decode::View;
 
@@ -33,6 +34,7 @@ pub struct TransmitHeader<'a> {
     pub schema: Option<SchemaToken<'a>>,
     /// Exclusive byte end of the schema token in the stream.
     pub schema_end: usize,
+    body_offset: usize,
     pub(crate) embedded: bool,
     pub(crate) maximum: Option<u16>,
     pub(crate) user_fields: Option<u32>,
@@ -40,10 +42,8 @@ pub struct TransmitHeader<'a> {
 
 impl TransmitHeader<'_> {
     #[must_use]
-    pub(crate) fn body_offset(self) -> usize {
-        let maximum = if self.maximum.is_some() { 2 } else { 0 };
-        let user_fields = if self.user_fields.is_some() { 4 } else { 0 };
-        self.schema_end + maximum + user_fields
+    pub(crate) const fn body_offset(self) -> usize {
+        self.body_offset
     }
 }
 
@@ -99,10 +99,12 @@ fn read_transmit(stream: &[u8]) -> Option<TransmitHeader<'_>> {
         at = at.checked_add(2)?;
     }
     let user_fields = Some(View::u32_be_at(stream, at)?);
+    let body_offset = at.checked_add(4)?;
     Some(TransmitHeader {
         description,
         schema: Some(token),
         schema_end,
+        body_offset,
         embedded,
         maximum,
         user_fields,
@@ -126,6 +128,7 @@ fn read_windowed(stream: &[u8]) -> Option<TransmitHeader<'_>> {
         description,
         schema: Some(token),
         schema_end,
+        body_offset: schema_end,
         embedded: token.value().split('_').count() == 4,
         maximum: None,
         user_fields: None,
@@ -152,6 +155,7 @@ fn read_signature(stream: &[u8]) -> Option<TransmitHeader<'_>> {
         description,
         schema,
         schema_end,
+        body_offset: schema_end,
         embedded: false,
         maximum: None,
         user_fields: None,

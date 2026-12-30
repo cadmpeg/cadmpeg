@@ -5,6 +5,8 @@
 //! (one [`Arc::clone`]). Mutating `Δ` keys copies only the touched root-to-leaf
 //! path (`O(Δ log N)`), avoiding dense `O(N)` arena copies on incremental steps.
 
+#![cfg_attr(not(test), deny(clippy::arithmetic_side_effects))]
+
 use std::sync::Arc;
 
 use cadmpeg_core::decode::index_from_u32;
@@ -41,9 +43,29 @@ fn slot_from_dense(idx: usize) -> i64 {
 }
 
 #[inline]
+fn bit_for(idx: usize) -> Option<u64> {
+    let shift = u32::try_from(idx).ok()?;
+    1_u64.checked_shl(shift)
+}
+
+#[inline]
+fn pop_lowest_bit(bits: &mut u64) -> Option<(usize, u64)> {
+    if *bits == 0 {
+        return None;
+    }
+    let tz = bits.trailing_zeros();
+    let bit = 1_u64.checked_shl(tz)?;
+    *bits &= !bit;
+    Some((index_from_u32(tz), bit))
+}
+
+#[inline]
 fn rank_in_mask(present: u64, bit_idx: usize) -> usize {
-    let mask = (1_u64 << bit_idx) - 1;
-    index_from_u32((present & mask).count_ones())
+    let masked = match bit_for(bit_idx) {
+        Some(bit) => present & bit.abs_diff(1_u64),
+        None => present,
+    };
+    index_from_u32(masked.count_ones())
 }
 
 /// Minimum degree of the internal persistent B-tree (`MAX_KEYS = 2 * B - 1 = 31`).
@@ -51,6 +73,22 @@ const B: usize = 16;
 // resource-cap: MAX_KEYS = N
 const MAX_KEYS: usize = 2 * B - 1;
 const MIN_KEYS: usize = B - 1;
+const NODE_SPLIT_DIV: usize = MAX_KEYS + 1;
+
+/// Partition `total` keys across `parts = ceil((total + 1) / NODE_SPLIT_DIV)`
+/// balanced nodes separated by `seps = parts - 1` promoted keys.
+///
+/// Writing `total = q * d + r` (`0 <= r < d`) gives
+/// `ceil((total + 1) / d) = q + 1`, avoiding `total + 1` overflow near `usize::MAX`.
+#[inline]
+fn split_layout(total: usize) -> Option<(usize, usize, usize, usize)> {
+    let seps = total.checked_div(NODE_SPLIT_DIV)?;
+    let parts = seps.checked_add(1_usize)?;
+    let payload = total.checked_sub(seps)?;
+    let base = payload.checked_div(parts)?;
+    let rem = payload.checked_rem(parts)?;
+    Some((parts, seps, base, rem))
+}
 
 #[derive(Debug, Clone)]
 enum Node<K, V> {
@@ -141,8 +179,11 @@ impl<K: Ord + Copy, V: Clone> Node<K, V> {
                         InsertOutcome::Inserted
                     } else {
                         let mid = keys.len() / 2;
-                        let right_keys = keys.split_off(mid + 1);
-                        let right_values = values.split_off(mid + 1);
+                        let Some(right_start) = mid.checked_add(1_usize) else {
+                            return InsertOutcome::Inserted;
+                        };
+                        let right_keys = keys.split_off(right_start);
+                        let right_values = values.split_off(right_start);
                         if let (Some(median_key), Some(median_val)) = (keys.pop(), values.pop()) {
                             InsertOutcome::Split {
                                 median_key,
@@ -175,16 +216,22 @@ impl<K: Ord + Copy, V: Clone> Node<K, V> {
                         median_val,
                         right,
                     } => {
+                        let Some(child_pos) = idx.checked_add(1_usize) else {
+                            return InsertOutcome::Inserted;
+                        };
                         keys.insert(idx, median_key);
                         values.insert(idx, median_val);
-                        children.insert(idx + 1, right);
+                        children.insert(child_pos, right);
                         if keys.len() <= MAX_KEYS {
                             InsertOutcome::Inserted
                         } else {
                             let mid = keys.len() / 2;
-                            let right_keys = keys.split_off(mid + 1);
-                            let right_values = values.split_off(mid + 1);
-                            let right_children = children.split_off(mid + 1);
+                            let Some(right_start) = mid.checked_add(1_usize) else {
+                                return InsertOutcome::Inserted;
+                            };
+                            let right_keys = keys.split_off(right_start);
+                            let right_values = values.split_off(right_start);
+                            let right_children = children.split_off(right_start);
                             if let (Some(up_key), Some(up_val)) = (keys.pop(), values.pop()) {
                                 InsertOutcome::Split {
                                     median_key: up_key,
@@ -211,8 +258,9 @@ impl<K: Ord + Copy, V: Clone> Node<K, V> {
         }
         match self {
             Self::Leaf { keys, values } => {
-                let mut merged_k = Vec::with_capacity(keys.len() + items.len());
-                let mut merged_v = Vec::with_capacity(values.len() + items.len());
+                let cap = keys.len().checked_add(items.len()).unwrap_or(keys.len());
+                let mut merged_k = Vec::with_capacity(cap);
+                let mut merged_v = Vec::with_capacity(cap);
                 let mut i = 0_usize;
                 let mut j = 0_usize;
                 while i < keys.len() && j < items.len() {
@@ -220,32 +268,54 @@ impl<K: Ord + Copy, V: Clone> Node<K, V> {
                         std::cmp::Ordering::Less => {
                             merged_k.push(keys[i]);
                             merged_v.push(values[i].clone());
-                            i += 1;
+                            let Some(next_i) = i.checked_add(1_usize) else {
+                                break;
+                            };
+                            i = next_i;
                         }
                         std::cmp::Ordering::Greater => {
                             merged_k.push(items[j].0);
                             merged_v.push(items[j].1.clone());
-                            *inserted += 1;
-                            j += 1;
+                            if let Some(next_ins) = inserted.checked_add(1_usize) {
+                                *inserted = next_ins;
+                            }
+                            let Some(next_j) = j.checked_add(1_usize) else {
+                                break;
+                            };
+                            j = next_j;
                         }
                         std::cmp::Ordering::Equal => {
                             merged_k.push(items[j].0);
                             merged_v.push(items[j].1.clone());
-                            i += 1;
-                            j += 1;
+                            let Some(next_i) = i.checked_add(1_usize) else {
+                                break;
+                            };
+                            let Some(next_j) = j.checked_add(1_usize) else {
+                                break;
+                            };
+                            i = next_i;
+                            j = next_j;
                         }
                     }
                 }
                 while i < keys.len() {
                     merged_k.push(keys[i]);
                     merged_v.push(values[i].clone());
-                    i += 1;
+                    let Some(next_i) = i.checked_add(1_usize) else {
+                        break;
+                    };
+                    i = next_i;
                 }
                 while j < items.len() {
                     merged_k.push(items[j].0);
                     merged_v.push(items[j].1.clone());
-                    *inserted += 1;
-                    j += 1;
+                    if let Some(next_ins) = inserted.checked_add(1_usize) {
+                        *inserted = next_ins;
+                    }
+                    let Some(next_j) = j.checked_add(1_usize) else {
+                        break;
+                    };
+                    j = next_j;
                 }
                 if merged_k.len() <= MAX_KEYS {
                     *keys = merged_k;
@@ -253,11 +323,11 @@ impl<K: Ord + Copy, V: Clone> Node<K, V> {
                     return SplitResult::empty();
                 }
                 let total = merged_k.len();
-                let parts = (total + 1).div_ceil(MAX_KEYS + 1);
-                let seps = parts - 1;
-                let payload = total - seps;
-                let base = payload / parts;
-                let rem = payload % parts;
+                let Some((parts, seps, base, rem)) = split_layout(total) else {
+                    *keys = merged_k;
+                    *values = merged_v;
+                    return SplitResult::empty();
+                };
                 let mut cursor = 0_usize;
                 let mut up_keys = Vec::with_capacity(seps);
                 let mut up_vals = Vec::with_capacity(seps);
@@ -277,9 +347,11 @@ impl<K: Ord + Copy, V: Clone> Node<K, V> {
                         (ks, vs)
                     };
                 for part in 0..parts {
-                    let count = base + usize::from(part < rem);
+                    let count = base.checked_add(usize::from(part < rem)).unwrap_or(base);
                     let (pk, pv) = take_n(&mut k_iter, &mut v_iter, count);
-                    cursor += count;
+                    if let Some(next_cursor) = cursor.checked_add(count) {
+                        cursor = next_cursor;
+                    }
                     if part == 0 {
                         *keys = pk;
                         *values = pv;
@@ -293,7 +365,9 @@ impl<K: Ord + Copy, V: Clone> Node<K, V> {
                         if let (Some(sk), Some(sv)) = (k_iter.next(), v_iter.next()) {
                             up_keys.push(sk);
                             up_vals.push(sv);
-                            cursor += 1;
+                            if let Some(next_cursor) = cursor.checked_add(1_usize) {
+                                cursor = next_cursor;
+                            }
                         }
                     }
                 }
@@ -323,7 +397,10 @@ impl<K: Ord + Copy, V: Clone> Node<K, V> {
                     let mut child = child_iter.next();
                     let start = pos;
                     while pos < items.len() && items[pos].0 < sep_k {
-                        pos += 1;
+                        let Some(next_pos) = pos.checked_add(1_usize) else {
+                            break;
+                        };
+                        pos = next_pos;
                     }
                     if let Some(mut ch_arc) = child.take() {
                         let split = if pos > start {
@@ -340,7 +417,9 @@ impl<K: Ord + Copy, V: Clone> Node<K, V> {
                     if pos < items.len() && items[pos].0 == sep_k {
                         new_keys.push(sep_k);
                         new_vals.push(items[pos].1.clone());
-                        pos += 1;
+                        if let Some(next_pos) = pos.checked_add(1_usize) {
+                            pos = next_pos;
+                        }
                     } else if let Some(sv) = sep_v {
                         new_keys.push(sep_k);
                         new_vals.push(sv);
@@ -364,11 +443,12 @@ impl<K: Ord + Copy, V: Clone> Node<K, V> {
                     return SplitResult::empty();
                 }
                 let total = new_keys.len();
-                let parts = (total + 1).div_ceil(MAX_KEYS + 1);
-                let seps = parts - 1;
-                let payload = total - seps;
-                let base = payload / parts;
-                let rem = payload % parts;
+                let Some((parts, seps, base, rem)) = split_layout(total) else {
+                    *keys = new_keys;
+                    *values = new_vals;
+                    *children = new_children;
+                    return SplitResult::empty();
+                };
                 let mut up_keys = Vec::with_capacity(seps);
                 let mut up_vals = Vec::with_capacity(seps);
                 let mut rights = Vec::with_capacity(seps);
@@ -376,10 +456,11 @@ impl<K: Ord + Copy, V: Clone> Node<K, V> {
                 let mut vi = new_vals.into_iter();
                 let mut ci = new_children.into_iter();
                 for part in 0..parts {
-                    let count = base + usize::from(part < rem);
+                    let count = base.checked_add(usize::from(part < rem)).unwrap_or(base);
                     let mut pk = Vec::with_capacity(count);
                     let mut pv = Vec::with_capacity(count);
-                    let mut pc = Vec::with_capacity(count + 1);
+                    let pc_cap = count.checked_add(1_usize).unwrap_or(count);
+                    let mut pc = Vec::with_capacity(pc_cap);
                     for _ in 0..count {
                         if let (Some(k), Some(v)) = (ki.next(), vi.next()) {
                             pk.push(k);
@@ -450,10 +531,11 @@ impl<K: Ord + Copy, V: Clone> Node<K, V> {
                 children,
             } => match keys.binary_search(key) {
                 Ok(idx) => {
-                    let (succ_k, succ_v) = Arc::make_mut(&mut children[idx + 1]).remove_min();
+                    let right_idx = idx.checked_add(1_usize)?;
+                    let (succ_k, succ_v) = Arc::make_mut(&mut children[right_idx]).remove_min();
                     keys[idx] = succ_k;
                     let old = std::mem::replace(&mut values[idx], succ_v);
-                    self.rebalance_child(idx + 1);
+                    self.rebalance_child(right_idx);
                     Some(old)
                 }
                 Err(idx) => {
@@ -478,96 +560,103 @@ impl<K: Ord + Copy, V: Clone> Node<K, V> {
             return;
         }
         // Try borrowing from left sibling.
-        if idx > 0 && children[idx - 1].key_len() > MIN_KEYS {
-            let sep_k = keys[idx - 1];
-            let sep_v = values[idx - 1].clone();
-            let borrowed = match Arc::make_mut(&mut children[idx - 1]) {
-                Self::Leaf {
-                    keys: lkeys,
-                    values: lvals,
-                } => lkeys.pop().zip(lvals.pop()).map(|(k, v)| (k, v, None)),
-                Self::Internal {
-                    keys: lkeys,
-                    values: lvals,
-                    children: lch,
-                } => lkeys
-                    .pop()
-                    .zip(lvals.pop())
-                    .zip(lch.pop())
-                    .map(|((k, v), c)| (k, v, Some(c))),
-            };
-            let Some((borrowed_k, borrowed_v, borrowed_child)) = borrowed else {
-                return;
-            };
-            keys[idx - 1] = borrowed_k;
-            values[idx - 1] = borrowed_v;
-            match Arc::make_mut(&mut children[idx]) {
-                Self::Leaf {
-                    keys: ckeys,
-                    values: cvals,
-                } => {
-                    ckeys.insert(0, sep_k);
-                    cvals.insert(0, sep_v);
-                }
-                Self::Internal {
-                    keys: ckeys,
-                    values: cvals,
-                    children: cch,
-                } => {
-                    ckeys.insert(0, sep_k);
-                    cvals.insert(0, sep_v);
-                    if let Some(ch) = borrowed_child {
-                        cch.insert(0, ch);
+        if let Some(prev_idx) = idx.checked_sub(1_usize) {
+            if children[prev_idx].key_len() > MIN_KEYS {
+                let sep_k = keys[prev_idx];
+                let sep_v = values[prev_idx].clone();
+                let borrowed = match Arc::make_mut(&mut children[prev_idx]) {
+                    Self::Leaf {
+                        keys: lkeys,
+                        values: lvals,
+                    } => lkeys.pop().zip(lvals.pop()).map(|(k, v)| (k, v, None)),
+                    Self::Internal {
+                        keys: lkeys,
+                        values: lvals,
+                        children: lch,
+                    } => lkeys
+                        .pop()
+                        .zip(lvals.pop())
+                        .zip(lch.pop())
+                        .map(|((k, v), c)| (k, v, Some(c))),
+                };
+                let Some((borrowed_k, borrowed_v, borrowed_child)) = borrowed else {
+                    return;
+                };
+                keys[prev_idx] = borrowed_k;
+                values[prev_idx] = borrowed_v;
+                match Arc::make_mut(&mut children[idx]) {
+                    Self::Leaf {
+                        keys: ckeys,
+                        values: cvals,
+                    } => {
+                        ckeys.insert(0, sep_k);
+                        cvals.insert(0, sep_v);
+                    }
+                    Self::Internal {
+                        keys: ckeys,
+                        values: cvals,
+                        children: cch,
+                    } => {
+                        ckeys.insert(0, sep_k);
+                        cvals.insert(0, sep_v);
+                        if let Some(ch) = borrowed_child {
+                            cch.insert(0, ch);
+                        }
                     }
                 }
+                return;
             }
-            return;
         }
         // Try borrowing from right sibling.
-        if idx + 1 < children.len() && children[idx + 1].key_len() > MIN_KEYS {
-            let sep_k = keys[idx];
-            let sep_v = values[idx].clone();
-            let (borrowed_k, borrowed_v, borrowed_child) =
-                match Arc::make_mut(&mut children[idx + 1]) {
+        if let Some(next_idx) = idx.checked_add(1_usize) {
+            if next_idx < children.len() && children[next_idx].key_len() > MIN_KEYS {
+                let sep_k = keys[idx];
+                let sep_v = values[idx].clone();
+                let (borrowed_k, borrowed_v, borrowed_child) =
+                    match Arc::make_mut(&mut children[next_idx]) {
+                        Self::Leaf {
+                            keys: rkeys,
+                            values: rvals,
+                        } => (rkeys.remove(0), rvals.remove(0), None),
+                        Self::Internal {
+                            keys: rkeys,
+                            values: rvals,
+                            children: rch,
+                        } => (rkeys.remove(0), rvals.remove(0), Some(rch.remove(0))),
+                    };
+                keys[idx] = borrowed_k;
+                values[idx] = borrowed_v;
+                match Arc::make_mut(&mut children[idx]) {
                     Self::Leaf {
-                        keys: rkeys,
-                        values: rvals,
-                    } => (rkeys.remove(0), rvals.remove(0), None),
+                        keys: ckeys,
+                        values: cvals,
+                    } => {
+                        ckeys.push(sep_k);
+                        cvals.push(sep_v);
+                    }
                     Self::Internal {
-                        keys: rkeys,
-                        values: rvals,
-                        children: rch,
-                    } => (rkeys.remove(0), rvals.remove(0), Some(rch.remove(0))),
-                };
-            keys[idx] = borrowed_k;
-            values[idx] = borrowed_v;
-            match Arc::make_mut(&mut children[idx]) {
-                Self::Leaf {
-                    keys: ckeys,
-                    values: cvals,
-                } => {
-                    ckeys.push(sep_k);
-                    cvals.push(sep_v);
-                }
-                Self::Internal {
-                    keys: ckeys,
-                    values: cvals,
-                    children: cch,
-                } => {
-                    ckeys.push(sep_k);
-                    cvals.push(sep_v);
-                    if let Some(ch) = borrowed_child {
-                        cch.push(ch);
+                        keys: ckeys,
+                        values: cvals,
+                        children: cch,
+                    } => {
+                        ckeys.push(sep_k);
+                        cvals.push(sep_v);
+                        if let Some(ch) = borrowed_child {
+                            cch.push(ch);
+                        }
                     }
                 }
+                return;
             }
-            return;
         }
         // Merge with a sibling.
-        let left_idx = if idx > 0 { idx - 1 } else { idx };
+        let left_idx = idx.checked_sub(1_usize).unwrap_or(idx);
+        let Some(right_idx) = left_idx.checked_add(1_usize) else {
+            return;
+        };
         let sep_k = keys.remove(left_idx);
         let sep_v = values.remove(left_idx);
-        let right_arc = children.remove(left_idx + 1);
+        let right_arc = children.remove(right_idx);
         let right_node = match Arc::try_unwrap(right_arc) {
             Ok(node) => node,
             Err(shared) => (*shared).clone(),
@@ -702,7 +791,9 @@ impl<K: Ord + Copy, V: Clone> PagedMap<K, V> {
         match Arc::make_mut(root_arc).insert(key, value) {
             InsertOutcome::Replaced(old) => Some(old),
             InsertOutcome::Inserted => {
-                self.len += 1;
+                if let Some(next_len) = self.len.checked_add(1_usize) {
+                    self.len = next_len;
+                }
                 None
             }
             InsertOutcome::Split {
@@ -717,7 +808,9 @@ impl<K: Ord + Copy, V: Clone> PagedMap<K, V> {
                         children: vec![left, right],
                     }));
                 }
-                self.len += 1;
+                if let Some(next_len) = self.len.checked_add(1_usize) {
+                    self.len = next_len;
+                }
                 None
             }
         }
@@ -736,7 +829,12 @@ impl<K: Ord + Copy, V: Clone> PagedMap<K, V> {
             let Some(left) = self.root.take() else {
                 break;
             };
-            let mut children = Vec::with_capacity(split.rights.len() + 1);
+            let ch_cap = split
+                .rights
+                .len()
+                .checked_add(1_usize)
+                .unwrap_or(split.rights.len());
+            let mut children = Vec::with_capacity(ch_cap);
             children.push(left);
             children.extend(split.rights);
             let total = split.up_keys.len();
@@ -748,11 +846,14 @@ impl<K: Ord + Copy, V: Clone> PagedMap<K, V> {
                 }));
                 break;
             }
-            let parts = (total + 1).div_ceil(MAX_KEYS + 1);
-            let seps = parts - 1;
-            let payload = total - seps;
-            let base = payload / parts;
-            let rem = payload % parts;
+            let Some((parts, seps, base, rem)) = split_layout(total) else {
+                self.root = Some(Arc::new(Node::Internal {
+                    keys: split.up_keys,
+                    values: split.up_vals,
+                    children,
+                }));
+                break;
+            };
             let mut up_keys = Vec::with_capacity(seps);
             let mut up_vals = Vec::with_capacity(seps);
             let mut rights = Vec::with_capacity(parts);
@@ -761,10 +862,11 @@ impl<K: Ord + Copy, V: Clone> PagedMap<K, V> {
             let mut ci = children.into_iter();
             let mut first = None;
             for part in 0..parts {
-                let count = base + usize::from(part < rem);
+                let count = base.checked_add(usize::from(part < rem)).unwrap_or(base);
                 let mut pk = Vec::with_capacity(count);
                 let mut pv = Vec::with_capacity(count);
-                let mut pc = Vec::with_capacity(count + 1);
+                let pc_cap = count.checked_add(1_usize).unwrap_or(count);
+                let mut pc = Vec::with_capacity(pc_cap);
                 for _ in 0..count {
                     if let (Some(k), Some(v)) = (ki.next(), vi.next()) {
                         pk.push(k);
@@ -800,13 +902,17 @@ impl<K: Ord + Copy, V: Clone> PagedMap<K, V> {
                 rights,
             };
         }
-        self.len += inserted;
+        if let Some(next_len) = self.len.checked_add(inserted) {
+            self.len = next_len;
+        }
     }
 
     pub(crate) fn remove(&mut self, key: &K) -> Option<V> {
         let root_arc = self.root.as_mut()?;
         let removed = Arc::make_mut(root_arc).remove(key)?;
-        self.len -= 1;
+        if let Some(next_len) = self.len.checked_sub(1_usize) {
+            self.len = next_len;
+        }
         let collapse_to = match self.root.as_deref() {
             Some(Node::Leaf { keys, .. }) if keys.is_empty() => Some(None),
             Some(Node::Internal { keys, children, .. }) if keys.is_empty() => {
@@ -864,8 +970,10 @@ impl<'a, K: Ord + Copy, V: Clone> Iterator for PagedMapIter<'a, K, V> {
             match node {
                 Node::Leaf { keys, values } => {
                     if idx < keys.len() {
-                        if idx + 1 < keys.len() {
-                            self.stack.push((node, idx + 1));
+                        if let Some(next_idx) = idx.checked_add(1_usize) {
+                            if next_idx < keys.len() {
+                                self.stack.push((node, next_idx));
+                            }
                         }
                         return Some((keys[idx], &values[idx]));
                     }
@@ -876,9 +984,11 @@ impl<'a, K: Ord + Copy, V: Clone> Iterator for PagedMapIter<'a, K, V> {
                     children,
                 } => {
                     if idx < keys.len() {
-                        self.stack.push((node, idx + 1));
-                        if let Some(right_child) = children.get(idx + 1) {
-                            PagedMap::push_leftmost(&mut self.stack, right_child);
+                        if let Some(next_idx) = idx.checked_add(1_usize) {
+                            self.stack.push((node, next_idx));
+                            if let Some(right_child) = children.get(next_idx) {
+                                PagedMap::push_leftmost(&mut self.stack, right_child);
+                            }
                         }
                         return Some((keys[idx], &values[idx]));
                     }
@@ -1063,7 +1173,7 @@ impl<V> LeafChunk<V> {
 
     #[inline]
     fn get(&self, bit_idx: usize) -> Option<&V> {
-        let bit = 1_u64 << bit_idx;
+        let bit = bit_for(bit_idx)?;
         if (self.present & bit) == 0 {
             return None;
         }
@@ -1072,7 +1182,7 @@ impl<V> LeafChunk<V> {
 
     #[inline]
     fn get_mut(&mut self, bit_idx: usize) -> Option<&mut V> {
-        let bit = 1_u64 << bit_idx;
+        let bit = bit_for(bit_idx)?;
         if (self.present & bit) == 0 {
             return None;
         }
@@ -1082,11 +1192,11 @@ impl<V> LeafChunk<V> {
 
     #[inline]
     fn contains(&self, bit_idx: usize) -> bool {
-        (self.present & (1_u64 << bit_idx)) != 0
+        bit_for(bit_idx).is_some_and(|bit| (self.present & bit) != 0)
     }
 
     fn insert(&mut self, bit_idx: usize, value: V) -> Option<V> {
-        let bit = 1_u64 << bit_idx;
+        let bit = bit_for(bit_idx)?;
         let pos = rank_in_mask(self.present, bit_idx);
         if (self.present & bit) != 0 {
             Some(std::mem::replace(&mut self.values[pos], value))
@@ -1098,7 +1208,7 @@ impl<V> LeafChunk<V> {
     }
 
     fn remove(&mut self, bit_idx: usize) -> Option<V> {
-        let bit = 1_u64 << bit_idx;
+        let bit = bit_for(bit_idx)?;
         if (self.present & bit) == 0 {
             return None;
         }
@@ -1121,7 +1231,7 @@ impl<V> LeafChunk<V> {
         if self.present == 0 {
             return None;
         }
-        let bit_idx = SLOT_LEAF_MASK - index_from_u32(self.present.leading_zeros());
+        let bit_idx = SLOT_LEAF_MASK.checked_sub(index_from_u32(self.present.leading_zeros()))?;
         self.values.last().map(|v| (bit_idx, v))
     }
 }
@@ -1172,16 +1282,18 @@ impl<V> SuperChunk<V> {
         }
         let sub_idx = index_from_u32(self.present.trailing_zeros());
         let (bit_idx, v) = self.leaves[sub_idx].as_deref()?.first()?;
-        Some(((sub_idx << SLOT_LEAF_BITS) | bit_idx, v))
+        let sub_base = sub_idx.checked_mul(SLOT_LEAF_LEN)?;
+        Some((sub_base | bit_idx, v))
     }
 
     fn last(&self) -> Option<(usize, &V)> {
         if self.present == 0 {
             return None;
         }
-        let sub_idx = SLOT_SUPER_MASK - index_from_u32(self.present.leading_zeros());
+        let sub_idx = SLOT_SUPER_MASK.checked_sub(index_from_u32(self.present.leading_zeros()))?;
         let (bit_idx, v) = self.leaves[sub_idx].as_deref()?.last()?;
-        Some(((sub_idx << SLOT_LEAF_BITS) | bit_idx, v))
+        let sub_base = sub_idx.checked_mul(SLOT_LEAF_LEN)?;
+        Some((sub_base | bit_idx, v))
     }
 }
 
@@ -1195,7 +1307,8 @@ impl<V: Clone> SuperChunk<V> {
     }
 
     fn insert(&mut self, sub_idx: usize, bit_idx: usize, value: V) -> Option<V> {
-        self.present |= 1_u64 << sub_idx;
+        let bit = bit_for(sub_idx)?;
+        self.present |= bit;
         let leaf = self.leaves[sub_idx].get_or_insert_with(|| Arc::new(LeafChunk::new()));
         Arc::make_mut(leaf).insert(bit_idx, value)
     }
@@ -1205,11 +1318,12 @@ impl<V: Clone> SuperChunk<V> {
         if !leaf.contains(bit_idx) {
             return None;
         }
+        let bit = bit_for(sub_idx)?;
         let leaf_mut = Arc::make_mut(leaf);
         let removed = leaf_mut.remove(bit_idx);
         if leaf_mut.present == 0 {
             self.leaves[sub_idx] = None;
-            self.present &= !(1_u64 << sub_idx);
+            self.present &= !bit;
         }
         removed
     }
@@ -1347,12 +1461,15 @@ impl<V: Clone> SlotPagedMap<V> {
             let sub_idx = (idx >> SLOT_LEAF_BITS) & SLOT_SUPER_MASK;
             let bit_idx = idx & SLOT_LEAF_MASK;
             if super_idx >= self.top.len() {
-                self.top.resize_with(super_idx + 1, || None);
+                let new_len = super_idx.checked_add(1_usize)?;
+                self.top.resize_with(new_len, || None);
             }
             let super_arc = self.top[super_idx].get_or_insert_with(|| Arc::new(SuperChunk::new()));
             let prev = Arc::make_mut(super_arc).insert(sub_idx, bit_idx, value);
             if prev.is_none() {
-                self.len += 1;
+                if let Some(next_len) = self.len.checked_add(1_usize) {
+                    self.len = next_len;
+                }
             }
             prev
         } else {
@@ -1361,7 +1478,9 @@ impl<V: Clone> SlotPagedMap<V> {
                 .get_or_insert_with(|| Box::new(PagedMap::new()));
             let prev = ov.insert(slot, value);
             if prev.is_none() {
-                self.len += 1;
+                if let Some(next_len) = self.len.checked_add(1_usize) {
+                    self.len = next_len;
+                }
             }
             prev
         }
@@ -1387,7 +1506,10 @@ impl<V: Clone> SlotPagedMap<V> {
             }
             let super_idx = idx >> SLOT_SUPER_SHIFT;
             if super_idx >= self.top.len() {
-                self.top.resize_with(super_idx + 1, || None);
+                let Some(new_len) = super_idx.checked_add(1_usize) else {
+                    break;
+                };
+                self.top.resize_with(new_len, || None);
             }
             let super_arc = self.top[super_idx].get_or_insert_with(|| Arc::new(SuperChunk::new()));
             let super_mut = Arc::make_mut(super_arc);
@@ -1402,7 +1524,10 @@ impl<V: Clone> SlotPagedMap<V> {
                     break;
                 }
                 let sub_idx = (next_idx >> SLOT_LEAF_BITS) & SLOT_SUPER_MASK;
-                super_mut.present |= 1_u64 << sub_idx;
+                let Some(sub_bit) = bit_for(sub_idx) else {
+                    break;
+                };
+                super_mut.present |= sub_bit;
                 let leaf_arc =
                     super_mut.leaves[sub_idx].get_or_insert_with(|| Arc::new(LeafChunk::new()));
                 let leaf_mut = Arc::make_mut(leaf_arc);
@@ -1419,7 +1544,9 @@ impl<V: Clone> SlotPagedMap<V> {
                     if let Some((_, val)) = iter.next() {
                         let bit_idx = leaf_idx & SLOT_LEAF_MASK;
                         if leaf_mut.insert(bit_idx, val).is_none() {
-                            self.len += 1;
+                            if let Some(next_len) = self.len.checked_add(1_usize) {
+                                self.len = next_len;
+                            }
                         }
                         prev_dense = Some(leaf_idx);
                     }
@@ -1445,7 +1572,9 @@ impl<V: Clone> SlotPagedMap<V> {
                 self.top[super_idx] = None;
                 self.trim_top();
             }
-            self.len -= 1;
+            if let Some(next_len) = self.len.checked_sub(1_usize) {
+                self.len = next_len;
+            }
             Some(removed)
         } else {
             let ov = self.overflow.as_deref_mut()?;
@@ -1453,7 +1582,9 @@ impl<V: Clone> SlotPagedMap<V> {
             if ov.is_empty() {
                 self.overflow = None;
             }
-            self.len -= 1;
+            if let Some(next_len) = self.len.checked_sub(1_usize) {
+                self.len = next_len;
+            }
             Some(removed)
         }
     }
@@ -1471,7 +1602,8 @@ impl<V: Clone> SlotPagedMap<V> {
         for (super_idx, slot_opt) in self.top.iter().enumerate() {
             if let Some(sc) = slot_opt.as_deref() {
                 if let Some((off, v)) = sc.first() {
-                    return Some((slot_from_dense((super_idx << SLOT_SUPER_SHIFT) | off), v));
+                    let base = super_idx.checked_mul(SLOT_SUPER_SPAN)?;
+                    return Some((slot_from_dense(base | off), v));
                 }
             }
         }
@@ -1491,7 +1623,8 @@ impl<V: Clone> SlotPagedMap<V> {
         for (super_idx, slot_opt) in self.top.iter().enumerate().rev() {
             if let Some(sc) = slot_opt.as_deref() {
                 if let Some((off, v)) = sc.last() {
-                    return Some((slot_from_dense((super_idx << SLOT_SUPER_SHIFT) | off), v));
+                    let base = super_idx.checked_mul(SLOT_SUPER_SPAN)?;
+                    return Some((slot_from_dense(base | off), v));
                 }
             }
         }
@@ -1515,9 +1648,11 @@ impl<V: Clone> SlotPagedMap<V> {
                           cur_leaf: &mut Option<LeafChunk<V>>| {
             if let (Some(sub), Some(leaf)) = (cur_sub_idx.take(), cur_leaf.take()) {
                 if leaf.present != 0 {
-                    let sc = cur_super.get_or_insert_with(SuperChunk::new);
-                    sc.present |= 1_u64 << sub;
-                    sc.leaves[sub] = Some(Arc::new(leaf));
+                    if let Some(sub_bit) = bit_for(sub) {
+                        let sc = cur_super.get_or_insert_with(SuperChunk::new);
+                        sc.present |= sub_bit;
+                        sc.leaves[sub] = Some(Arc::new(leaf));
+                    }
                 }
             }
         };
@@ -1531,7 +1666,10 @@ impl<V: Clone> SlotPagedMap<V> {
             if let (Some(sidx), Some(sc)) = (cur_super_idx.take(), cur_super.take()) {
                 if !sc.is_empty() {
                     if sidx >= map.top.len() {
-                        map.top.resize_with(sidx + 1, || None);
+                        let Some(new_len) = sidx.checked_add(1_usize) else {
+                            return;
+                        };
+                        map.top.resize_with(new_len, || None);
                     }
                     map.top[sidx] = Some(Arc::new(sc));
                 }
@@ -1560,13 +1698,15 @@ impl<V: Clone> SlotPagedMap<V> {
                         cur_sub_idx = Some(sub_idx);
                         cur_leaf = Some(LeafChunk::new());
                     }
-                    if let Some(leaf) = cur_leaf.as_mut() {
-                        leaf.present |= 1_u64 << bit_idx;
+                    if let (Some(leaf), Some(bit)) = (cur_leaf.as_mut(), bit_for(bit_idx)) {
+                        leaf.present |= bit;
                         leaf.values.push(val);
+                        last_dense = Some(idx);
+                        if let Some(next_len) = map.len.checked_add(1_usize) {
+                            map.len = next_len;
+                        }
+                        continue;
                     }
-                    last_dense = Some(idx);
-                    map.len += 1;
-                    continue;
                 }
             }
             // Out-of-order, duplicate, or overflow slot: flush builder state and use `insert`.
@@ -1638,7 +1778,9 @@ impl<V: Clone> SlotPagedMap<V> {
         for sidx in 0..max_super {
             let a_sc = self.top.get(sidx).and_then(Option::as_ref);
             let b_sc = other.top.get(sidx).and_then(Option::as_ref);
-            let super_base = sidx << SLOT_SUPER_SHIFT;
+            let Some(super_base) = sidx.checked_mul(SLOT_SUPER_SPAN) else {
+                continue;
+            };
             match (a_sc, b_sc) {
                 (None, None) => {}
                 (Some(a), Some(b)) if Arc::ptr_eq(a, b) => {}
@@ -1654,9 +1796,7 @@ impl<V: Clone> SlotPagedMap<V> {
                 }
                 (Some(a), Some(b)) => {
                     let mut sub_bits = a.present | b.present;
-                    while sub_bits != 0 {
-                        let sub_idx = index_from_u32(sub_bits.trailing_zeros());
-                        sub_bits &= sub_bits - 1;
+                    while let Some((sub_idx, _)) = pop_lowest_bit(&mut sub_bits) {
                         let leaf_base = super_base | (sub_idx << SLOT_LEAF_BITS);
                         match (&a.leaves[sub_idx], &b.leaves[sub_idx]) {
                             (None, None) => {}
@@ -1675,10 +1815,7 @@ impl<V: Clone> SlotPagedMap<V> {
                                 let mut a_pos_idx = 0_usize;
                                 let mut b_pos_idx = 0_usize;
                                 let mut bits = la.present | lb.present;
-                                while bits != 0 {
-                                    let bit_idx = index_from_u32(bits.trailing_zeros());
-                                    let bit = 1_u64 << bit_idx;
-                                    bits &= bits - 1;
+                                while let Some((bit_idx, bit)) = pop_lowest_bit(&mut bits) {
                                     let slot = slot_from_dense(leaf_base | bit_idx);
                                     let in_a = (la.present & bit) != 0;
                                     let in_b = (lb.present & bit) != 0;
@@ -1688,14 +1825,18 @@ impl<V: Clone> SlotPagedMap<V> {
                                                 slot,
                                                 &la.values[a_pos_idx],
                                             ));
-                                            a_pos_idx += 1;
+                                            if let Some(next_pos) = a_pos_idx.checked_add(1_usize) {
+                                                a_pos_idx = next_pos;
+                                            }
                                         }
                                         (false, true) => {
                                             on_diff(SlotDiffEntry::Added(
                                                 slot,
                                                 &lb.values[b_pos_idx],
                                             ));
-                                            b_pos_idx += 1;
+                                            if let Some(next_pos) = b_pos_idx.checked_add(1_usize) {
+                                                b_pos_idx = next_pos;
+                                            }
                                         }
                                         (true, true) => {
                                             let va = &la.values[a_pos_idx];
@@ -1703,8 +1844,12 @@ impl<V: Clone> SlotPagedMap<V> {
                                             if !same_val(va, vb) {
                                                 on_diff(SlotDiffEntry::Updated(slot, va, vb));
                                             }
-                                            a_pos_idx += 1;
-                                            b_pos_idx += 1;
+                                            if let Some(next_pos) = a_pos_idx.checked_add(1_usize) {
+                                                a_pos_idx = next_pos;
+                                            }
+                                            if let Some(next_pos) = b_pos_idx.checked_add(1_usize) {
+                                                b_pos_idx = next_pos;
+                                            }
                                         }
                                         (false, false) => {}
                                     }
@@ -1752,36 +1897,52 @@ fn diff_sorted_slices<'a, V>(
         match ak.cmp(&bk) {
             std::cmp::Ordering::Less => {
                 on_diff(SlotDiffEntry::Removed(ak, av));
-                i += 1;
+                let Some(next_i) = i.checked_add(1_usize) else {
+                    break;
+                };
+                i = next_i;
             }
             std::cmp::Ordering::Greater => {
                 on_diff(SlotDiffEntry::Added(bk, bv));
-                j += 1;
+                let Some(next_j) = j.checked_add(1_usize) else {
+                    break;
+                };
+                j = next_j;
             }
             std::cmp::Ordering::Equal => {
                 if !same_val(av, bv) {
                     on_diff(SlotDiffEntry::Updated(ak, av, bv));
                 }
-                i += 1;
-                j += 1;
+                let Some(next_i) = i.checked_add(1_usize) else {
+                    break;
+                };
+                let Some(next_j) = j.checked_add(1_usize) else {
+                    break;
+                };
+                i = next_i;
+                j = next_j;
             }
         }
     }
     while i < a.len() {
         on_diff(SlotDiffEntry::Removed(a[i].0, a[i].1));
-        i += 1;
+        let Some(next_i) = i.checked_add(1_usize) else {
+            break;
+        };
+        i = next_i;
     }
     while j < b.len() {
         on_diff(SlotDiffEntry::Added(b[j].0, b[j].1));
-        j += 1;
+        let Some(next_j) = j.checked_add(1_usize) else {
+            break;
+        };
+        j = next_j;
     }
 }
 
 fn visit_super<'a, V>(sc: &'a SuperChunk<V>, super_base: usize, f: &mut impl FnMut(i64, &'a V)) {
     let mut sub_bits = sc.present;
-    while sub_bits != 0 {
-        let sub_idx = index_from_u32(sub_bits.trailing_zeros());
-        sub_bits &= sub_bits - 1;
+    while let Some((sub_idx, _)) = pop_lowest_bit(&mut sub_bits) {
         if let Some(leaf) = sc.leaves[sub_idx].as_deref() {
             visit_leaf(leaf, super_base | (sub_idx << SLOT_LEAF_BITS), f);
         }
@@ -1791,11 +1952,11 @@ fn visit_super<'a, V>(sc: &'a SuperChunk<V>, super_base: usize, f: &mut impl FnM
 fn visit_leaf<'a, V>(leaf: &'a LeafChunk<V>, leaf_base: usize, f: &mut impl FnMut(i64, &'a V)) {
     let mut bits = leaf.present;
     let mut pos = 0_usize;
-    while bits != 0 {
-        let bit_idx = index_from_u32(bits.trailing_zeros());
-        bits &= bits - 1;
+    while let Some((bit_idx, _)) = pop_lowest_bit(&mut bits) {
         f(slot_from_dense(leaf_base | bit_idx), &leaf.values[pos]);
-        pos += 1;
+        if let Some(next_pos) = pos.checked_add(1_usize) {
+            pos = next_pos;
+        }
     }
 }
 
@@ -1834,20 +1995,19 @@ impl<'a, V> Iterator for SlotPagedMapIter<'a, V> {
                     self.phase = IterPhase::Dense;
                 }
                 IterPhase::Dense => {
-                    if self.leaf_mask != 0 {
-                        let bit_idx = index_from_u32(self.leaf_mask.trailing_zeros());
-                        self.leaf_mask &= self.leaf_mask - 1;
+                    if let Some((bit_idx, _)) = pop_lowest_bit(&mut self.leaf_mask) {
                         let pos = self.leaf_val_pos;
-                        self.leaf_val_pos += 1;
+                        if let Some(next_pos) = self.leaf_val_pos.checked_add(1_usize) {
+                            self.leaf_val_pos = next_pos;
+                        }
                         let leaf = self.cur_leaf?;
-                        let slot_dense = ((self.super_idx - 1) << SLOT_SUPER_SHIFT)
-                            | (self.cur_sub_idx << SLOT_LEAF_BITS)
-                            | bit_idx;
+                        let super_idx = self.super_idx.checked_sub(1_usize)?;
+                        let super_base = super_idx.checked_mul(SLOT_SUPER_SPAN)?;
+                        let sub_base = self.cur_sub_idx.checked_mul(SLOT_LEAF_LEN)?;
+                        let slot_dense = super_base | sub_base | bit_idx;
                         return Some((slot_from_dense(slot_dense), &leaf.values[pos]));
                     }
-                    if self.sub_mask != 0 {
-                        let sub_idx = index_from_u32(self.sub_mask.trailing_zeros());
-                        self.sub_mask &= self.sub_mask - 1;
+                    if let Some((sub_idx, _)) = pop_lowest_bit(&mut self.sub_mask) {
                         if let Some(sc) = self.cur_super {
                             if let Some(leaf) = sc.leaves[sub_idx].as_deref() {
                                 self.cur_sub_idx = sub_idx;
@@ -1861,7 +2021,10 @@ impl<'a, V> Iterator for SlotPagedMapIter<'a, V> {
                     let mut found = false;
                     while self.super_idx < self.top.len() {
                         let idx = self.super_idx;
-                        self.super_idx += 1;
+                        let Some(next_super) = self.super_idx.checked_add(1_usize) else {
+                            break;
+                        };
+                        self.super_idx = next_super;
                         if let Some(sc) = self.top[idx].as_deref() {
                             if sc.present != 0 {
                                 self.cur_super = Some(sc);
@@ -1908,7 +2071,7 @@ impl BitChunk {
 
     #[inline]
     fn contains(&self, word_idx: usize, bit_idx: usize) -> bool {
-        (self.words[word_idx] & (1_u64 << bit_idx)) != 0
+        bit_for(bit_idx).is_some_and(|bit| (self.words[word_idx] & bit) != 0)
     }
 
     #[cfg(test)]
@@ -2016,7 +2179,10 @@ impl SlotPagedSet {
             if let (Some(cidx), Some(chunk)) = (cur_chunk_idx.take(), cur_chunk.take()) {
                 if chunk.count != 0 {
                     if cidx >= set.chunks.len() {
-                        set.chunks.resize_with(cidx + 1, || None);
+                        let Some(new_len) = cidx.checked_add(1_usize) else {
+                            return;
+                        };
+                        set.chunks.resize_with(new_len, || None);
                     }
                     set.chunks[cidx] = Some(Arc::new(chunk));
                 }
@@ -2033,13 +2199,17 @@ impl SlotPagedSet {
                         cur_chunk_idx = Some(cidx);
                         cur_chunk = Some(BitChunk::new());
                     }
-                    if let Some(chunk) = cur_chunk.as_mut() {
-                        chunk.words[word_idx] |= 1_u64 << bit_idx;
-                        chunk.count += 1;
+                    if let (Some(chunk), Some(bit)) = (cur_chunk.as_mut(), bit_for(bit_idx)) {
+                        if let Some(next_count) = chunk.count.checked_add(1_u16) {
+                            chunk.words[word_idx] |= bit;
+                            chunk.count = next_count;
+                            last_dense = Some(idx);
+                            if let Some(next_len) = set.len.checked_add(1_usize) {
+                                set.len = next_len;
+                            }
+                            continue;
+                        }
                     }
-                    last_dense = Some(idx);
-                    set.len += 1;
-                    continue;
                 }
             }
             flush(&mut set, &mut cur_chunk_idx, &mut cur_chunk);
@@ -2063,21 +2233,34 @@ impl SlotPagedSet {
             {
                 return false;
             }
+            let Some(bit) = bit_for(bit_idx) else {
+                return false;
+            };
             if chunk_idx >= self.chunks.len() {
-                self.chunks.resize_with(chunk_idx + 1, || None);
+                let Some(new_len) = chunk_idx.checked_add(1_usize) else {
+                    return false;
+                };
+                self.chunks.resize_with(new_len, || None);
             }
             let chunk_arc = self.chunks[chunk_idx].get_or_insert_with(|| Arc::new(BitChunk::new()));
             let chunk_mut = Arc::make_mut(chunk_arc);
-            chunk_mut.words[word_idx] |= 1_u64 << bit_idx;
-            chunk_mut.count += 1;
-            self.len += 1;
+            let Some(next_count) = chunk_mut.count.checked_add(1_u16) else {
+                return false;
+            };
+            chunk_mut.words[word_idx] |= bit;
+            chunk_mut.count = next_count;
+            if let Some(next_len) = self.len.checked_add(1_usize) {
+                self.len = next_len;
+            }
             true
         } else {
             let ov = self
                 .overflow
                 .get_or_insert_with(|| Box::new(PagedSet::new()));
             if ov.insert(slot) {
-                self.len += 1;
+                if let Some(next_len) = self.len.checked_add(1_usize) {
+                    self.len = next_len;
+                }
                 true
             } else {
                 false
@@ -2096,16 +2279,23 @@ impl SlotPagedSet {
             if !chunk_arc.contains(word_idx, bit_idx) {
                 return false;
             }
+            let Some(bit) = bit_for(bit_idx) else {
+                return false;
+            };
             let chunk_mut = Arc::make_mut(chunk_arc);
-            chunk_mut.words[word_idx] &= !(1_u64 << bit_idx);
-            chunk_mut.count -= 1;
+            chunk_mut.words[word_idx] &= !bit;
+            if let Some(next_count) = chunk_mut.count.checked_sub(1_u16) {
+                chunk_mut.count = next_count;
+            }
             if chunk_mut.count == 0 {
                 self.chunks[chunk_idx] = None;
                 while self.chunks.last().is_some_and(Option::is_none) {
                     self.chunks.pop();
                 }
             }
-            self.len -= 1;
+            if let Some(next_len) = self.len.checked_sub(1_usize) {
+                self.len = next_len;
+            }
             true
         } else {
             let Some(ov) = self.overflow.as_deref_mut() else {
@@ -2115,7 +2305,9 @@ impl SlotPagedSet {
                 if ov.is_empty() {
                     self.overflow = None;
                 }
-                self.len -= 1;
+                if let Some(next_len) = self.len.checked_sub(1_usize) {
+                    self.len = next_len;
+                }
                 true
             } else {
                 false
@@ -2213,19 +2405,22 @@ impl Iterator for SlotPagedSetIter<'_> {
                     self.phase = IterPhase::Dense;
                 }
                 IterPhase::Dense => {
-                    if self.cur_word != 0 {
-                        let bit_idx = index_from_u32(self.cur_word.trailing_zeros());
-                        self.cur_word &= self.cur_word - 1;
-                        let dense = ((self.chunk_idx - 1) << SLOT_SUPER_SHIFT)
-                            | ((self.word_idx - 1) << SLOT_LEAF_BITS)
-                            | bit_idx;
+                    if let Some((bit_idx, _)) = pop_lowest_bit(&mut self.cur_word) {
+                        let chunk_idx = self.chunk_idx.checked_sub(1_usize)?;
+                        let word_idx = self.word_idx.checked_sub(1_usize)?;
+                        let super_base = chunk_idx.checked_mul(SLOT_SUPER_SPAN)?;
+                        let word_base = word_idx.checked_mul(SLOT_LEAF_LEN)?;
+                        let dense = super_base | word_base | bit_idx;
                         return Some(slot_from_dense(dense));
                     }
                     if let Some(chunk) = self.cur_chunk {
                         let mut found_word = false;
                         while self.word_idx < SLOT_SUPER_LEN {
                             let w = chunk.words[self.word_idx];
-                            self.word_idx += 1;
+                            let Some(next_word) = self.word_idx.checked_add(1_usize) else {
+                                break;
+                            };
+                            self.word_idx = next_word;
                             if w != 0 {
                                 self.cur_word = w;
                                 found_word = true;
@@ -2240,7 +2435,10 @@ impl Iterator for SlotPagedSetIter<'_> {
                     let mut found_chunk = false;
                     while self.chunk_idx < self.chunks.len() {
                         let idx = self.chunk_idx;
-                        self.chunk_idx += 1;
+                        let Some(next_chunk) = self.chunk_idx.checked_add(1_usize) else {
+                            break;
+                        };
+                        self.chunk_idx = next_chunk;
                         if let Some(chunk) = self.chunks[idx].as_deref() {
                             if chunk.count != 0 {
                                 self.cur_chunk = Some(chunk);
@@ -2467,7 +2665,9 @@ impl<T: Copy + Ord> SmallRevSet<T> {
                     for (idx, &item) in arc.iter().enumerate() {
                         if idx != pos && out < 4 {
                             rem[out] = item;
-                            out += 1;
+                            if let Some(next_out) = out.checked_add(1_usize) {
+                                out = next_out;
+                            }
                         }
                     }
                     *self = match out {
@@ -2543,24 +2743,32 @@ pub(crate) fn dec_slot_u32(map: &mut SlotPagedMap<u32>, slot: i64) -> u32 {
     };
     if cur <= 1 {
         map.remove(slot);
-        0
-    } else if let Some(entry) = map.get_mut_dense(slot) {
-        *entry -= 1;
-        *entry
-    } else {
-        let next = cur - 1;
-        map.insert(slot, next);
-        next
+        return 0;
     }
+    let Some(next) = cur.checked_sub(1_u32) else {
+        map.remove(slot);
+        return 0;
+    };
+    if let Some(entry) = map.get_mut_dense(slot) {
+        *entry = next;
+    } else {
+        map.insert(slot, next);
+    }
+    next
 }
 
 /// Increment a `u32` reference count stored in `map`, returning the new count.
 pub(crate) fn inc_slot_u32(map: &mut SlotPagedMap<u32>, slot: i64) -> u32 {
     if let Some(entry) = map.get_mut_dense(slot) {
-        *entry += 1;
+        if let Some(next) = entry.checked_add(1_u32) {
+            *entry = next;
+        }
         return *entry;
     }
-    let next = map.get(slot).copied().unwrap_or(0) + 1;
+    let cur = map.get(slot).copied().unwrap_or(0);
+    let Some(next) = cur.checked_add(1_u32) else {
+        return cur;
+    };
     map.insert(slot, next);
     next
 }
@@ -2697,5 +2905,41 @@ mod tests {
             assert!(set.remove(&v));
         }
         assert!(set.is_empty());
+    }
+
+    #[test]
+    fn rank_in_mask_and_split_layout_handle_boundaries() {
+        assert_eq!(rank_in_mask(u64::MAX, 0), 0);
+        assert_eq!(rank_in_mask(u64::MAX, 1), 1);
+        assert_eq!(rank_in_mask(u64::MAX, 63), 63);
+        assert_eq!(rank_in_mask(u64::MAX, 64), 64);
+        assert_eq!(rank_in_mask(u64::MAX, 128), 64);
+        assert_eq!(rank_in_mask(0b1011, 2), 2);
+        assert_eq!(bit_for(64), None);
+
+        let mut leaf = LeafChunk::<u32>::new();
+        assert_eq!(leaf.insert(64, 99), None);
+        assert_eq!(leaf.get(64), None);
+        assert_eq!(leaf.get_mut(64), None);
+        assert!(!leaf.contains(64));
+        assert_eq!(leaf.remove(64), None);
+
+        for total in [31_usize, 32, 63, 64, 1_000, usize::MAX] {
+            let (parts, seps, base, rem) = split_layout(total).unwrap();
+            assert_eq!(parts, seps + 1);
+            assert_eq!(parts * base + rem + seps, total);
+            assert!(base + usize::from(rem > 0) <= MAX_KEYS);
+        }
+
+        let mut counts = SlotPagedMap::<u32>::new();
+        assert_eq!(inc_slot_u32(&mut counts, 7), 1);
+        assert_eq!(dec_slot_u32(&mut counts, 7), 0);
+        assert_eq!(counts.get(7), None);
+        counts.insert(7, u32::MAX);
+        assert_eq!(inc_slot_u32(&mut counts, 7), u32::MAX);
+        assert_eq!(dec_slot_u32(&mut counts, 7), u32::MAX - 1);
+        counts.insert(-5, u32::MAX);
+        assert_eq!(inc_slot_u32(&mut counts, -5), u32::MAX);
+        assert_eq!(dec_slot_u32(&mut counts, -5), u32::MAX - 1);
     }
 }

@@ -1,5 +1,7 @@
 // SPDX-License-Identifier: Apache-2.0
 
+#![cfg_attr(not(test), deny(clippy::arithmetic_side_effects))]
+
 use super::{AssumedFieldLists, BaseVersion, BorrowedField, DataType, SchemaPlan};
 
 mod pre11004;
@@ -19,10 +21,13 @@ pub(super) const fn select_fields<const N: usize, const M: usize>(
     index: &[usize; N],
 ) -> [BorrowedField<'static>; N] {
     let mut out = [source[0]; N];
-    let mut i = 0;
+    let mut i = 0_usize;
     while i < N {
         out[i] = source[index[i]];
-        i += 1;
+        match i.checked_add(1) {
+            Some(next) => i = next,
+            None => break,
+        }
     }
     out
 }

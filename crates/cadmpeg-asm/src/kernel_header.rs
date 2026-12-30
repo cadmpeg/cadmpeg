@@ -1,5 +1,6 @@
 // SPDX-License-Identifier: Apache-2.0
 //! Kernel header metadata shared by binary ASM, binary ACIS, and text streams.
+#![cfg_attr(not(test), deny(clippy::arithmetic_side_effects))]
 
 use cadmpeg_core::decode::View;
 use cadmpeg_ir::scalar::{PositiveAngle, PositiveLength};
@@ -257,18 +258,19 @@ fn read_u8_string_span(bytes: &[u8], at: usize) -> Option<(&[u8], usize)> {
     if *bytes.get(at)? != 0x07 {
         return None;
     }
-    let len = usize::from(*bytes.get(at + 1)?);
-    let start = at + 2;
-    let value = bytes.get(start..start + len)?;
-    Some((value, start + len))
+    let len = usize::from(*bytes.get(at.checked_add(1)?)?);
+    let start = at.checked_add(2)?;
+    let end = start.checked_add(len)?;
+    let value = bytes.get(start..end)?;
+    Some((value, end))
 }
 
 fn read_tagged_f64(bytes: &[u8], at: usize) -> Option<(f64, usize)> {
     if *bytes.get(at)? != 0x06 {
         return None;
     }
-    let value = View::f64_le_at(bytes, at + 1)?;
-    Some((value, at + 9))
+    let value = View::f64_le_at(bytes, at.checked_add(1)?)?;
+    Some((value, at.checked_add(9)?))
 }
 
 #[cfg(test)]
