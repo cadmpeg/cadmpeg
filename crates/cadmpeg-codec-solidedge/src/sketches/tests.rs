@@ -18,6 +18,7 @@ use crate::test_support::{
     sketch_document_with_classes, Member2d, ProfileFrame, SKETCH_CLASSES,
 };
 
+mod arc_records;
 mod elliptical_arc;
 
 const EPS_MM: f64 = 1e-9;
