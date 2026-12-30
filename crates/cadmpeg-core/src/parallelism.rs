@@ -86,6 +86,14 @@ pub fn current_task() -> u64 {
     pool::current_task()
 }
 
+/// Runs `task` under a new [`current_task`] number, as each helper copy of
+/// [`join_pool`] runs.
+///
+/// A target without a pool keeps the number 0.
+pub fn run_as_own_task<R>(task: impl FnOnce() -> R) -> R {
+    pool::run_as_own_task(task)
+}
+
 /// Returns the number of idle helper permits currently available in the
 /// process's worker pool, and 0 inside [`serially`].
 #[must_use]

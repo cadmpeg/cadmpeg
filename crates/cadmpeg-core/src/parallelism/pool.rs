@@ -95,20 +95,20 @@ pub(crate) fn current_task() -> u64 {
 }
 
 #[cfg(not(target_arch = "wasm32"))]
-struct OwnTask(u64);
-
-#[cfg(not(target_arch = "wasm32"))]
-impl OwnTask {
-    fn enter() -> Self {
-        Self(CURRENT_TASK.replace(NEXT_TASK.fetch_add(1, Ordering::Relaxed)))
+pub(crate) fn run_as_own_task<R>(task: impl FnOnce() -> R) -> R {
+    struct Restore(u64);
+    impl Drop for Restore {
+        fn drop(&mut self) {
+            CURRENT_TASK.set(self.0);
+        }
     }
+    let _restore = Restore(CURRENT_TASK.replace(NEXT_TASK.fetch_add(1, Ordering::Relaxed)));
+    task()
 }
 
-#[cfg(not(target_arch = "wasm32"))]
-impl Drop for OwnTask {
-    fn drop(&mut self) {
-        CURRENT_TASK.set(self.0);
-    }
+#[cfg(target_arch = "wasm32")]
+pub(crate) fn run_as_own_task<R>(task: impl FnOnce() -> R) -> R {
+    task()
 }
 
 #[cfg(not(target_arch = "wasm32"))]
@@ -347,8 +347,7 @@ fn spawn_helpers<'scope, 'p: 'scope>(
                 return;
             }
             let _entered = Entered::new(calls);
-            let _task = OwnTask::enter();
-            let outcome = std::panic::catch_unwind(AssertUnwindSafe(task));
+            let outcome = std::panic::catch_unwind(AssertUnwindSafe(|| run_as_own_task(task)));
             if let Err(panic) = outcome {
                 lock(helper_panic_ref).get_or_insert(panic);
             }
