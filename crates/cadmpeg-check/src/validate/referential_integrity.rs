@@ -240,16 +240,16 @@ fn check_typed_references_impl<'s, 'a: 's>(
     Ok(())
 }
 
-fn role_of_region(region: &cadmpeg_ir::topology::Region, target: &str) -> &'static str {
-    if region.body.as_str() == target {
+fn role_of_region(region: &cadmpeg_ir::topology::Region, target: &str) -> Option<&'static str> {
+    Some(if region.body.as_str() == target {
         "body"
     } else {
         "shell"
-    }
+    })
 }
 
-fn role_of_shell(shell: &cadmpeg_ir::topology::Shell, target: &str) -> &'static str {
-    if shell.wire_edges().any(|edge| edge.as_str() == target) {
+fn role_of_shell(shell: &cadmpeg_ir::topology::Shell, target: &str) -> Option<&'static str> {
+    Some(if shell.wire_edges().any(|edge| edge.as_str() == target) {
         "wire edge"
     } else if shell
         .free_vertices()
@@ -260,25 +260,25 @@ fn role_of_shell(shell: &cadmpeg_ir::topology::Shell, target: &str) -> &'static 
         "subdivision cage"
     } else {
         "region"
-    }
+    })
 }
 
-fn role_of_face(face: &cadmpeg_ir::topology::Face, target: &str) -> &'static str {
-    if face.shell.as_str() == target {
+fn role_of_face(face: &cadmpeg_ir::topology::Face, target: &str) -> Option<&'static str> {
+    Some(if face.shell.as_str() == target {
         "shell"
     } else if face.surface.as_str() == target {
         "surface"
     } else {
         "loop"
-    }
+    })
 }
 
-fn role_of_loop(loop_: &cadmpeg_ir::topology::Loop, target: &str) -> &'static str {
+fn role_of_loop(loop_: &cadmpeg_ir::topology::Loop, target: &str) -> Option<&'static str> {
     use cadmpeg_ir::topology::LoopBoundary;
     if loop_.face.as_str() == target {
-        return "face";
+        return Some("face");
     }
-    match &loop_.boundary {
+    Some(match &loop_.boundary {
         LoopBoundary::Vertex { vertex, .. } if vertex.as_str() == target => "vertex",
         LoopBoundary::Vertex { .. } => "pcurve(vertex use)",
         LoopBoundary::Ring(ring) => {
@@ -304,11 +304,11 @@ fn role_of_loop(loop_: &cadmpeg_ir::topology::Loop, target: &str) -> &'static st
                 "pcurve(vertex use)"
             }
         }
-    }
+    })
 }
 
-fn role_of_coedge(coedge: &cadmpeg_ir::topology::Coedge, target: &str) -> &'static str {
-    if coedge.owner_loop.as_str() == target {
+fn role_of_coedge(coedge: &cadmpeg_ir::topology::Coedge, target: &str) -> Option<&'static str> {
+    Some(if coedge.owner_loop.as_str() == target {
         "loop"
     } else if coedge.edge.as_str() == target {
         "edge"
@@ -322,57 +322,59 @@ fn role_of_coedge(coedge: &cadmpeg_ir::topology::Coedge, target: &str) -> &'stat
         "coedge use curve"
     } else {
         "pcurve"
-    }
+    })
 }
 
-fn role_of_edge(edge: &cadmpeg_ir::topology::Edge, target: &str) -> &'static str {
-    if edge.curve().is_some_and(|curve| curve.as_str() == target) {
-        "curve"
-    } else if edge
-        .ends
-        .as_ref()
-        .is_some_and(|ends| ends.start.as_str() == target)
-    {
-        "vertex(start)"
-    } else if edge
-        .ends
-        .as_ref()
-        .is_some_and(|ends| ends.end.as_str() == target)
-    {
-        "vertex(end)"
-    } else {
-        "vertex"
-    }
+fn role_of_edge(edge: &cadmpeg_ir::topology::Edge, target: &str) -> Option<&'static str> {
+    Some(
+        if edge.curve().is_some_and(|curve| curve.as_str() == target) {
+            "curve"
+        } else if edge
+            .ends
+            .as_ref()
+            .is_some_and(|ends| ends.start.as_str() == target)
+        {
+            "vertex(start)"
+        } else if edge
+            .ends
+            .as_ref()
+            .is_some_and(|ends| ends.end.as_str() == target)
+        {
+            "vertex(end)"
+        } else {
+            "vertex"
+        },
+    )
 }
 
-fn role_of_vertex(_vertex: &cadmpeg_ir::topology::Vertex, _target: &str) -> &'static str {
-    "point"
+fn role_of_vertex(_vertex: &cadmpeg_ir::topology::Vertex, _target: &str) -> Option<&'static str> {
+    Some("point")
 }
 
-fn role_of_surface(surface: &cadmpeg_ir::geometry::Surface, _target: &str) -> &'static str {
-    match surface.geometry {
+fn role_of_surface(surface: &cadmpeg_ir::geometry::Surface, _target: &str) -> Option<&'static str> {
+    Some(match surface.geometry {
         cadmpeg_ir::geometry::SurfaceGeometry::Procedural { .. } => {
             "procedural surface construction"
         }
         cadmpeg_ir::geometry::SurfaceGeometry::Solved(_) => "unknown record",
-    }
+    })
 }
 
-fn role_of_curve(curve: &cadmpeg_ir::geometry::Curve, _target: &str) -> &'static str {
+fn role_of_curve(curve: &cadmpeg_ir::geometry::Curve, _target: &str) -> Option<&'static str> {
     use cadmpeg_ir::geometry::{CurveGeometry, SolvedCurveGeometry};
-    match curve.geometry {
+    Some(match curve.geometry {
         CurveGeometry::Procedural { .. } => "procedural curve construction",
         CurveGeometry::Solved(SolvedCurveGeometry::Composite { .. }) => "curve",
         CurveGeometry::Solved(_) => "unknown record",
-    }
+    })
 }
 
 fn role_of_procedural_surface(
     procedural: &cadmpeg_ir::geometry::ProceduralSurface,
     target: &str,
-) -> &'static str {
+) -> Option<&'static str> {
     use cadmpeg_ir::geometry::procedural_surfaces::ProceduralSurfaceDefinition;
-    match procedural.definition() {
+    Some(match procedural.definition() {
         ProceduralSurfaceDefinition::Unknown {
             record: Some(record),
             ..
@@ -389,15 +391,15 @@ fn role_of_procedural_surface(
         _ if target.contains(":curve#") => "curve",
         _ if target.contains(":pcurve#") => "pcurve boundary",
         _ => "unknown record",
-    }
+    })
 }
 
 fn role_of_procedural_curve(
     procedural: &cadmpeg_ir::geometry::ProceduralCurve,
     target: &str,
-) -> &'static str {
+) -> Option<&'static str> {
     use cadmpeg_ir::geometry::procedural_curves::ProceduralCurveDefinition;
-    match procedural.definition() {
+    Some(match procedural.definition() {
         ProceduralCurveDefinition::Unknown {
             record: Some(record),
             ..
@@ -405,13 +407,13 @@ fn role_of_procedural_curve(
         _ if target.contains(":surface#") => "surface",
         _ if target.contains(":curve#") => "curve",
         _ => "unknown record",
-    }
+    })
 }
 
 fn role_of_attribute(
     attribute: &cadmpeg_ir::attributes::SourceAttribute,
     target: &str,
-) -> &'static str {
+) -> Option<&'static str> {
     use cadmpeg_ir::attributes::{AttributeTarget, AttributeValue};
     if attribute
         .values
@@ -419,16 +421,16 @@ fn role_of_attribute(
         .flatten()
         .any(|value| matches!(value, AttributeValue::Parameter(id) if id.as_str() == target))
     {
-        return "parameter";
+        return Some("parameter");
     }
     match &attribute.target.entity {
-        AttributeTarget::Configuration(id) if id.as_str() == target => "configuration",
-        AttributeTarget::Body(_) => "body",
-        AttributeTarget::Face(_) => "face",
-        AttributeTarget::Coedge(_) => "coedge",
-        AttributeTarget::Edge(_) => "edge",
-        AttributeTarget::Vertex(_) => "vertex",
-        _ => "reference",
+        AttributeTarget::Configuration(id) if id.as_str() == target => Some("configuration"),
+        AttributeTarget::Body(id) if id.as_str() == target => Some("body"),
+        AttributeTarget::Face(id) if id.as_str() == target => Some("face"),
+        AttributeTarget::Coedge(id) if id.as_str() == target => Some("coedge"),
+        AttributeTarget::Edge(id) if id.as_str() == target => Some("edge"),
+        AttributeTarget::Vertex(id) if id.as_str() == target => Some("vertex"),
+        _ => None,
     }
 }
 
@@ -439,7 +441,7 @@ struct ReferenceTargets<'a> {
     sync_index: Option<&'a (dyn IdentitySet + Sync)>,
 }
 
-type RoleFn<T> = Option<fn(&T, &str) -> &'static str>;
+type RoleFn<T> = Option<fn(&T, &str) -> Option<&'static str>>;
 
 fn emit_missing<T>(
     findings: &mut Vec<Finding>,
@@ -448,9 +450,8 @@ fn emit_missing<T>(
     target: &str,
     role: RoleFn<T>,
 ) {
-    match role {
-        Some(role_of) => {
-            let target_kind = role_of(entity, target);
+    match role.and_then(|role_of| role_of(entity, target)) {
+        Some(target_kind) => {
             record_finding(
                 findings,
                 Check::ReferentialIntegrity,
@@ -922,9 +923,9 @@ mod tests {
         check_typed_references(&ctx, &ir, &identities, &mut findings).unwrap();
         assert!(
             findings.iter().any(|finding| {
-                finding.rule.as_str() == "referential_integrity.unresolved-typed-reference"
+                finding.rule.as_str() == "topology.references-missing"
                     && finding.entity.as_deref() == Some(owner)
-                    && finding.message == format!("unresolved typed reference {missing}")
+                    && finding.message == format!("references missing shell `{missing}`")
             }),
             "dangling reference was suppressed by unrelated Check::ReferentialIntegrity error: {findings:?}"
         );
