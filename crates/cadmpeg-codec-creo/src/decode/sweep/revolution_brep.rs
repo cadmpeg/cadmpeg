@@ -134,18 +134,30 @@ pub(in super::super) fn transfer_resolved_revolution_breps(
             skip("has a section profile that encloses no area; its B-rep was skipped");
             continue;
         };
-        let vertex_curves = profile
-            .iter()
-            .map(|entity| revolved_section_circle(transform, entity.start(), &axis))
-            .collect::<Vec<_>>();
-        let circles_along_normal = vertex_curves
-            .iter()
-            .map(|circle| {
-                circle
-                    .as_ref()
-                    .is_some_and(|circle| circle.leaves_along(transform.normal_vector()))
-            })
-            .collect::<Vec<_>>();
+        let mut vertex_curves = Vec::with_capacity(profile.len());
+        let mut circles_along_normal = Vec::with_capacity(profile.len());
+        let mut invalid_vertex_curve = false;
+        for entity in profile.iter() {
+            match revolved_section_circle(transform, entity.start(), &axis) {
+                Some(circle) => {
+                    let along_normal = circle.leaves_along(transform.normal_vector());
+                    let Ok(geometry) = cadmpeg_ir::geometry::CurveGeometry::try_from(circle) else {
+                        invalid_vertex_curve = true;
+                        break;
+                    };
+                    vertex_curves.push(Some(geometry));
+                    circles_along_normal.push(along_normal);
+                }
+                None => {
+                    vertex_curves.push(None);
+                    circles_along_normal.push(false);
+                }
+            }
+        }
+        if invalid_vertex_curve {
+            skip("has a vertex orbit circle with invalid curve parameters; its B-rep was skipped");
+            continue;
+        }
         let mut refusal = crate::lane_refusal::LaneRefusals::new();
         let mut surfaces = Vec::new();
         let mut complete = true;
@@ -187,7 +199,13 @@ pub(in super::super) fn transfer_resolved_revolution_breps(
                 .ok_or_else(|| {
                     cadmpeg_core::CodecError::malformed("revolution profile index overflow")
                 })?;
-            if vertex_curves[index].is_none() && vertex_curves[next].is_none() {
+            if vertex_curves[index].is_none()
+                && vertex_curves[next].is_none()
+                && matches!(
+                    segment.geometry(),
+                    super::profiles::ProfileGeometry::Line { .. }
+                )
+            {
                 complete = false;
                 break;
             }
@@ -297,10 +315,6 @@ pub(in super::super) fn transfer_resolved_revolution_breps(
             source_carriers.admit_vertex(ir, Vertex::new(vertex_id.clone(), point_id));
             vertices[index] = Some(vertex_id.clone());
             let Some(curve_geometry) = curve_geometry else {
-                continue;
-            };
-            let Ok(curve_geometry) = cadmpeg_ir::geometry::CurveGeometry::try_from(curve_geometry)
-            else {
                 continue;
             };
             let curve_id: CurveId =

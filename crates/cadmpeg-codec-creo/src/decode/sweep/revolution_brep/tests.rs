@@ -179,3 +179,72 @@ fn revolved_profile_with_apex_on_axis_emits_vertex_loops_on_incident_faces() {
     let expected = 2.0 * std::f64::consts::PI / 3.0;
     assert!((volume - expected).abs() < 1.0e-9, "volume={volume}");
 }
+
+#[test]
+fn revolved_curved_profile_touching_axis_at_both_poles_emits_vertex_loops() {
+    let mut scan = crate::test_support::empty_container_scan();
+    scan.features
+        .definitions
+        .push(crate::test_support::axis_line_section_definition());
+    crate::test_support::push_revolve_of_section_40(&mut scan);
+    let sketch_id = SketchId::mint("creo:model:sketch#40".to_string()).expect("sketch id");
+    let id0 =
+        SketchEntityId::mint("creo:featdefs:sketch_entity#40:0".to_string()).expect("entity id");
+    let id1 =
+        SketchEntityId::mint("creo:featdefs:sketch_entity#40:1".to_string()).expect("entity id");
+    // Face 0: semicircle arc of radius 1 centered at (0, 0) from (0, -1) to (0, 1) (sphere poles on axis).
+    let sphere_arc = entity(
+        &id0,
+        SectionGeometry::Arc {
+            center: Point2::new(0.0, 0.0),
+            radius: cadmpeg_ir::scalar::PositiveLength::new(1.0).expect("radius"),
+            start_angle: cadmpeg_ir::scalar::FiniteReal::new(-std::f64::consts::FRAC_PI_2)
+                .expect("start angle"),
+            end_angle: cadmpeg_ir::scalar::FiniteReal::new(std::f64::consts::FRAC_PI_2)
+                .expect("end angle"),
+        },
+    );
+    // Face 1: curved NURBS return from (0, 1) to (0, -1) bulging to u = 2.0 so enclosed area > 0.
+    let return_curve = entity(
+        &id1,
+        SectionGeometry::Nurbs {
+            curve: cadmpeg_ir::geometry::pcurve::PcurveNurbs::from_lanes(
+                2,
+                vec![0.0, 0.0, 0.0, 1.0, 1.0, 1.0],
+                vec![
+                    Point2::new(0.0, 1.0),
+                    Point2::new(2.0, 0.0),
+                    Point2::new(0.0, -1.0),
+                ],
+                None,
+                false,
+            )
+            .expect("nurbs curve"),
+        },
+    );
+    let mut carriers = carriers(section(
+        &sketch_id,
+        vec![sphere_arc, return_curve],
+        vec![vec![forward(&id0), forward(&id1)]],
+    ));
+    let mut ir = CadIr::empty();
+    let mut losses = Vec::new();
+    let count = transfer_breps(&scan, &mut ir, &mut losses, &mut carriers)
+        .expect("transfer revolved profile touching axis at both poles");
+    assert_eq!(count, 1, "losses={losses:?}");
+    let vertex_loops = ir
+        .geometry
+        .loops
+        .iter()
+        .filter(|lp| {
+            matches!(
+                lp.boundary,
+                cadmpeg_ir::topology::LoopBoundary::Vertex { .. }
+            )
+        })
+        .count();
+    assert_eq!(
+        vertex_loops, 4,
+        "both curved faces should attach vertex loops at both poles"
+    );
+}

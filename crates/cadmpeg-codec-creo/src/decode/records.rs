@@ -2774,11 +2774,20 @@ pub(super) fn sketch_records<'a>(
         };
         let resolved_scalars =
             section_scalar_values_with_coordinates(definition, resolved_coordinates);
-        let trim_vertex_coordinates = super::sketch::intersect::resolved_trim_vertex_coordinates(
-            definition,
-            resolved_points,
-            resolved_radii,
-        );
+        let owned_trim_vertices;
+        let trim_vertex_coordinates = match source_carriers
+            .resolved_trim_vertex_coordinates(definition.offset, definition.identity.id())
+        {
+            Some(coordinates) => coordinates,
+            None => {
+                owned_trim_vertices = super::sketch::intersect::resolved_trim_vertex_coordinates(
+                    definition,
+                    resolved_points,
+                    resolved_radii,
+                );
+                &owned_trim_vertices
+            }
+        };
         let record = CreoSketchRecord {
             id,
             definition_id: definition.identity.id(),

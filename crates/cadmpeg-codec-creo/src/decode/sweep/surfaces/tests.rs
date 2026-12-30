@@ -1325,6 +1325,14 @@ fn invalid_linear_extrusion_saved_spline_emits_one_loss_across_both_passes() {
             &mut losses,
             &mut carriers,
         )?;
+        crate::decode::sketch_transfer::transfer_sketches(
+            ctx,
+            &scan,
+            &mut ir,
+            &mut annotations,
+            &mut losses,
+            &mut carriers,
+        )?;
         super::transfer_feature_extrusion_surfaces(
             ctx,
             &scan,
@@ -1334,7 +1342,7 @@ fn invalid_linear_extrusion_saved_spline_emits_one_loss_across_both_passes() {
             &mut carriers,
         )
     })
-    .expect("both passes");
+    .expect("all three passes");
     let spline_losses =
         charged_messages(&losses, crate::loss::CreoLossCode::SectionSplineUnresolved);
     assert_eq!(spline_losses.len(), 1, "{spline_losses:?}");

@@ -15,7 +15,7 @@ pub(super) mod revolution_carriers;
 pub(super) mod stated;
 pub(super) mod surfaces;
 
-pub(super) fn feature_brep_identity<I>(
+pub(in crate::decode) fn feature_brep_identity<I>(
     namespace: &cadmpeg_ir::ids::IdentityNamespace,
     feature_id: u32,
     suffix: impl std::fmt::Display,

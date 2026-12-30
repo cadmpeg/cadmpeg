@@ -415,7 +415,7 @@ fn generated_side_coverage_accepts_explicit_rowless_results() {
 fn nurbs_top_edge_overflow_rejects_cleanly_without_panicking_or_partial_entities() {
     let (mut scan, mut ir, mut section) = admitted_extrusion_fixture();
     let lower = -1.0e308;
-    let upper = 2.0e292;
+    let upper = 5.0e292;
     let normal = [0.6, 0.8, 0.0];
     let u_axis = [-0.8, 0.6, 0.0];
     let origin = [1.0e308, 0.0, 0.0];
@@ -440,16 +440,16 @@ fn nurbs_top_edge_overflow_rejects_cleanly_without_panicking_or_partial_entities
         )
     };
     ir.geometry.surfaces = vec![cap_plane(31, lower), cap_plane(32, upper)];
-    // Use a NURBS edge whose interior control point rounds to `placed.x == f64::MAX`:
-    // `(f64::MAX - 0.6e308) + 0.6e308 == f64::MAX` passes `extrusion_brep_side_surface`,
-    // whereas `f64::MAX + 0.6 * 2e292` overflows to infinity on the top edge.
+    // Use a NURBS edge whose interior control point places at finite `placed.x == 1.7976931348623155e308`:
+    // `placed_section_nurbs` and `extrusion_brep_side_surface` (at `lower`) succeed,
+    // whereas `translated_nurbs_curve` at `upper = 5.0e292` overflows `placed.x + 0.6 * upper` to infinity.
     section.curves[1].stored.geometry = SectionGeometry::Nurbs {
         curve: cadmpeg_ir::geometry::pcurve::PcurveNurbs::from_lanes(
             2,
             vec![0.0, 0.0, 0.0, 1.0, 1.0, 1.0],
             vec![
                 Point2::new(1.0, 0.0),
-                Point2::new(-0.997_116_418_577_894_6e308, 0.0),
+                Point2::new(-0.997_116_418_577_894_5e308, 0.0),
                 Point2::new(1.0, 1.0),
             ],
             None,

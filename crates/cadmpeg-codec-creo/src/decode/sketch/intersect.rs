@@ -100,6 +100,20 @@ pub(in crate::decode) fn resolved_trim_vertex_coordinates(
             entities.push(external_id);
         }
     }
+    let trim_entity_segments = {
+        let mut by_external_id = BTreeMap::<u32, Option<u32>>::new();
+        for entity in definition
+            .trim_entities
+            .iter()
+            .flat_map(|table| &table.rows)
+        {
+            by_external_id
+                .entry(entity.external_id)
+                .and_modify(|entry| *entry = None)
+                .or_insert_with(|| trim_segment_id(definition, entity));
+        }
+        by_external_id
+    };
     let explicit_incident = definition
         .trim_vertices
         .as_ref()
@@ -109,17 +123,11 @@ pub(in crate::decode) fn resolved_trim_vertex_coordinates(
             for vertex in &table.rows {
                 let mut resolved = Vec::new();
                 for entity_id in &vertex.entities {
-                    let mut matches = definition
-                        .trim_entities
-                        .iter()
-                        .flat_map(|table| &table.rows)
-                        .filter(|entity| entity.external_id == *entity_id);
-                    let external_id = match (matches.next(), matches.next()) {
-                        (Some(entity), None) => trim_segment_id(definition, entity),
-                        (None, None) => segments
+                    let external_id = match trim_entity_segments.get(entity_id) {
+                        Some(&entry) => entry,
+                        None => segments
                             .unique_segment(*entity_id)
                             .map(|segment| segment.external_id),
-                        _ => None,
                     };
                     if let Some(external_id) = external_id {
                         resolved.push(external_id);
@@ -225,6 +233,29 @@ pub(in crate::decode) fn resolved_trim_vertex_coordinates(
                     };
                     let Some(radius) = segment.radius_ref.and_then(|key| radii.get(&key).copied())
                     else {
+                        let mut first: Option<f64> = None;
+                        for point_id in segment.point_ids() {
+                            let Some(endpoint) = points.get(&point_id) else {
+                                continue;
+                            };
+                            let endpoint_radius =
+                                (endpoint[0] - center[0]).hypot(endpoint[1] - center[1]);
+                            if !endpoint_radius.is_finite()
+                                || endpoint_radius <= EPS_SKETCH_INTERSECTION_EXACT_GEOMETRY
+                            {
+                                return true;
+                            }
+                            if let Some(first_radius) = first {
+                                let scale = first_radius.max(endpoint_radius).max(1.0);
+                                if (endpoint_radius - first_radius).abs()
+                                    > EPS_SKETCH_INTERSECTION_GEOMETRY * scale
+                                {
+                                    return true;
+                                }
+                            } else {
+                                first = Some(endpoint_radius);
+                            }
+                        }
                         return false;
                     };
                     let distance = (coordinate[0] - center[0]).hypot(coordinate[1] - center[1]);
@@ -684,9 +715,9 @@ mod tests {
     #[test]
     fn resolved_trim_vertex_coordinates_covers_migrated_corner_cases() {
         use crate::feature::definitions::{
-            FeatureSectionPoint, FeatureSegment, FeatureSegmentKind, FeatureTrimEntity,
-            FeatureTrimEntityTable, FeatureTrimVertex, FeatureTrimVertexTable, FeatureVariableRow,
-            FeatureVariableTable, ScalarLane, TrimEntityKind, VariableType,
+            FeatureSegment, FeatureSegmentKind, FeatureTrimEntity, FeatureTrimEntityTable,
+            FeatureTrimVertex, FeatureTrimVertexTable, FeatureVariableRow, FeatureVariableTable,
+            ScalarLane, TrimEntityKind, VariableType,
         };
         let segment = |kind, center_id, radius_ref, external_id| FeatureSegment {
             construction: false,
@@ -785,6 +816,63 @@ mod tests {
             ),
             Some([1.0, 0.0])
         );
+        // Incomplete segment table declared_count still resolves unique bounded corner.
+        let mut incomplete_segments = crate::test_support::segment_table(bounded_unique.clone());
+        incomplete_segments.declared_count = incomplete_segments
+            .declared_count
+            .checked_add(1)
+            .expect("fits u32");
+        let incomplete_definition = crate::feature::definitions::FeatureDefinition {
+            segments: Some(incomplete_segments),
+            variables: Some(FeatureVariableTable {
+                rows_end: 0,
+                declared_count: 1,
+                entity_ref: None,
+                rows: vec![FeatureVariableRow {
+                    variable_type: VariableType::Radius,
+                    key: 6,
+                    value: ScalarLane::Value(1.0),
+                    value_body: Vec::new(),
+                    guess: ScalarLane::Undefined,
+                    guess_body: Vec::new(),
+                    known: None,
+                    homogeneity: None,
+                    uvar_id: None,
+                    offset: 0,
+                }],
+                offset: 0,
+            }),
+            trim_vertices: Some(FeatureTrimVertexTable {
+                declared_count: None,
+                entity_ref: None,
+                entry_ref: None,
+                buckets: Vec::new(),
+                rows: vec![FeatureTrimVertex {
+                    vertex_id: 100,
+                    entities: vec![9, 10],
+                    offset: 0,
+                }],
+                offset: 0,
+            }),
+            ..blank_definition(1, None)
+        };
+        assert_eq!(
+            crate::decode::with_service_context(|ctx| {
+                let radii = crate::decode::sketch::radii::resolved_section_radii(
+                    ctx,
+                    &incomplete_definition,
+                )?;
+                Ok::<_, cadmpeg_core::CodecError>(resolved_trim_vertex_coordinates(
+                    &incomplete_definition,
+                    &bounded_pts,
+                    &radii,
+                ))
+            })
+            .expect("resolve incomplete")
+            .get(&100)
+            .copied(),
+            Some([1.0, 0.0])
+        );
         assert_eq!(
             solve(
                 bounded_unique.clone(),
@@ -852,7 +940,7 @@ mod tests {
         let mut rounded_pts = tangent_pts;
         rounded_pts.insert(7, [2.0 + 1.0e-10, 0.0]);
         let found = solve(
-            tangent,
+            tangent.clone(),
             rounded_pts,
             vec![(6, 1.0), (8, 1.0)],
             vec![9, 10],
@@ -861,6 +949,27 @@ mod tests {
         )
         .expect("rounded tangent circles");
         assert!((found[0] - 1.0).abs() <= 1.0e-10 && found[1] == 0.0);
+
+        // Secant circles (two intersections) are ambiguous.
+        let secant_circle_pts = BTreeMap::from([
+            (1, [1.0, 0.0]),
+            (2, [-1.0, 0.0]),
+            (3, [1.0, 1.0]),
+            (4, [1.0, -1.0]),
+            (5, [0.0, 0.0]),
+            (7, [1.0, 0.0]),
+        ]);
+        assert_eq!(
+            solve(
+                tangent,
+                secant_circle_pts,
+                vec![(6, 1.0), (8, 1.0)],
+                vec![9, 10],
+                None,
+                None,
+            ),
+            None
+        );
 
         // B:D01/creo-trim-vertex-corner-recovery#0: shared endpoint contradicting geometric intersection is poisoned.
         let contradicting = vec![
@@ -881,6 +990,29 @@ mod tests {
                 vec![9, 10],
                 None,
                 None
+            ),
+            None
+        );
+
+        // Arc with no stored radius whose endpoints disagree about radius poisons the shared point.
+        let inconsistent_no_radius = vec![
+            segment(FeatureSegmentKind::Line([1, 2]), None, None, 9),
+            segment(FeatureSegmentKind::Arc([2, 3]), Some(5), None, 10),
+        ];
+        let inconsistent_pts = BTreeMap::from([
+            (1, [0.0, 0.0]),
+            (2, [1.0, 0.0]),
+            (3, [0.0, 2.0]),
+            (5, [0.0, 0.0]),
+        ]);
+        assert_eq!(
+            solve(
+                inconsistent_no_radius,
+                inconsistent_pts,
+                vec![],
+                vec![9, 10],
+                None,
+                None,
             ),
             None
         );
@@ -928,11 +1060,6 @@ mod tests {
             offset: 0,
         };
         let mapped_pts = BTreeMap::from([(1, [0.0, 0.0]), (2, [3.0, 4.0]), (3, [3.0, 8.0])]);
-        let _ = FeatureSectionPoint {
-            point_id: 0,
-            u: None,
-            v: None,
-        };
         assert_eq!(
             solve(
                 mapped_segs,

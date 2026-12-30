@@ -68,7 +68,7 @@ use cadmpeg_ir::scalar::{FinitePoint3, UnitVector3};
 use cadmpeg_ir::{AnnotationBuilder, Exactness};
 use std::collections::BTreeSet;
 
-fn push_saved_spline_loss(
+pub(in crate::decode) fn push_saved_spline_loss(
     losses: &mut Vec<cadmpeg_ir::report::loss::LossNote>,
     spline: &crate::feature::definitions::FeatureSavedSpline,
     reason: impl std::fmt::Display,
@@ -691,9 +691,10 @@ pub(in super::super) fn transfer_feature_extrusion_surfaces(
             )? {
                 continue;
             }
-            let curve_id = crate::identity::compose_checked::<CurveId>(
+            let curve_id: CurveId = super::feature_brep_identity(
                 &crate::identity::FEATURE_EXTRUSION_DIRECTRIX,
-                format_args!("{feature_id}:{internal_id}"),
+                feature_id,
+                internal_id,
             )?;
             source_carriers.admit_row_curve(
                 ctx,
@@ -708,9 +709,10 @@ pub(in super::super) fn transfer_feature_extrusion_surfaces(
                     object: format_args!("FeatDefs:saved_spline#{internal_id}"),
                 },
             )?;
-            let procedural_id = crate::identity::compose_checked::<ProceduralSurfaceId>(
+            let procedural_id: ProceduralSurfaceId = super::feature_brep_identity(
                 &crate::identity::FEATURE_EXTRUSION_CONSTRUCTION,
-                format_args!("{feature_id}:{internal_id}"),
+                feature_id,
+                internal_id,
             )?;
             annotate(
                 annotations,
@@ -1096,31 +1098,28 @@ fn endpoints_on_incident_carriers(
 }
 
 fn angular_endpoints_agree_with_topology(
-    ctx: &DecodeContext<'_>,
     scan: &ContainerScan,
     record: &TwoChartPcurveSamples,
+    points: &[[f64; 3]],
     surfaces: &[Surface],
     source_carriers: &SourceUnitCarriers,
-) -> Result<bool, CodecError> {
+) -> bool {
     let Some(row) = scan.curves.topology_row(record.curve_id) else {
-        return Ok(false);
-    };
-    let Some(points) = paired_points(ctx, record, surfaces, source_carriers)? else {
-        return Ok(false);
+        return false;
     };
     let (Some(&first_point), Some(&last_point)) = (points.first(), points.last()) else {
-        return Ok(false);
+        return false;
     };
     let Some(points) = crate::decode::analytic::pcurves::directed_pcurve_points(
         row.directions,
         [first_point, last_point],
     ) else {
-        return Ok(false);
+        return false;
     };
     let vertices =
         crate::topology::edge_start_vertex_pairs(&scan.topology.half_edge_vertex_incidence);
     let Some(vertices) = vertices.get(&record.curve_id) else {
-        return Ok(false);
+        return false;
     };
     let incident =
         crate::topology::vertex_incident_faces(&scan.topology.vertices, &scan.topology.half_edges);
@@ -1138,17 +1137,17 @@ fn angular_endpoints_agree_with_topology(
             })
             .collect()
     });
-    Ok(endpoints_on_incident_carriers(points, &carriers))
+    endpoints_on_incident_carriers(points, &carriers)
 }
 
-pub(in crate::decode) fn admit_angular_constraints(
+fn admitted_angular_paired_points(
     ctx: &DecodeContext<'_>,
     scan: &ContainerScan,
     record: &TwoChartPcurveSamples,
     surfaces: &[Surface],
     source_carriers: &SourceUnitCarriers,
     mut losses: Option<&mut Vec<cadmpeg_ir::report::loss::LossNote>>,
-) -> Result<bool, CodecError> {
+) -> Result<Option<Vec<[f64; 3]>>, CodecError> {
     let mut withhold = |reason: &str| {
         if let Some(losses) = losses.as_deref_mut() {
             losses.push(CreoLossCode::AngularPcurvePairUnresolved.note(format!(
@@ -1158,20 +1157,36 @@ pub(in crate::decode) fn admit_angular_constraints(
         }
     };
     let unresolved = unresolved_plane_chart_ids(scan, source_carriers);
-    let pair_admitted = !record.faces.iter().any(|face| unresolved.contains(face))
-        && paired_points(ctx, record, surfaces, source_carriers)?.is_some();
-    if !pair_admitted {
+    let points = if record.faces.iter().any(|face| unresolved.contains(face)) {
+        None
+    } else {
+        paired_points(ctx, record, surfaces, source_carriers)?
+    };
+    let Some(points) = points else {
         withhold("has no complete agreeing pair of admitted angular charts");
-        return Ok(false);
-    }
-    let admitted =
-        angular_endpoints_agree_with_topology(ctx, scan, record, surfaces, source_carriers)?;
-    if !admitted {
+        return Ok(None);
+    };
+    if !angular_endpoints_agree_with_topology(scan, record, &points, surfaces, source_carriers) {
         withhold(
             "has no unique directed angular endpoint binding compatible with every admitted incident analytic carrier",
         );
+        return Ok(None);
     }
-    Ok(admitted)
+    Ok(Some(points))
+}
+
+pub(in crate::decode) fn admit_angular_constraints(
+    ctx: &DecodeContext<'_>,
+    scan: &ContainerScan,
+    record: &TwoChartPcurveSamples,
+    surfaces: &[Surface],
+    source_carriers: &SourceUnitCarriers,
+    losses: Option<&mut Vec<cadmpeg_ir::report::loss::LossNote>>,
+) -> Result<bool, CodecError> {
+    Ok(
+        admitted_angular_paired_points(ctx, scan, record, surfaces, source_carriers, losses)?
+            .is_some(),
+    )
 }
 
 pub(in crate::decode) fn orient_sampled_circle(
@@ -1348,21 +1363,16 @@ fn chart_circle(
 
 type SampledCarrierPoints = (CurveGeometry, Vec<[f64; 3]>);
 
-fn sampled_carrier(
-    ctx: &DecodeContext<'_>,
+fn sampled_carrier_from_points(
     record: &TwoChartPcurveSamples,
+    points: Vec<[f64; 3]>,
     surfaces: &[Surface],
     source_carriers: &SourceUnitCarriers,
-) -> Result<Option<SampledCarrierPoints>, CodecError> {
-    let Some(points) = paired_points(ctx, record, surfaces, source_carriers)? else {
-        return Ok(None);
-    };
+) -> Option<SampledCarrierPoints> {
     let index = ModelSurfaceIndex::new(surfaces);
     let mut selected = None;
     for (path, face) in record.faces.into_iter().enumerate() {
-        let Some(surface) = index.unique(face) else {
-            return Ok(None);
-        };
+        let surface = index.unique(face)?;
         let Some(candidate) = chart_circle(record, path, source_carriers.surface_geometry(surface))
         else {
             continue;
@@ -1375,31 +1385,42 @@ fn sampled_carrier(
                 circle_on_surface(circle, source_carriers.surface_geometry(surface))
             })
         }) {
-            return Ok(None);
+            return None;
         }
         if points
             .iter()
             .any(|point| !curve_contains_points(&candidate, [*point; 2]))
         {
-            return Ok(None);
+            return None;
         }
-        let (Some(&first_point), Some(&last_point)) = (points.first(), points.last()) else {
-            return Ok(None);
-        };
-        let Some((candidate, _)) =
-            orient_sampled_circle(&candidate, &points, [first_point, last_point])
-        else {
-            return Ok(None);
-        };
+        let (&first_point, &last_point) = (points.first()?, points.last()?);
+        let (candidate, _) = orient_sampled_circle(&candidate, &points, [first_point, last_point])?;
         if selected
             .as_ref()
             .is_some_and(|previous| !circle_agrees(previous, &candidate))
         {
-            return Ok(None);
+            return None;
         }
         selected = Some(candidate);
     }
-    Ok(selected.map(|geometry| (geometry, points)))
+    selected.map(|geometry| (geometry, points))
+}
+
+fn sampled_carrier(
+    ctx: &DecodeContext<'_>,
+    record: &TwoChartPcurveSamples,
+    surfaces: &[Surface],
+    source_carriers: &SourceUnitCarriers,
+) -> Result<Option<SampledCarrierPoints>, CodecError> {
+    let Some(points) = paired_points(ctx, record, surfaces, source_carriers)? else {
+        return Ok(None);
+    };
+    Ok(sampled_carrier_from_points(
+        record,
+        points,
+        surfaces,
+        source_carriers,
+    ))
 }
 
 pub(in crate::decode) fn transfer_sampled_sweep_circles(
@@ -1417,18 +1438,21 @@ pub(in crate::decode) fn transfer_sampled_sweep_circles(
             .curves
             .angular_two_chart_curve_ids
             .contains(&record.curve_id)
-            || !admit_angular_constraints(
-                ctx,
-                scan,
-                record,
-                &ir.geometry.surfaces,
-                source_carriers,
-                None,
-            )?
             || !owner_is_protrusion(scan, record.curve_id)
         {
             continue;
         }
+        let Some(points) = admitted_angular_paired_points(
+            ctx,
+            scan,
+            record,
+            &ir.geometry.surfaces,
+            source_carriers,
+            None,
+        )?
+        else {
+            continue;
+        };
         if chart_paths.of(record.curve_id).len() != 1 {
             losses.push(
                 CreoLossCode::SampledPcurveCarrierUnresolved
@@ -1459,7 +1483,7 @@ pub(in crate::decode) fn transfer_sampled_sweep_circles(
             continue;
         }
         let Some((geometry, _)) =
-            sampled_carrier(ctx, record, &ir.geometry.surfaces, source_carriers)?
+            sampled_carrier_from_points(record, points, &ir.geometry.surfaces, source_carriers)
         else {
             losses.push(
                 CreoLossCode::SampledPcurveCarrierUnresolved
@@ -1542,10 +1566,13 @@ pub(in crate::decode) fn sampled_sweep_circle_range(
     {
         return Ok(SampledCircleRange::Unrelated);
     }
-    if !admit_angular_constraints(ctx, scan, record, surfaces, source_carriers, None)? {
+    let Some(points) =
+        admitted_angular_paired_points(ctx, scan, record, surfaces, source_carriers, None)?
+    else {
         return Ok(SampledCircleRange::Unrelated);
-    }
-    let Some((_, points)) = sampled_carrier(ctx, record, surfaces, source_carriers)? else {
+    };
+    let Some((_, points)) = sampled_carrier_from_points(record, points, surfaces, source_carriers)
+    else {
         return Ok(SampledCircleRange::Unrelated);
     };
     let matching_points = (records.len() == 1
