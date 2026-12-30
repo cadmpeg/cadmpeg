@@ -129,7 +129,7 @@ fn objects<'a>(
         &[],
         histories,
         lanes,
-        (None, None),
+        (None, None, None),
         witnessed(),
         &mut crate::resolved_features::stream_votes::StreamVotes::default(),
     )

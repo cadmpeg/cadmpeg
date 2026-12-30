@@ -27,25 +27,23 @@ pub(super) fn native(valid: bool, duplicate: bool) -> cadmpeg_f3d_native::native
         })
         .unwrap();
     let group = DesignConstructionOperandGroup::try_from(DesignConstructionOperandGroupDraft {
-        id: format!("{stream}:design-construction-operand-group#100"),
-        scope_record_index: 10,
-        scope_reference_ordinal: 0,
-        record_index: 100,
         byte_offset: 1_000,
-        class_tag: "277".to_owned().try_into().unwrap(),
-        members: vec![Located {
-            value: 101,
-            offset: 1_026,
-        }],
-        lost_edge_references: Vec::new(),
         frame: DesignConstructionOperandGroupFrame::try_from(operand_group_frame(1_021, 1_058))
             .unwrap(),
-        operand_role: DesignConstructionOperandRole::Other(
-            cadmpeg_f3d_native::records::topology::extrude_selection::DesignOperandRole::BODIES_A,
-        ),
         role_offset: 1_040,
-        paired_class_tag: "258".to_owned().try_into().unwrap(),
         paired_byte_offset: 1_080,
+        ..crate::design::test_support::operand_group_draft(
+            format!("{stream}:design-construction-operand-group#100"),
+            10,
+            100,
+            vec![Located {
+                value: 101,
+                offset: 1_026,
+            }],
+            DesignConstructionOperandRole::Other(
+                cadmpeg_f3d_native::records::topology::extrude_selection::DesignOperandRole::BODIES_A,
+            ),
+        )
     })
     .unwrap();
     let mut native = cadmpeg_f3d_native::native::F3dNative::default();

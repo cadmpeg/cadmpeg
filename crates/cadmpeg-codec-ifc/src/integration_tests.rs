@@ -19,6 +19,7 @@ use crate::test_support::{
 };
 use crate::IfcCodec;
 
+mod geometry_wave2;
 mod projection;
 
 #[test]

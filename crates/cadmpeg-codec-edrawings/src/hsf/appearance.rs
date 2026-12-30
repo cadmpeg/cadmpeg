@@ -25,7 +25,7 @@ use cadmpeg_ir::appearance::{
     decompose_uv_linear, Appearance, AppearanceBinding, AppearanceTarget, BumpMap, TextureAssetId,
     TextureMap2d, TextureRef,
 };
-use cadmpeg_ir::assets::{Asset, AssetId};
+use cadmpeg_ir::assets::AssetId;
 use cadmpeg_ir::design::configuration::AppearancePrecedence;
 use cadmpeg_ir::design::configuration::{ArrangementAppearance, InstanceAppearance};
 use cadmpeg_ir::design::selection::{OccurrencePath, PathStep, StepRef};
@@ -2043,20 +2043,16 @@ impl Emitter {
         if let Some(id) = self.asset_cache.get(&offset) {
             return Ok(Some(id.clone()));
         }
-        let media_type = cadmpeg_ir::assets::image_media_type_from_bytes(image.data)
-            .filter(|mime| matches!(*mime, "image/jpeg" | "image/png"));
-        let name = latin1(image.name);
         let id = AssetId::compose(
             &cadmpeg_ir::identity_namespace!("edrawings", "model", "asset"),
             self.next_asset,
         );
-        let Some(asset) = Asset::embed(
+        let Some((asset, media_type)) = super::images::image_asset(
             ctx,
             RETAIN_APPEARANCE,
             id.clone(),
-            Some(name.as_str()).filter(|name| !name.trim().is_empty()),
-            Some(media_type.unwrap_or("application/octet-stream")),
-            image.data,
+            &image,
+            Some("application/octet-stream"),
         )?
         else {
             self.record_texture_note("embedded texture images have an empty payload", 1)?;
