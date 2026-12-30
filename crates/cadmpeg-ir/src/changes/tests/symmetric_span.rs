@@ -1394,3 +1394,98 @@ fn batch_resolve_matches_single_feature_on_backward_chains() {
     assert_eq!(batch_tight[2], Some(SymmetricMeasure::PerSide));
     assert_eq!(batch_tight[4], Some(SymmetricMeasure::Total));
 }
+
+#[test]
+fn a_current_state_that_is_not_current_confirms_no_measure() {
+    use crate::design::evaluation::CurrentState;
+
+    let limits = DecodeLimits::desktop();
+    let n = unit(0.0, 0.0, 1.0);
+    let origin = Point3::new(0.0, 0.0, 0.0);
+    let mut after = Topology::default();
+    add_box_caps_to_topology(
+        &mut after,
+        2,
+        None,
+        None,
+        origin,
+        n,
+        &[(10, -5.0), (11, 5.0)],
+    );
+    let mut doc = build_doc(
+        vec![symmetric_extrude_feature(
+            2,
+            None,
+            1,
+            10.0,
+            None,
+            None,
+            Boolean::NewBody,
+        )],
+        vec![placed_sketch(1, feature(2), origin, n)],
+        vec![eval_snapshot(
+            1,
+            Position::Start(container_id(1)),
+            Topology::default(),
+        )],
+        vec![Member::Feature(feature(2))],
+    );
+    doc.geometry = after;
+    doc.design.scopes[0].current.push(CurrentState {
+        bodies: vec![body_id(2)],
+        ..CurrentState::new(
+            Position::After(Member::Feature(feature(2))),
+            EvaluationStatus::Current,
+        )
+    });
+    assert_eq!(
+        doc.resolve_symmetric_extrude_measure(&feature(2), None, &limits),
+        Some(SymmetricMeasure::Total)
+    );
+    for status in [EvaluationStatus::Stale, EvaluationStatus::Failed] {
+        doc.design.scopes[0].current[0].status = status;
+        assert_eq!(
+            doc.resolve_symmetric_extrude_measure(&feature(2), None, &limits),
+            None
+        );
+    }
+}
+
+#[test]
+fn a_kept_face_under_a_new_id_is_no_new_cap() {
+    let limits = DecodeLimits::desktop();
+    let n = unit(0.0, 0.0, 1.0);
+    let origin = Point3::new(0.0, 0.0, 0.0);
+    let mut before = Topology::default();
+    add_box_caps_to_topology(&mut before, 1, None, None, origin, n, &[(1, 25.0)]);
+    let mut after = Topology::default();
+    add_box_caps_to_topology(&mut after, 1, None, None, origin, n, &[(100, 25.0)]);
+    add_box_caps_to_topology(
+        &mut after,
+        2,
+        None,
+        None,
+        origin,
+        n,
+        &[(10, -5.0), (11, 5.0)],
+    );
+    let doc = span_doc(
+        vec![symmetric_extrude_feature(
+            2,
+            None,
+            1,
+            10.0,
+            None,
+            None,
+            Boolean::NewBody,
+        )],
+        origin,
+        n,
+        before,
+        after,
+    );
+    assert_eq!(
+        doc.resolve_symmetric_extrude_measure(&feature(2), None, &limits),
+        Some(SymmetricMeasure::Total)
+    );
+}
