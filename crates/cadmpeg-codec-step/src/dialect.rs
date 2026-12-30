@@ -538,6 +538,14 @@ impl StepSchema {
         )
     }
 
+    /// Whether the schema supports AP242 electrical wire harness exchange.
+    pub(crate) const fn supports_harness(self) -> bool {
+        matches!(
+            self,
+            Self::Ap242Edition1 | Self::Ap242Edition2 | Self::Ap242Edition3
+        )
+    }
+
     /// Whether the schema holds `cartesian_transformation_operator_3d`.
     pub(crate) const fn supports_operator_3d(self) -> bool {
         !matches!(self, Self::Ap203Edition1)

@@ -1,4 +1,5 @@
 // SPDX-License-Identifier: Apache-2.0
+#![cfg_attr(not(test), deny(clippy::arithmetic_side_effects))]
 
 use cadmpeg_f3d_native::records::feature::scope::DesignParameterScope;
 use cadmpeg_f3d_native::records::parameters::DesignParameterOwner;
@@ -51,7 +52,7 @@ pub(crate) fn move_parameter_owners<'a>(
             ];
             let rotation = (length_of(skew) / 2.0)
                 .atan2((transform[0][0] + transform[1][1] + transform[2][2] - 1.0) / 2.0);
-            let turned = angle.rem_euclid(std::f64::consts::TAU);
+            let turned = f64::rem_euclid(*angle, std::f64::consts::TAU);
             (turned - rotation).abs() <= EPS_MOVE_PARAMETER_AGREEMENT
                 || (std::f64::consts::TAU - turned - rotation).abs() <= EPS_MOVE_PARAMETER_AGREEMENT
         }

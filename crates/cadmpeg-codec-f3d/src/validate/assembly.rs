@@ -1,5 +1,6 @@
 // SPDX-License-Identifier: Apache-2.0
 //! Validation of body recipe references, component instances, and assembly operands.
+#![cfg_attr(not(test), deny(clippy::arithmetic_side_effects))]
 
 use super::{design_stream, push_constant_finding, Ctx};
 use crate::design;
@@ -93,8 +94,12 @@ pub(super) fn operand_list_combine_offsets_hold(
     const COMPANION_REFERENCE_LEN: u64 = 11;
     const TYPED_COMPANION_REFERENCE_LEN: u64 = 51;
     let operation_at = u64_from_index(combine_lists::OPERATION);
-    let keep_tools_after_operation =
-        u64_from_index(combine_lists::KEEP_TOOLS - combine_lists::OPERATION);
+    let Some(keep_tools_after_operation) = combine_lists::KEEP_TOOLS
+        .checked_sub(combine_lists::OPERATION)
+        .map(u64_from_index)
+    else {
+        return false;
+    };
     let property_block = operation
         .operation_offset
         .checked_sub(scope_offset)
@@ -107,8 +112,9 @@ pub(super) fn operand_list_combine_offsets_hold(
         && companion_bytes.is_some_and(|bytes| {
             (bytes == 0 || !operation.keep_tools)
                 && (0..COMPANION_REFERENCE_LEN).any(|typed| {
-                    bytes
-                        .checked_sub(typed * TYPED_COMPANION_REFERENCE_LEN)
+                    typed
+                        .checked_mul(TYPED_COMPANION_REFERENCE_LEN)
+                        .and_then(|typed_bytes| bytes.checked_sub(typed_bytes))
                         .is_some_and(|remaining| remaining.is_multiple_of(COMPANION_REFERENCE_LEN))
                 })
         })
@@ -187,7 +193,10 @@ pub(super) fn as_built_operand_frame_link(
         let reference = if layout.null_construction {
             crate::layout::indexed_design_record_header::RECORD_INDEX
         } else {
-            layout.construction_reference + 1
+            let Some(reference) = layout.construction_reference.checked_add(1) else {
+                return false;
+            };
+            reference
         };
         let transform = layout.transform.unwrap_or(layout.identity_flag);
         return locator.checked_add(u64_from_index(reference)) == Some(frame.reference_offset)
@@ -207,17 +216,19 @@ pub(super) fn as_built_operand_frame_link(
         ) {
             return false;
         }
+        let Some(reference) = wide_locator::NONZERO_RECORD_REFERENCE.checked_add(1) else {
+            return false;
+        };
         (
-            wide_locator::NONZERO_RECORD_REFERENCE + 1,
+            reference,
             Some(wide_locator::IDENTITY_FLAG),
             wide_locator::TRANSFORM,
         )
     } else {
-        (
-            path_locator::NONZERO_RECORD_REFERENCE + 1,
-            None,
-            path_locator::TRANSFORM,
-        )
+        let Some(reference) = path_locator::NONZERO_RECORD_REFERENCE.checked_add(1) else {
+            return false;
+        };
+        (reference, None, path_locator::TRANSFORM)
     };
     locator.checked_add(u64_from_index(reference)) == Some(frame.reference_offset)
         && (locator.checked_add(u64_from_index(matrix)) == Some(frame.transform_offset)
@@ -284,15 +295,11 @@ pub(super) fn valid_assembly_operand_path_link(
             return false;
         }
         let (length, backlink, wrapper, _, _) = layout.offsets();
-        (
-            u64_from_index(length),
-            u64_from_index(backlink + 1),
-            u64_from_index(wrapper + 1),
-        )
+        (length, backlink, wrapper)
     } else if wide {
         use crate::layout::assembly_wide_operand_path_identity_locator as identity;
         use crate::layout::assembly_wide_operand_path_matrix_locator as matrix;
-        let (length, backlink, wrapper) = match path
+        match path
             .byte_offset()
             .checked_sub(link.locator_byte_offset)
             .and_then(|length| usize::try_from(length).ok())
@@ -308,25 +315,27 @@ pub(super) fn valid_assembly_operand_path_link(
                 matrix::WRAPPER_REFERENCE,
             ),
             _ => return false,
-        };
-        (
-            u64_from_index(length),
-            u64_from_index(backlink + 1),
-            u64_from_index(wrapper + 1),
-        )
+        }
     } else if variable_reference {
         (
-            u64_from_index(variable_path_locator::LEN),
-            u64_from_index(variable_path_locator::SCOPE_BACKLINK + 1),
-            u64_from_index(variable_path_locator::WRAPPER_REFERENCE + 1),
+            variable_path_locator::LEN,
+            variable_path_locator::SCOPE_BACKLINK,
+            variable_path_locator::WRAPPER_REFERENCE,
         )
     } else {
         (
-            u64_from_index(path_locator::LEN),
-            u64_from_index(path_locator::SCOPE_BACKLINK + 1),
-            u64_from_index(path_locator::WRAPPER_REFERENCE + 1),
+            path_locator::LEN,
+            path_locator::SCOPE_BACKLINK,
+            path_locator::WRAPPER_REFERENCE,
         )
     };
+    let (Some(scope_backlink), Some(wrapper_reference)) = (
+        scope_backlink.checked_add(1).map(u64_from_index),
+        wrapper_reference.checked_add(1).map(u64_from_index),
+    ) else {
+        return false;
+    };
+    let locator_length = u64_from_index(locator_length);
     let Some(path_byte_offset) = link.locator_byte_offset.checked_add(locator_length) else {
         return false;
     };
@@ -371,7 +380,7 @@ fn typed_path_record_count(
     if identities <= 4 {
         return Some(1);
     }
-    let count = u32::try_from(identities / 4).ok()?;
+    let count = u32::try_from(identities.checked_div(4)?).ok()?;
     (1..=count)
         .all(|ordinal| {
             path.link()
@@ -432,13 +441,13 @@ fn valid_fixed_operand_path_link(
         && path.class_tag().as_str() == path_class
         && link.locator_record_index == frame.reference_record_index
         && link.locator_reference_offset == frame.reference_offset
-        && link
-            .locator_byte_offset
-            .checked_add(u64_from_index(scope_reference + 1))
+        && scope_reference
+            .checked_add(1)
+            .and_then(|offset| link.locator_byte_offset.checked_add(u64_from_index(offset)))
             == Some(link.locator_scope_reference_offset)
-        && link
-            .wrapper_byte_offset
-            .checked_add(u64_from_index(occurrence_guid + 4))
+        && occurrence_guid
+            .checked_add(4)
+            .and_then(|offset| link.wrapper_byte_offset.checked_add(u64_from_index(offset)))
             == Some(link.path_reference_offset)
         && link.wrapper_reference_offset < link.wrapper_byte_offset
         && link.locator_scope_reference_offset > link.locator_byte_offset
@@ -804,15 +813,21 @@ pub(super) fn joint_activation_offsets_hold(
     let Some(activation) = motion.activation else {
         return true;
     };
-    let lock_to_code = u64_from_index(entry::CODE - entry::LOCKED);
+    let (Some(lock_to_code), Some(after_delta), Some(before_delta), Some(code_to_entry_end)) = (
+        entry::CODE.checked_sub(entry::LOCKED).map(u64_from_index),
+        suffix::LIGHT_BULB
+            .checked_sub(suffix::SUPPRESSED)
+            .map(u64_from_index),
+        v2_state::SUPPRESSED
+            .checked_sub(v2_state::LIGHT_BULB)
+            .map(u64_from_index),
+        entry::LEN.checked_sub(entry::CODE).map(u64_from_index),
+    ) else {
+        return false;
+    };
     let [suppressed, light_bulb] = [activation.suppressed.offset, activation.light_bulb.offset];
-    let after_slots = suppressed
-        .checked_add(u64_from_index(suffix::LIGHT_BULB - suffix::SUPPRESSED))
-        == Some(light_bulb);
-    let before_slots = light_bulb
-        .checked_add(u64_from_index(v2_state::SUPPRESSED - v2_state::LIGHT_BULB))
-        == Some(suppressed);
-    let code_to_entry_end = u64_from_index(entry::LEN - entry::CODE);
+    let after_slots = suppressed.checked_add(after_delta) == Some(light_bulb);
+    let before_slots = light_bulb.checked_add(before_delta) == Some(suppressed);
     let entries_hold = match (
         activation.locked,
         motion.freedoms.first(),

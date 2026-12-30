@@ -9,6 +9,7 @@
 //! the stream whose header declares a history partition. Compatibility helpers
 //! expose unique or legacy carrier sets for metadata reporting; model decode
 //! uses the typed Design body-map catalog.
+#![cfg_attr(not(test), deny(clippy::arithmetic_side_effects))]
 
 use cadmpeg_core::decode::u64_from_index;
 
@@ -1564,8 +1565,7 @@ fn scan_in_with_arena_and_pool<'a, 'h: 'a>(
                         }
                     });
                     let payload = if is_history_breps {
-                        if is_brep_role && !framing.as_ref().is_some_and(InspectedBrep::has_history)
-                        {
+                        if is_brep_role && framing.as_ref().is_none_or(|f| !f.has_history()) {
                             Payload::Discard
                         } else if file.compression == cadmpeg_container::ZipCompression::Stored {
                             Payload::Stored(file.stored(source_image).ok()?.window())
@@ -2357,7 +2357,10 @@ fn bound_design_bulk_streams(scan: &mut ContainerScan<'_>) {
         let Some(run) = crate::metastream::unindexed_record_run(view.window(), &meta) else {
             continue;
         };
-        let Some(bounded) = view.child(view.start(), view.start() + run.start) else {
+        let Some(end) = view.start().checked_add(run.start) else {
+            continue;
+        };
+        let Some(bounded) = view.child(view.start(), end) else {
             continue;
         };
         let stored = view.window().len();
@@ -2397,11 +2400,12 @@ pub(crate) fn summary_notes(scan: &ContainerScan<'_>, scope: SummaryScope) -> Ve
     notes.push(format!(
         "{design_brep_count} ASM BREP stream(s); Design body-to-blob bindings select model geometry"
     ));
-    if design_brep_count != scan.breps.len() {
-        notes.push(format!(
-            "{} ASM BREP stream(s) belong to non-Design assets",
-            scan.breps.len() - design_brep_count
-        ));
+    if let Some(non_design) = scan.breps.len().checked_sub(design_brep_count) {
+        if non_design != 0 {
+            notes.push(format!(
+                "{non_design} ASM BREP stream(s) belong to non-Design assets"
+            ));
+        }
     }
     let history_brep_count = history_breps(scan).count();
     match history_brep_count {

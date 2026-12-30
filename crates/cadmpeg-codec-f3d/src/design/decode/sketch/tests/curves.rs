@@ -467,7 +467,7 @@ fn an_analytic_curve_reads_its_values_after_an_inline_typed_reference() {
         );
         assert_eq!(
             crate::design::decode::sketch::unread_geometry_offset(&payload, 0, Some(class)),
-            133
+            Some(133)
         );
 
         // The target of the reference does not select the form.

@@ -832,7 +832,12 @@ at offset `16` or `20` with duplicated source-plane slots near
 its end) referencing a principal plane or earlier listed datum plane also
 resolve to `Operand::Frame(XAxis / YAxis)` or `Operand::Model` in
 `CLSID_JColinear2d`, `CLSID_JPointOn2d`, `CLSID_JTangent2d`, and linear
-`CLSID_JDim` when geometrically confirmed. The neutral IR `Operand::Model` carries
+`CLSID_JDim` when geometrically confirmed. Projected profile-set point proxies
+(`0x06 vv C0 02`, selector `0x40`, standard offset `16` or extended offset
+`20`, naming a `CLSID_JProfileSet` after the tag and duplicated
+`CLSID_JProfile` typed slots near the end, with a unique embedded 2D point
+marker) resolve to `Operand::Model` with a point witness in the sketch plane.
+The neutral IR `Operand::Model` carries
 no endpoint or keypoint selector, and edge monikers carry no structured
 `TopoName`, so other proxy operands in sketch relations stay unread. Relations with a null (`0`) operand,
 conflicting signed directions inside one `CLSID_JOffsetCns2d` (the neutral IR

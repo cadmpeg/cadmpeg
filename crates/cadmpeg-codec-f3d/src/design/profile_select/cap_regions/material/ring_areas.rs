@@ -9,6 +9,8 @@
 //! over any of them, and the corners of its new side walls lie on their outline.
 //! The rings state the regions over which the step has nothing to change.
 
+#![cfg_attr(not(test), deny(clippy::arithmetic_side_effects))]
+
 use super::super::super::absent_curves::construction_curves::RingAreas;
 use super::super::super::region_outline::outline_uses;
 use super::super::{deepest_point, placed, ring_uses};
@@ -105,7 +107,7 @@ fn confirmed(
 ) -> Option<Vec<Picked>> {
     let tolerance = resolution.linear_tolerance;
     let sides = outlines.iter().map(Vec::len).sum::<usize>();
-    let points = sides.checked_mul(2)?.checked_add(selected.len())?;
+    let points = sides.checked_mul(2_usize)?.checked_add(selected.len())?;
     let faces = change.before.faces.checked_add(change.after.faces)?;
     let charged = resolution
         .profile_work

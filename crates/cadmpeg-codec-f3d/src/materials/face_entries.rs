@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: Apache-2.0
 //! The per-face appearance entries of a body-presentation record
 //! ([spec §3.2](https://github.com/cadmpeg/cadmpeg/blob/main/docs/formats/f3d.md#32-materials)).
+#![cfg_attr(not(test), deny(clippy::arithmetic_side_effects))]
 
 use cadmpeg_core::decode::View;
 use cadmpeg_ir::topology::Color;
@@ -23,6 +24,8 @@ const TYPED_VERSIONS: [u32; 3] = [15, 16, 17];
 const SETTLED_DEFAULT_COLOR_VERSIONS: [u32; 4] = [15, 16, 18, 19];
 
 const LAST_VERSION_WITH_REFERENCE: u32 = 12;
+const RGBA_F32_BYTES: usize = 4 * size_of::<f32>();
+const F32_PAIR_BYTES: usize = 2 * size_of::<f32>();
 
 #[derive(Clone, Copy, PartialEq, Eq)]
 enum Selector {
@@ -63,9 +66,9 @@ impl FaceEntry {
         if !is_lowercase_guid(&face_guid) {
             return None;
         }
-        let color_at = start + len;
+        let color_at = start.checked_add(len)?;
         let color = normalized_color(bytes, color_at);
-        let mut cursor = color_at + 4 * size_of::<f32>();
+        let mut cursor = color_at.checked_add(RGBA_F32_BYTES)?;
         let (target, type_guid) = take_reference(bytes, &mut cursor)?.into_local()?;
         if !u32::try_from(target).is_ok_and(|target| target != 0)
             || type_guid
@@ -133,19 +136,19 @@ impl FaceEntry {
 impl NamedAppearance {
     fn at(bytes: &[u8], mut cursor: usize) -> Option<Self> {
         let selector_form = *bytes.get(cursor)?;
-        cursor += 1;
+        cursor = cursor.checked_add(1)?;
         let (visual, len) = lp_utf16_string_at(bytes, cursor)?;
-        cursor += len;
+        cursor = cursor.checked_add(len)?;
         let (library, len) = lp_utf16_string_at(bytes, cursor)?;
-        cursor += len;
+        cursor = cursor.checked_add(len)?;
         let (display_name, end) = lp_utf16_bounded(bytes, cursor, 0..=256)?;
         if display_name.chars().any(char::is_control) {
             return None;
         }
         let (selector, len) = lp_utf16_string_at(bytes, end)?;
-        cursor = end + len;
+        cursor = end.checked_add(len)?;
         if View::f32_le_at(bytes, cursor) != Some(0.0)
-            || View::f32_le_at(bytes, cursor + size_of::<f32>()) != Some(1.0)
+            || View::f32_le_at(bytes, cursor.checked_add(size_of::<f32>())?) != Some(1.0)
         {
             return None;
         }
@@ -157,7 +160,7 @@ impl NamedAppearance {
                 (selector_form == 0).then_some(Selector::OtherLibrary)
             },
             preset: selector,
-            end: cursor + 2 * size_of::<f32>(),
+            end: cursor.checked_add(F32_PAIR_BYTES)?,
         })
     }
 }
@@ -200,7 +203,7 @@ pub(super) fn body_entry(
             let mut cursor = reference_at;
             let target = take_reference(record, &mut cursor).and_then(Reference::into_local);
             let color = reference_at
-                .checked_sub(4 * size_of::<f32>())
+                .checked_sub(RGBA_F32_BYTES)
                 .and_then(|color_at| normalized_color(record, color_at));
             cursor == form_at
                 && color.is_some()
@@ -216,11 +219,11 @@ pub(super) fn body_entry(
     if version <= LAST_VERSION_WITH_REFERENCE {
         take_reference(record, &mut cursor)?;
     } else {
-        let zero_at = cursor + 1;
+        let zero_at = cursor.checked_add(1)?;
         if *record.get(cursor)? > 1 || View::u32_le_at(record, zero_at)? != 0 {
             return None;
         }
-        cursor = zero_at + size_of::<u32>();
+        cursor = zero_at.checked_add(size_of::<u32>())?;
     }
     let (container, _) = take_reference(record, &mut cursor)?.into_local()?;
     (has_head && cursor == record.len() && is_container(container)).then_some(named)
@@ -232,10 +235,10 @@ static GUID_LEN_FINDER: std::sync::LazyLock<memchr::memmem::Finder<'static>> =
     std::sync::LazyLock::new(|| memchr::memmem::Finder::new(&GUID_LEN_NEEDLE));
 
 fn has_lp_lowercase_guid(bytes: &[u8], start: usize) -> bool {
-    let Some(payload) = start
-        .checked_add(4)
-        .and_then(|s| s.checked_add(GUID_LEN * 2).and_then(|e| bytes.get(s..e)))
-    else {
+    let Some(payload) = start.checked_add(4).and_then(|s| {
+        s.checked_add(const { GUID_LEN * 2 })
+            .and_then(|e| bytes.get(s..e))
+    }) else {
         return false;
     };
     for (i, pair) in payload.chunks_exact(2).enumerate() {
@@ -260,20 +263,27 @@ pub(super) fn face_entries(bytes: &[u8], version: Option<u32>) -> FaceEntries {
     let finder = &*GUID_LEN_FINDER;
     let mut from = 0;
     while let Some(rel) = bytes.get(from..).and_then(|rest| finder.find(rest)) {
-        let at = from + rel;
+        let Some(at) = from.checked_add(rel) else {
+            break;
+        };
+        let Some(next_at) = at.checked_add(1) else {
+            break;
+        };
         let Some(entry) = FaceEntry::at(bytes, at) else {
-            from = at + 1;
+            from = next_at;
             continue;
         };
-        from = entry.named.as_ref().map_or(at + 1, |named| named.end);
+        from = entry.named.as_ref().map_or(next_at, |named| named.end);
         entry.read_into(version, &mut out);
     }
     out
 }
 
 fn normalized_color(bytes: &[u8], offset: usize) -> Option<Color> {
-    let component =
-        |ordinal: usize| View::f32_le_at(bytes, offset + ordinal * size_of::<f32>()).map(f64::from);
+    let component = |ordinal: usize| {
+        let at = offset.checked_add(ordinal.checked_mul(size_of::<f32>())?)?;
+        View::f32_le_at(bytes, at).map(f64::from)
+    };
     let color = Color::new(component(0)?, component(1)?, component(2)?, component(3)?)?;
     (color.a() == 1.0).then_some(color)
 }

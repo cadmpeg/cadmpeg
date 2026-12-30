@@ -1,3 +1,5 @@
+#![cfg_attr(not(test), deny(clippy::arithmetic_side_effects))]
+
 use super::parameter_scope::ParameterScopeSources;
 use super::sheet_metal_rule::{linked_settings_rule, local, rule_values, typed, UNFOLD_GUID};
 use crate::design::decode::meta::StreamTypes;
@@ -69,32 +71,49 @@ fn bend_line(
     types: &StreamTypes<'_>,
     record: Located<u32>,
 ) -> Option<DesignBendLine> {
-    let mut lines = records.offsets(record.value).iter().filter_map(|start| {
-        let end = records
-            .next_offset(start.checked_add(1)?)
-            .unwrap_or(bytes.len());
-        let mut view = View::over_retained(bytes).child(*start, end)?;
-        view.skip(line_layout::ZERO_RUN)?;
-        if view.take(line_layout::CONTROL_BYTES - line_layout::ZERO_RUN)? != [0; 10] {
-            return None;
+    let mut candidate = None;
+    for &start in records.offsets(record.value) {
+        let after_start = start.checked_add(1)?;
+        let end = records.next_offset(after_start).unwrap_or(bytes.len());
+        let Some(mut view) = View::over_retained(bytes).child(start, end) else {
+            continue;
+        };
+        if view.skip(line_layout::ZERO_RUN).is_none()
+            || view.take(const { line_layout::CONTROL_BYTES - line_layout::ZERO_RUN })
+                != Some(&[0; 10][..])
+        {
+            continue;
         }
-        let control_bytes = Located::read(&mut view, |view| {
-            let control = view.take(line_layout::LINE_POSITION - line_layout::CONTROL_BYTES)?;
+        let Some(control_bytes) = Located::read(&mut view, |view| {
+            let control =
+                view.take(const { line_layout::LINE_POSITION - line_layout::CONTROL_BYTES })?;
             Some(NativeBytes::new(control.try_into().ok()?))
-        })?;
-        let line_position = Located::read(&mut view, View::u32_le)?;
-        let angle_owner = local(&mut view, types, None)?;
-        let line_group = local(&mut view, types, Some(SELECTION_GUID))?;
-        view.is_empty().then_some(DesignBendLine {
-            record,
-            control_bytes,
-            line_position,
-            angle_owner,
-            line_group,
-        })
-    });
-    let line = lines.next()?;
-    lines.next().is_none().then_some(line)
+        }) else {
+            continue;
+        };
+        let Some(line_position) = Located::read(&mut view, View::u32_le) else {
+            continue;
+        };
+        let Some(angle_owner) = local(&mut view, types, None) else {
+            continue;
+        };
+        let Some(line_group) = local(&mut view, types, Some(SELECTION_GUID)) else {
+            continue;
+        };
+        if view.is_empty() {
+            let line = DesignBendLine {
+                record,
+                control_bytes,
+                line_position,
+                angle_owner,
+                line_group,
+            };
+            if candidate.replace(line).is_some() {
+                return None;
+            }
+        }
+    }
+    candidate
 }
 
 fn bend(
@@ -200,7 +219,7 @@ fn group(
     };
     let parsed = (|| {
         view.skip(group_layout::ZERO_RUN)?;
-        if view.take(group_layout::NAME - group_layout::ZERO_RUN)? != [0; 10] {
+        if view.take(const { group_layout::NAME - group_layout::ZERO_RUN })? != [0; 10] {
             return None;
         }
         let (name, after_name) = lp_utf16_bounded(bytes, view.position(), 21..=21)?;

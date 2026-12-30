@@ -1,5 +1,6 @@
 // SPDX-License-Identifier: Apache-2.0
 //! Exact assembly operand frames, including as-built frames.
+#![cfg_attr(not(test), deny(clippy::arithmetic_side_effects))]
 
 use crate::layout::assembly_compact_wide_limit_owner_run as limit_run;
 use crate::layout::assembly_compact_wide_scope as compact_wide;
@@ -40,20 +41,23 @@ pub(super) fn exact_assembly_operand_frames(
     };
     if usize::try_from(scope.paired_byte_offset()).ok()?
         != start.checked_add(usize::try_from(scope.frame_length()).ok()?)?
-        || empty_prologue_end(bytes, start)? != start + prologue_end
+        || empty_prologue_end(bytes, start)? != start.checked_add(prologue_end)?
     {
         return None;
     }
     match frame_variant {
         AssemblyOperandFrameVariant::LegacyClass388 => {
             exact_legacy_class_388_scope(bytes, scope)?;
-            if bytes.get(start + prologue_end) != Some(&1)
-                || bytes.get(start + 26..start + class_388_assemble::FIRST_OPERAND_REFERENCE)?
-                    != [0; 2]
-                || bytes.get(start + 39) != Some(&0)
-                || bytes
-                    .get(start + 168 + 11..start + class_388_assemble::SECOND_OPERAND_TRANSFORM)?
-                    != [0; 1]
+            if bytes.get(start.checked_add(prologue_end)?) != Some(&1)
+                || bytes.get(
+                    start.checked_add(26)?
+                        ..start.checked_add(class_388_assemble::FIRST_OPERAND_REFERENCE)?,
+                )? != [0; 2]
+                || bytes.get(start.checked_add(39)?) != Some(&0)
+                || bytes.get(
+                    start.checked_add(168)?.checked_add(11)?
+                        ..start.checked_add(class_388_assemble::SECOND_OPERAND_TRANSFORM)?,
+                )? != [0; 1]
             {
                 return None;
             }
@@ -61,33 +65,38 @@ pub(super) fn exact_assembly_operand_frames(
         AssemblyOperandFrameVariant::Standard
         | AssemblyOperandFrameVariant::VariableReference
         | AssemblyOperandFrameVariant::LegacyClass383 => {
-            if !matches!(bytes.get(start + prologue_end), Some(0 | 1))
-                || bytes.get(start + 26..start + 28)? != [0; 2]
-                || bytes.get(start + 33..start + 40)? != [0; 7]
-                || bytes.get(start + 173..start + 180)? != [0; 7]
+            if !matches!(bytes.get(start.checked_add(prologue_end)?), Some(0 | 1))
+                || bytes.get(start.checked_add(26)?..start.checked_add(28)?)? != [0; 2]
+                || bytes.get(start.checked_add(33)?..start.checked_add(40)?)? != [0; 7]
+                || bytes.get(start.checked_add(173)?..start.checked_add(180)?)? != [0; 7]
                 || frame_variant != AssemblyOperandFrameVariant::VariableReference
-                    && bytes.get(start + 308..start + 312)? != [0; 4]
+                    && bytes.get(start.checked_add(308)?..start.checked_add(312)?)? != [0; 4]
             {
                 return None;
             }
         }
         AssemblyOperandFrameVariant::CompactWide => {
-            if !matches!(bytes.get(start + compact_wide::OPERAND_FLAG), Some(0 | 1))
-                || bytes.get(
-                    start + compact_wide::ZERO_RUN_22
-                        ..start + compact_wide::FIRST_OPERAND_REFERENCE,
-                )? != [0; compact_wide::FIRST_OPERAND_REFERENCE - compact_wide::ZERO_RUN_22]
-                || bytes.get(start + 43..start + 50)? != [0; 7]
-                || bytes.get(start + 265..start + 272)? != [0; 7]
+            if !matches!(
+                bytes.get(start.checked_add(compact_wide::OPERAND_FLAG)?),
+                Some(0 | 1)
+            ) || bytes.get(
+                start.checked_add(compact_wide::ZERO_RUN_22)?
+                    ..start.checked_add(compact_wide::FIRST_OPERAND_REFERENCE)?,
+            )? != [0; compact_wide::FIRST_OPERAND_REFERENCE - compact_wide::ZERO_RUN_22]
+                || bytes.get(start.checked_add(43)?..start.checked_add(50)?)? != [0; 7]
+                || bytes.get(start.checked_add(265)?..start.checked_add(272)?)? != [0; 7]
             {
                 return None;
             }
             // The limit-owner run: the 850-byte scope names its two limit owners,
             // owner-local ordinals 4 and 5, and the other forms store count 0.
             let limit_owners = generation.limit_owner_count();
-            let run = start + 526;
-            let (stored, _) =
-                located_references_at(bytes, run + limit_run::LIMIT_OWNER_COUNT, false)?;
+            let run = start.checked_add(526)?;
+            let (stored, _) = located_references_at(
+                bytes,
+                run.checked_add(limit_run::LIMIT_OWNER_COUNT)?,
+                false,
+            )?;
             if stored.len() != limit_owners
                 || !scope
                     .reference_members()
@@ -100,33 +109,35 @@ pub(super) fn exact_assembly_operand_frames(
             }
         }
         AssemblyOperandFrameVariant::Wide => {
-            if !matches!(bytes.get(start + wide_scope::FRAME_SENSE), Some(0 | 1))
-                || !zeros_in(
-                    bytes,
-                    start + wide_scope::ZERO_RUN_26..start + frame_offsets[0],
-                )
-                || bytes.get(start + 48..start + 55)? != [0; 7]
-                || bytes.get(start + 270..start + 277)? != [0; 7]
+            if !matches!(
+                bytes.get(start.checked_add(wide_scope::FRAME_SENSE)?),
+                Some(0 | 1)
+            ) || !zeros_in(
+                bytes,
+                start.checked_add(wide_scope::ZERO_RUN_26)?..start.checked_add(frame_offsets[0])?,
+            ) || bytes.get(start.checked_add(48)?..start.checked_add(55)?)? != [0; 7]
+                || bytes.get(start.checked_add(270)?..start.checked_add(277)?)? != [0; 7]
             {
                 return None;
             }
         }
         AssemblyOperandFrameVariant::Compact => {
-            let compact_flags = bytes.get(start + prologue_end..start + 24)?;
+            let compact_flags =
+                bytes.get(start.checked_add(prologue_end)?..start.checked_add(24)?)?;
             if (compact_flags != [0; 3] && compact_flags != [1, 0, 0])
-                || bytes.get(start + 29..start + 36)? != [0; 7]
-                || bytes.get(start + 169..start + 176)? != [0; 7]
-                || bytes.get(start + 304..start + 308)? != [0; 4]
+                || bytes.get(start.checked_add(29)?..start.checked_add(36)?)? != [0; 7]
+                || bytes.get(start.checked_add(169)?..start.checked_add(176)?)? != [0; 7]
+                || bytes.get(start.checked_add(304)?..start.checked_add(308)?)? != [0; 4]
             {
                 return None;
             }
         }
         AssemblyOperandFrameVariant::Axial => {
-            if !matches!(bytes.get(start + prologue_end), Some(0 | 1))
-                || bytes.get(start + 26..start + 28)? != [0; 2]
-                || bytes.get(start + 33..start + 39)? != [0; 6]
-                || bytes.get(start + 172..start + 178)? != [0; 6]
-                || bytes.get(start + 306..start + 310)? != [0; 4]
+            if !matches!(bytes.get(start.checked_add(prologue_end)?), Some(0 | 1))
+                || bytes.get(start.checked_add(26)?..start.checked_add(28)?)? != [0; 2]
+                || bytes.get(start.checked_add(33)?..start.checked_add(39)?)? != [0; 6]
+                || bytes.get(start.checked_add(172)?..start.checked_add(178)?)? != [0; 6]
+                || bytes.get(start.checked_add(306)?..start.checked_add(310)?)? != [0; 4]
             {
                 return None;
             }
@@ -137,13 +148,19 @@ pub(super) fn exact_assembly_operand_frames(
         let transform = rigid_transform_at(bytes, transform_at)?;
         Some(DesignAssemblyOperandFrame {
             reference_record_index,
-            reference_offset: u64_from_index(reference_at + 1),
+            reference_offset: u64_from_index(reference_at.checked_add(1)?),
             transform,
             transform_offset: u64_from_index(transform_at),
         })
     };
-    let first = frame(start + frame_offsets[0], start + frame_offsets[1])?;
-    let second = frame(start + frame_offsets[2], start + frame_offsets[3])?;
+    let first = frame(
+        start.checked_add(frame_offsets[0])?,
+        start.checked_add(frame_offsets[1])?,
+    )?;
+    let second = frame(
+        start.checked_add(frame_offsets[2])?,
+        start.checked_add(frame_offsets[3])?,
+    )?;
     (first.reference_record_index != second.reference_record_index).then_some([first, second])
 }
 

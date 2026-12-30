@@ -96,13 +96,13 @@ This document uses ASD-STE100 Simplified Technical English.
 
 ## 5. Earlier formats
 
-### SC-08. Migration defaults and unapplied name-mark steps
+### SC-08. Migration loss codes and unapplied name-mark steps
 
-**Question.** How should the decoder record exactness and transfer losses for defaults synthesized while upgrading an earlier format, and for stored-name upgrade steps that are not applied?
+**Question.** How should the decoder record transfer losses for defaults synthesized while upgrading an earlier format, and for stored-name upgrade steps that are not applied?
 
-**Known.** Upgrading an earlier document to the current format (`solidcraft.md` section 3.10, `src/migrate.rs`) synthesizes default values that the file did not store: the pre-format-6 XZ origin plane frame (`+X`, `+Z`), `participants` set to `["*"]` on non-sketch features in component designs before format 5, format-3 body look records with name `"Custom"` and opacity `1.0`, and `through_all_by_direction` set to `true` on `extrude` features with `through_all: true` and no `to` target before format 52. Those upgraded fields enter the neutral IR without `Inferred` exactness notes or migration loss codes. The upgrade steps that only mark stored topology names (the legacy `?` mark on face names before format 14 and the piece order of a split) are not applied, so those stored names remain as written in the source document.
+**Known.** Upgrading an earlier document to the current format (`solidcraft.md` section 3.10, `src/migrate.rs`) synthesizes default values that the file did not store: the pre-format-6 XZ origin plane frame (`+X`, `+Z`, noted as `Derived` on `sketch.plane`), `participants` set to `["*"]` on non-sketch features in component designs before format 5 (`Inferred` on `feature.definition`), format-3 body look records with name `"Custom"` and opacity `1.0` (`Inferred` on `appearance.name` and `appearance.base_color` when not shared with an unmigrated look), and `through_all_by_direction` set to `true` on `extrude` features with `through_all: true` and no `to` target before format 52 (`Inferred` on `feature.definition`). Those upgrades carry exactness annotations, but no migration loss codes. The upgrade steps that only mark stored topology names (the legacy `?` mark on face names before format 14 and the piece order of a split) are not applied, so those stored names remain as written in the source document.
 
-**Need.** Exactness annotations or migration loss codes for synthesized upgrade defaults, and a specification decision on whether stored-name upgrade marks belong in decoded native selections.
+**Need.** Migration loss codes if required alongside exactness annotations, and a specification decision on whether stored-name upgrade marks belong in decoded native selections.
 
 ## 6. Pending format changes and cache reductions
 

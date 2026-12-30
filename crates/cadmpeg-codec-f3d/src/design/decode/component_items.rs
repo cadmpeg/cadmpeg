@@ -1,5 +1,6 @@
 // SPDX-License-Identifier: Apache-2.0
 //! The PCB item that creates the component of a scope.
+#![cfg_attr(not(test), deny(clippy::arithmetic_side_effects))]
 
 use std::collections::{HashMap, HashSet};
 

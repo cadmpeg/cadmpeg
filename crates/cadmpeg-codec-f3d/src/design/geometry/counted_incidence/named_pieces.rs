@@ -1,6 +1,8 @@
 // SPDX-License-Identifier: Apache-2.0
 //! Trace the closed loops of the pieces that the entries of stored rings name.
 
+#![cfg_attr(not(test), deny(clippy::arithmetic_side_effects))]
+
 use super::{
     collect_coincident_cuts, collect_contact_cuts, collect_crossing_cuts, collect_near_cuts,
     CountedMembers, CurvePieces,
@@ -113,7 +115,9 @@ pub(in crate::design) fn loops_of_changed_rings(
         };
         let mut found: Option<Vec<Edge<'_>>> = None;
         for number in 0..choices.count {
-            let ring = choices.ring(number);
+            let Some(ring) = choices.ring(number) else {
+                return Ok(None);
+            };
             let reading = (tolerance, flags, AS_CROSSED);
             let traced = match loops_of_ring(&ring, exterior, sketch, entities, reading, work, ctx)?
             {
@@ -242,7 +246,7 @@ impl ChangedCurves {
             let as_stored = |pieces: &CurvePieces| named_directions(ring, curve, pieces).is_some();
             let crossings = pieces_among(&curves, index, Cuts::Crossings, tolerance)?;
             let near_cuts = pieces_among(&curves, index, Cuts::Near, tolerance);
-            if !as_stored(&crossings) && !near_cuts.as_ref().is_some_and(as_stored) {
+            if !as_stored(&crossings) && near_cuts.as_ref().is_none_or(|cuts| !as_stored(cuts)) {
                 changed.push((curve.id(), u32::try_from(crossings.ranges.len()).ok()?));
                 joining.extend(joining_middles(&curves, index, &near_cuts?, tolerance)?);
             }
@@ -263,16 +267,17 @@ impl ChangedCurves {
             if further.iter().any(|other| other.reversed != entry.reversed) {
                 return None;
             }
+            let limit = MAX_CHANGED_RING_CHOICES.checked_div(count)?;
             let sets = if further.is_empty() {
-                adjacent_pieces(pieces, MAX_CHANGED_RING_CHOICES / count)
+                adjacent_pieces(pieces, limit)
             } else {
-                sets_of_pieces(pieces, MAX_CHANGED_RING_CHOICES / count)
+                sets_of_pieces(pieces, limit)
             };
             let Some(sets) = sets else {
                 work.note(ProfileNotes::ARRANGEMENT_SKIPPED);
                 return None;
             };
-            count *= sets.len();
+            count = count.checked_mul(sets.len())?;
             choices.push(
                 sets.into_iter()
                     .map(|set| {
@@ -304,20 +309,23 @@ impl ChangedCurves {
     }
 
     /// The ring with the combination `number` of the choices.
-    fn ring(&self, mut number: usize) -> CountedMembers {
+    fn ring(&self, mut number: usize) -> Option<CountedMembers> {
         let mut ring = self.kept.clone();
         for choices in &self.choices {
-            ring.extend_from_slice(&choices[number % choices.len()]);
-            number /= choices.len();
+            let index = number.checked_rem(choices.len())?;
+            ring.extend_from_slice(choices.get(index)?);
+            number = number.checked_div(choices.len())?;
         }
-        ring
+        Some(ring)
     }
 }
 
 /// No piece, and each run of adjacent pieces of a curve with `pieces` pieces.
 /// `None` when these are more than `limit`.
 fn adjacent_pieces(pieces: u32, limit: usize) -> Option<Vec<Vec<u32>>> {
-    let runs = pieces.checked_mul(pieces.checked_add(1)?)? / 2;
+    let runs = pieces
+        .checked_mul(pieces.checked_add(1_u32)?)?
+        .checked_div(2_u32)?;
     if usize::try_from(runs).ok()? >= limit {
         return None;
     }
@@ -335,7 +343,14 @@ fn sets_of_pieces(pieces: u32, limit: usize) -> Option<Vec<Vec<u32>>> {
     if sets > limit {
         return None;
     }
-    let held = |set: usize| (1..=pieces).filter(move |ordinal| (set >> (ordinal - 1)) & 1 == 1);
+    let held = |set: usize| {
+        (1..=pieces).filter(move |ordinal| {
+            ordinal
+                .checked_sub(1_u32)
+                .and_then(|shift| set.checked_shr(shift))
+                .is_some_and(|shifted| shifted & 1 == 1)
+        })
+    };
     Some((0..sets).map(|set| held(set).collect()).collect())
 }
 
@@ -860,13 +875,31 @@ fn join_along_line(
         .map(|[low, _]| *low)
         .collect::<Vec<_>>();
     for (index, node) in nodes.iter().enumerate() {
-        if named[index].is_some() && named[index + 1].is_none() && !ends_edge(*node) {
-            named[index + 1] = named[index];
+        let Some(next) = index.checked_add(1_usize) else {
+            continue;
+        };
+        if named.get(index).is_some_and(Option::is_some)
+            && named.get(next).is_some_and(Option::is_none)
+            && !ends_edge(*node)
+        {
+            let value = named[index];
+            if let Some(slot) = named.get_mut(next) {
+                *slot = value;
+            }
         }
     }
     for (index, node) in nodes.iter().enumerate().rev() {
-        if named[index + 1].is_some() && named[index].is_none() && !ends_edge(*node) {
-            named[index] = named[index + 1];
+        let Some(next) = index.checked_add(1_usize) else {
+            continue;
+        };
+        if named.get(next).is_some_and(Option::is_some)
+            && named.get(index).is_some_and(Option::is_none)
+            && !ends_edge(*node)
+        {
+            let value = named[next];
+            if let Some(slot) = named.get_mut(index) {
+                *slot = value;
+            }
         }
     }
 }
@@ -982,9 +1015,10 @@ fn separate_loops(
     let (outer, holes) = certified.split_first()?;
     let apart = holes.iter().enumerate().all(|(index, hole)| {
         outer.strictly_contains(hole)
-            && holes[index + 1..]
-                .iter()
-                .all(|other| hole.is_provably_disjoint(other))
+            && index
+                .checked_add(1_usize)
+                .and_then(|start| holes.get(start..))
+                .is_some_and(|rest| rest.iter().all(|other| hole.is_provably_disjoint(other)))
     });
     if !apart {
         return None;

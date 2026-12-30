@@ -5,6 +5,8 @@
 //! the setbacks or the setback and the angle of a chamfer, told apart by
 //! their text. The edges and the faces are the vectors its lane stores.
 
+#![cfg_attr(not(test), deny(clippy::arithmetic_side_effects))]
+
 use cadmpeg_core::text::decimal_number;
 use cadmpeg_ir::design::construction::{kinds, Construction, Relation};
 use cadmpeg_ir::design::dimension::Dimension;
@@ -183,13 +185,15 @@ fn walked_edges(reader: &mut Reader<'_>) -> Option<OrderedSelection> {
     // The last list with members closes the lists; empty ones can follow it.
     let closing = lists.iter().rposition(|list| !list.is_empty());
     let end = closing.filter(|_| lists.len() > FILLET_LISTS);
-    let end = end.map_or(lists.len(), |closing| (closing + 1).max(FILLET_LISTS));
+    let end = end
+        .and_then(|closing| closing.checked_add(1_usize))
+        .map_or(lists.len(), |end| end.max(FILLET_LISTS));
     let [edges, faces, others @ .., _] = &lists[..end] else {
         return None;
     };
     // Three lists and the last one can also be those of a face fillet, which name no edge.
     let of_edges = edges.iter().flatten().any(WalkedEntity::is_edge);
-    let enough = others.len() + usize::from(of_edges) >= 2;
+    let enough = others.len() >= 2 || (of_edges && !others.is_empty());
     if !enough || others.iter().any(|list| !list.is_empty()) {
         return None;
     }
@@ -1121,7 +1125,7 @@ fn selected_faces<'a>(
         match entry {
             Some(WalkedEntity::Face(list)) => faces.push(list),
             Some(_) => return None,
-            None => unnamed += 1,
+            None => unnamed = unnamed.checked_add(1_usize)?,
         }
     }
     let rest = bounds

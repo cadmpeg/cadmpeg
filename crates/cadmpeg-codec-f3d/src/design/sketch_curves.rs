@@ -1,5 +1,6 @@
 // SPDX-License-Identifier: Apache-2.0
 //! The sketch curve that a stored selection names by its persistent numbers.
+#![cfg_attr(not(test), deny(clippy::arithmetic_side_effects))]
 
 use cadmpeg_f3d_native::history_records::fast_map::FastMap;
 use cadmpeg_f3d_native::records::feature::scope_layout::sole;
@@ -16,10 +17,14 @@ use std::sync::Arc;
 #[inline]
 pub(crate) fn native_stream_fast(id: &str) -> Option<&str> {
     let bytes = id.as_bytes();
-    let prefix_len = if bytes.starts_with(b"f3d:") { 4 } else { 0 };
+    let prefix_len = if bytes.starts_with(b"f3d:") {
+        4_usize
+    } else {
+        0_usize
+    };
     let rest = bytes.get(prefix_len..)?;
     let rel = rest.iter().position(|&b| b == b':')?;
-    id.get(..prefix_len + rel)
+    id.get(..prefix_len.checked_add(rel)?)
 }
 
 #[derive(Debug, Clone, Copy)]

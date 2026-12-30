@@ -55,7 +55,7 @@ use cadmpeg_ir::design::container::{Container, Folder, OrderedKind, Rollback};
 use cadmpeg_ir::design::dimension::{Dimension, ParameterRef, RefTarget};
 use cadmpeg_ir::design::evaluation::{CurrentState, EvaluationStatus};
 use cadmpeg_ir::design::expr::{Expression, ExpressionDialect, Neutral, Node};
-use cadmpeg_ir::design::feature::{Feature, FeatureDefinition, FeatureOperation};
+use cadmpeg_ir::design::feature::{Feature, FeatureDefinition, FeatureOperation, NativeGeometry};
 use cadmpeg_ir::design::ids::{SketchEntityId, SketchId};
 use cadmpeg_ir::design::names::{NameEntry, NameTable, TopoName};
 use cadmpeg_ir::design::ops::shared::{Limit, RadialDimension, Span};
@@ -149,6 +149,7 @@ struct Walk<'w, 'c> {
     bodies: bind::BodyNames,
     integers: BTreeSet<String>,
     replays: BTreeMap<u64, crate::seed_replay::SeedReplay>,
+    migrated: &'w crate::migrate::MigratedDefaults,
 }
 
 /// What decoding the product structure and the feature history gave.
@@ -180,14 +181,12 @@ pub(crate) struct History {
 pub(crate) fn decode(
     ctx: &DecodeContext<'_>,
     document: &Map<String, Value>,
-    version: u32,
+    migrated: &crate::migrate::MigratedDefaults,
     outputs: &BTreeMap<u64, Vec<BodyId>>,
     components: &BTreeMap<u64, Vec<BodyId>>,
     ir: &mut CadIr,
     losses: &mut Vec<LossNote>,
 ) -> Result<History, CodecError> {
-    let migrated = crate::migrate::upgrade(version, document);
-    let document = migrated.as_ref().unwrap_or(document);
     let mut history = History::default();
     let features = list(document, "features");
     let params = list(document, "params");
@@ -227,6 +226,17 @@ pub(crate) fn decode(
         let mut annotations = AnnotationBuilder::new();
         let scope = Scope::of(params);
         let integers = bind::integer_names(&scope, features);
+        let mut unread_sections = BTreeSet::new();
+        let (reserved_names, unread_reserved_body_names) = parse_reserved_body_names(document);
+        let mut bodies = bind::BodyNames::default();
+        bodies.reserve_names(reserved_names);
+        if unread_reserved_body_names {
+            unread_sections.insert("reserved_body_names");
+            losses.push(SolidcraftLossCode::DocumentSectionUndecoded.note(
+                "document section reserved_body_names is not a list of strings and stays in the \
+                 retained section",
+            ));
+        }
         let mut walk = Walk {
             ctx,
             scope,
@@ -241,9 +251,10 @@ pub(crate) fn decode(
             features: Vec::new(),
             faces: BTreeMap::new(),
             order: BTreeMap::new(),
-            bodies: bind::BodyNames::default(),
+            bodies,
             integers,
             replays: BTreeMap::new(),
+            migrated,
             annotations: &mut annotations,
         };
         let mut seen = BTreeSet::new();
@@ -285,7 +296,6 @@ pub(crate) fn decode(
             Some(&records),
         )?;
         losses.append(&mut assembled.losses);
-        let mut unread_sections = BTreeSet::new();
         let mut kept = Kept {
             losses,
             omitted: &mut walk.tally.omitted,
@@ -362,6 +372,9 @@ pub(crate) fn decode(
         None => {
             history.unread_joints |= has_joints;
             history.unread_timeline_groups |= document.contains_key("timeline_groups");
+            if document.contains_key("reserved_body_names") {
+                history.unread_sections.insert("reserved_body_names");
+            }
             history.unread_sections.extend(RECORD_SECTIONS);
             true
         }
@@ -836,13 +849,23 @@ impl Walk<'_, '_> {
                         fields: omitted,
                     });
                 }
-                native(kind, options)?
+                let geometry = (kind == "body_transfer"
+                    && record.get("transform").is_some_and(is_identity_transform))
+                .then_some(NativeGeometry::None);
+                native(kind, options, geometry)?
             }
         };
         self.replays
             .insert(feature_id, crate::seed_replay::seed_replay(&operation));
         if let Some(face) = names::extrude_face(record, &operation) {
             self.faces.insert(feature_id, face);
+        }
+        let id = make::feature_id(&key);
+        if self.migrated.participants.contains(&feature_id)
+            || self.migrated.through_all_by_direction.contains(&feature_id)
+        {
+            self.annotations
+                .field_exactness(id.as_ref(), "definition", Exactness::Inferred)?;
         }
         self.features.push((
             feature_id,
@@ -857,7 +880,7 @@ impl Walk<'_, '_> {
                     .get("suppressed")
                     .and_then(Value::as_bool)
                     .map(Dimension::Literal),
-                ..Feature::new(make::feature_id(&key), FeatureDefinition::new(operation))
+                ..Feature::new(id, FeatureDefinition::new(operation))
             },
         ));
         Ok(())
@@ -2432,13 +2455,62 @@ fn primitive(
     })))
 }
 
-fn native(kind: &str, native_options: NativeOptions) -> Result<FeatureOperation, CodecError> {
+fn parse_reserved_body_names(document: &Map<String, Value>) -> (Vec<String>, bool) {
+    match document.get("reserved_body_names") {
+        None | Some(Value::Null) => (Vec::new(), false),
+        Some(Value::Array(items)) => {
+            let mut names = Vec::with_capacity(items.len());
+            let mut unread = false;
+            for item in items {
+                match item.as_str() {
+                    Some(name) => names.push(name.to_owned()),
+                    None => unread = true,
+                }
+            }
+            (names, unread)
+        }
+        Some(_) => (Vec::new(), true),
+    }
+}
+
+fn is_identity_transform(value: &Value) -> bool {
+    let Some(rows) = value.as_array() else {
+        return false;
+    };
+    if rows.len() != 4 {
+        return false;
+    }
+    for (r, row) in rows.iter().enumerate() {
+        let Some(cols) = row.as_array() else {
+            return false;
+        };
+        if cols.len() != 4 {
+            return false;
+        }
+        for (c, cell) in cols.iter().enumerate() {
+            let Some(number) = cell.as_f64() else {
+                return false;
+            };
+            let expected = if r == c { 1.0 } else { 0.0 };
+            if number != expected {
+                return false;
+            }
+        }
+    }
+    true
+}
+
+fn native(
+    kind: &str,
+    native_options: NativeOptions,
+    geometry: Option<NativeGeometry>,
+) -> Result<FeatureOperation, CodecError> {
     Ok(FeatureOperation::Native {
         kind: make::codec_name(kind)
             .or_else(|| make::codec_name("unknown"))
             .ok_or_else(|| malformed("a feature type has no name"))?,
         marker: None,
-        geometry: None,
+        geometry,
         native_options,
         source_settings: NativeOptions::new(),
     })

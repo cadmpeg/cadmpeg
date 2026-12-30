@@ -75,8 +75,8 @@ use super::structure::{
     RIGID_MATRIX_TOL,
 };
 use super::tree::{
-    apply_text_font, decode_colour_map, decode_text, for_each_option, latin1, slot_segment,
-    ClaimedSide, DecodedFont, RecordKind, Segment, SegmentId, SegmentTree, SlotKind,
+    apply_text_font, decode_colour_map, decode_text, for_each_option, latin1, layer_display_name,
+    slot_segment, ClaimedSide, DecodedFont, RecordKind, Segment, SegmentId, SegmentTree, SlotKind,
 };
 use super::walk::Record;
 use crate::loss::EdrawingsLossCode;
@@ -906,6 +906,11 @@ impl Projector<'_, '_> {
             collected.extra_matrices,
             "extra matrix count overflow",
         )?;
+        bump_by(
+            &mut self.counters.assumed_encoding,
+            collected.assumed_encoding,
+            "assumed encoding count overflow",
+        )?;
         let plane_normal = collected.r_normal.or(normal_opt);
         let text_lines: Vec<String> = collected
             .texts
@@ -1047,6 +1052,11 @@ impl Projector<'_, '_> {
             &mut self.counters.extra_matrices,
             collected.extra_matrices,
             "extra matrix count overflow",
+        )?;
+        bump_by(
+            &mut self.counters.assumed_encoding,
+            collected.assumed_encoding,
+            "assumed encoding count overflow",
         )?;
         if !collected.curves.is_empty() {
             // discarded-value: standalone active-view layer strokes belong to PresentationLayer with no owning PMI presentation.
@@ -2029,9 +2039,9 @@ fn animation_has_explode(tree: &SegmentTree<'_>, seg_id: SegmentId) -> bool {
 }
 
 #[derive(Clone)]
-struct DimInherit<'t> {
+struct DimInherit {
     matrix: Option<Transform>,
-    layer: Option<&'t str>,
+    layer: Option<(SegmentId, String, bool)>,
     text_align: Option<TextAnchor>,
     text_rgb: Option<[u8; 3]>,
     colour_map: Option<Rc<[[u8; 3]]>>,
@@ -2043,7 +2053,7 @@ fn apply_dim_style(
     kind: RecordKind<'_>,
     version: (u16, u16),
     unit_scale: f64,
-    state: &mut DimInherit<'_>,
+    state: &mut DimInherit,
     text_font: &mut DecodedFont,
 ) -> bool {
     let mut dummy_line_rgb = None;
@@ -2087,12 +2097,12 @@ fn apply_dim_style(
     }
 }
 
-fn collect_dim_subtree<'t>(
+fn collect_dim_subtree(
     ctx: &DecodeContext<'_>,
-    tree: &'t SegmentTree<'_>,
+    tree: &SegmentTree<'_>,
     claimed: &mut ClaimedSide,
     seg_id: SegmentId,
-    mut state: DimInherit<'t>,
+    mut state: DimInherit,
     unit_scale: f64,
     out: &mut DimCollect,
 ) -> Result<(), CodecError> {
@@ -2105,7 +2115,8 @@ fn collect_dim_subtree<'t>(
     }
     let parent_matrix = state.matrix;
     if name.starts_with("layer") {
-        state.layer = Some(name);
+        let (layer_name, layer_assumed) = layer_display_name(tree, seg_id);
+        state.layer = Some((seg_id, layer_name, layer_assumed));
     }
     let (first_matrix, extra_mats) = first_segment_matrix(tree, segment)?;
     bump_by(
@@ -2180,12 +2191,16 @@ fn collect_dim_subtree<'t>(
                 }
             }
             if !claimed.objects.contains(&id) && has_dim_layer_record(tree, id, true) {
-                let slot_layer = state.layer.or_else(|| {
-                    closed_seg
-                        .map(|s| s.name.as_str())
-                        .filter(|n| n.starts_with("layer"))
+                let slot_layer = state.layer.clone().or_else(|| {
+                    let cid = slot_segment(closed_segment)?;
+                    let seg = tree.segment(cid)?;
+                    if !seg.name.starts_with("layer") {
+                        return None;
+                    }
+                    let (layer_name, layer_assumed) = layer_display_name(tree, cid);
+                    Some((cid, layer_name, layer_assumed))
                 });
-                if let Some(layer_name) = slot_layer {
+                if let Some((layer_seg_id, layer_name, layer_assumed)) = slot_layer {
                     if out.seen_curve_slots.insert(id) {
                         let child_matrix = match closed_seg {
                             Some(child_seg) => first_segment_matrix(tree, child_seg)?.0,
@@ -2203,11 +2218,17 @@ fn collect_dim_subtree<'t>(
                             unit_scale,
                             true,
                         )? {
+                            if (!geom.curves.is_empty() || !geom.points.is_empty())
+                                && layer_assumed
+                                && out.seen_assumed_layers.insert(layer_seg_id)
+                            {
+                                bump(&mut out.assumed_encoding, "assumed encoding count overflow")?;
+                            }
                             if !geom.curves.is_empty() {
-                                out.curves.push((id, layer_name.to_owned(), geom.curves));
+                                out.curves.push((id, layer_name.clone(), geom.curves));
                             }
                             if !geom.points.is_empty() {
-                                out.points.push((id, layer_name.to_owned(), geom.points));
+                                out.points.push((id, layer_name, geom.points));
                             }
                         }
                     }
@@ -2594,6 +2615,8 @@ struct DimCollect {
     curves: Vec<(u32, String, Vec<SolvedCurveGeometry>)>,
     points: Vec<(u32, String, Vec<FinitePoint3>)>,
     seen_curve_slots: BTreeSet<u32>,
+    seen_assumed_layers: BTreeSet<SegmentId>,
+    assumed_encoding: usize,
     undecoded_texts: usize,
     non_rigid_matrices: usize,
     extra_matrices: usize,

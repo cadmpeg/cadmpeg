@@ -4818,3 +4818,46 @@ constraint, pose, motion, or actuation entities are present).
 - Standalone AP242 validation registers `kinematic_and_assembly_constraints` to
   validate received Part 21 bytes directly against declared AP242 editions
   without a source sidecar.
+
+### Electrical wire harness exchange
+
+The reader decodes AP242 electrical wire harness structures (reused connector
+definitions and placed occurrences with local frames and occurrence paths,
+per-occurrence contact/pin instances, physical route nodes and segments such as
+shared trunks and straight branches, ordered wire route sequences, separately
+stored supplied cut lengths, and groupings for bundles, harness assemblies,
+sleeves, protections, clamps, and clips) into the `step` native `harness` arena
+(populated only when explicit harness entities or `cadmpeg.harness.v1:`
+metadata items are present).
+
+- Every collection is sorted canonically by logical identity while preserving
+  each wire's ordered `route_segment_ids` traversal sequence and duplicate
+  contact local IDs so ambiguity can be diagnosed explicitly.
+- Reordering connector occurrences leaves all wire endpoint associations and
+  canonical decode results intact.
+- Moving a wire branch endpoint along its last straight segment updates the
+  segment geometry and computed geometric route length while preserving the
+  separately stored supplied cut length (`supplied_cut_length_mm`) without
+  overwriting or conflating the two values. Valid positive slack is preserved;
+  a supplied cut length shorter than the computed route length emits
+  `harness.route-cut-length-diverged`.
+- Missing contact/pin endpoints emit `harness.unresolved-pin` and duplicate
+  contact local IDs emit `harness.duplicate-pin-id`, naming the exact affected
+  wire and endpoint while leaving unaffected wires resolved and usable.
+- Additional loss codes cover `harness.segment-missing`,
+  `harness.grouping-unrepresentable`, `harness.mapping-unsupported`,
+  `harness.schema-unavailable`, and `harness.schema-mismatch`.
+- Physical geometry, wire list, connectivity, and grouping are compared
+  independently so changes in one dimension do not mask equality or edits in
+  another.
+- A standalone AP242 Domain Model XML harness profile (`harness_xml.rs`)
+  explicitly declares and validates the ISO/TS 10303-4442 schema version
+  independently of the Part 21 profile.
+- Exporting harness records to older targets lacking AP242 harness support
+  (`AP203`, `AP214`) emits `harness.schema-unavailable` and
+  `harness.mapping-unsupported` notes naming every affected wire and route
+  segment; `StepWriteOptions::harness_policy` set to
+  `HarnessExportPolicy::RefuseLossy` refuses any lossy export.
+- Standalone AP242 validation registers `electrical_wire_harness` to validate
+  received Part 21 bytes directly against declared AP242 editions without a
+  source sidecar.

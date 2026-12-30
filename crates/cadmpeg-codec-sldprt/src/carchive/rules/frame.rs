@@ -3,6 +3,8 @@
 //! little-endian f64 (a rotation and a translation) when it is `1` and three (a
 //! translation) when it is `0`, then the scale f64 `1`.
 
+#![cfg_attr(not(test), deny(clippy::arithmetic_side_effects))]
+
 use super::super::reader::{bad, Reader, Res, V};
 use super::feature::f64s;
 use cadmpeg_core::decode::View;
@@ -23,8 +25,9 @@ pub(crate) fn frame(r: &mut Reader<'_>, what: &str) -> Res<Vec<V>> {
         return Err(bad(format!("{what} flag at +{at}")));
     };
     let values = f64s(r, count)?;
+    let scale_at = r.p;
     if r.f64()? != 1.0 {
-        return Err(bad(format!("{what} scale at +{}", r.p - 8)));
+        return Err(bad(format!("{what} scale at +{scale_at}")));
     }
     Ok(values)
 }
@@ -36,8 +39,11 @@ pub(crate) fn frame_end(r: &Reader<'_>, at: usize) -> Option<usize> {
 }
 
 fn stored_frame_end(bytes: &[u8], at: usize) -> Option<usize> {
-    let scale = at + 1 + 8 * value_count(*bytes.get(at)?)?;
-    (View::f64_le_at(bytes, scale)? == 1.0).then_some(scale + 8)
+    let count = value_count(*bytes.get(at)?)?;
+    let scale = at
+        .checked_add(1)?
+        .checked_add(8_usize.checked_mul(count)?)?;
+    (View::f64_le_at(bytes, scale)? == 1.0).then_some(scale.checked_add(8)?)
 }
 
 /// The numbers of a stored frame.
@@ -50,11 +56,12 @@ pub(crate) struct StoredFrame {
 /// The frame at `at` in `bytes`, when its numbers are finite.
 pub(crate) fn stored_frame(bytes: &[u8], at: usize) -> Option<StoredFrame> {
     let end = stored_frame_end(bytes, at)?;
-    let translation = end - 8 - 24;
+    let translation = end.checked_sub(32)?;
+    let rot_at = at.checked_add(1)?;
     Some(StoredFrame {
         rotation: match bytes[at] {
             0 => None,
-            _ => Some(View::finite_f64s_le_at::<9>(bytes, at + 1)?),
+            _ => Some(View::finite_f64s_le_at::<9>(bytes, rot_at)?),
         },
         translation: View::finite_f64s_le_at::<3>(bytes, translation)?,
         end,
@@ -64,10 +71,19 @@ pub(crate) fn stored_frame(bytes: &[u8], at: usize) -> Option<StoredFrame> {
 /// Whether two compact transforms (u16 `0`, three f64, scale f64 `1`) stand at `at`.
 pub(crate) fn transform_pair_at(r: &Reader<'_>, at: usize) -> bool {
     const TRANSFORM: usize = 2 + 8 * 3;
+    let Some(scale0) = at.checked_add(TRANSFORM) else {
+        return false;
+    };
+    let Some(second) = scale0.checked_add(8) else {
+        return false;
+    };
+    let Some(scale1) = second.checked_add(TRANSFORM) else {
+        return false;
+    };
     r.zeros(at, 2)
-        && r.pf64(at + TRANSFORM).is_ok_and(|v| v == 1.0)
-        && r.zeros(at + TRANSFORM + 8, 2)
-        && r.pf64(at + 2 * TRANSFORM + 8).is_ok_and(|v| v == 1.0)
+        && r.pf64(scale0).is_ok_and(|v| v == 1.0)
+        && r.zeros(second, 2)
+        && r.pf64(scale1).is_ok_and(|v| v == 1.0)
 }
 
 /// Reads two compact transforms (u16 `0`, three f64, scale f64 `1`) and returns
@@ -95,10 +111,11 @@ pub(crate) const PLANE_TRAILER_LEADS: [usize; 2] = [3, 1];
 /// The kind (a u32 from `2` to `4`) of the plane trailer that stands behind `lead` zero bytes at
 /// `at`, and where the kind ends.
 pub(crate) fn plane_trailer(bytes: &[u8], at: usize, lead: usize) -> Option<(u32, usize)> {
-    let kind_at = at + lead;
+    let kind_at = at.checked_add(lead)?;
     let zeros = bytes.get(at..kind_at)?.iter().all(|&byte| byte == 0);
     let kind = View::u32_le_at(bytes, kind_at)?;
-    (zeros && (2..=4).contains(&kind)).then_some((kind, kind_at + 4))
+    let end = kind_at.checked_add(4)?;
+    (zeros && (2..=4).contains(&kind)).then_some((kind, end))
 }
 
 #[cfg(test)]

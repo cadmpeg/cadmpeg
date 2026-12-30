@@ -1,5 +1,6 @@
 // SPDX-License-Identifier: Apache-2.0
 //! Exact assembly operand paths and their locator envelopes.
+#![cfg_attr(not(test), deny(clippy::arithmetic_side_effects))]
 
 use super::shared_frames::exact_indexed_header_at;
 use super::shared_frames::exact_same_segment_record_reference;
@@ -775,37 +776,40 @@ fn exact_assembly_operand_path(
     let mut pair_words = Vec::new();
     match class_tag {
         "294" | "299" | "307" if type_guid.is_none() => {
-            let end = next_indexed_record_offset(bytes, start + 1)?;
+            let end = next_indexed_record_offset(bytes, start.checked_add(1)?)?;
             if end != limit
-                || bytes.get(after_tag + 8..after_tag + 14)? != [0; 6]
-                || bytes.get(after_tag + 14) != Some(&1)
-                || bytes.get(after_tag + 15..after_tag + 18)? != [0; 3]
+                || bytes.get(after_tag.checked_add(8)?..after_tag.checked_add(14)?)? != [0; 6]
+                || bytes.get(after_tag.checked_add(14)?) != Some(&1)
+                || bytes.get(after_tag.checked_add(15)?..after_tag.checked_add(18)?)? != [0; 3]
             {
                 return None;
             }
-            let mut position = after_tag + 18;
+            let mut position = after_tag.checked_add(18)?;
             let (occurrence, after_occurrence) =
                 fixed_relaxed_guid_text(bytes.get(..end)?, position)?;
             occurrence_guids.push(Located {
                 value: occurrence.into(),
-                offset: u64::try_from(position + 4).ok()?,
+                offset: u64::try_from(position.checked_add(4)?).ok()?,
             });
             position = after_occurrence;
             push_identity_pair(bytes.get(..end)?, &mut position, &mut identity_guids)?;
             if View::u64_le_at(bytes, position)? != 2 {
                 return None;
             }
-            position += 8;
+            position = position.checked_add(8)?;
             push_identity_pair(bytes.get(..end)?, &mut position, &mut identity_guids)?;
-            if View::u32_le_at(bytes, position)? != 2 || !zeros_in(bytes, position + 4..end) {
+            if View::u32_le_at(bytes, position)? != 2
+                || !zeros_in(bytes, position.checked_add(4)?..end)
+            {
                 return None;
             }
         }
         tag if type_guid.is_some() || matches!(tag, "329" | "330" | "386" | "390") => {
-            if bytes.get(after_tag + 8..after_tag + 14)? != [0; 6] {
+            if bytes.get(after_tag.checked_add(8)?..after_tag.checked_add(14)?)? != [0; 6] {
                 return None;
             }
-            let count = usize::try_from(View::u32_le_at(bytes, after_tag + 14)?).ok()?;
+            let count =
+                usize::try_from(View::u32_le_at(bytes, after_tag.checked_add(14)?)?).ok()?;
             if count == 0 && type_guid.is_some() {
                 use crate::layout::assembly_root_operand_path as root;
                 let (key, first, second) = crate::design::decode::occurrence_path::parse_root_path(
@@ -813,7 +817,8 @@ fn exact_assembly_operand_path(
                 )?;
                 occurrence_guids.push(Located {
                     value: key.into(),
-                    offset: u64::try_from(start.checked_add(root::ROOT_KEY + 4)?).ok()?,
+                    offset: u64::try_from(start.checked_add(root::ROOT_KEY)?.checked_add(4)?)
+                        .ok()?,
                 });
                 for (relative, guid) in [
                     (root::FIRST_IDENTITY, first),
@@ -830,7 +835,7 @@ fn exact_assembly_operand_path(
                     return None;
                 }
 
-                let mut position = after_tag + 18;
+                let mut position = after_tag.checked_add(18)?;
                 for _ in 0..count {
                     let (guid, after_guid) = crate::design::decode::text::occurrence_key_text(
                         bytes.get(..limit)?,
@@ -838,7 +843,7 @@ fn exact_assembly_operand_path(
                     )?;
                     occurrence_guids.push(Located {
                         value: guid,
-                        offset: u64::try_from(position + 4).ok()?,
+                        offset: u64::try_from(position.checked_add(4)?).ok()?,
                     });
                     position = after_guid;
                 }
@@ -853,21 +858,22 @@ fn exact_assembly_operand_path(
                     if View::u32_le_at(bytes, position)? != 2 {
                         return None;
                     }
-                    let word = View::u32_le_at(bytes, position + 4)?;
+                    let word_at = position.checked_add(4)?;
+                    let word = View::u32_le_at(bytes, word_at)?;
                     if type_guid.is_some() {
                         pair_words.push(Located {
                             value: word,
-                            offset: u64::try_from(position + 4).ok()?,
+                            offset: u64::try_from(word_at).ok()?,
                         });
                     } else if word != 0 {
                         return None;
                     }
-                    position += 8;
+                    position = position.checked_add(8)?;
                     push_identity_pair(bytes.get(..limit)?, &mut position, &mut identity_guids)?;
                     if View::u32_le_at(bytes, position)? != 2 {
                         return None;
                     }
-                    position += 4;
+                    position = position.checked_add(4)?;
                     if type_guid.is_some() {
                         if let Some(word) = bytes
                             .get(..limit)
@@ -883,17 +889,19 @@ fn exact_assembly_operand_path(
                         if type_guid.is_none() || View::u32_le_at(bytes, position)? > 1 {
                             return None;
                         }
-                        let lists = usize::try_from(View::u32_le_at(bytes, position + 4)?).ok()?;
+                        let lists =
+                            usize::try_from(View::u32_le_at(bytes, position.checked_add(4)?)?)
+                                .ok()?;
                         if lists > 64 {
                             return None;
                         }
-                        position += 8;
+                        position = position.checked_add(8)?;
                         for _ in 0..lists {
                             let keys = usize::try_from(View::u32_le_at(bytes, position)?).ok()?;
                             if !(1..=64).contains(&keys) {
                                 return None;
                             }
-                            position += 4;
+                            position = position.checked_add(4)?;
                             let mut list = Vec::new();
                             for _ in 0..keys {
                                 let (key, after_key) =
@@ -903,7 +911,7 @@ fn exact_assembly_operand_path(
                                     )?;
                                 list.push(Located {
                                     value: key,
-                                    offset: u64::try_from(position + 4).ok()?,
+                                    offset: u64::try_from(position.checked_add(4)?).ok()?,
                                 });
                                 position = after_key;
                             }

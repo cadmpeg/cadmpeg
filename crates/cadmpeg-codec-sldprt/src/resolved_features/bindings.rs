@@ -1,5 +1,7 @@
 //! Pattern, sweep and scalar operand lane binding.
 
+#![cfg_attr(not(test), deny(clippy::arithmetic_side_effects))]
+
 use super::assembly::is_supplemental_config_lane;
 use super::endpoints::{
     alternate_current_indexed_curve_endpoint_indices, compact_indexed_curve_endpoint_indices,
@@ -501,7 +503,10 @@ pub(super) fn bind_detached_legacy_sketch_objects(
         };
         let mut starts = ctx.alloc_filled(1, first, "collect SLDPRT detached sketch starts")?;
         for pair in markers.windows(2) {
-            if pair[1] >= pair[0] && pair[1] - pair[0] >= OBJECT_GAP {
+            if pair[1]
+                .checked_sub(pair[0])
+                .is_some_and(|gap| gap >= OBJECT_GAP)
+            {
                 starts.push(pair[1]);
             }
         }
@@ -560,7 +565,11 @@ pub(super) fn bind_detached_legacy_sketch_objects(
     }
 
     for (index, (&start, (_, owner))) in starts.iter().zip(owners).enumerate() {
-        let end = starts.get(index + 1).copied().unwrap_or(limit);
+        let end = index
+            .checked_add(1)
+            .and_then(|next| starts.get(next))
+            .copied()
+            .unwrap_or(limit);
         for entity in lane
             .sketch_entities
             .iter_mut()

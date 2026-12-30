@@ -1,6 +1,8 @@
 // SPDX-License-Identifier: Apache-2.0
 //! Exact point-data levels and work-point constructions.
 
+#![cfg_attr(not(test), deny(clippy::arithmetic_side_effects))]
+
 use super::parameter_scope::payload_prologue;
 use crate::metastream::IndexedRecordOffsets;
 use cadmpeg_core::decode::View;
@@ -89,8 +91,12 @@ pub(super) fn point_data_places(
     version: PointDataVersion,
 ) -> Option<PointDataPlaces> {
     let (_, after_tag) = lp_ascii_filtered_view(bytes, start, 0..=2000, u8::is_ascii_graphic)?;
-    let (_, payload_at) =
-        lp_ascii_filtered_view(bytes, after_tag + 8, 0..=256, u8::is_ascii_graphic)?;
+    let (_, payload_at) = lp_ascii_filtered_view(
+        bytes,
+        after_tag.checked_add(8)?,
+        0..=256,
+        u8::is_ascii_graphic,
+    )?;
     let mut places = PointDataPlaces::default();
     let mut cursor = payload_prologue(bytes, payload_at, end)?;
     for member in version.members() {
