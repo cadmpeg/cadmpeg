@@ -8,7 +8,7 @@ use cadmpeg_core::CodecError;
 use cadmpeg_ir::topology::Color;
 use serde_json::Value as JsonValue;
 
-use crate::msgpack::{self, MsgPackValue};
+use crate::msgpack;
 use crate::sqlite::{ScanOutcome, SqliteDb};
 
 const OWN_COLOR_PLACEHOLDER: u32 = 0xcafe_babe;
