@@ -229,14 +229,17 @@ fn copy_reference_text(
     for character in chars {
         let mut encoded = [0u8; 4];
         let text = character.encode_utf8(&mut encoded);
-        let next = at
+        cadmpeg_core::bytes::overwrite(&mut bytes, at, text.as_bytes()).map_err(
+            |error| match error {
+                cadmpeg_core::bytes::RangeError::Truncated => {
+                    CodecError::malformed("SplitFace reference text out of bounds")
+                }
+                _ => CodecError::malformed("SplitFace reference text length overflow"),
+            },
+        )?;
+        at = at
             .checked_add(text.len())
             .ok_or_else(|| CodecError::malformed("SplitFace reference text length overflow"))?;
-        let slot = bytes
-            .get_mut(at..next)
-            .ok_or_else(|| CodecError::malformed("SplitFace reference text out of bounds"))?;
-        slot.copy_from_slice(text.as_bytes());
-        at = next;
     }
     String::from_utf8(bytes).map_err(|error| CodecError::Malformed(error.to_string()))
 }

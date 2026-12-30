@@ -70,7 +70,9 @@ See the [CLI guide](crates/cadmpeg/README.md) for all subcommands and options.
 | [Vectorworks](docs/format-support.md#vectorworks-vwx) `.vwx`                                   |   L2  |       ◐       |      ◐      |                |              |
 | [Solid Edge](docs/format-support.md#solid-edge-par-psm-and-asm) `.par` `.psm` `.asm` `.dft`    |   L2  |       ◐       |             |                |              |
 | [Creo](docs/format-support.md#creo-parametric-prt) `.prt` `.asm` `.drw`                        |   L1  |       ◐       |      ◐      |                |              |
+| [MJCF](docs/format-support.md#mujoco-mjcf-xml-and-mjcf) `.mjcf` `.xml`                         |   L0  |               |             |       ◐        |              |
 | [QIF](docs/format-support.md#quality-information-framework-qif) `.qif`                         |   L0  |               |             |       ◐        |              |
+| [URDF](docs/format-support.md#urdf-urdf) `.urdf`                                               |   L0  |               |             |       ◐        |              |
 | [IDF](docs/format-support.md#intermediate-data-format-emn-and-emp) `.emn` `.emp`               |   L0  |               |      ◐      |                |              |
 
 | Geometry formats                                                                                    | Level | Read geometry | Write geometry |

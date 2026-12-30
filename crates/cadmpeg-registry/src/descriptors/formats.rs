@@ -159,6 +159,17 @@ reader!(
     &["m3d", "a3d", "cdw"],
     || Box::new(cadmpeg_codec_kompas::KompasCodec)
 );
+#[cfg(feature = "mjcf")]
+writable!(
+    MJCF,
+    MJCF_OUTPUT,
+    cadmpeg_ir::format_id!("mjcf"),
+    &["mjcf", "xml"],
+    || Box::new(cadmpeg_codec_mjcf::MjcfCodec),
+    &["mjcf", "xml"],
+    super::OutputPhysics::Text,
+    || Box::new(cadmpeg_codec_mjcf::MjcfCodec)
+);
 #[cfg(feature = "nwd")]
 reader!(NWD, cadmpeg_ir::format_id!("nwd"), &["nwd", "nwc"], || {
     Box::new(cadmpeg_codec_nwd::NwdCodec)
@@ -284,6 +295,17 @@ reader!(
 reader!(U3D, cadmpeg_ir::format_id!("u3d"), &["u3d", "pdf"], || {
     Box::new(cadmpeg_codec_u3d::U3dCodec)
 });
+#[cfg(feature = "urdf")]
+writable!(
+    URDF,
+    URDF_OUTPUT,
+    cadmpeg_ir::format_id!("urdf"),
+    &["urdf"],
+    || Box::new(cadmpeg_codec_urdf::UrdfCodec),
+    &["urdf"],
+    super::OutputPhysics::Text,
+    || Box::new(cadmpeg_codec_urdf::UrdfCodec)
+);
 #[cfg(feature = "vda")]
 reader!(VDA, cadmpeg_ir::format_id!("vda"), &["vda"], || Box::new(
     cadmpeg_codec_vda::VdaCodec
@@ -374,6 +396,8 @@ pub(crate) static FORMAT_DESCRIPTORS: &[&super::FormatDescriptor] = &[
     &JT,
     #[cfg(feature = "kompas")]
     &KOMPAS,
+    #[cfg(feature = "mjcf")]
+    &MJCF,
     #[cfg(feature = "nwd")]
     &NWD,
     #[cfg(feature = "nx")]
@@ -420,6 +444,8 @@ pub(crate) static FORMAT_DESCRIPTORS: &[&super::FormatDescriptor] = &[
     &TOPSOLID,
     #[cfg(feature = "u3d")]
     &U3D,
+    #[cfg(feature = "urdf")]
+    &URDF,
     #[cfg(feature = "usd")]
     &super::USD,
     #[cfg(feature = "vda")]

@@ -156,7 +156,7 @@ impl UnitSymbol {
     /// The factor from the symbol to the canonical unit of its quantity, and
     /// that quantity.
     #[must_use]
-    pub fn canonical(self) -> (f64, Quantity) {
+    pub const fn canonical(self) -> (f64, Quantity) {
         use std::f64::consts::PI;
         const MASS: Quantity = Quantity::of(0, 1, 0, 0);
         const TIME: Quantity = Quantity::of(0, 0, 0, 1);

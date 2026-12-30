@@ -80,6 +80,7 @@ pub(crate) struct LtypeRecord {
 /// Parsed `BLOCKS` definition (`BLOCK` .. `ENDBLK`).
 #[derive(Debug, Clone)]
 pub(crate) struct BlockRecord {
+    pub(crate) handle: Option<String>,
     pub(crate) name: String,
     pub(crate) base_point: [f64; 3],
     pub(crate) flags: i64,
@@ -89,6 +90,7 @@ pub(crate) struct BlockRecord {
 impl BlockRecord {
     pub(crate) fn new() -> Self {
         Self {
+            handle: None,
             name: String::new(),
             base_point: [0.0, 0.0, 0.0],
             flags: 0,
@@ -309,6 +311,7 @@ pub(crate) enum DxfEntity {
         common: EntityCommon,
         block_name: Option<String>,
         dim_style: Option<String>,
+        dim_overrides: Option<crate::dimstyle::DimStyleOverrides>,
         dim_type: i64,
         override_text: String,
         measurement: Option<f64>,
@@ -321,6 +324,22 @@ pub(crate) enum DxfEntity {
         rotation_deg: f64,
         text_rotation_deg: f64,
         extrusion: [f64; 3],
+    },
+    Tolerance {
+        common: EntityCommon,
+        dim_style: Option<String>,
+        ins_pt: [f64; 3],
+        text: String,
+        x_axis_dir: Option<[f64; 3]>,
+        extrusion: [f64; 3],
+    },
+    MultiLeader {
+        common: EntityCommon,
+        data: crate::mleader::MleaderData,
+    },
+    Viewport {
+        common: EntityCommon,
+        data: crate::viewport::ViewportData,
     },
     Leader {
         common: EntityCommon,
@@ -406,7 +425,10 @@ pub(crate) fn is_supported_entity(name: &str) -> bool {
             | "SPLINE"
             | "HATCH"
             | "DIMENSION"
+            | "TOLERANCE"
             | "LEADER"
+            | "MULTILEADER"
+            | "VIEWPORT"
             | "3DFACE"
             | "SOLID"
             | "TRACE"

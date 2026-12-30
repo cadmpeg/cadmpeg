@@ -88,16 +88,52 @@ Supported geometry elements:
   elliptical arc conversion. Quadratic and cubic Bezier segments lower as exact
   clamped degree-2 and degree-3 NURBS curves.
 
-## 5. CADIR lowering and losses
+## 5. Styling, layers, text, and loop classification
+
+- Bounded CSS `<style>` sheets support element type (`path`, `rect`, `circle`,
+  `line`, `g`, `text`), class (`.cls`), ID (`#id`), compound (`path.cls`), and
+  comma-separated selectors, plus `/* ... */` comments. Unsupported `@` at-rules
+  and complex combinators are skipped under explicit resource caps and reported
+  via `svg/style.not-transferred`.
+- Cascade precedence resolves from lowest to highest: inherited ancestor
+  properties, presentation attributes, `<style>` rules sorted by specificity
+  `(id, class, tag)` and source order, and inline `style="..."` declarations
+  (respecting `!important`).
+- Numeric CSS colors (`#rgb`, `#rgba`, `#rrggbb`, `#rrggbbaa`, `rgb(...)`,
+  `rgba(...)`), `none`, `transparent`, `currentColor`, and the compact core set
+  of basic color names lower into deduplicated CADIR `Appearance` /
+  `AppearanceBinding` records combined with opacity. Unrecognized color keywords
+  emit `svg/style.not-transferred` and `url(#...)` paint servers emit
+  `svg/paint-server.not-transferred`.
+- `<g>` elements carrying `inkscape:groupmode="layer"`, `inkscape:label`, or
+  `id` lower into CADIR `PresentationLayer` records with nested `parent` links.
+  `display="none"` suppresses child geometry while recording `visible = false`
+  on layer groups; `visibility="hidden"` lowers geometry with `visible = false`
+  on layers and appearance bindings.
+- `<text>` and nested `<tspan>` runs lower at `DecodeDepth::Design` into
+  `EntityForm::Text` (`SketchText`) records paired with a construction
+  `DefiningRole::Anchor` point, carrying concatenated content, primary
+  `font-family`, transformed millimeter `font-size`, rotation angle, and
+  `text-anchor` alignment. `<textPath>` continues to emit
+  `svg/text.not-transferred`.
+- Closed compound `<path>` subpaths (and single closed primitives) are
+  classified under the active `fill-rule` (`nonzero` winding vs `evenodd`
+  parity) into outer contours and inner holes and oriented canonically (outer
+  CCW, holes CW via `BoundaryUse.reversed`). Unapplied `<clipPath>` and `<mask>`
+  trimming continues to emit `svg/filter.not-transferred`.
+
+## 6. CADIR lowering and losses
 
 - At `DecodeDepth::Geometry` and `DecodeDepth::Design`, each geometry-bearing
   group lowers to a `BodyKind::Wire` body on the XY plane (`z = 0`) owned by
-  the root `ProductDefinition`.
+  the root `ProductDefinition`, with deduplicated `Appearance` /
+  `AppearanceBinding` and `PresentationLayer` records in `ir.model`.
 - At `DecodeDepth::Design`, the document also emits a `DesignScope`, nested
   group `Container`s for `<g>` elements, planar `Sketch` features on the XY
-  plane, `SketchEntity<Planar>` curves, and `SketchLoop::Boundary` records for
-  closed shapes and `Z`/`z`-closed path subpaths.
-- Non-geometric styling (`<style>`, `fill`, `stroke`, `opacity`, `class`),
-  paint servers (gradients, patterns), filters/clips/masks/markers, `<text>`,
-  raster `<image>`/`<foreignObject>`, and `<script>`/SMIL animations emit
-  explicit typed `svg/*` losses.
+  plane, `SketchEntity<Planar>` curves and `EntityForm::Text` records, and
+  canonically oriented `SketchLoop::Boundary` records for closed shapes and
+  `Z`/`z`-closed path subpaths.
+- Unprojected styling properties (such as `stroke-width`, `stroke-dasharray`,
+  or unrecognized color names), paint servers (gradients, patterns),
+  filters/clips/masks/markers, `<textPath>`, raster `<image>`/`<foreignObject>`,
+  and `<script>`/SMIL animations emit explicit typed `svg/*` losses.

@@ -87,8 +87,29 @@ fn has_invalid_frame(scope: DesignParameterScope) -> bool {
         .iter()
         .any(|finding| {
             finding.entity.as_deref() == Some(SCOPE_ID)
-                && finding.message == "Fusion Design parameter scope has an invalid paired frame"
+                && finding
+                    .message
+                    .starts_with("Fusion Design parameter scope has an invalid paired frame")
         })
+}
+
+#[test]
+fn paired_frame_finding_names_the_failing_check() {
+    let scope = plain_one_sided_scope(28);
+    let mut ir = cadmpeg_ir::examples::unit_cube().unwrap();
+    f3d_native_mut(&mut ir).design_parameter_scopes.push(scope);
+    let findings =
+        crate::test_support::with_decode_context(|ctx| crate::validate::validate_native(ctx, &ir))
+            .unwrap();
+    let finding = findings
+        .iter()
+        .find(|finding| finding.entity.as_deref() == Some(SCOPE_ID))
+        .expect("expected finding for missing scope header");
+    assert!(
+        finding.message.contains("scope_header"),
+        "finding message must name the failing check, got: {}",
+        finding.message
+    );
 }
 
 #[test]

@@ -30,25 +30,16 @@ use cadmpeg_ir::scalar::{Angle, FinitePoint2, FinitePoint3, PositiveLength, Unit
 use cadmpeg_ir::transform::Transform;
 use cadmpeg_ir::{CadIr, ExternalDocument};
 
+use crate::brep::{
+    self, group_loops, ExtrudeRequest, FULL_CIRCLE_ANGLE_TOL_DEG, LOOP_CLOSURE_TOL_MM,
+    MIN_ARC_ANGLE_DEG, MIN_GEOMETRY_EXTENT_MM,
+};
 use crate::dialect::{IdfFileKind, IdfUnits};
 use crate::loss::IdfLossCode;
 use crate::parser::{
     BoardSide, ComponentPlacement, OutlineSection, OutlineSectionKind, OutlineVertex, ParsedIdf,
     PlacementStatus,
 };
-
-/// Minimum segment length or circle/arc radius in millimeters to emit.
-const MIN_GEOMETRY_EXTENT_MM: f64 = 1.0e-9;
-
-/// Minimum included angle magnitude (degrees) treated as a circular arc rather
-/// than a straight line segment.
-const MIN_ARC_ANGLE_DEG: f64 = 1.0e-9;
-
-/// Tolerance around 360 degrees for full-circle IDF loop records.
-const FULL_CIRCLE_ANGLE_TOL_DEG: f64 = 1.0e-6;
-
-/// Endpoint distance tolerance (mm) for detecting whether an IDF loop closes.
-const LOOP_CLOSURE_TOL_MM: f64 = 1.0e-4;
 
 /// Maximum outline entities emitted across a document to stay bounded.
 // resource-cap: MAX_LOWERED_SKETCH_ENTITIES = 2
@@ -69,6 +60,7 @@ pub(crate) fn lower(
         losses,
         next_attr: 0,
         emitted_entities: 0,
+        emitted_brep_faces: 0,
         entity_cap_hit: false,
     };
 
@@ -92,6 +84,7 @@ struct LowerState<'a, 'ctx> {
     losses: &'a mut Vec<LossNote>,
     next_attr: usize,
     emitted_entities: usize,
+    emitted_brep_faces: usize,
     entity_cap_hit: bool,
 }
 
@@ -121,7 +114,9 @@ impl LowerState<'_, '_> {
 
         let mut features = Vec::new();
         let mut ecad_constraint_sections = 0usize;
-        let mut extruded_outline_count = 0usize;
+        let mut pending_extrusions: Vec<String> = Vec::new();
+        let mut bored_holes_total = 0usize;
+        let mut holes_assigned = false;
 
         for (index, outline) in parsed.outlines.iter().enumerate() {
             let feature_key = format!("outline-{index}");
@@ -138,9 +133,41 @@ impl LowerState<'_, '_> {
                 OutlineSectionKind::BoardOutline
                     | OutlineSectionKind::PanelOutline
                     | OutlineSectionKind::OtherOutline
-            ) && outline.thickness_or_height.is_some_and(|t| t > 0.0)
-            {
-                checked_inc(&mut extruded_outline_count, "IDF extruded outline count")?;
+            ) {
+                let thickness_mm = outline.thickness_or_height.unwrap_or(0.0) * scale;
+                let holes_for_outline = if matches!(
+                    outline.kind,
+                    OutlineSectionKind::BoardOutline | OutlineSectionKind::PanelOutline
+                ) && !holes_assigned
+                {
+                    holes_assigned = true;
+                    parsed.drilled_holes.as_slice()
+                } else {
+                    &[]
+                };
+                let id_prefix = format!("outline-{index}");
+                let outcome = brep::extrude_outline(
+                    self.ctx,
+                    self.ir,
+                    &ExtrudeRequest {
+                        id_prefix: &id_prefix,
+                        body_name: &name,
+                        vertices: &outline.vertices,
+                        scale,
+                        thickness_mm,
+                        drilled_holes: holes_for_outline,
+                    },
+                    &mut self.emitted_brep_faces,
+                )?;
+                bored_holes_total = bored_holes_total
+                    .checked_add(outcome.bored_holes)
+                    .ok_or_else(|| {
+                        CodecError::Malformed("IDF bored hole count overflow".to_owned())
+                    })?;
+                root.bodies.extend(outcome.body_ids);
+                if let Some(reason) = outcome.pending_reason {
+                    pending_extrusions.push(reason);
+                }
             }
 
             if let Some((feature, sketch_id)) = self.emit_outline_sketch(
@@ -157,14 +184,29 @@ impl LowerState<'_, '_> {
         }
 
         if !parsed.drilled_holes.is_empty() {
+            if !holes_assigned {
+                pending_extrusions.push(format!(
+                    "{} drilled hole(s) have no board/panel outline solid to bore",
+                    parsed.drilled_holes.len()
+                ));
+            }
             if let Some((feature, sketch_id)) = self.emit_drilled_holes_sketch(parsed, scale)? {
                 self.attach_hole_summary_attributes(&sketch_id, parsed)?;
                 features.push(feature);
             }
-            self.losses.push(IdfLossCode::HolesMetadataUnmodeled.note(format!(
-                "{} drilled hole(s) lowered as 2D circular sketch profiles; 3D bore cuts and ECAD plating/type/associated-part semantics are preserved only as source attributes",
-                parsed.drilled_holes.len()
-            )));
+            let detail = if bored_holes_total == parsed.drilled_holes.len() {
+                format!(
+                    "{} drilled hole(s) lowered as cylindrical B-rep bores and 2D circular sketch profiles; ECAD plating/type/associated-part semantics are preserved only as source attributes",
+                    parsed.drilled_holes.len()
+                )
+            } else {
+                format!(
+                    "{} drilled hole(s) lowered as 2D circular sketch profiles ({bored_holes_total} bored into B-rep solid); ECAD plating/type/associated-part semantics are preserved only as source attributes",
+                    parsed.drilled_holes.len()
+                )
+            };
+            self.losses
+                .push(IdfLossCode::HolesMetadataUnmodeled.note(detail));
         }
 
         // Component placements -> external prototype ProductDefinitions + root Occurrences.
@@ -252,9 +294,10 @@ impl LowerState<'_, '_> {
             )));
         }
 
-        if extruded_outline_count > 0 {
+        if !pending_extrusions.is_empty() {
             self.losses.push(IdfLossCode::ExtrusionPending.note(format!(
-                "{extruded_outline_count} board/panel/other outline(s) with positive thickness lowered as 2D sketch profiles; 3D B-rep solid extrusion is pending"
+                "3D B-rep extrusion pending for {}",
+                pending_extrusions.join("; ")
             )));
         }
         if ecad_constraint_sections > 0 {
@@ -323,11 +366,12 @@ impl LowerState<'_, '_> {
         }
 
         if !roots.is_empty() || !grounded_occurrences.is_empty() {
-            let scope = DesignScope {
+            let mut scope = DesignScope {
                 roots,
                 occurrences: grounded_occurrences,
                 ..DesignScope::new(root_id)
             };
+            scope.unproduced = self.ir.unproduced_bodies(&scope);
             self.ir.design.scopes.push(scope);
         }
 
@@ -348,15 +392,12 @@ impl LowerState<'_, '_> {
         }
         self.ir.model.product_definitions.push(root);
 
-        let mut extruded_footprints = 0usize;
+        let mut pending_footprints: Vec<String> = Vec::new();
         let mut prop_count = 0usize;
 
         for (index, fp) in parsed.footprints.iter().enumerate() {
             let scale = fp.units.to_mm();
             let height_mm = fp.height * scale;
-            if height_mm > 0.0 {
-                checked_inc(&mut extruded_footprints, "IDF extruded footprint count")?;
-            }
             let def_id = mint_product_id(&format!("footprint-{index}"))?;
             let mut def = ProductDefinition::new(def_id.clone(), Storage::Embedded);
             def.kind = Some(ProductDefinitionKind::Part);
@@ -367,6 +408,30 @@ impl LowerState<'_, '_> {
                 def.part_number = Some(fp.part_number.clone());
             }
             def.units = fp.units.cadir_unit_system();
+
+            let sketch_name = if fp.package_name.is_empty() {
+                format!("FOOTPRINT_{index}")
+            } else {
+                fp.package_name.clone()
+            };
+            let id_prefix = format!("fp-{index}");
+            let outcome = brep::extrude_outline(
+                self.ctx,
+                self.ir,
+                &ExtrudeRequest {
+                    id_prefix: &id_prefix,
+                    body_name: &sketch_name,
+                    vertices: &fp.vertices,
+                    scale,
+                    thickness_mm: height_mm,
+                    drilled_holes: &[],
+                },
+                &mut self.emitted_brep_faces,
+            )?;
+            def.bodies.extend(outcome.body_ids);
+            if let Some(reason) = outcome.pending_reason {
+                pending_footprints.push(reason);
+            }
 
             self.ctx.charge_entities(1, "idf library footprint")?;
             self.ir.model.product_definitions.push(def);
@@ -399,11 +464,6 @@ impl LowerState<'_, '_> {
 
             let feature_key = format!("footprint-{index}-outline");
             let sketch_key = format!("footprint-{index}-outline");
-            let sketch_name = if fp.package_name.is_empty() {
-                format!("FOOTPRINT_{index}")
-            } else {
-                fp.package_name.clone()
-            };
 
             if let Some((feature, _sketch_id)) = self.emit_outline_sketch(
                 &feature_key,
@@ -425,17 +485,19 @@ impl LowerState<'_, '_> {
                     rollback: Some(Rollback::End),
                     placement: None,
                 });
-                let scope = DesignScope {
+                let mut scope = DesignScope {
                     roots: vec![container_id],
                     ..DesignScope::new(def_id)
                 };
+                scope.unproduced = self.ir.unproduced_bodies(&scope);
                 self.ir.design.scopes.push(scope);
             }
         }
 
-        if extruded_footprints > 0 {
+        if !pending_footprints.is_empty() {
             self.losses.push(IdfLossCode::ExtrusionPending.note(format!(
-                "{extruded_footprints} library footprint(s) with positive component height lowered as 2D outline sketches; 3D B-rep extrusion is pending"
+                "3D B-rep extrusion pending for {}",
+                pending_footprints.join("; ")
             )));
         }
         if prop_count > 0 {
@@ -818,22 +880,6 @@ impl LowerState<'_, '_> {
         });
         Ok(())
     }
-}
-
-/// Group consecutive outline vertices by `loop_label`, preserving source order
-/// and handling separate non-adjacent loops that reuse a label cleanly.
-fn group_loops(vertices: &[OutlineVertex]) -> Vec<(i64, Vec<OutlineVertex>)> {
-    let mut loops: Vec<(i64, Vec<OutlineVertex>)> = Vec::new();
-    for &v in vertices {
-        if let Some((last_label, pts)) = loops.last_mut() {
-            if *last_label == v.loop_label {
-                pts.push(v);
-                continue;
-            }
-        }
-        loops.push((v.loop_label, vec![v]));
-    }
-    loops
 }
 
 /// Convert one consecutive IDF vertex pair `p0 -> p1` (with `p1.included_angle_deg`)

@@ -911,7 +911,7 @@ fn both_pattern_directions_apply_each_reversal_independently() {
 fn cached_edge_directions_check_both_source_slots_and_their_frame_lengths() {
     for version in [19, 25, 29, 30, 31] {
         assert!(project_fixture(&pattern(version, true), |operands, _, _| {
-            operands.note_record("generated", 93, super::super::FACE_ITEM_TYPE);
+            operands.note_record("generated", 93, crate::pmdc::class_offsets::FACE_ITEM_TYPE);
             for ordinal in [87, 89] {
                 operands
                     .raw

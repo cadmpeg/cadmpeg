@@ -217,6 +217,9 @@ impl Decoded {
                     *entity = moved;
                 }
             }
+            loss.map_subjects(|subject| {
+                moved(subject, identity).unwrap_or_else(|| subject.to_owned())
+            });
             crate::unknown::part::rescope_give_up(loss, |id| {
                 Ok(identity(id).unwrap_or_else(|| id.to_owned()))
             })?;

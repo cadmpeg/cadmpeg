@@ -172,6 +172,17 @@ pub(crate) fn push_record<T>(
     Ok(())
 }
 
+pub(crate) fn push_parsed<T>(
+    ctx: &DecodeContext<'_>,
+    records: &mut Vec<Located<T>>,
+    parsed: Result<T, CodecError>,
+    segment_token: &IdentityKey,
+    record: &RseRecordFrame<'_>,
+    operation: &'static str,
+) -> Result<(), CodecError> {
+    push_record(ctx, records, parsed?, segment_token, record, operation)
+}
+
 pub(crate) fn push_identity(
     ctx: &DecodeContext<'_>,
     records: &mut Vec<RecordIdentity>,

@@ -39,9 +39,9 @@ fn payload_at<'a>(
     field: &str,
 ) -> Result<&'a mut [u8], CodecError> {
     usize::try_from(offset)
-        .ok()
-        .and_then(|start| bytes.get_mut(start..)?.get_mut(..len))
-        .ok_or_else(|| CodecError::malformed(format_args!("{field} is outside its stream")))
+        .map_err(|_| cadmpeg_core::bytes::RangeError::AddressSpace)
+        .and_then(|start| cadmpeg_core::bytes::slot_mut(bytes, start, len))
+        .map_err(|_| CodecError::malformed(format_args!("{field} is outside its stream")))
 }
 
 fn patch_bytes_at(
@@ -50,8 +50,8 @@ fn patch_bytes_at(
     encoded: &[u8],
     field: &str,
 ) -> Result<(), CodecError> {
-    payload_at(bytes, offset, encoded.len(), field)?.copy_from_slice(encoded);
-    Ok(())
+    cadmpeg_core::bytes::overwrite_at(bytes, offset, encoded)
+        .map_err(|_| CodecError::malformed(format_args!("{field} is outside its stream")))
 }
 
 pub(super) fn patch_body_members(
@@ -374,65 +374,60 @@ fn patch_sketch_nurbs(
         .ok_or_else(|| CodecError::Malformed("sketch NURBS starts before its record".into()))?;
     let (_, _, members) = crate::design::decode::sketch::read_sketch_nurbs(&bytes[shift..], shift)?
         .ok_or_else(|| CodecError::Malformed("sketch NURBS payload has no form".into()))?;
-    let overflow = || CodecError::Malformed("sketch NURBS array offset overflows usize".into());
-    let fit_at = shift
-        .checked_add(members.fit_tolerance)
-        .ok_or_else(overflow)?;
-    let fit_end = fit_at.checked_add(8_usize).ok_or_else(overflow)?;
-    let knots_at = shift
-        .checked_add(members.knots)
-        .and_then(|at| at.checked_add(12_usize))
-        .ok_or_else(overflow)?;
-    let knots_bytes = knots.len().checked_mul(8_usize).ok_or_else(overflow)?;
-    let weights_header = knots_at.checked_add(knots_bytes).ok_or_else(overflow)?;
-    let weights_at = weights_header.checked_add(12_usize).ok_or_else(overflow)?;
-    let weights_bytes = poles
-        .weights()
-        .len()
-        .checked_mul(8_usize)
-        .ok_or_else(overflow)?;
-    let points_header = weights_at.checked_add(weights_bytes).ok_or_else(overflow)?;
-    let points_at = points_header.checked_add(12_usize).ok_or_else(overflow)?;
-    let points_bytes = poles
-        .point_count()
-        .checked_mul(24_usize)
-        .ok_or_else(overflow)?;
-    let end = points_at.checked_add(points_bytes).ok_or_else(overflow)?;
-    if end > bytes.len() {
-        return Err(CodecError::Malformed(
-            "sketch NURBS arrays extend beyond BulkStream".into(),
-        ));
+    let oob = || CodecError::Malformed("sketch NURBS arrays extend beyond BulkStream".into());
+    let array_at = |prev: usize, len: usize| prev.checked_add(len)?.checked_add(12);
+    let fit_at = shift.checked_add(members.fit_tolerance).ok_or_else(oob)?;
+    let knots_at = array_at(shift, members.knots).ok_or_else(oob)?;
+    let knots_len = knots.len().checked_mul(8).ok_or_else(oob)?;
+    let weights_at = array_at(knots_at, knots_len).ok_or_else(oob)?;
+    let weights_len = poles.weights().len().checked_mul(8).ok_or_else(oob)?;
+    let points_at = array_at(weights_at, weights_len).ok_or_else(oob)?;
+    let points_len = poles.point_count().checked_mul(24).ok_or_else(oob)?;
+    if points_at
+        .checked_add(points_len)
+        .is_none_or(|end| end > bytes.len())
+    {
+        return Err(oob());
     }
-    bytes[fit_at..fit_end].copy_from_slice(&(fit_tolerance / LEN_TO_MM).to_le_bytes());
-    for (ordinal, value) in knots.iter().enumerate() {
-        let at = ordinal
-            .checked_mul(8_usize)
-            .and_then(|step| knots_at.checked_add(step))
-            .ok_or_else(overflow)?;
-        let at_end = at.checked_add(8_usize).ok_or_else(overflow)?;
-        bytes[at..at_end].copy_from_slice(&value.to_le_bytes());
-    }
-    for (ordinal, value) in poles.weights().enumerate() {
-        let at = ordinal
-            .checked_mul(8_usize)
-            .and_then(|step| weights_at.checked_add(step))
-            .ok_or_else(overflow)?;
-        let at_end = at.checked_add(8_usize).ok_or_else(overflow)?;
-        bytes[at..at_end].copy_from_slice(&value.to_le_bytes());
-    }
-    for (ordinal, point) in poles.points().enumerate() {
-        let at = ordinal
-            .checked_mul(24_usize)
-            .and_then(|step| points_at.checked_add(step))
-            .ok_or_else(overflow)?;
-        for (component, value) in [point.x, point.y, point.z].into_iter().enumerate() {
-            let component_at = component
-                .checked_mul(8_usize)
-                .and_then(|step| at.checked_add(step))
-                .ok_or_else(overflow)?;
-            let component_end = component_at.checked_add(8_usize).ok_or_else(overflow)?;
-            bytes[component_at..component_end].copy_from_slice(&(value / LEN_TO_MM).to_le_bytes());
-        }
+    cadmpeg_core::bytes::overwrite(bytes, fit_at, &(fit_tolerance / LEN_TO_MM).to_le_bytes())
+        .map_err(|_| oob())?;
+    write_le_f64s(bytes, knots_at, knots_len, knots.iter().copied(), oob)?;
+    write_le_f64s(bytes, weights_at, weights_len, poles.weights(), oob)?;
+    write_le_f64s(
+        bytes,
+        points_at,
+        points_len,
+        poles
+            .points()
+            .flat_map(|p| [p.x, p.y, p.z].map(|c| c / LEN_TO_MM)),
+        oob,
+    )
+}
+
+fn write_le_f64s(
+    bytes: &mut [u8],
+    at: usize,
+    len: usize,
+    vals: impl IntoIterator<Item = f64>,
+    oob: fn() -> CodecError,
+) -> Result<(), CodecError> {
+    let slots = cadmpeg_core::bytes::slot_mut(bytes, at, len).map_err(|_| oob())?;
+    for (slot, value) in slots.chunks_exact_mut(8).zip(vals) {
+        slot.copy_from_slice(&value.to_le_bytes());
     }
     Ok(())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::patch_bytes_at;
+    use cadmpeg_core::CodecError;
+
+    #[test]
+    fn patch_bytes_at_refuses_u64_max_without_panicking() {
+        let mut bytes = [0_u8; 8];
+        let error = patch_bytes_at(&mut bytes, u64::MAX, &[1, 2], "field")
+            .expect_err("u64::MAX offset must fail");
+        assert!(matches!(error, CodecError::Malformed(_)));
+    }
 }
