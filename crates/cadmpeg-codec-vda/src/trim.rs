@@ -5,7 +5,7 @@
 
 #![cfg_attr(not(test), deny(clippy::arithmetic_side_effects))]
 
-use std::collections::{BTreeMap, BTreeSet, VecDeque};
+use std::collections::{BTreeMap, BTreeSet};
 
 use cadmpeg_core::convert::f64_from_index;
 use cadmpeg_core::decode::{u64_from_index, DecodeContext};

@@ -17,14 +17,6 @@ use cadmpeg_ir::CadIr;
 use crate::loss::SlvsLossCode;
 use crate::parser::ParsedSlvs;
 
-/// Summary returned to `decode.rs` after lowering `Style` records.
-#[derive(Debug, Default)]
-pub(crate) struct StyleLoweringSummary {
-    pub(crate) lowered_appearances: usize,
-    pub(crate) lowered_layers: usize,
-    pub(crate) pending_styles: usize,
-}
-
 /// Lowers parsed `Style` records into `Appearance` and `PresentationLayer`
 /// records. Emits `slvs/style.decode-pending` only when a style carries
 /// unmapped fields or cannot be represented cleanly.
@@ -32,10 +24,9 @@ pub(crate) fn lower_styles(
     parsed: &ParsedSlvs,
     ir: &mut CadIr,
     losses: &mut Vec<LossNote>,
-) -> Result<StyleLoweringSummary, CodecError> {
-    let mut summary = StyleLoweringSummary::default();
+) -> Result<(), CodecError> {
     if parsed.styles.is_empty() {
-        return Ok(summary);
+        return Ok(());
     }
 
     let mut unmapped_count: usize = 0;
@@ -68,10 +59,6 @@ pub(crate) fn lower_styles(
             visible: style.visible,
             ..PresentationLayer::new(layer_id, name.clone())
         });
-        summary.lowered_layers = summary
-            .lowered_layers
-            .checked_add(1)
-            .ok_or_else(|| CodecError::Malformed("layer counter overflow".to_owned()))?;
 
         // Emit Appearance carrying packed RGB color (0x00BBGGRR) and stroke width.
         if style.color.is_some() || style.width.is_some() || style.exportable.is_some() {
@@ -103,18 +90,14 @@ pub(crate) fn lower_styles(
                 }
             }
             ir.model.appearances.push(app);
-            summary.lowered_appearances = summary
-                .lowered_appearances
-                .checked_add(1)
-                .ok_or_else(|| CodecError::Malformed("appearance counter overflow".to_owned()))?;
         }
     }
 
-    summary.pending_styles = unmapped_count
+    let pending_styles = unmapped_count
         .checked_add(missing_handle_count)
         .ok_or_else(|| CodecError::Malformed("style counter overflow".to_owned()))?;
 
-    if summary.pending_styles > 0 {
+    if pending_styles > 0 {
         let mut details = Vec::new();
         if unmapped_count > 0 {
             details.push(format!("{unmapped_count} with unmapped Style fields"));
@@ -124,10 +107,10 @@ pub(crate) fn lower_styles(
         }
         losses.push(SlvsLossCode::StylePending.note(format!(
             "{} custom Style record(s) only partially lowered ({})",
-            summary.pending_styles,
+            pending_styles,
             details.join(", ")
         )));
     }
 
-    Ok(summary)
+    Ok(())
 }
