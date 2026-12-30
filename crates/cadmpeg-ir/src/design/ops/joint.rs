@@ -415,14 +415,19 @@ impl AxisLimits {
     }
 }
 
+/// The rounding of an angle that a placement gives, in turns.
+const TURN_ROUNDING: f64 = 1e-6;
+
 /// `angle`, or the angle one full `turn` from it, whichever is the nearest to
-/// the range between the bounds `low` and `high`.
+/// the range between the bounds `low` and `high`. An angle that a rounded
+/// placement puts just outside a bound is at the bound.
 #[must_use]
 pub fn turn_within(angle: f64, [low, high]: [Option<f64>; 2], turn: f64) -> f64 {
+    let rounding = turn * TURN_ROUNDING;
     let outside = |angle: f64| {
         let below = low.map_or(0.0, |low| low - angle);
         let above = high.map_or(0.0, |high| angle - high);
-        below.max(above).max(0.0)
+        (below.max(above) - rounding).max(0.0)
     };
     [angle + turn, angle - turn]
         .into_iter()

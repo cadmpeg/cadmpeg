@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: Apache-2.0
 use std::f64::consts::{FRAC_PI_2, PI, TAU};
 
-use super::{followers, Followers};
+use super::followers;
 use crate::design::construction::FrameAxis;
 use crate::design::dimension::Dimension;
 use crate::design::feature::{Feature, FeatureDefinition, FeatureOperation};
@@ -117,16 +117,14 @@ fn key(feature: &Feature) -> &str {
 }
 
 /// The follower, its leader, and its rate and offset.
-fn found<'ir>(found: &Followers<'ir>) -> Vec<(&'ir str, &'ir str, f64, f64)> {
-    let row = |follower: &super::Follower<'ir>| {
-        let [own, leader] = [follower.follower, follower.leader].map(|end| key(end.feature));
-        (own, leader, follower.rate, follower.offset)
-    };
-    found.followers.iter().map(row).collect()
-}
-
-fn unstated<'ir>(found: &Followers<'ir>) -> Vec<&'ir str> {
-    found.unstated.iter().map(|feature| key(feature)).collect()
+fn found(ir: &CadIr) -> Vec<(&str, &str, f64, f64)> {
+    followers(ir, |_| true)
+        .into_iter()
+        .map(|found| {
+            let [own, leader] = [found.follower, found.leader].map(|end| end.feature);
+            (key(own), key(leader), found.rate, found.offset)
+        })
+        .collect()
 }
 
 fn assert_row(row: (&str, &str, f64, f64), expected: (&str, &str, f64, f64)) {
@@ -150,13 +148,11 @@ fn a_follower_keeps_the_coordinates_at_which_its_components_stand() {
             ("screw", screw, ["a", "nut"]),
         ],
     );
-    let result = followers(&ir);
-    let rows = found(&result);
+    let rows = found(&ir);
     // b = π/2 where a = π/2, and the nut is at 5 mm there.
     assert_row(rows[0], ("b", "a", -2.0, 1.5 * PI));
     assert_row(rows[1], ("nut", "a", 8.0 / TAU, 5.0 - 2.0));
     assert_eq!(rows.len(), 2);
-    assert!(result.unstated.is_empty());
 }
 
 #[test]
@@ -166,7 +162,7 @@ fn a_linear_relation_states_its_own_offset() {
         &[("a", SLIDE), ("b", SLIDE)],
         &[("link", linear([along, along], 3.0, 7.0), ["a", "b"])],
     );
-    assert_row(found(&followers(&ir))[0], ("b", "a", 3.0, 7.0));
+    assert_row(found(&ir)[0], ("b", "a", 3.0, 7.0));
 }
 
 #[test]
@@ -178,8 +174,7 @@ fn joints_in_a_row_follow_the_first_one_or_the_one_with_a_drive() {
             ("second", gear(4.0), ["b", "c"]),
         ],
     );
-    let result = followers(&ir);
-    let rows = found(&result);
+    let rows = found(&ir);
     // Every coordinate is π/2, so an offset is (1 - rate)·π/2.
     assert_row(rows[0], ("b", "a", -2.0, 3.0 * FRAC_PI_2));
     assert_row(rows[1], ("c", "a", -8.0, 9.0 * FRAC_PI_2));
@@ -189,15 +184,13 @@ fn joints_in_a_row_follow_the_first_one_or_the_one_with_a_drive() {
     };
     let about = DriveAxis::Rotation { axis: Z };
     drives.push(JointDrive::new(about, DriveMode::Force));
-    let result = followers(&ir);
-    let rows = found(&result);
+    let rows = found(&ir);
     assert_row(rows[0], ("b", "c", 0.25, 0.75 * FRAC_PI_2));
     assert_row(rows[1], ("a", "c", -0.125, 1.125 * FRAC_PI_2));
-    assert!(result.unstated.is_empty());
 }
 
 #[test]
-fn a_coupling_that_no_follower_states_is_named() {
+fn a_coupling_without_a_rate_between_two_free_coordinates_gives_no_follower() {
     let about = DriveAxis::Rotation { axis: Z };
     let mut ir = document(
         &[("a", HINGE), ("b", HINGE), ("nut", SLIDE)],
@@ -211,11 +204,9 @@ fn a_coupling_that_no_follower_states_is_named() {
         ],
     );
     ir.design.features.last_mut().unwrap().suppressed = Some(Dimension::Literal(true));
-    let result = followers(&ir);
-    let rows = found(&result);
+    let rows = found(&ir);
     assert_eq!(rows.len(), 1);
     assert_row(rows[0], ("b", "a", 1.0, 0.0));
-    assert_eq!(unstated(&result), ["slide", "turn", "again", "still"]);
 }
 
 #[test]
@@ -237,5 +228,44 @@ fn a_rotation_is_the_turn_that_the_limits_hold() {
         }),
         rest: None,
     });
-    assert_row(found(&followers(&ir))[0], ("b", "a", 1.0, -TAU));
+    assert_row(found(&ir)[0], ("b", "a", 1.0, -TAU));
+}
+
+#[test]
+fn a_linear_relation_takes_the_turns_that_a_placement_does_not_state() {
+    let about = DriveAxis::Rotation { axis: Z };
+    let along = DriveAxis::Translation { axis: Z };
+    // The hinge stands at a quarter turn and the slide at 5 mm.
+    let relation = |axes, ratio, offset, members| {
+        let ir = document(
+            &[("a", HINGE), ("b", HINGE), ("nut", SLIDE)],
+            &[("link", linear(axes, ratio, offset), members)],
+        );
+        found(&ir)[0].3
+    };
+    let near = |found: f64, expected: f64| (found - expected).abs() < 1e-9;
+    // 8 mm for each turn, which puts the slide at 5 mm after one turn and a
+    // quarter where the offset is -5 mm.
+    let screw = relation([about, along], 8.0 / TAU, -5.0, ["a", "nut"]);
+    assert!(near(screw, 3.0), "{screw}");
+    // Five times a quarter turn is a quarter turn, one turn later.
+    let gear = relation([about, about], 5.0, 0.0, ["a", "b"]);
+    assert!(near(gear, -TAU), "{gear}");
+    // No number of turns puts the slide there.
+    let apart = relation([about, along], 8.0 / TAU, -4.0, ["a", "nut"]);
+    assert!(near(apart, -4.0), "{apart}");
+}
+
+#[test]
+fn a_coordinate_that_is_not_usable_does_not_lead() {
+    let ir = document(
+        &[("a", HINGE), ("b", HINGE), ("c", HINGE)],
+        &[
+            ("first", gear(-2.0), ["a", "b"]),
+            ("second", gear(1.0), ["b", "c"]),
+        ],
+    );
+    let usable = followers(&ir, |end| key(end.feature) != "a");
+    assert_eq!(usable.len(), 1);
+    assert_eq!(key(usable[0].leader.feature), "b");
 }

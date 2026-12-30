@@ -1,6 +1,8 @@
 // SPDX-License-Identifier: Apache-2.0
 //! Rectangular-pattern operands and bounded neutral projection.
 
+#![cfg_attr(not(test), deny(clippy::arithmetic_side_effects))]
+
 use super::result::FeatureResult;
 use super::{
     charge_history_feature, history, length_reference, resolve_property, result_from_collection,
@@ -274,13 +276,16 @@ impl Operands {
             _ => None,
         };
         let base = direction_base(source.save_version_major);
+        let second_slot = base
+            .checked_add(1)
+            .ok_or_else(|| CodecError::malformed("Inventor pattern slot overflows"))?;
         let first = count(base).ok_or_else(|| {
             CodecError::malformed("Inventor pattern first instance count is unresolved or zero")
         })?;
-        let second = if slot(source, base + 1).is_some_and(|reference| reference.index() == 0) {
+        let second = if slot(source, second_slot).is_some_and(|reference| reference.index() == 0) {
             1
         } else {
-            count(base + 1).ok_or_else(|| {
+            count(second_slot).ok_or_else(|| {
                 CodecError::malformed(
                     "Inventor pattern second instance count is unresolved or zero",
                 )
@@ -536,12 +541,12 @@ fn operand_length(version: u8, type_id: [u8; 16], operand: &Operand) -> Option<u
     } else {
         header::LEN
     };
-    let stamps = match version {
+    let stamps: usize = match version {
         0..=22 => 0,
         23..=24 => 1,
         _ => 2,
     };
-    let stamped_prefix = prefix + stamps * std::mem::size_of::<i32>();
+    let stamped_prefix = prefix.checked_add(stamps.checked_mul(std::mem::size_of::<i32>())?)?;
     let len = match operand {
         Operand::Suppression { pairs } => stamped_prefix
             .checked_add(suppression::LEN)?
@@ -551,20 +556,19 @@ fn operand_length(version: u8, type_id: [u8; 16], operand: &Operand) -> Option<u
                 std::mem::size_of::<[u32; 2]>()
                     .checked_add(pairs.len().checked_mul(suppression_pair::LEN)?)?
             })?,
-        Operand::SelectionControl { .. } => stamped_prefix + selection_control::LEN,
+        Operand::SelectionControl { .. } => stamped_prefix.checked_add(selection_control::LEN)?,
         Operand::Line { segments, .. } => {
             let extra = usize::try_from(segments.checked_sub(1)?)
                 .ok()?
                 .checked_mul(chain_entry::LEN)?;
-            prefix
-                + extra
-                + if type_id == EDGE_DIRECTION_TYPE {
-                    cached_edge::LEN
-                } else {
-                    cached_line::LEN
-                }
+            let base_len = if type_id == EDGE_DIRECTION_TYPE {
+                cached_edge::LEN
+            } else {
+                cached_line::LEN
+            };
+            prefix.checked_add(extra)?.checked_add(base_len)?
         }
-        Operand::Arc { .. } => prefix + CACHED_ARC_EDGE_BODY_LEN,
+        Operand::Arc { .. } => prefix.checked_add(CACHED_ARC_EDGE_BODY_LEN)?,
         Operand::Unresolved => return None,
     };
     Some(cadmpeg_core::decode::u64_from_index(len))
@@ -585,12 +589,14 @@ fn operand_type(operand: &Operand, type_id: [u8; 16]) -> bool {
 }
 
 fn hex_type(text: &str) -> Option<[u8; 16]> {
-    let mut bytes = [0; 16];
-    if text.len() != 32 {
+    let mut bytes = [0_u8; 16];
+    let pairs = text.as_bytes().chunks_exact(2);
+    if !pairs.remainder().is_empty() || pairs.len() != bytes.len() {
         return None;
     }
-    for (index, byte) in bytes.iter_mut().enumerate() {
-        *byte = u8::from_str_radix(text.get(index * 2..index * 2 + 2)?, 16).ok()?;
+    for (byte, pair) in bytes.iter_mut().zip(pairs) {
+        let chunk = std::str::from_utf8(pair).ok()?;
+        *byte = u8::from_str_radix(chunk, 16).ok()?;
     }
     Some(bytes)
 }
@@ -734,21 +740,24 @@ fn axis(
     operands: &Operands,
 ) -> Option<super::operation::LinearAxis> {
     let base = direction_base(source.save_version_major);
-    let count = count_at(source, base + axis, index)?;
+    let count_slot = base.checked_add(axis)?;
+    let count = count_at(source, count_slot, index)?;
     let spacing = PositiveLength::try_from(length_reference(
         source.identity.segment_token.as_str(),
-        slot(source, spacing_slot(source, axis))?.index(),
+        slot(source, spacing_slots(source).get(axis).copied()?)?.index(),
         index,
     )?)
     .ok()?;
-    let direction = direction(source, base + 4 + axis, index, operands)?;
-    if [8, 10, 12]
-        .into_iter()
-        .any(|offset| bool_at(source, base + offset + axis, index) != Some(false))
-    {
-        return None;
+    let direction_slot = base.checked_add(4)?.checked_add(axis)?;
+    let direction = direction(source, direction_slot, index, operands)?;
+    for offset in [8_usize, 10, 12] {
+        let flag_slot = base.checked_add(offset)?.checked_add(axis)?;
+        if bool_at(source, flag_slot, index) != Some(false) {
+            return None;
+        }
     }
-    let whole_length = bool_at(source, base + 6 + axis, index)?;
+    let whole_length_slot = base.checked_add(6)?.checked_add(axis)?;
+    let whole_length = bool_at(source, whole_length_slot, index)?;
     if whole_length && count < 2 {
         return None;
     }
@@ -756,7 +765,7 @@ fn axis(
         direction,
         spacing,
         count,
-        count_parameter: slot(source, base + axis)
+        count_parameter: slot(source, count_slot)
             .and_then(crate::pmdc::PmDcReference::record_ordinal)
             .and_then(|ordinal| count_parameter(source, ordinal, count, index, operands)),
         symmetric: false,
@@ -827,12 +836,12 @@ fn direction_base(version: u8) -> usize {
     }
 }
 
-fn spacing_slot(source: &PmDcPatternFeature, axis: usize) -> usize {
-    direction_base(source.save_version_major) + 2 + axis
-}
-
 pub(crate) fn spacing_slots(source: &PmDcPatternFeature) -> [usize; 2] {
-    [spacing_slot(source, 0), spacing_slot(source, 1)]
+    if source.save_version_major >= 21 {
+        [20, 21]
+    } else {
+        [14, 15]
+    }
 }
 
 fn unique_property<'a>(
@@ -901,11 +910,13 @@ fn construction<'a>(
     }
     let first = axis(source, 0, index, operands)?;
     let base = direction_base(source.save_version_major);
-    let second = if slot(source, base + 1)?.index() == 0 {
-        if [3, 5, 7, 9, 11, 13].into_iter().any(|offset| {
-            slot(source, base + offset).is_none_or(|reference| reference.index() != 0)
-        }) {
-            return None;
+    let second = if slot(source, base.checked_add(1)?)?.index() == 0 {
+        for offset in [3_usize, 5, 7, 9, 11, 13] {
+            if slot(source, base.checked_add(offset)?)
+                .is_none_or(|reference| reference.index() != 0)
+            {
+                return None;
+            }
         }
         None
     } else {
@@ -1172,17 +1183,23 @@ pub(crate) fn whole_length_assumed_loss(
     if source.family != PmDcPatternFamily::Rectangular {
         return None;
     }
-    let base = direction_base(source.save_version_major);
-    let whole = (0..2)
-        .filter(|axis| {
-            unique_property(source, base + 6 + axis, properties).is_some_and(|record| {
-                matches!(
-                    record.kind,
-                    PmDcFeaturePropertyKind::Boolean { value: true, .. }
-                )
-            })
+    let whole_slots: [(usize, &str); 2] = if source.save_version_major >= 21 {
+        [(24, "1"), (25, "2")]
+    } else {
+        [(18, "1"), (19, "2")]
+    };
+    let whole = whole_slots
+        .into_iter()
+        .filter_map(|(flag_slot, label)| {
+            unique_property(source, flag_slot, properties)
+                .is_some_and(|record| {
+                    matches!(
+                        record.kind,
+                        PmDcFeaturePropertyKind::Boolean { value: true, .. }
+                    )
+                })
+                .then_some(label)
         })
-        .map(|axis| (axis + 1).to_string())
         .collect::<Vec<_>>();
     if whole.is_empty() {
         return None;

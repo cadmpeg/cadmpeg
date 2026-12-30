@@ -413,6 +413,37 @@ fn a_sheet_picks_the_curves_of_the_stored_profile_alone() {
     assert!(noted(&typed.operation_notes(), differs).is_none());
 }
 
+/// `docs/formats/sldprt.md`: a line across the stored profile divides it and leaves the same solid.
+#[test]
+fn a_solid_picks_the_stored_profile_that_a_line_divides() {
+    let (mut ir, mut read) = read_fixture(10.0);
+    let sketch = read.sketches[0].id.clone();
+    let mut across = line(&sketch, "across", [0.0, 5.0], [50.0, 5.0]);
+    across.read_construction(false);
+    read.sketch_entities.push(across);
+    let outline = [("l0", false), ("l1", false), ("l2", false), ("l3", false)];
+    set_read_profiles(&mut read, &[&outline, &[("hole", false)]]);
+    let (extrude, typed) = project_read(&mut ir, &read, &HashSet::new());
+    let targets = targets(&extrude);
+    let [PickTarget::SketchRegion { region, .. }] = targets.as_slice() else {
+        panic!("one region, not {targets:?}");
+    };
+    let entities = |uses: &[cadmpeg_ir::design::selection::BoundaryUse]| {
+        let entities = uses.iter().map(|usage| usage.entity.clone());
+        entities.collect::<Vec<_>>()
+    };
+    assert_eq!(
+        entities(&region.outer),
+        ["l0", "l1", "l2", "l3"].map(entity)
+    );
+    let [hole] = region.holes.as_slice() else {
+        panic!("one hole, not {:?}", region.holes);
+    };
+    assert_eq!(entities(hole), [entity("hole")]);
+    let differs = SldprtLossCode::DesignExtrudeProfileDiffers;
+    assert!(noted(&typed.operation_notes(), differs).is_none());
+}
+
 #[test]
 fn a_curve_of_state_zero_is_construction() {
     let (mut ir, mut read) = read_fixture(10.0);

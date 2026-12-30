@@ -452,7 +452,11 @@ fn add_articulations(ir: &mut CadIr, losses: &mut Vec<LossNote>) {
                 joint: tree
                     .joints
                     .first()
-                    .filter(|joint| joint.parent.is_none())
+                    // PhysX fixes the base where a joint is the root.
+                    .filter(|held| {
+                        let motion = applied_motion(held.feature).map(|(_, motion)| motion);
+                        held.parent.is_none() && motion == Some(&JointMotion::Rigid)
+                    })
                     .map(|joint| joint.feature.id.clone()),
             }
         })

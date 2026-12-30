@@ -3,6 +3,7 @@
 //!
 //! A record this stage does not state in full stays unclaimed, and the
 //! decode keeps it as a named opaque record.
+#![cfg_attr(not(test), deny(clippy::arithmetic_side_effects))]
 
 use crate::ids::kind;
 use std::collections::{BTreeMap, BTreeSet, HashSet};
@@ -1030,7 +1031,7 @@ impl Projection {
         let simple = model_record.simple_name();
         let own = |entity: &str, index: usize| match simple {
             Some(name) => model_record.parameter(index).filter(|_| name == entity),
-            None => named_parameter(model_record, entity, index - 3),
+            None => named_parameter(model_record, entity, index.checked_sub(3)?),
         };
         let removal = own("CAMERA_MODEL_D3_WITH_HLHSR", 3);
         let clipping = model_record

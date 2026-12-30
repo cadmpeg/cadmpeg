@@ -25,8 +25,9 @@ use super::relation_records::unique_relation_declaration_candidates;
 use super::scalars::{operand_kind, FeatureObjects};
 use super::selections::{marker_local_links, operand_accepts_marker};
 use super::sketch_lists::{
-    curve_form, kind_offset, point_coordinates, shorter_head_marker, spatial_form, CurveForm,
-    FramedCurve, ListedRecord, SketchRecordLists, SpatialForm, SPATIAL_POINT_MASKS,
+    curve_form, kind_offset, point_coordinates, record_selector, shorter_head_marker, spatial_form,
+    CurveForm, FramedCurve, ListedRecord, SketchRecordLists, SpatialForm, SELECTOR_OPEN_BIT,
+    SPATIAL_POINT_MASKS,
 };
 use crate::sole::{sole, unanimous_by};
 use crate::stored::{self, triple};
@@ -36,6 +37,7 @@ use super::{
     SPATIAL_VERTEX_PREFIX,
 };
 use crate::design_read::nodes::{Node, Role};
+use crate::design_read::sketches::ListRecord;
 use crate::design_read::spatial_sketches::{
     SpatialArc, SpatialSketch, SpatialSketchEntity, SpatialSketchGeometry,
     SpatialSketchGeometryDefinition,
@@ -51,7 +53,7 @@ use cadmpeg_ir::design::ids::{SpatialSketchEntityId, SpatialSketchId};
 use cadmpeg_ir::math::Point3;
 use cadmpeg_ir::scalar::FinitePoint3;
 use cadmpeg_ir::scalar::FiniteVector;
-use std::collections::{BTreeMap, HashMap};
+use std::collections::{BTreeMap, BTreeSet, HashMap};
 
 use crate::layout::compact_current_spatial_marker_point as compact_spatial;
 use crate::layout::compact_legacy_142_profile_curve as legacy_142;
@@ -162,9 +164,23 @@ pub(crate) fn spatial_sketches(
                             })
                             .flatten()
                     });
+                let listed = || {
+                    let lists = lane_lists.as_ref()?.get(lane_index)?;
+                    stated_point(&lane.native_payload, lists, offset)
+                };
+                let point = point.or_else(|| declared_spatial.then(listed).flatten());
                 if let Some(point) = point {
-                    points.push((marker.id(), point, offset));
+                    points.push((Some(marker.id()), point, offset));
                 }
+            }
+            let lists = lane_lists.as_ref().and_then(|lists| lists.get(lane_index));
+            if let Some(lists) = lists.filter(|_| declared_spatial) {
+                let unmarked = unmarked_points(lane, lists, owned);
+                points.extend(
+                    unmarked
+                        .into_iter()
+                        .map(|(point, offset)| (None, point, offset)),
+                );
             }
             if !points.is_empty() {
                 point_candidates.push((lane_index, lane, objects, points));
@@ -196,7 +212,11 @@ pub(crate) fn spatial_sketches(
                 };
                 projected.push(ProjectedSpatialEntity {
                     offset: *offset,
-                    native_ref: Some((*native_ref).to_owned()),
+                    native_ref: native_ref.map(str::to_owned),
+                    list_record: native_ref.is_none().then(|| ListRecord {
+                        lane: lane.key().to_owned(),
+                        offset: *offset,
+                    }),
                     geometry,
                     endpoints: None,
                 });
@@ -224,7 +244,8 @@ pub(crate) fn spatial_sketches(
                         for line in framed {
                             projected.push(ProjectedSpatialEntity {
                                 offset: line.offset,
-                                native_ref: Some(line.marker_id),
+                                native_ref: line.marker_id,
+                                list_record: line.list_record,
                                 geometry: line.geometry,
                                 endpoints: Some((line.start_offset, line.end_offset)),
                             });
@@ -245,6 +266,7 @@ pub(crate) fn spatial_sketches(
                 projected_lines.push(ProjectedSpatialEntity {
                     offset: lines.0 + offsets[0],
                     native_ref: None,
+                    list_record: None,
                     geometry,
                     endpoints: None,
                 });
@@ -318,6 +340,7 @@ pub(crate) fn spatial_sketches(
                                 entity.with_endpoint_refs(vec![start_id.clone(), end_id.clone()]);
                         }
                     }
+                    entity.list_record = item.list_record;
                     entity.with_native_ref(item.native_ref)
                 });
             }
@@ -426,7 +449,8 @@ pub(crate) fn spatial_sketches(
             let mut entity =
                 SpatialSketchEntity::new(entity_id, sketch_id.clone(), line.geometry.clone());
             entity.construction = spatial_marker_construction(&lane.native_payload, line.offset);
-            entities.push(entity.with_native_ref(Some(line.marker_id.clone())));
+            entity.list_record.clone_from(&line.list_record);
+            entities.push(entity.with_native_ref(line.marker_id.clone()));
         }
         node.role = Role::SpatialSketch(Some(sketch_id));
     }
@@ -470,13 +494,15 @@ fn spatial_line_vertices(
 struct ProjectedSpatialEntity {
     offset: usize,
     native_ref: Option<String>,
+    list_record: Option<ListRecord>,
     geometry: SpatialSketchGeometry,
     endpoints: Option<(usize, usize)>,
 }
 
 struct FramedSpatialLine {
     offset: usize,
-    marker_id: String,
+    marker_id: Option<String>,
+    list_record: Option<ListRecord>,
     geometry: SpatialSketchGeometry,
     start_offset: usize,
     end_offset: usize,
@@ -497,14 +523,32 @@ fn spatial_framed_lines(
                 .map(|offset| (offset, marker.feature_ref.as_deref()))
         })
         .collect::<HashMap<_, _>>();
+    let owned = lane.sketch_entities.iter();
+    let owned = owned.filter(|marker| marker.feature_ref.as_deref() == Some(native_ref));
+    let owned = owned.filter_map(|marker| {
+        let offset = usize::try_from(marker.offset()).ok()?;
+        Some((offset, Some(marker.id().to_owned())))
+    });
+    let mut records = owned.collect::<Vec<_>>();
+    // The marker scan passes over some records that the list of the sketch holds.
+    let lists_of = records
+        .iter()
+        .filter_map(|(offset, _)| lists.list_of(*offset));
+    let curves = lists_of.collect::<BTreeSet<_>>().into_iter();
+    let curves = curves.flat_map(|list| lists.curves_of(list));
+    let unmarked = curves.filter(|offset| !owner_by_offset.contains_key(offset));
+    records.extend(
+        unmarked
+            .collect::<BTreeSet<_>>()
+            .into_iter()
+            .map(|offset| (offset, None)),
+    );
     let mut lines = Vec::new();
-    for marker in &lane.sketch_entities {
-        if marker.feature_ref.as_deref() != Some(native_ref) {
-            continue;
-        }
-        let Ok(offset) = usize::try_from(marker.offset()) else {
-            continue;
-        };
+    for (offset, marker_id) in records {
+        let list_record = marker_id.is_none().then(|| ListRecord {
+            lane: lane.key().to_owned(),
+            offset,
+        });
         let Some(ListedRecord::Curve { sketch, .. }) = lists.record(offset) else {
             continue;
         };
@@ -561,7 +605,8 @@ fn spatial_framed_lines(
         };
         lines.push(FramedSpatialLine {
             offset,
-            marker_id: marker.id().to_owned(),
+            marker_id,
+            list_record,
             geometry,
             start_offset,
             end_offset,
@@ -595,6 +640,31 @@ fn spatial_listed_point(payload: &[u8], offset: usize) -> Option<Point3> {
         }
         marker_spatial_point(payload, offset.checked_add(tag_offset + 2)?)
     })
+}
+
+/// The points that the lists of the records `owned` hold and the marker scan passes over.
+fn unmarked_points(
+    lane: &FeatureInputLane,
+    lists: &SketchRecordLists,
+    owned: &[&SketchInputEntity],
+) -> Vec<(Point3, usize)> {
+    let offset = |marker: &SketchInputEntity| usize::try_from(marker.offset()).ok();
+    let marked = lane.sketch_entities.iter().filter_map(offset);
+    let marked = marked.collect::<BTreeSet<_>>();
+    let own = owned.iter().filter_map(|marker| offset(marker));
+    let own = own.filter_map(|offset| lists.list_of(offset));
+    let own = own.collect::<BTreeSet<_>>().into_iter();
+    let points = own.flat_map(|list| lists.points_of(list)).copied();
+    let points = points.filter(|offset| !marked.contains(offset));
+    let stated = |offset| Some((stated_point(&lane.native_payload, lists, offset)?, offset));
+    points.filter_map(stated).collect()
+}
+
+/// The point of the record at `offset`, where a sketch object lists it and it is no helper.
+fn stated_point(payload: &[u8], lists: &SketchRecordLists, offset: usize) -> Option<Point3> {
+    let listed = matches!(lists.record(offset), Some(ListedRecord::Point));
+    let open = record_selector(payload, offset)? & SELECTOR_OPEN_BIT != 0;
+    (listed && !open).then(|| spatial_listed_point(payload, offset))?
 }
 
 fn spatial_marker_construction(payload: &[u8], offset: usize) -> Option<bool> {

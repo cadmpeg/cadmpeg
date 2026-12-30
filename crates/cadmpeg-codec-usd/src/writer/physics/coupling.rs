@@ -2,21 +2,22 @@
 //! Writes the couplings of joints for each simulator (spec §16.4).
 //!
 //! `PhysX` holds a coupling by a joint prim of its own. Newton reads the
-//! `NewtonMimicAPI` of the joint that follows, or, for a slide and a turn, a
-//! `MjcTendon`: the two engines apply the coefficient of a mimic between unlike
-//! coordinates in unlike units.
+//! `NewtonMimicAPI` of the joint that follows, or a `MjcTendon` where it
+//! refuses a mimic, and for a slide and a turn, for which the two engines
+//! apply the coefficient of a mimic in unlike units.
 
 use std::collections::{BTreeMap, BTreeSet};
 
 use cadmpeg_ir::design::dimension::Dimension;
 use cadmpeg_ir::design::feature::{Feature, FeatureOperation};
 use cadmpeg_ir::design::ids::FeatureId;
-use cadmpeg_ir::design::ops::shared::{Coupling, DriveAxis, JointKind, JointMotion};
+use cadmpeg_ir::design::ops::shared::{Coupling, DriveAxis, JointKind};
 use cadmpeg_ir::design::selection::OrderedSelection;
 use cadmpeg_ir::design::units::Quantity;
 use cadmpeg_ir::math::portable::Portable;
 use cadmpeg_ir::physics::solver::{SolverSettings, SolverTarget, SolverValue};
-use cadmpeg_ir::queries::followers::{coupled, followers, Follower};
+use cadmpeg_ir::queries::followers::{coordinates, followers, Coordinate, Follower};
+use cadmpeg_ir::queries::joint_sides::JointSides;
 use cadmpeg_ir::scalar::FiniteReal;
 use cadmpeg_ir::transform::Transform;
 use cadmpeg_ir::CadIr;
@@ -39,10 +40,10 @@ const SLACK: f64 = 1e-6;
 pub(super) struct CouplingPrim {
     pub(super) kind: &'static str,
     members: [FeatureId; 2],
-    ratio: Option<f64>,
+    ratio: String,
 }
 
-/// A slide and a turn that Newton couples.
+/// Two joints that Newton couples without a mimic.
 #[derive(Debug, Clone)]
 struct Tendon {
     name: Option<String>,
@@ -99,67 +100,72 @@ impl Couplings {
 
     /// Moves the zero of each joint that follows another to where its leader is
     /// at zero, because `PhysX` couples the coordinates without an offset, and
-    /// states the joint for Newton. `together` states whether one articulation
-    /// holds two joints.
+    /// states the joint for Newton. `attached` states whether the bodies of a
+    /// joint are written, and `together` whether one articulation holds two
+    /// joints.
     pub(super) fn follow(
         &mut self,
         ir: &CadIr,
         length: f64,
+        sides: &JointSides<'_>,
+        attached: impl Fn(&FeatureId) -> bool,
         together: impl Fn(&FeatureId, &FeatureId) -> bool,
     ) {
-        let found = followers(ir).followers;
+        let found = followers(ir, |end| {
+            attached(&end.feature.id) && moves(end.feature, end.freedom)
+        });
         if found.is_empty() {
             return;
         }
         let stated = Stated::of(ir);
-        for follower in &found {
-            let [own, leader] = [&follower.follower.feature.id, &follower.leader.feature.id];
+        // A source can state a position more turns away than a placement shows.
+        let turned = |end: &Coordinate<'_>| {
+            let position = stated.placed.get(&end.feature.id)?;
+            Some(position - sides.coordinate(end.feature, end.joint, end.freedom)?)
+        };
+        for mut follower in found {
             let ends = [follower.follower, follower.leader];
-            if stated.followers.contains(own)
-                || !ends.iter().all(|end| moves(end.feature, end.freedom))
-            {
+            let [own, leader] = ends.map(|end| &end.feature.id);
+            if stated.followers.contains(own) {
                 continue;
             }
-            let mut follower = *follower;
-            let turns = follower.follower.freedom.is_rotation();
-            let shown = if turns {
+            let [own_turned, leader_turned] = ends.map(|end| turned(&end).unwrap_or(0.0));
+            follower.offset += own_turned - follower.rate * leader_turned;
+            let turns = ends.map(|end| end.freedom.is_rotation());
+            let shown = if turns[0] {
                 follower.offset.to_degrees()
             } else {
                 follower.offset
             };
             if shown.abs() <= STILL {
                 follower.offset = 0.0;
-            } else if !stated.leaders.contains(own) && !stated.placed.contains(own) {
+            } else if !stated.leaders.contains(own) && !stated.placed.contains_key(own) {
                 self.zeros.insert(own.clone(), follower.offset);
                 follower.offset = 0.0;
             }
-            // Newton refuses a leader that follows another joint, and a pair
-            // that two articulations hold.
-            if stated.followers.contains(leader)
-                || stated.leaders.contains(own)
-                || !together(own, leader)
-            {
-                continue;
-            }
-            if turns == follower.leader.freedom.is_rotation() {
-                if let Some(mimic) = mimic(&follower) {
-                    self.mimics.push(mimic);
+            // Newton refuses a mimic in a chain or across articulations. PhysX
+            // reads a mimic, too, so one with an offset would oppose the gear.
+            let slides = turns == [false, false];
+            let mimics = turns[0] == turns[1]
+                && (slides || follower.offset == 0.0)
+                && !stated.followers.contains(leader)
+                && !stated.leaders.contains(own)
+                && together(own, leader);
+            if let Some(mimic) = mimics.then(|| mimic(&follower)).flatten() {
+                self.mimics.push(mimic);
+                if slides {
                     self.held.insert(follower.coupling.id.clone());
                 }
-            } else {
-                let [rate, offset] = if turns {
-                    [follower.rate * length, follower.offset]
-                } else {
-                    [follower.rate / length, follower.offset / length]
-                };
-                self.tendons.push(Tendon {
-                    name: follower.coupling.name.clone(),
-                    follower: own.clone(),
-                    leader: leader.clone(),
-                    rate,
-                    offset,
-                });
+                continue;
             }
+            let [own_unit, leader_unit] = turns.map(|turns| if turns { 1.0 } else { length });
+            self.tendons.push(Tendon {
+                name: follower.coupling.name.clone(),
+                follower: own.clone(),
+                leader: leader.clone(),
+                rate: follower.rate * leader_unit / own_unit,
+                offset: follower.offset / own_unit,
+            });
         }
     }
 }
@@ -170,8 +176,8 @@ struct Stated<'ir> {
     /// The joints with a mimic schema, and those that they follow.
     followers: BTreeSet<&'ir FeatureId>,
     leaders: BTreeSet<&'ir FeatureId>,
-    /// The joints with a start position.
-    placed: BTreeSet<&'ir FeatureId>,
+    /// The start position of a joint, in radians or millimetres.
+    placed: BTreeMap<&'ir FeatureId, f64>,
 }
 
 impl<'ir> Stated<'ir> {
@@ -183,10 +189,26 @@ impl<'ir> Stated<'ir> {
                 continue;
             };
             match base {
-                MIMIC | "PhysxMimicJointAPI" => stated.followers.insert(joint),
-                "PhysicsJointStateAPI" => stated.placed.insert(joint),
+                MIMIC | "PhysxMimicJointAPI" => {
+                    stated.followers.insert(joint);
+                }
+                "PhysicsJointStateAPI" => {
+                    let position = settings
+                        .values
+                        .iter()
+                        .find_map(|(name, value)| match value {
+                            SolverValue::Real { value, .. } if name.ends_with(":position") => {
+                                Some(value.get())
+                            }
+                            _ => None,
+                        });
+                    stated
+                        .placed
+                        .extend(position.map(|position| (joint, position)));
+                    continue;
+                }
                 _ => continue,
-            };
+            }
             for value in settings.values.values() {
                 if let SolverValue::Targets { targets } = value {
                     let joints = targets.iter().filter_map(|target| match &target.entity {
@@ -201,7 +223,8 @@ impl<'ir> Stated<'ir> {
     }
 }
 
-/// The step to the zero of a frame that turns about z, or slides along it.
+/// The step to `zero`, in radians or millimetres, of a frame that turns about
+/// z, or slides along it.
 pub(super) fn moved(zero: f64, turns: bool) -> Option<Transform> {
     let ([sin, cos], along) = if turns {
         let (sin, cos) = zero.portable_sin_cos();
@@ -238,55 +261,32 @@ fn prim(
     joints: &OrderedSelection,
     length: f64,
 ) -> Option<CouplingPrim> {
-    let [first, second] = coupled(ir, joints)?;
-    let sole = |feature: &Feature, turns| match &feature.definition.operation {
-        FeatureOperation::Joint(joint) => match &joint.kind {
-            JointKind::Motion { motion, .. } => JointMotion::sole(motion, turns),
-            _ => None,
-        },
-        _ => None,
-    };
-    let axes = match coupling {
-        Coupling::Gear { .. } | Coupling::Belt { .. } => [sole(first, true)?, sole(second, true)?],
-        Coupling::RackPinion { .. } | Coupling::Screw { .. } => {
-            [sole(first, true)?, sole(second, false)?]
-        }
-        Coupling::Linear { axes, .. } => *axes,
-        Coupling::Cam(_) | Coupling::Native(_) => return None,
-    };
-    if !moves(first, axes[0]) || !moves(second, axes[1]) {
+    let ends = coordinates(ir, coupling, joints)?;
+    if !ends.iter().all(|end| moves(end.feature, end.freedom)) {
         return None;
     }
     let rate = coupling.rate();
-    let [first, second] = [first.id.clone(), second.id.clone()];
-    let (kind, members, ratio) = match axes.map(DriveAxis::is_rotation) {
-        [true, true] => (GEAR, [first, second], rate.map(|rate| -rate)),
+    let [first, second] = ends.map(|end| end.feature.id.clone());
+    let (kind, members, ratio) = match ends.map(|end| end.freedom.is_rotation()) {
+        [true, true] => (GEAR, [first, second], -rate?),
         [true, false] => {
             // A stated ratio of zero has no travel per turn.
             let turned = match coupling {
                 Coupling::RackPinion {
                     ratio: Some(Dimension::Literal(ratio)),
                     ..
-                } => Some(ratio.get()),
-                _ => rate.map(|rate| 1.0 / rate),
+                } => ratio.get(),
+                _ => 1.0 / rate?,
             };
-            (
-                RACK,
-                [first, second],
-                turned.map(|turned| (turned * length).to_degrees()),
-            )
+            (RACK, [first, second], (turned * length).to_degrees())
         }
-        [false, true] => (
-            RACK,
-            [second, first],
-            rate.map(|rate| (rate * length).to_degrees()),
-        ),
+        [false, true] => (RACK, [second, first], (rate? * length).to_degrees()),
         [false, false] => return None,
     };
     Some(CouplingPrim {
         kind,
         members,
-        ratio,
+        ratio: finite_float(ratio)?,
     })
 }
 
@@ -340,10 +340,8 @@ impl Writer<'_, '_> {
         } else {
             ["physics:ratio", "physics:hinge", "physics:prismatic"]
         };
-        match prim.ratio.and_then(finite_float) {
-            Some(text) => self.out.line(&format!("float {} = {text}", names[0])),
-            None => self.unwritten.joint_properties += 1,
-        }
+        self.out
+            .line(&format!("float {} = {}", names[0], prim.ratio));
         for (name, member) in names[1..].iter().zip(&prim.members) {
             let key = joint_placeholder(member.as_str());
             self.out.line(&format!("rel {name} = <{key}>"));

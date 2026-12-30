@@ -438,4 +438,6 @@ fn an_angle_takes_the_turn_nearest_to_its_range() {
     assert_eq!(within(20.0, None, None), 20.0);
     assert_eq!(within(20.0, Some(0.0), Some(720.0)), 20.0);
     assert_eq!(within(20.0, Some(30.0), Some(40.0)), 20.0);
+    // A rounded placement at the lower bound.
+    assert_eq!(within(-1e-6, Some(0.0), Some(360.0)), -1e-6);
 }

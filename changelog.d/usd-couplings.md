@@ -7,4 +7,6 @@
 
 - USD: a coupled joint that the CAD file saves away from its zero keeps its place in PhysX. Before, it jumped at the first step.
 - USD: a rack and pinion that states its pitch radius writes its ratio.
-- `--simulation`: two mechanisms that a coupling connects have one base, so that a simulator couples them.
+- USD: the locked offset of a joint on a scaled component is written at the scale of the component.
+- `--simulation`: grounded mechanisms that a coupling connects have one base, so that one articulation holds both.
+- `--simulation`: a mechanism that a hinge or a slide holds to the world moves in PhysX. Before, PhysX fixed its first part.

@@ -147,11 +147,23 @@ struct Attached {
     /// The place of the second frame in the first, in millimetres of the
     /// document, where the document places both.
     apart: Option<Transform>,
+    /// The scale of each component where it stands.
+    scales: [f64; 2],
 }
 
 /// A joint coordinate that is smaller is zero, in degrees or millimetres: a
 /// source states placements with six digits.
 const STILL: f64 = 1e-3;
+
+/// `frame`, in the coordinates of a component that stands at `scale`, moved by
+/// `step`, whose lengths are those of the document.
+fn stepped(frame: Transform, step: Transform, scale: f64) -> Option<Transform> {
+    let mut rows = step.affine_rows();
+    for row in &mut rows {
+        row[3] /= scale;
+    }
+    frame.compose(Transform::affine(rows)?).ok()
+}
 
 /// The rotation of `transform`, which can also scale uniformly. `None` where
 /// it shears, mirrors or scales unequally.
@@ -392,6 +404,11 @@ impl Plan {
             };
             let sides = Attached {
                 apart: resolved.apart(&pair),
+                scales: pair.map(|side| {
+                    let placed = resolved.placement(side.component);
+                    let rigid = placed.and_then(|placed| placed.scaled_rigid(ROTATION_TOLERANCE));
+                    rigid.map_or(1.0, |(_, scale)| scale.get())
+                }),
                 sides: pair.map(|side| (side.component.cloned(), side.frame)),
             };
             let components = pair.map(|side| side.component.cloned());
@@ -627,14 +644,20 @@ impl Plan {
                     .map(move |held| (&held.feature.id, index))
             })
             .collect();
-        couplings.follow(ir, length, |first, second| {
-            attached.contains_key(first)
-                && attached.contains_key(second)
-                && (model.articulations.is_empty()
-                    || tree_of
-                        .get(first)
-                        .is_some_and(|tree| tree_of.get(second) == Some(tree)))
-        });
+        if !attached.is_empty() {
+            couplings.follow(
+                ir,
+                length,
+                &resolved,
+                |joint| attached.contains_key(joint),
+                |first, second| {
+                    model.articulations.is_empty()
+                        || tree_of
+                            .get(first)
+                            .is_some_and(|tree| tree_of.get(second) == Some(tree))
+                },
+            );
+        }
         for settings in model.solver_settings.iter().chain(&couplings.mimics) {
             if super::physx::settings_holder(settings).is_none() {
                 unwritten_settings += settings.values.len().max(1);
@@ -1078,8 +1101,11 @@ impl Writer<'_, '_> {
             first.compose(apart).ok()?.compose(second).ok()
         });
         let mut sides = Vec::new();
-        for ((component, frame), step) in attached.sides.iter().zip([first, second]) {
-            let Ok(mut frame) = frame.compose(step) else {
+        let mut scales = attached.scales;
+        for (((component, frame), step), scale) in
+            attached.sides.iter().zip([first, second]).zip(scales)
+        {
+            let Some(mut frame) = stepped(*frame, step, scale) else {
                 return false;
             };
             let body = match component {
@@ -1131,6 +1157,7 @@ impl Writer<'_, '_> {
         }
         if child_first || (joint_type == "PhysicsFixedJoint" && sides[1].0.is_none()) {
             sides.swap(0, 1);
+            scales.swap(0, 1);
         }
         // The coordinate that is the zero of the prim, and its value in the
         // units of the limits.
@@ -1142,8 +1169,8 @@ impl Writer<'_, '_> {
             zero / self.millimetres_per_unit
         };
         if zero != 0.0 {
-            let Some(Ok(frame)) = coupling::moved(zero, turns).map(|step| sides[0].1.compose(step))
-            else {
+            let step = coupling::moved(zero, turns);
+            let Some(frame) = step.and_then(|step| stepped(sides[0].1, step, scales[0])) else {
                 return false;
             };
             sides[0].1 = frame;
@@ -1536,7 +1563,12 @@ impl Writer<'_, '_> {
             for (field, value, factor) in [
                 (
                     "targetPosition",
-                    drive.target_position.map(|position| position.get() - zero),
+                    drive
+                        .target_position
+                        .map(cadmpeg_ir::scalar::FiniteReal::get)
+                        // A spring without a target pulls to zero.
+                        .or((zero != 0.0 && drive.stiffness.is_some()).then_some(0.0))
+                        .map(|position| position - zero),
                     factors.position,
                 ),
                 (

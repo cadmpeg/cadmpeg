@@ -7,6 +7,7 @@
 //! couplings connect in a row thus all follow the first one.
 
 use std::collections::{BTreeMap, BTreeSet};
+use std::f64::consts::TAU;
 
 use crate::design::dimension::Dimension;
 use crate::design::feature::{Feature, FeatureOperation};
@@ -43,16 +44,12 @@ pub struct Follower<'ir> {
     pub coupling: &'ir Feature,
 }
 
-/// The couplings of a document that apply.
-#[derive(Debug, Clone, Default)]
-pub struct Followers<'ir> {
-    /// Each coordinate that follows, once.
-    pub followers: Vec<Follower<'ir>>,
-    /// The couplings that no follower states: a cam, a coupling without a
-    /// fixed rate or without two joints of the matching motion, and one
-    /// between two coordinates that other couplings connect already.
-    pub unstated: Vec<&'ir Feature>,
-}
+/// The rounding of a placed coordinate, in radians or millimetres.
+const PLACED: f64 = 1e-4;
+
+/// The most turns from its zero at which a joint that turns another is looked
+/// for.
+const MOST_TURNS: f64 = 64.0;
 
 struct Relation<'ir> {
     coupling: &'ir Feature,
@@ -92,20 +89,66 @@ pub fn coupled<'ir>(ir: &'ir CadIr, joints: &OrderedSelection) -> Option<[&'ir F
     Some([joint(&first.target)?, joint(&second.target)?])
 }
 
-/// The followers of `ir`. A coupling that states no offset keeps the
-/// coordinates that its joints have where the document places their
-/// components.
+/// The coordinates that a coupling relates, in its order. `None` for a cam,
+/// and where a joint does not leave the one rotation or translation that the
+/// coupling needs.
 #[must_use]
-pub fn followers(ir: &CadIr) -> Followers<'_> {
-    let mut found = Followers::default();
+pub fn coordinates<'ir>(
+    ir: &'ir CadIr,
+    coupling: &Coupling,
+    joints: &OrderedSelection,
+) -> Option<[Coordinate<'ir>; 2]> {
+    let motions = coupled(ir, joints)?.map(|feature| {
+        let FeatureOperation::Joint(joint) = &feature.definition.operation else {
+            return None;
+        };
+        match &joint.kind {
+            JointKind::Motion { motion, .. } => Some((feature, &**joint, motion)),
+            _ => None,
+        }
+    });
+    let [Some(first), Some(second)] = motions else {
+        return None;
+    };
+    let freedoms = match coupling {
+        Coupling::Gear { .. } | Coupling::Belt { .. } => {
+            [first.2.sole(true)?, second.2.sole(true)?]
+        }
+        Coupling::RackPinion { .. } | Coupling::Screw { .. } => {
+            [first.2.sole(true)?, second.2.sole(false)?]
+        }
+        Coupling::Linear { axes, .. } => *axes,
+        Coupling::Cam(_) | Coupling::Native(_) => return None,
+    };
+    let end = |(feature, joint, motion): (&'ir Feature, &'ir Joint, &JointMotion), freedom| {
+        (motion.leaves(freedom) == Some(true)).then_some(Coordinate {
+            feature,
+            joint,
+            freedom,
+        })
+    };
+    Some([end(first, freedoms[0])?, end(second, freedoms[1])?])
+}
+
+/// The coordinates of `ir` that follow another, each once, through the
+/// couplings between coordinates that are `usable`. A coupling between two
+/// coordinates that other couplings connect already gives none. A coupling
+/// that states no offset keeps the coordinates that its joints have where the
+/// document places their components.
+#[must_use]
+pub fn followers(ir: &CadIr, usable: impl Fn(&Coordinate<'_>) -> bool) -> Vec<Follower<'_>> {
+    let mut found = Vec::new();
     let mut relations = Vec::new();
     let sides = std::cell::LazyCell::new(|| JointSides::new(ir));
     for feature in &ir.design.features {
-        if let Some((coupling, joints)) = applied_coupling(feature) {
-            match joints.and_then(|joints| relation(ir, &sides, feature, coupling, joints)) {
-                Some(relation) => relations.push(relation),
-                None => found.unstated.push(feature),
-            }
+        let coupling = applied_coupling(feature);
+        let stated = coupling.and_then(|(coupling, joints)| {
+            let ends = coordinates(ir, coupling, joints?)?;
+            let apply = |end: &Coordinate<'_>| applied_motion(end.feature).is_some() && usable(end);
+            ends.iter().all(apply).then_some((coupling, ends))
+        });
+        if let Some((coupling, ends)) = stated {
+            relations.extend(relation(&sides, feature, coupling, ends));
         }
     }
     let mut at: BTreeMap<_, Vec<usize>> = BTreeMap::new();
@@ -141,10 +184,9 @@ pub fn followers(ir: &CadIr) -> Followers<'_> {
                 let (rate, offset) = (own.0 * rate, own.0 * offset + own.1);
                 let states = rate.is_finite() && offset.is_finite();
                 if !states || !placed.insert(key(&follower)) {
-                    found.unstated.push(relation.coupling);
                     continue;
                 }
-                found.followers.push(Follower {
+                found.push(Follower {
                     follower,
                     leader,
                     rate,
@@ -168,45 +210,25 @@ fn drives(end: &Coordinate<'_>) -> bool {
 }
 
 fn relation<'ir>(
-    ir: &'ir CadIr,
     sides: &JointSides<'ir>,
     feature: &'ir Feature,
     coupling: &Coupling,
-    joints: &OrderedSelection,
+    ends: [Coordinate<'ir>; 2],
 ) -> Option<Relation<'ir>> {
-    let [first, second] = coupled(ir, joints)?;
     let rate = coupling.rate()?;
-    let motions = [applied_motion(first)?, applied_motion(second)?];
-    let sole = |turns: [bool; 2]| {
-        let [first, second] = [0, 1].map(|index: usize| {
-            let (_, motion): (_, &JointMotion) = motions[index];
-            motion.sole(turns[index])
-        });
-        Some([first?, second?])
-    };
-    let axes = match coupling {
-        Coupling::Gear { .. } | Coupling::Belt { .. } => sole([true, true])?,
-        Coupling::RackPinion { .. } | Coupling::Screw { .. } => sole([true, false])?,
-        Coupling::Linear { axes, .. } => *axes,
-        Coupling::Cam(_) | Coupling::Native(_) => return None,
-    };
-    let ends = [(first, motions[0], axes[0]), (second, motions[1], axes[1])];
-    if ends
-        .iter()
-        .any(|(_, (_, motion), freedom)| motion.leaves(*freedom) != Some(true))
-    {
-        return None;
-    }
-    let ends = ends.map(|(feature, (joint, _), freedom)| Coordinate {
-        feature,
-        joint,
-        freedom,
+    let [first, second] = [0, 1].map(|index: usize| {
+        sides.coordinate(ends[index].feature, ends[index].joint, ends[index].freedom)
     });
-    let offset = if let Coupling::Linear { offset, .. } = coupling {
-        offset.get()
-    } else {
-        let at = |end: &Coordinate<'_>| sides.coordinate(end.feature, end.joint, end.freedom);
-        at(&ends[1])? - rate * at(&ends[0])?
+    let placed = first
+        .zip(second)
+        .map(|(first, second)| second - rate * first);
+    let offset = match coupling {
+        Coupling::Linear { offset, .. } => {
+            let stated = offset.get();
+            let turns = ends.map(|end| end.freedom.is_rotation());
+            stated + placed.map_or(0.0, |placed| whole_turns(placed - stated, rate, turns))
+        }
+        _ => placed?,
     };
     Some(Relation {
         coupling: feature,
@@ -214,6 +236,35 @@ fn relation<'ir>(
         rate,
         offset,
     })
+}
+
+/// The part of `gap`, the offset of the placed coordinates less the stated
+/// one, that whole turns of the coordinates that `turn` make, because a
+/// placement does not state them. Zero where whole turns do not make the gap:
+/// the document then places the joints where their relation does not hold.
+fn whole_turns(gap: f64, rate: f64, turn: [bool; 2]) -> f64 {
+    let first = if turn == [true, false] {
+        let turns = (-gap / (rate * TAU)).round();
+        turns..=turns
+    } else if turn[0] {
+        -MOST_TURNS..=MOST_TURNS
+    } else {
+        0.0..=0.0
+    };
+    let mut turns = *first.start();
+    while turns <= *first.end() {
+        let own = -rate * turns * TAU;
+        let other = if turn[1] {
+            ((gap - own) / TAU).round() * TAU
+        } else {
+            0.0
+        };
+        if (gap - own - other).abs() < PLACED {
+            return own + other;
+        }
+        turns += 1.0;
+    }
+    0.0
 }
 
 #[cfg(test)]

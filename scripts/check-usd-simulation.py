@@ -162,10 +162,13 @@ def linear(second, ratio, offset):
 
 # In ``coupled.usda`` a motor turns the leader. The second hinge starts at 30
 # degrees and the slide at 50 mm. Each row states a coupling to each of them, as
-# CADIR records it, with its rate in degrees or metres per degree. The first row
-# is what the scene states.
+# CADIR records it, with its rate in degrees or metres per degree. The first two
+# rows are what the scene states; in the second, each joint holds its body to the
+# world, so that no two are in one articulation.
+WORLD = "gear, rack, on the world"
 COUPLED = [
     ("gear, rack", None, -2.0, 0.1 / 90.0),
+    (WORLD, None, -2.0, 0.1 / 90.0),
     (
         "belt, screw",
         [
@@ -303,6 +306,35 @@ def displacement(first, second):
     return max(abs(float(part)) for part in parts)
 
 
+def hold_lone_joints(builder):
+    """Gives an articulation to each joint of a body whose joints all lead to the world.
+
+    Newton computes no place for such a body. It also takes the place of the body
+    in the file as the zero of the joint, and then adds the start of the joint.
+    """
+    import newton
+    import warp as wp
+
+    trees = list(builder.joint_articulation)
+    held = {child for tree, child in zip(trees, builder.joint_child, strict=True) if tree >= 0}
+    for joint, tree in enumerate(trees):
+        child = builder.joint_child[joint]
+        if tree >= 0 or builder.joint_parent[joint] != -1 or child in held:
+            continue
+        held.add(child)
+        builder.add_articulation([joint])
+        kind = builder.joint_type[joint]
+        if kind in (newton.JointType.REVOLUTE, newton.JointType.PRISMATIC):
+            axis = builder.joint_axis[builder.joint_qd_start[joint]]
+            start = builder.joint_q[builder.joint_q_start[joint]]
+            back = (
+                wp.transform(wp.vec3(), wp.quat_from_axis_angle(axis, -start))
+                if kind == newton.JointType.REVOLUTE
+                else wp.transform(-start * axis, wp.quat_identity())
+            )
+            builder.joint_X_p[joint] = wp.transform(*builder.joint_X_p[joint]) * back
+
+
 def simulate_newton(path, seconds, bodies, solver="SolverXPBD"):
     import warp as wp
 
@@ -317,6 +349,7 @@ def simulate_newton(path, seconds, bodies, solver="SolverXPBD"):
         str(path),
         schema_resolvers=[newton.usd.SchemaResolverNewton(), newton.usd.SchemaResolverPhysx()],
     )
+    hold_lone_joints(builder)
     model = builder.finalize(device="cpu")
     solver = getattr(newton.solvers, solver)(model)
     state, next_state, control = model.state(), model.state(), model.control()
@@ -399,7 +432,12 @@ def main():
             document, written = (
                 pathlib.Path(scratch) / f"{name.replace(', ', '_')}.{end}" for end in ("cadir.json", "usda")
             )
-            convert(args.cadmpeg, SCENES / "coupled.usda", document)
+            scene, flags = SCENES / "coupled.usda", ()
+            if name == WORLD:
+                text = scene.read_text().replace("rel physics:body0 = </World/Base>", "")
+                scene, flags = written.with_name("world.usda"), ("--simulation",)
+                scene.write_text(text.replace('"PhysicsArticulationRootAPI"', ""))
+            convert(args.cadmpeg, scene, document, *flags)
             if couplings:
                 stated = json.loads(document.read_text())
                 couple(stated, couplings)

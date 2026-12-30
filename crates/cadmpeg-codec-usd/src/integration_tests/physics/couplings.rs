@@ -100,9 +100,9 @@ fn a_joint_that_follows_has_its_zero_where_its_leader_is_at_zero() {
     // The bodies stand where they stood: each joint of the written stage is at
     // zero, and its coupling has no offset left.
     let again = decode(&text);
-    let followers = followers(again.ir());
-    assert_eq!(followers.followers.len(), 2);
-    for follower in followers.followers {
+    let found = followers(again.ir(), |_| true);
+    assert_eq!(found.len(), 2);
+    for follower in found {
         assert!(follower.offset.abs() < 1e-4, "{follower:?}");
     }
 }
@@ -275,7 +275,57 @@ fn a_mimic_and_a_start_position_of_the_source_stay() {
 }
 
 #[test]
-fn joints_of_two_articulations_have_no_mimic() {
+fn a_spring_without_a_target_still_pulls_to_the_old_zero() {
+    let source = COUPLED.replace(
+        "def PhysicsRevoluteJoint \"HingeF\"\n    {\n",
+        "def PhysicsRevoluteJoint \"HingeF\" (\n        prepend apiSchemas = [\"PhysicsDriveAPI:angular\"]\n    )\n    {\n        float drive:angular:physics:stiffness = 100\n",
+    );
+    assert_ne!(source, COUPLED);
+    let mut ir = decode(&source).ir().clone();
+    let JointKind::Motion { drives, .. } = &mut joint_feature(&mut ir, "/World/HingeF").kind else {
+        panic!("a motion");
+    };
+    drives[0].target_position = None;
+    // The other hinge has a motor, too, and leads as the first one.
+    let (text, _) = encode(&ir);
+    let hinge = prim(&text, "HingeF");
+    assert_number(hinge, "drive:angular:physics:targetPosition", -30.0);
+}
+
+#[test]
+fn a_start_position_of_the_source_leaves_the_gear_alone_to_physx() {
+    let source = COUPLED.replace(
+        "def PhysicsRevoluteJoint \"HingeF\"\n    {\n",
+        "def PhysicsRevoluteJoint \"HingeF\" (\n        prepend apiSchemas = [\"PhysicsJointStateAPI:angular\"]\n    )\n    {\n        float state:angular:physics:position = 390\n",
+    );
+    assert_ne!(source, COUPLED);
+    let (text, _) = encode(decode(&source).ir());
+    assert_number(prim(&text, "HingeF"), "physics:lowerLimit", -720.0);
+    assert!(!text.contains("NewtonMimicAPI"), "{text}");
+    assert_eq!(tendon(&text, "Turns_1"), [1.0, 2.0]);
+    let turns = prim(&text, "Turns_1");
+    let start = 390_f64.to_radians();
+    assert_number(turns, "mjc:range:min", start - 1e-6);
+}
+
+#[test]
+fn the_zero_of_a_slide_moves_by_a_length_of_the_scene_on_a_scaled_body() {
+    let source = COUPLED
+        .replace(
+            "    def Xform \"Leader\" (",
+            "    def Xform \"Rail\" (\n        prepend apiSchemas = [\"PhysicsRigidBodyAPI\"]\n    )\n    {\n        double3 xformOp:scale = (0.01, 0.01, 0.01)\n        uniform token[] xformOpOrder = [\"xformOp:scale\"]\n    }\n    def Xform \"Leader\" (",
+        )
+        .replace(
+            "rel physics:body0 = </World/Base>\n        rel physics:body1 = </World/Slide>\n        uniform token physics:axis = \"Z\"\n        point3f physics:localPos0 = (0, 1, 0)",
+            "rel physics:body0 = </World/Rail>\n        rel physics:body1 = </World/Slide>\n        uniform token physics:axis = \"Z\"\n        point3f physics:localPos0 = (0, 100, 0)",
+        );
+    let (text, _) = encode(decode(&source).ir());
+    let track = prim(&text, "Track");
+    assert!(track.contains("physics:localPos0 = (0, 100, 5)"), "{track}");
+}
+
+#[test]
+fn joints_of_two_articulations_couple_by_a_tendon() {
     let source = COUPLED.replace(
         "rel physics:body0 = </World/Base>\n        rel physics:body1 = </World/Follower>",
         "rel physics:body1 = </World/Follower>",
@@ -284,14 +334,18 @@ fn joints_of_two_articulations_have_no_mimic() {
     let (text, _) = encode(decode(&source).ir());
     assert!(text.contains("def PhysxPhysicsGearJoint"), "{text}");
     assert!(!text.contains("NewtonMimicAPI"), "{text}");
+    assert_eq!(tendon(&text, "Turns_1"), [1.0, 2.0]);
 }
 
 #[test]
-fn a_coupling_without_a_fixed_ratio_is_reported() {
+fn a_coupling_without_a_fixed_ratio_is_not_written_and_is_reported() {
     let native = Coupling::Native(NonBlankString::new("differential").unwrap());
-    let losses = joint_losses(&coupled(native, "/World/Turns"));
+    let ir = coupled(native, "/World/Turns");
+    let losses = joint_losses(&ir);
     assert!(losses[0].starts_with("1 joints have"), "{losses:?}");
-    let screw = Coupling::Screw { pitch: None };
-    let losses = joint_losses(&coupled(screw, "/World/Slides"));
-    assert!(losses[0].starts_with("1 joint properties"), "{losses:?}");
+    let ir = coupled(Coupling::Screw { pitch: None }, "/World/Slides");
+    let losses = joint_losses(&ir);
+    assert!(losses[0].starts_with("1 joints have"), "{losses:?}");
+    let (text, _) = encode(&ir);
+    assert!(!text.contains("RackAndPinion"), "{text}");
 }

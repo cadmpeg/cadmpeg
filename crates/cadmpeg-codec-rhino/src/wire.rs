@@ -1,6 +1,8 @@
 // SPDX-License-Identifier: Apache-2.0
 //! Archive-wide wire primitives and checked numeric conversions.
 
+#![cfg_attr(not(test), deny(clippy::arithmetic_side_effects))]
+
 use std::collections::HashSet;
 use std::fmt;
 use std::hash::Hash;
@@ -201,15 +203,15 @@ pub(crate) fn element_count(
     reader: &mut BoundedReader<'_>,
     width: usize,
 ) -> Result<usize, GeometryError> {
+    let offset = reader.position();
     let raw = reader.i32()?;
-    let bytes = checked_count_bytes(
-        raw,
-        width,
-        reader.remaining(),
-        reader.remaining() / width,
-        reader.position() - 4,
-    )?;
-    Ok(bytes / width)
+    let Some(limit) = reader.remaining().checked_div(width) else {
+        return Err(FramingError::structural(offset, "element width is zero").into());
+    };
+    let bytes = checked_count_bytes(raw, width, reader.remaining(), limit, offset)?;
+    bytes
+        .checked_div(width)
+        .ok_or_else(|| FramingError::structural(offset, "element width is zero").into())
 }
 
 pub(crate) fn anonymous_record<'a>(
@@ -270,7 +272,12 @@ pub(crate) fn open_uuid_list<'a>(
     }
     let count = payload.i32()?;
     let bytes = bounded_count(&payload, count, uuid_wire::LEN)?;
-    Ok((chunk, payload, bytes / uuid_wire::LEN))
+    let items = bytes
+        .checked_div(uuid_wire::LEN)
+        .ok_or(FramingError::Overflow {
+            offset: chunk.body().start,
+        })?;
+    Ok((chunk, payload, items))
 }
 
 pub(crate) fn read_uuid_list(
@@ -289,3 +296,23 @@ pub(crate) fn read_uuid_list(
 
 #[cfg(test)]
 mod tests;
+
+#[cfg(test)]
+mod arithmetic_tests {
+    use super::element_count;
+    use crate::chunks::{BoundedReader, FramingError};
+    use crate::geometry_error::GeometryError;
+
+    #[test]
+    fn element_count_rejects_zero_width() {
+        let bytes = 0_i32.to_le_bytes();
+        let mut reader = BoundedReader::new(&bytes, 0, bytes.len()).expect("reader");
+        assert!(matches!(
+            element_count(&mut reader, 0),
+            Err(GeometryError::Malformed(FramingError::Structural {
+                offset: 0,
+                ..
+            }))
+        ));
+    }
+}

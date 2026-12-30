@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: Apache-2.0
 //! Transfer of Solid Edge style libraries, body styles, face styles, and
 //! stored display meshes (`docs/formats/solidedge.md` §16).
+#![cfg_attr(not(test), deny(clippy::arithmetic_side_effects))]
 
 use std::collections::{BTreeMap, BTreeSet, HashMap};
 
@@ -205,8 +206,16 @@ pub(crate) fn attach(
                 AppearanceTarget::Body(body_id.clone()),
                 appearance_id,
             )?;
-            state.summary.bound_bodies += 1;
-            state.summary.bindings_emitted += 1;
+            state.summary.bound_bodies = state
+                .summary
+                .bound_bodies
+                .checked_add(1)
+                .ok_or_else(|| CodecError::Malformed("bound body count overflow".into()))?;
+            state.summary.bindings_emitted = state
+                .summary
+                .bindings_emitted
+                .checked_add(1)
+                .ok_or_else(|| CodecError::Malformed("appearance binding count overflow".into()))?;
         }
     }
 
@@ -238,8 +247,18 @@ pub(crate) fn attach(
                     AppearanceTarget::Body(body_id.clone()),
                     appearance_id,
                 )?;
-                state.summary.bound_bodies += 1;
-                state.summary.bindings_emitted += 1;
+                state.summary.bound_bodies = state
+                    .summary
+                    .bound_bodies
+                    .checked_add(1)
+                    .ok_or_else(|| CodecError::Malformed("bound body count overflow".into()))?;
+                state.summary.bindings_emitted = state
+                    .summary
+                    .bindings_emitted
+                    .checked_add(1)
+                    .ok_or_else(|| {
+                        CodecError::Malformed("appearance binding count overflow".into())
+                    })?;
                 default_bindings.push(DefaultBinding {
                     label,
                     unresolved_key: unresolved_explicit_bodies.get(&body_id).copied(),
@@ -616,7 +635,9 @@ fn attach_cache(
             group = group.with_face(face_id.clone());
             bound_faces.insert(face_id.clone());
         } else {
-            unbound_faces += 1;
+            unbound_faces = unbound_faces
+                .checked_add(1)
+                .ok_or_else(|| CodecError::Malformed("unbound face count overflow".into()))?;
         }
         triangle_groups.push(group);
         group_links.push((source_id, bound_face, style_word));
@@ -708,7 +729,10 @@ fn attach_cache(
             if let Some(from_lib) = state.ensure_library_appearance(ctx, sw, ir, losses)? {
                 Some(from_lib)
             } else {
-                state.assumed_inline_count += 1;
+                state.assumed_inline_count =
+                    state.assumed_inline_count.checked_add(1).ok_or_else(|| {
+                        CodecError::Malformed("assumed inline style count overflow".into())
+                    })?;
                 state.ensure_inline_appearance(ctx, sw, ir)?
             }
         } else {
@@ -736,7 +760,11 @@ fn attach_cache(
                 target,
                 appearance_id,
             )?;
-            state.summary.bindings_emitted += 1;
+            state.summary.bindings_emitted = state
+                .summary
+                .bindings_emitted
+                .checked_add(1)
+                .ok_or_else(|| CodecError::Malformed("appearance binding count overflow".into()))?;
         }
     }
 
@@ -752,13 +780,18 @@ fn pad_truncated_cfb(ctx: &DecodeContext<'_>, bytes: &[u8]) -> Result<Option<Vec
         12 => 4096usize,
         _ => return Ok(None),
     };
-    let rem = bytes.len() % sector_size;
+    let Some(rem) = bytes.len().checked_rem(sector_size) else {
+        return Ok(None);
+    };
     if rem == 0 {
         return Ok(None);
     }
+    let pad = sector_size
+        .checked_sub(rem)
+        .ok_or_else(|| CodecError::Malformed("padded cache size overflow".into()))?;
     let padded_len = bytes
         .len()
-        .checked_add(sector_size - rem)
+        .checked_add(pad)
         .ok_or_else(|| CodecError::Malformed("padded cache size overflow".into()))?;
     let mut padded = ctx.alloc_filled(padded_len, 0u8, "pad truncated Solid Edge display cache")?;
     padded[..bytes.len()].copy_from_slice(bytes);

@@ -1,5 +1,6 @@
 // SPDX-License-Identifier: Apache-2.0
 //! The attributes and the characteristic representations of a dimension.
+#![cfg_attr(not(test), deny(clippy::arithmetic_side_effects))]
 
 use std::collections::{BTreeMap, BTreeSet, HashSet};
 
@@ -273,7 +274,7 @@ impl StatementReader<'_, '_> {
             for item in &items {
                 self.orientation(*item, target);
             }
-            if target.directions.len() == before + items.len() {
+            if before.checked_add(items.len()) == Some(target.directions.len()) {
                 self.typed.extend([id, property, representation]);
             }
         }

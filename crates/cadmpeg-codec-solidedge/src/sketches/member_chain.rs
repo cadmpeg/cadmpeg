@@ -3,6 +3,8 @@
 //! one, which its first listed member sets (`docs/formats/solidedge.md` §6.2,
 //! §15.5).
 
+#![cfg_attr(not(test), deny(clippy::arithmetic_side_effects))]
+
 use std::collections::BTreeSet;
 
 use cadmpeg_ir::design::regions::chains::Link;

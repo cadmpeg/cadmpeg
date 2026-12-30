@@ -1,6 +1,8 @@
 // SPDX-License-Identifier: Apache-2.0
 //! The interpreted DATA instances of one exchange, ordered by instance name.
 
+#![cfg_attr(not(test), deny(clippy::arithmetic_side_effects))]
+
 use std::collections::{BTreeMap, BTreeSet};
 use std::ops::Range;
 
@@ -279,12 +281,8 @@ impl RecordTable {
             return Ok(self.records);
         }
         let mut entries = self.records.entries;
-        let mut position = 0;
-        entries.retain(|_| {
-            let keep = !self.removed[position];
-            position += 1;
-            keep
-        });
+        let mut keep_flags = self.removed.into_iter();
+        entries.retain(|_| !keep_flags.next().unwrap_or(false));
         Records::new(entries, ctx)
     }
 }
@@ -296,8 +294,9 @@ fn slot_table(
     let (Some((first, _)), Some((last, _))) = (entries.first(), entries.last()) else {
         return Ok(None);
     };
-    let Some(span) = usize::try_from(last - first)
-        .ok()
+    let Some(span) = last
+        .checked_sub(*first)
+        .and_then(|diff| usize::try_from(diff).ok())
         .and_then(|span| span.checked_add(1))
         .filter(|&span| {
             entries
@@ -310,8 +309,9 @@ fn slot_table(
     };
     let mut slots = ctx.alloc_filled(span, 0_u32, "step record name slots")?;
     for (position, (id, _)) in entries.iter().enumerate() {
-        let (Ok(offset), Some(slot)) = (
-            usize::try_from(id - first),
+        let (Some(offset), Some(slot)) = (
+            id.checked_sub(*first)
+                .and_then(|diff| usize::try_from(diff).ok()),
             u32::try_from(position)
                 .ok()
                 .and_then(|slot| slot.checked_add(1)),

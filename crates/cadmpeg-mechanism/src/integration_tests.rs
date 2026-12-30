@@ -394,6 +394,19 @@ fn an_articulation_without_a_grounded_part_is_free() {
 }
 
 #[test]
+fn a_base_that_a_hinge_holds_to_the_world_is_the_root_without_that_joint() {
+    let mut ir = pair();
+    hinge(&mut ir, "", "first", [&[], &["a"]]);
+    hinge(&mut ir, "", "second", [&["a"], &["b"]]);
+    complete(&mut ir, None);
+    let [articulation] = ir.model.articulations.as_slice() else {
+        panic!("one articulation");
+    };
+    assert_eq!(articulation.root.entity, on("a"));
+    assert_eq!(articulation.joint, None);
+}
+
+#[test]
 fn the_components_of_a_subassembly_that_no_relation_names_are_one_part() {
     let mut ir = assembly(&[
         ("", "sub", "sub", quarter_turn_z(5.0, 0.0, 0.0)),
