@@ -1,6 +1,8 @@
 // SPDX-License-Identifier: Apache-2.0
 //! Face boundary loops.
 
+#![cfg_attr(not(test), deny(clippy::arithmetic_side_effects))]
+
 use super::geom::{to_u32, to_usize, Slot, NONE};
 use super::mesh::{next_in_triangle, Mesh};
 use super::regions::Regions;
@@ -33,7 +35,11 @@ pub(super) struct Loops {
 }
 
 pub(super) fn trace(mesh: &Mesh, twin: &[u32], regions: &Regions) -> Result<Loops, MeshBrepError> {
-    let half_edges = mesh.tris.len() * 3;
+    let half_edges = mesh
+        .tris
+        .len()
+        .checked_mul(3)
+        .ok_or(MeshBrepError::Internal("half-edge count overflow"))?;
     let mut boundary: Vec<bool> = (0..half_edges).map(|_| false).collect();
     for (he, flag) in boundary.iter_mut().enumerate() {
         let other = *twin.slot(he)?;
@@ -80,7 +86,9 @@ pub(super) fn trace(mesh: &Mesh, twin: &[u32], regions: &Regions) -> Result<Loop
         let mut positives = 0_usize;
         for (loop_index, ring) in entry.loops.iter().enumerate() {
             if signed_area(mesh, ring, normal)? > 0.0 {
-                positives += 1;
+                positives = positives
+                    .checked_add(1)
+                    .ok_or(MeshBrepError::Internal("positive loop count overflow"))?;
                 positive = Some(loop_index);
             }
         }
@@ -100,7 +108,7 @@ fn next_boundary(
 ) -> Result<usize, MeshBrepError> {
     let mut current = he;
     for _ in 0..=limit {
-        let candidate = next_in_triangle(current);
+        let candidate = next_in_triangle(current)?;
         if *boundary.slot(candidate)? {
             return Ok(candidate);
         }

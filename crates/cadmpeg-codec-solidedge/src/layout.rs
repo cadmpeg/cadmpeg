@@ -962,14 +962,6 @@ pub(crate) mod occurrence_structure_header {
     pub(crate) const COUNT: usize = 16;
 }
 
-/// Byte offsets for the `occurrence_structure_entry` record.
-///
-/// Spec §9.4. Record length 20 B.
-pub(crate) mod occurrence_structure_entry {
-    /// Record length in bytes. Spec §9.4.
-    pub(crate) const LEN: usize = 20;
-}
-
 /// Byte offsets for the `file_moniker` record.
 ///
 /// Spec §9.3. Record length 22 B.
@@ -1502,18 +1494,28 @@ pub(crate) mod drawing_view_orientation {
     pub(crate) const ROTATION: usize = 365;
 }
 
-/// Byte offsets for the `occurrence_structure_node` record.
+/// Byte offsets for the `occurrence_structure_head` record.
 ///
 /// Spec §9.4. Record length 12 B.
-pub(crate) mod occurrence_structure_node {
+pub(crate) mod occurrence_structure_head {
     /// Record length in bytes. Spec §9.4.
     pub(crate) const LEN: usize = 12;
-    /// Stated value of `marker` (`u32`). Spec §9.4.
-    pub(crate) const MARKER_VALUE: u32 = 0x8000_0000;
     /// Offset of `detail` (`u32`, little-endian). Spec §9.4.
     pub(crate) const DETAIL: usize = 4;
     /// Offset of `object` (`u32`, little-endian). Spec §9.4.
     pub(crate) const OBJECT: usize = 8;
+}
+
+/// Byte offsets for the `occurrence_structure_placement` record.
+///
+/// Spec §9.4. Record length 160 B.
+///
+/// ```text
+/// The placement block of a structure entry. It states no visibility.
+/// ```
+pub(crate) mod occurrence_structure_placement {
+    /// Record length in bytes. Spec §9.4.
+    pub(crate) const LEN: usize = 160;
 }
 
 /// Byte offsets for the `occurrence_structure_property` record.

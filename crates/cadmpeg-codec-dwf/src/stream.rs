@@ -2,6 +2,8 @@
 //! Bounded header and stream parsing for legacy `DWF`, embedded `W2D`, and
 //! embedded `W3D` (HOOPS Stream Format `;; HSF V...`) streams.
 
+#![cfg_attr(not(test), deny(clippy::arithmetic_side_effects))]
+
 /// Exact length in bytes of the `(DWF VMM.mm)` / `(W2D VMM.mm)` ASCII header.
 pub(crate) const DWF_HEADER_LEN: usize = 12;
 
@@ -129,7 +131,8 @@ pub(crate) fn parse_w3d_hsf_header(bytes: &[u8]) -> Option<HsfHeader> {
     if head.get(major_len) != Some(&b'.') {
         return None;
     }
-    let after_dot = head.get(major_len + 1..)?;
+    let dot_end = major_len.checked_add(1)?;
+    let after_dot = head.get(dot_end..)?;
     let minor_len = after_dot
         .iter()
         .take_while(|byte| byte.is_ascii_digit())
@@ -137,7 +140,7 @@ pub(crate) fn parse_w3d_hsf_header(bytes: &[u8]) -> Option<HsfHeader> {
     if minor_len == 0 || minor_len > 4 {
         return None;
     }
-    let version_end = major_len + 1 + minor_len;
+    let version_end = dot_end.checked_add(minor_len)?;
     if let Some(&trail) = head.get(version_end) {
         if !matches!(trail, b' ' | b'\t' | b';' | b'(' | b'/') {
             return None;
@@ -168,7 +171,10 @@ pub(crate) fn parse_legacy_dwf_stream(bytes: &[u8]) -> Option<LegacyDwfInfo> {
 
     for _ in 0..MAX_LEGACY_OPCODES {
         while pos < scan_end && bytes[pos].is_ascii_whitespace() {
-            pos += 1;
+            let Some(next) = pos.checked_add(1) else {
+                return Some(info);
+            };
+            pos = next;
         }
         if pos >= scan_end {
             break;
@@ -211,8 +217,8 @@ fn parse_two_digits(tens: u8, ones: u8) -> Option<u8> {
     if !tens.is_ascii_digit() || !ones.is_ascii_digit() {
         return None;
     }
-    let t = tens - b'0';
-    let o = ones - b'0';
+    let t = tens.checked_sub(b'0')?;
+    let o = ones.checked_sub(b'0')?;
     t.checked_mul(10)?.checked_add(o)
 }
 
@@ -220,7 +226,8 @@ fn read_parenthesized_opcode(bytes: &[u8], start: usize, limit: usize) -> Option
     if start >= limit || bytes[start] != b'(' {
         return None;
     }
-    let mut pos = start + 1;
+    let inner_start = start.checked_add(1)?;
+    let mut pos = inner_start;
     let mut depth: usize = 1;
     let mut quote: Option<u8> = None;
     let mut escaped = false;
@@ -245,16 +252,16 @@ fn read_parenthesized_opcode(bytes: &[u8], start: usize, limit: usize) -> Option
                     }
                 }
                 b')' => {
-                    depth -= 1;
+                    depth = depth.checked_sub(1)?;
                     if depth == 0 {
-                        let inner = bytes.get(start + 1..pos)?;
-                        return Some((pos + 1, inner));
+                        let inner = bytes.get(inner_start..pos)?;
+                        return Some((pos.checked_add(1)?, inner));
                     }
                 }
                 _ => {}
             }
         }
-        pos += 1;
+        pos = pos.checked_add(1)?;
     }
     None
 }

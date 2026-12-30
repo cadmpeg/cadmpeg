@@ -1252,23 +1252,6 @@ Unstated regions:
 
 - `0..16` (16 B): §9.4 states no field before the entry count.
 
-## `occurrence_structure_entry`
-
-Spec §9.4 · layout: byte offsets · size: 20 B
-
-Parsed by:
-- `crates/cadmpeg-codec-solidedge/src/assembly.rs`
-
-| Offset | Size | Field | Type | Endian | Src | Meaning |
-| -----: | ---: | ----- | ---- | ------ | --- | ------- |
-| 0 | 4 | `flags` | `u32` | little | spec | \| 0 \| `u32` flags: `0x40000001` for a shown occurrence; bit `0x2` is set for a hidden occurrence \| |
-| 4 | 4 | `detail` | `u32` | little | spec | \| 4 \| `u32` detail; bit `0x10000` is set where a property list follows the entry \| |
-| 8 | 4 | `object` | `u32` | little | spec | \| 8 \| `u32` identifier of the `CLSID_JAsmReference` object (§9.2) \| |
-
-Unstated regions:
-
-- `12..20` (8 B): The word at offset 12 and the word at offset 16 do not affect the occurrence.
-
 ## `file_moniker`
 
 Spec §9.3 · layout: byte offsets · size: 22 B
@@ -1948,7 +1931,7 @@ Unstated regions:
 - `0..50` (50 B): View prefix.
 - `58..365` (307 B): Numeric prefix and unresolved view fields.
 
-## `occurrence_structure_node`
+## `occurrence_structure_head`
 
 Spec §9.4 · layout: byte offsets · size: 12 B
 
@@ -1957,9 +1940,25 @@ Parsed by:
 
 | Offset | Size | Field | Type | Endian | Src | Meaning |
 | -----: | ---: | ----- | ---- | ------ | --- | ------- |
-| 0 | 4 | `marker` | `u32` | little | spec | \| 0 \| `u32` `0x80000000` \| · value `2147483648` |
-| 4 | 4 | `detail` | `u32` | little | spec | \| 4 \| `u32` detail; bit `0x10000` is set where a property list follows the head \| |
+| 0 | 4 | `flags` | `u32` | little | spec | \| 0 \| `u32` flags \| |
+| 4 | 4 | `detail` | `u32` | little | spec | \| 4 \| `u32` detail \| |
 | 8 | 4 | `object` | `u32` | little | spec | \| 8 \| `u32` identifier of the `CLSID_JAsmReference` object (§9.2) \| |
+
+## `occurrence_structure_placement`
+
+Spec §9.4 · layout: byte offsets · size: 160 B
+
+The placement block of a structure entry. It states no visibility.
+
+Parsed by:
+- `crates/cadmpeg-codec-solidedge/src/assembly.rs`
+
+| Offset | Size | Field | Type | Endian | Src | Meaning |
+| -----: | ---: | ----- | ---- | ------ | --- | ------- |
+| 0 | 8 | `head` | `u32[2]` | little | spec | A structure placement block has 160 bytes |
+| 8 | 20 | `words` | `u32[5]` | little | spec | A structure placement block has 160 bytes |
+| 28 | 128 | `values` | `f64[16]` | little | spec | A structure placement block has 160 bytes |
+| 156 | 4 | `last` | `u32` | little | spec | A structure placement block has 160 bytes |
 
 ## `occurrence_structure_property`
 

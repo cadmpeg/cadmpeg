@@ -1,5 +1,6 @@
 // SPDX-License-Identifier: Apache-2.0
 //! Bounded Rhino NURBS and plane-surface payload decoding.
+#![cfg_attr(not(test), deny(clippy::arithmetic_side_effects))]
 
 use std::f64::consts::TAU;
 use std::ops::Range;
@@ -363,7 +364,10 @@ fn read_clipping_plane(
     let uuid_list_range = if minor != 0 {
         let (chunk, mut list, count) =
             open_uuid_list(&mut payload, archive, "clipping viewport list")?;
-        list.skip(count * 16)?;
+        let skip_bytes = count
+            .checked_mul(16)
+            .ok_or_else(|| error(list.position(), "clipping viewport list size overflow"))?;
+        list.skip(skip_bytes)?;
         list.skip_remaining()?;
         warn_checksum(data, &chunk, &[], "clipping viewport list", warnings)?;
         payload.advance_past(&chunk)?;
@@ -372,9 +376,10 @@ fn read_clipping_plane(
         None
     };
     if minor >= 2 {
+        let depth_offset = payload.position();
         let depth = payload.f64()?;
         if !depth.is_finite() {
-            return Err(error(payload.position() - 8, "invalid clipping depth"));
+            return Err(error(depth_offset, "invalid clipping depth"));
         }
     }
     if minor >= 4 {
@@ -396,23 +401,34 @@ fn read_clipping_plane(
 }
 
 fn read_clipping_participation(reader: &mut BoundedReader<'_>) -> Result<(), GeometryError> {
+    let mut item_offset = reader.position();
     let mut item = reader.u8()?;
     if item == 10 {
         let count = crate::wire::element_count(reader, 16)?;
-        reader.skip(count * 16)?;
+        let skip_bytes = count
+            .checked_mul(16)
+            .ok_or_else(|| error(reader.position(), "clipping participation size overflow"))?;
+        reader.skip(skip_bytes)?;
+        item_offset = reader.position();
         item = reader.u8()?;
     }
     if item == 11 {
         let count = crate::wire::element_count(reader, 4)?;
-        reader.skip(count * 4)?;
+        let skip_bytes = count
+            .checked_mul(4)
+            .ok_or_else(|| error(reader.position(), "clipping participation size overflow"))?;
+        reader.skip(skip_bytes)?;
+        item_offset = reader.position();
         item = reader.u8()?;
     }
     if item == 12 {
         reader.bool()?;
+        item_offset = reader.position();
         item = reader.u8()?;
     }
     if item == 13 {
         reader.bool()?;
+        item_offset = reader.position();
         item = reader.u8()?;
     }
     if item >= 14 {
@@ -420,7 +436,7 @@ fn read_clipping_participation(reader: &mut BoundedReader<'_>) -> Result<(), Geo
     }
     if item != 0 {
         return Err(error(
-            reader.position() - 1,
+            item_offset,
             "clipping participation item is invalid or out of order",
         ));
     }
@@ -505,7 +521,10 @@ fn read_revolution(
     })?;
     let turn = RationalArc::circular(angular_interval, parameter_interval)
         .ok_or_else(|| error(reader.position(), "revolution intervals are invalid"))?;
-    let mut child = embedded(reader, depth + 1)?;
+    let next_depth = depth
+        .checked_add(1)
+        .ok_or_else(|| error(version_offset, "surface recursion depth overflow"))?;
+    let mut child = embedded(reader, next_depth)?;
     let profile = child_nurbs(&mut child, version_offset)?;
     let geometry = revolution_nurbs(
         &profile,
@@ -566,13 +585,16 @@ fn read_sum(
             .get(),
     );
     bbox(reader)?;
-    let mut first = embedded(reader, depth + 1)?;
-    let mut second = embedded(reader, depth + 1)?;
+    let next_depth = depth
+        .checked_add(1)
+        .ok_or_else(|| error(version_offset, "surface recursion depth overflow"))?;
+    let mut first = embedded(reader, next_depth)?;
+    let mut second = embedded(reader, next_depth)?;
     let first_nurbs = child_nurbs(&mut first, version_offset)?;
     let second_nurbs = child_nurbs(&mut second, version_offset)?;
     // The record adds its base vector to the two curves, and the neutral
     // construction subtracts its base point.
-    let basepoint = Vector3::new(0.0, 0.0, 0.0) - offset;
+    let basepoint = Vector3::new(-offset.x, -offset.y, -offset.z);
     let geometry = NurbsSurface::sum(&first_nurbs, &second_nurbs, basepoint)
         .map_err(|error| GeometryError::malformed(version_offset, error.to_string()))?;
     reader.skip_remaining()?;
@@ -644,12 +666,12 @@ fn read_nurbs_curve_inner(
         return Err(error(reader.position(), "invalid NURBS curve header"));
     }
     let knots = read_checked_knots(reader, order, cv_count, "NURBS curve")?;
-    let stored_cv_count = crate::wire::element_count(
-        reader,
-        usize::try_from(dimension + rational)
-            .map_err(|_| GeometryError::unpositioned("geometry count exceeds address space"))?
-            * 8,
-    )?;
+    let pole_stride = dimension
+        .checked_add(rational)
+        .and_then(|components| usize::try_from(components).ok())
+        .and_then(|components| components.checked_mul(8))
+        .ok_or_else(|| GeometryError::unpositioned("geometry count exceeds address space"))?;
+    let stored_cv_count = crate::wire::element_count(reader, pole_stride)?;
     if stored_cv_count != cv_count {
         return Err(error(reader.position(), "NURBS curve CV count mismatch"));
     }
@@ -672,13 +694,12 @@ pub(crate) fn nurbs_curve(
     let full_knots = reconstruct_checked_knots(knots, order, cv_count)?;
     let poles = NurbsPoles3::from_checked_lanes(control_points, weights)
         .map_err(|error| GeometryError::malformed(offset, error.to_string()))?;
-    NurbsCurve::new(
-        u32::try_from(order - 1).map_err(|_| error(offset, "NURBS order overflow"))?,
-        full_knots,
-        poles,
-        periodic,
-    )
-    .map_err(|error| GeometryError::malformed(offset, error.to_string()))
+    let degree = order
+        .checked_sub(1)
+        .and_then(|value| u32::try_from(value).ok())
+        .ok_or_else(|| error(offset, "NURBS order overflow"))?;
+    NurbsCurve::new(degree, full_knots, poles, periodic)
+        .map_err(|error| GeometryError::malformed(offset, error.to_string()))
 }
 
 pub(crate) fn read_nurbs_surface(
@@ -720,12 +741,12 @@ pub(crate) fn read_nurbs_surface_prefix(
     }
     let u_knots = read_checked_knots(reader, u_order, u_count, "surface U")?;
     let v_knots = read_checked_knots(reader, v_order, v_count, "surface V")?;
-    let stored_cv_count = crate::wire::element_count(
-        reader,
-        usize::try_from(dimension + rational)
-            .map_err(|_| GeometryError::unpositioned("geometry count exceeds address space"))?
-            * 8,
-    )?;
+    let pole_stride = dimension
+        .checked_add(rational)
+        .and_then(|components| usize::try_from(components).ok())
+        .and_then(|components| components.checked_mul(8))
+        .ok_or_else(|| GeometryError::unpositioned("geometry count exceeds address space"))?;
+    let stored_cv_count = crate::wire::element_count(reader, pole_stride)?;
     let expected_cv_count = u_count
         .checked_mul(v_count)
         .ok_or_else(|| error(reader.position(), "surface CV count overflow"))?;
@@ -771,17 +792,17 @@ pub(crate) fn nurbs_surface(
         .transpose()?;
     let poles = NurbsPoleGrid::from_checked_lanes(point_rows, weight_rows)
         .map_err(|error| GeometryError::malformed(offset, error.to_string()))?;
+    let u_degree = u_order
+        .checked_sub(1)
+        .and_then(|value| u32::try_from(value).ok())
+        .ok_or_else(|| error(offset, "surface U order overflow"))?;
+    let v_degree = v_order
+        .checked_sub(1)
+        .and_then(|value| u32::try_from(value).ok())
+        .ok_or_else(|| error(offset, "surface V order overflow"))?;
     NurbsSurface::new(
-        NurbsSurfaceAxis::new(
-            u32::try_from(u_order - 1).map_err(|_| error(offset, "surface U order overflow"))?,
-            u_knots,
-            u_periodic,
-        ),
-        NurbsSurfaceAxis::new(
-            u32::try_from(v_order - 1).map_err(|_| error(offset, "surface V order overflow"))?,
-            v_knots,
-            v_periodic,
-        ),
+        NurbsSurfaceAxis::new(u_degree, u_knots, u_periodic),
+        NurbsSurfaceAxis::new(v_degree, v_knots, v_periodic),
         poles,
         false,
     )
@@ -1024,20 +1045,46 @@ fn reconstructed_endpoints(
             "NURBS knot reconstruction input is invalid",
         ));
     }
+    let two_order_minus_two = order
+        .checked_mul(2)
+        .and_then(|value| value.checked_sub(2))
+        .ok_or_else(|| GeometryError::unpositioned("NURBS knot arithmetic overflow"))?;
+    let m_last = m
+        .checked_sub(1)
+        .ok_or_else(|| GeometryError::unpositioned("NURBS knot arithmetic overflow"))?;
     let mut start = knot(0);
-    if order > 2 && cv_count >= 2 * order - 2 && cv_count >= 6 && knot(0) < knot(order - 2) {
-        start = knot(0) - (knot(cv_count - order + 1) - knot(cv_count - order));
+    if order > 2 && cv_count >= two_order_minus_two && cv_count >= 6 {
+        let order_minus_two = order
+            .checked_sub(2)
+            .ok_or_else(|| GeometryError::unpositioned("NURBS knot arithmetic overflow"))?;
+        if knot(0) < knot(order_minus_two) {
+            let cv_minus_order = cv_count
+                .checked_sub(order)
+                .ok_or_else(|| GeometryError::unpositioned("NURBS knot arithmetic overflow"))?;
+            let cv_minus_order_plus_one = cv_minus_order
+                .checked_add(1)
+                .ok_or_else(|| GeometryError::unpositioned("NURBS knot arithmetic overflow"))?;
+            start = knot(0) - (knot(cv_minus_order_plus_one) - knot(cv_minus_order));
+        }
     }
-    let mut end = knot(m - 1);
-    if order > 2 && cv_count >= 2 * order - 2 && cv_count >= 6 && knot(cv_count - 1) < knot(m - 1) {
-        end = knot(m - 1) + (knot(order + 1) - knot(order));
+    let mut end = knot(m_last);
+    if order > 2 && cv_count >= two_order_minus_two && cv_count >= 6 {
+        let cv_last = cv_count
+            .checked_sub(1)
+            .ok_or_else(|| GeometryError::unpositioned("NURBS knot arithmetic overflow"))?;
+        if knot(cv_last) < knot(m_last) {
+            let order_plus_one = order
+                .checked_add(1)
+                .ok_or_else(|| GeometryError::unpositioned("NURBS knot arithmetic overflow"))?;
+            end = knot(m_last) + (knot(order_plus_one) - knot(order));
+        }
     }
     let (Some(start), Some(end)) = (FiniteReal::new(start), FiniteReal::new(end)) else {
         return Err(GeometryError::unpositioned(
             "NURBS reconstructed knots are invalid",
         ));
     };
-    if start.get() > knot(0) || end.get() < knot(m - 1) {
+    if start.get() > knot(0) || end.get() < knot(m_last) {
         return Err(GeometryError::unpositioned(
             "NURBS reconstructed knots are invalid",
         ));
@@ -1060,42 +1107,63 @@ fn periodic_knots_by<T>(
     value: impl Fn(&T) -> f64,
     require_source_finite: bool,
 ) -> bool {
+    periodic_knots_by_inner(knots, order, cv_count, value, require_source_finite).unwrap_or(false)
+}
+
+fn periodic_knots_by_inner<T>(
+    knots: &[T],
+    order: usize,
+    cv_count: usize,
+    value: impl Fn(&T) -> f64,
+    require_source_finite: bool,
+) -> Option<bool> {
     // This is ON_IsKnotVectorPeriodic over the stored, zero-based knot array.
-    if order < 3 || cv_count < order || (order <= 4 && cv_count < order + 2) {
-        return false;
+    if order < 3 || cv_count < order {
+        return Some(false);
     }
-    if order > 4 && cv_count < 2 * order - 2 {
-        return false;
+    if order <= 4 && cv_count < order.checked_add(2)? {
+        return Some(false);
+    }
+    if order > 4 && cv_count < order.checked_mul(2)?.checked_sub(2)? {
+        return Some(false);
     }
     let mut scale = 0.0_f64;
     for knot in knots {
         scale = scale.max(value(knot).abs());
     }
     if scale == 0.0 || !scale.is_finite() {
-        return false;
+        return Some(false);
     }
     if require_source_finite {
         for knot in knots {
             if !value(knot).is_finite() {
-                return false;
+                return Some(false);
             }
         }
     }
-    let knot = |index: usize| value(&knots[index]) / scale;
-    let mut tolerance = (knot(order - 1) - knot(order - 3)).abs() * f64::EPSILON.sqrt();
-    tolerance = tolerance.max((knot(cv_count - 1) - knot(order - 2)).abs() * f64::EPSILON.sqrt());
-    let mut paired = 2 * (order - 2);
-    let mut index = 0;
-    let mut other = cv_count - order + 1;
+    let knot = |index: usize| Some(value(knots.get(index)?) / scale);
+    let mut tolerance =
+        (knot(order.checked_sub(1)?)? - knot(order.checked_sub(3)?)?).abs() * f64::EPSILON.sqrt();
+    tolerance = tolerance.max(
+        (knot(cv_count.checked_sub(1)?)? - knot(order.checked_sub(2)?)?).abs()
+            * f64::EPSILON.sqrt(),
+    );
+    let mut paired = order.checked_sub(2)?.checked_mul(2)?;
+    let mut index = 0_usize;
+    let mut other = cv_count.checked_sub(order)?.checked_add(1)?;
     while paired > 0 {
-        if ((knot(index + 1) - knot(index)) + (knot(other) - knot(other + 1))).abs() > tolerance {
-            return false;
+        let next_index = index.checked_add(1)?;
+        let next_other = other.checked_add(1)?;
+        if ((knot(next_index)? - knot(index)?) + (knot(other)? - knot(next_other)?)).abs()
+            > tolerance
+        {
+            return Some(false);
         }
-        index += 1;
-        other += 1;
-        paired -= 1;
+        index = next_index;
+        other = next_other;
+        paired = paired.checked_sub(1)?;
     }
-    true
+    Some(true)
 }
 
 fn read_checked_knots(
@@ -1126,7 +1194,13 @@ pub(crate) fn validate_stored_domain(
     cv_count: usize,
     offset: usize,
 ) -> Result<(), GeometryError> {
-    if knots[order - 2] < knots[cv_count - 1] {
+    let (Some(start), Some(end)) = (
+        order.checked_sub(2).and_then(|index| knots.get(index)),
+        cv_count.checked_sub(1).and_then(|index| knots.get(index)),
+    ) else {
+        return Err(error(offset, "NURBS native domain is invalid"));
+    };
+    if start < end {
         Ok(())
     } else {
         Err(error(offset, "NURBS native domain is not increasing"))

@@ -958,26 +958,24 @@ fn empty_native_block_still_requires_compressed_member_and_valid_crc() {
     block[super::block_hdr::CRC32..super::block_hdr::CRC32 + 4]
         .copy_from_slice(&1_u32.to_le_bytes());
     let ctx = cadmpeg_core::decode::test_support::service_decode_context();
-    assert!(super::try_block(
+    let read = super::try_block(
         &ctx,
         cadmpeg_core::decode::View::over_retained(&block),
         0,
         &mut Vec::new(),
-    )
-    .unwrap()
-    .is_none());
+    );
+    assert!(matches!(read, Ok(super::LocalFrame::Mismatched(_))));
     block[super::block_hdr::CRC32..super::block_hdr::CRC32 + 4]
         .copy_from_slice(&0_u32.to_le_bytes());
     block[super::block_hdr::COMP_SZ..super::block_hdr::COMP_SZ + 4]
         .copy_from_slice(&0_u32.to_le_bytes());
-    assert!(super::try_block(
+    let read = super::try_block(
         &ctx,
         cadmpeg_core::decode::View::over_retained(&block),
         0,
         &mut Vec::new(),
-    )
-    .unwrap()
-    .is_none());
+    );
+    assert!(matches!(read, Ok(super::LocalFrame::Unread)));
 }
 
 #[test]

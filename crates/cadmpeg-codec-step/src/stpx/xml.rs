@@ -1,6 +1,8 @@
 // SPDX-License-Identifier: Apache-2.0
 //! Bounded XML helpers for AP242 BO-Model and Domain Model documents.
 
+#![cfg_attr(not(test), deny(clippy::arithmetic_side_effects))]
+
 use cadmpeg_ir::design::units::{UnitSymbol, UnitSystem};
 use cadmpeg_ir::transform::Transform;
 use roxmltree::Node;
@@ -191,7 +193,7 @@ pub(super) fn parse_floats(text: &str, expected: usize) -> Option<[f64; MATRIX_C
             return None;
         }
         out[count] = value;
-        count += 1;
+        count = count.checked_add(1_usize)?;
     }
     (count == expected).then_some(out)
 }

@@ -58,10 +58,12 @@ pub(crate) fn pattern_members(
     section: &[u8],
     operations: &[(usize, OperationPayload<'_>)],
 ) -> Vec<Option<PatternMembers>> {
-    let is_pattern = |payload: &OperationPayload<'_>| payload.name() == "Pattern Feature";
+    let is_owner = |payload: &OperationPayload<'_>| {
+        matches!(payload.name(), "Pattern Feature" | "Mirror Feature")
+    };
     let history = operations
         .iter()
-        .any(|(_, payload)| is_pattern(payload))
+        .any(|(_, payload)| is_owner(payload))
         .then(|| History::read(section, operations))
         .flatten();
     let Some(history) = history else {
@@ -70,7 +72,11 @@ pub(crate) fn pattern_members(
     operations
         .iter()
         .enumerate()
-        .map(|(at, (_, payload))| is_pattern(payload).then(|| history.members(at)).flatten())
+        .map(|(at, (_, payload))| match payload.name() {
+            "Pattern Feature" => history.members(at),
+            "Mirror Feature" => history.mirror_members(at),
+            _ => None,
+        })
         .collect()
 }
 
@@ -107,12 +113,50 @@ impl<'a> History<'a> {
     fn members(&self, pattern: usize) -> Option<PatternMembers> {
         let payload = self.operations.get(pattern)?.1.payload();
         let holder = (*self.holders.get(pattern)?)?;
-        let seeds = pattern_seeds(payload, holder)?
-            .into_iter()
-            .map(|seed| self.places.get(&seed).copied())
-            .collect::<Option<Vec<_>>>()?;
+        let seeds = self.resolve_seed_ops(pattern_seeds(payload, holder)?)?;
         let copies = self.copies(pattern, payload, &seeds);
         Some(PatternMembers { seeds, copies })
+    }
+
+    fn mirror_members(&self, mirror: usize) -> Option<PatternMembers> {
+        let payload = self.operations.get(mirror)?.1.payload();
+        let holder = (*self.holders.get(mirror)?)?;
+        let seeds = self.resolve_seed_ops(mirror_seeds(payload, holder)?)?;
+        let copies = self.mirror_copies(mirror, &seeds);
+        Some(PatternMembers { seeds, copies })
+    }
+
+    fn resolve_seed_ops(&self, objects: Vec<usize>) -> Option<Vec<usize>> {
+        objects
+            .into_iter()
+            .map(|seed| self.places.get(&seed).copied())
+            .collect()
+    }
+
+    fn mirror_copies(&self, mirror: usize, seeds: &[usize]) -> Option<PatternCopies> {
+        let mut originals = BTreeSet::new();
+        for seed in seeds {
+            self.add_group(*seed, &mut originals)?;
+        }
+        let owned = self.owned(mirror)?;
+        let [instance] = owned.results.as_slice() else {
+            return None;
+        };
+        if self.operations.get(*instance)?.1.name() != "Instance Feature" {
+            return None;
+        }
+        let mut copies = BTreeSet::new();
+        for copy in self.owned(*instance)?.results {
+            self.add_group(copy, &mut copies)?;
+        }
+        Some(PatternCopies {
+            originals,
+            members: vec![PatternMember {
+                place: [1, 0],
+                instances: BTreeSet::from([*instance]),
+                copies,
+            }],
+        })
     }
 
     fn copies(&self, pattern: usize, payload: &[u8], seeds: &[usize]) -> Option<PatternCopies> {
@@ -245,14 +289,30 @@ fn owned_rows(bytes: &[u8], at: &mut usize, holder: usize, mark: &[u8]) -> Optio
         .collect()
 }
 
+fn read_seed_list(payload: &[u8], at: &mut usize, holder: usize) -> Option<Vec<usize>> {
+    (0..read_list_len(payload, at)?)
+        .map(|_| object(payload, at, holder))
+        .collect()
+}
+
 /// The seeds at the head of a `Pattern Feature` payload.
 fn pattern_seeds(payload: &[u8], holder: usize) -> Option<Vec<usize>> {
     let at = &mut 1;
     literal(payload, at, &HEADER)?;
     literal(payload, at, &[0x00, 0x01])?;
-    (0..read_list_len(payload, at)?)
-        .map(|_| object(payload, at, holder))
-        .collect()
+    read_seed_list(payload, at, holder)
+}
+
+/// The seeds at the head of a `Mirror Feature` payload. Both consecutive seed
+/// lists must match.
+fn mirror_seeds(payload: &[u8], holder: usize) -> Option<Vec<usize>> {
+    let at = &mut 1;
+    literal(payload, at, &HEADER)?;
+    literal(payload, at, &[0x00, 0x01])?;
+    let first = read_seed_list(payload, at, holder)?;
+    literal(payload, at, &[0x01])?;
+    let second = read_seed_list(payload, at, holder)?;
+    (first == second).then_some(first)
 }
 
 /// The place of each instance of a `Pattern Feature` payload, by its key.

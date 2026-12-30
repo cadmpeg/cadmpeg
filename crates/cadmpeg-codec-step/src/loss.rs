@@ -305,6 +305,48 @@ pub(crate) enum StepLossCode {
     PmiAngleSelectionUnparsed,
     PmiPresentationUnchecked,
     PmiPresentationTextConflict,
+    /// A locally refined spline entity or one of its bases, scales, weights, or knot refs is invalid.
+    LocallyRefinedSplineInvalid,
+    /// A target schema lacks `LOCAL_B_SPLINE` / `LOCALLY_REFINED_SPLINE_*` entities; editability is lost.
+    LocallyRefinedSplineEditabilityLost,
+    /// Shape deviation reported for a fallback curve or surface when local splines are lowered.
+    LocallyRefinedSplineShapeDeviation,
+    /// A locally refined volume cannot be exported to a schema lacking volume entities.
+    LocallyRefinedSplineVolumeOmitted,
+    /// A locally refined spline entity appears in a file whose declared schema lacks it.
+    LocallyRefinedSplineSchemaMismatch,
+    /// A manufacturing operation references a missing or unresolved work-instruction document.
+    OperationDocumentUnresolved,
+    /// A declared action precedence graph contains a cycle.
+    OperationPrecedenceCycle,
+    /// A target schema lacks an operation-to-document or assignment association.
+    OperationAssociationUnavailable,
+    /// A target schema cannot carry an AP242 Edition 4 task-method graph as a usable graph.
+    TaskMethodGraphUnavailable,
+    /// A task-method graph branch or concurrent structure was flattened on export.
+    TaskMethodFlattened,
+    /// A task-method graph element is missing a required exit or method-version link.
+    TaskMethodLinkIncomplete,
+    /// A task-method graph entity appears in a file whose declared schema lacks it.
+    TaskMethodSchemaMismatch,
+    /// A design-recipe expression graph contains a dependency cycle.
+    DesignRecipeExpressionCycle,
+    /// A design-recipe expression references a missing parameter or element.
+    DesignRecipeMissingDependency,
+    /// An unsupported design-recipe expression was kept inert without executing it.
+    DesignRecipeUnsupportedExpressionInert,
+    /// A paired evaluated shape does not match the current design-recipe revision.
+    DesignRecipeStaleEvaluatedShape,
+    /// A procedural design-recipe sequence references a missing or removed operation.
+    DesignRecipeMissingOperationRef,
+    /// A PMI tolerance attachment references a missing or removed recipe operation.
+    DesignRecipeBrokenPmiAttachment,
+    /// Retained opaque recipe data was kept distinct from editable recipe data.
+    DesignRecipeOpaqueRecovery,
+    /// A target schema lacks procedural/variational design-recipe entities.
+    DesignRecipeSchemaUnavailable,
+    /// Design-recipe entities appear in a file whose declared schema lacks them.
+    DesignRecipeSchemaMismatch,
 }
 }
 
@@ -583,6 +625,39 @@ impl StepLossCode {
             Self::PmiAngleSelectionUnparsed => "pmi.angle-selection-unparsed",
             Self::PmiPresentationUnchecked => "pmi.presentation-unchecked",
             Self::PmiPresentationTextConflict => "pmi.presentation-text-conflict",
+            Self::LocallyRefinedSplineInvalid => "geometry.locally-refined-spline-invalid",
+            Self::LocallyRefinedSplineEditabilityLost => {
+                "geometry.locally-refined-spline-editability-lost"
+            }
+            Self::LocallyRefinedSplineShapeDeviation => {
+                "geometry.locally-refined-spline-shape-deviation"
+            }
+            Self::LocallyRefinedSplineVolumeOmitted => {
+                "geometry.locally-refined-spline-volume-omitted"
+            }
+            Self::LocallyRefinedSplineSchemaMismatch => {
+                "geometry.locally-refined-spline-schema-mismatch"
+            }
+            Self::OperationDocumentUnresolved => "manufacturing.operation-document-unresolved",
+            Self::OperationPrecedenceCycle => "manufacturing.operation-precedence-cycle",
+            Self::OperationAssociationUnavailable => {
+                "manufacturing.operation-association-unavailable"
+            }
+            Self::TaskMethodGraphUnavailable => "manufacturing.task-method-graph-unavailable",
+            Self::TaskMethodFlattened => "manufacturing.task-method-flattened",
+            Self::TaskMethodLinkIncomplete => "manufacturing.task-method-link-incomplete",
+            Self::TaskMethodSchemaMismatch => "manufacturing.task-method-schema-mismatch",
+            Self::DesignRecipeExpressionCycle => "design-recipe.expression-cycle",
+            Self::DesignRecipeMissingDependency => "design-recipe.missing-dependency",
+            Self::DesignRecipeUnsupportedExpressionInert => {
+                "design-recipe.unsupported-expression-inert"
+            }
+            Self::DesignRecipeStaleEvaluatedShape => "design-recipe.stale-evaluated-shape",
+            Self::DesignRecipeMissingOperationRef => "design-recipe.missing-operation-ref",
+            Self::DesignRecipeBrokenPmiAttachment => "design-recipe.broken-pmi-attachment",
+            Self::DesignRecipeOpaqueRecovery => "design-recipe.opaque-recovery",
+            Self::DesignRecipeSchemaUnavailable => "design-recipe.schema-unavailable",
+            Self::DesignRecipeSchemaMismatch => "design-recipe.schema-mismatch",
         }
     }
 
@@ -908,7 +983,29 @@ impl StepLossCode {
             }
             Self::ProceduralReducedToCarrier
             | Self::HelixFittedToBspline
-            | Self::ProceduralSampledToBspline => LossTaxonomy::ProceduralReduced,
+            | Self::ProceduralSampledToBspline
+            | Self::LocallyRefinedSplineEditabilityLost
+            | Self::LocallyRefinedSplineShapeDeviation
+            | Self::LocallyRefinedSplineVolumeOmitted => LossTaxonomy::ProceduralReduced,
+            Self::LocallyRefinedSplineInvalid | Self::LocallyRefinedSplineSchemaMismatch => {
+                LossTaxonomy::DecodeDiagnostic
+            }
+            Self::OperationDocumentUnresolved
+            | Self::OperationPrecedenceCycle
+            | Self::TaskMethodLinkIncomplete
+            | Self::TaskMethodSchemaMismatch => LossTaxonomy::DecodeDiagnostic,
+            Self::OperationAssociationUnavailable
+            | Self::TaskMethodGraphUnavailable
+            | Self::TaskMethodFlattened => LossTaxonomy::SourceAssociationOmitted,
+            Self::DesignRecipeExpressionCycle
+            | Self::DesignRecipeMissingDependency
+            | Self::DesignRecipeUnsupportedExpressionInert
+            | Self::DesignRecipeStaleEvaluatedShape
+            | Self::DesignRecipeMissingOperationRef
+            | Self::DesignRecipeBrokenPmiAttachment
+            | Self::DesignRecipeSchemaMismatch => LossTaxonomy::DecodeDiagnostic,
+            Self::DesignRecipeOpaqueRecovery => LossTaxonomy::RecordNotTyped,
+            Self::DesignRecipeSchemaUnavailable => LossTaxonomy::ParametricRecordOmitted,
         }
     }
 
@@ -1237,6 +1334,27 @@ mod tests {
                 "pmi.angle-selection-unparsed",
                 "pmi.presentation-unchecked",
                 "pmi.presentation-text-conflict",
+                "geometry.locally-refined-spline-invalid",
+                "geometry.locally-refined-spline-editability-lost",
+                "geometry.locally-refined-spline-shape-deviation",
+                "geometry.locally-refined-spline-volume-omitted",
+                "geometry.locally-refined-spline-schema-mismatch",
+                "manufacturing.operation-document-unresolved",
+                "manufacturing.operation-precedence-cycle",
+                "manufacturing.operation-association-unavailable",
+                "manufacturing.task-method-graph-unavailable",
+                "manufacturing.task-method-flattened",
+                "manufacturing.task-method-link-incomplete",
+                "manufacturing.task-method-schema-mismatch",
+                "design-recipe.expression-cycle",
+                "design-recipe.missing-dependency",
+                "design-recipe.unsupported-expression-inert",
+                "design-recipe.stale-evaluated-shape",
+                "design-recipe.missing-operation-ref",
+                "design-recipe.broken-pmi-attachment",
+                "design-recipe.opaque-recovery",
+                "design-recipe.schema-unavailable",
+                "design-recipe.schema-mismatch",
             ]
         );
     }

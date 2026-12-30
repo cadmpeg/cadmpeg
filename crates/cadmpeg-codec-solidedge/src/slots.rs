@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: Apache-2.0
 //! The typed slots of feature objects (`docs/formats/solidedge.md` §6): the
 //! reference words, the stored scalars and vectors, and the side codes.
+#![cfg_attr(not(test), deny(clippy::arithmetic_side_effects))]
 
 use cadmpeg_core::decode::View;
 use cadmpeg_ir::math::Vector3;

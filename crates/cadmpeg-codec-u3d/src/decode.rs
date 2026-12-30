@@ -1,13 +1,15 @@
 // SPDX-License-Identifier: Apache-2.0
 //! Bounded decoding for ECMA-363 Universal 3D streams and 3D PDF containers.
 
+#![cfg_attr(not(test), deny(clippy::arithmetic_side_effects))]
+
 use std::collections::{BTreeMap, BTreeSet};
 
 use cadmpeg_core::decode::{u64_from_index, ArenaClass, DecodeContext, View};
 use cadmpeg_core::text::NonBlankString;
 use cadmpeg_core::CodecError;
 use cadmpeg_ir::codec::{DecodeBody, Decoded};
-use cadmpeg_ir::ids::{OccurrenceId, ProductDefinitionId, TessellationId};
+use cadmpeg_ir::ids::{OccurrenceId, ProductDefinitionId, SavedViewId, TessellationId};
 use cadmpeg_ir::math::{Point3, Vector3};
 use cadmpeg_ir::products::{Occurrence, ProductDefinition, ProductDefinitionKind, Storage};
 use cadmpeg_ir::report::decode::DecodeTransfer;
@@ -15,6 +17,7 @@ use cadmpeg_ir::report::loss::LossNote;
 use cadmpeg_ir::scalar::{FinitePoint3, FiniteVector3};
 use cadmpeg_ir::tessellation::{Meshed, ShadedTriangle, Tessellation, TessellationMesh};
 use cadmpeg_ir::transform::Transform;
+use cadmpeg_ir::views::SavedView;
 use cadmpeg_ir::{CadIr, ExternalDocument, SourceFidelity, SourceMeta};
 
 use crate::container::{self, insert_attribute, OpenedU3dStream};
@@ -79,6 +82,48 @@ pub(crate) fn decode(ctx: &DecodeContext<'_>, root: View<'_>) -> Result<Decoded,
                     embedding.as_str().to_owned(),
                 ));
             }
+        }
+        if !opened.unsupported_streams.is_empty() {
+            insert_attribute(
+                &mut attributes,
+                cadmpeg_core::nonblank_const!("u3d.pdf_unsupported_stream_count"),
+                opened.unsupported_streams.len().to_string(),
+            );
+        }
+        if opened.failed_stream_count > 0 {
+            insert_attribute(
+                &mut attributes,
+                cadmpeg_core::nonblank_const!("u3d.pdf_failed_stream_count"),
+                opened.failed_stream_count.to_string(),
+            );
+        }
+        if !opened.annotations.is_empty() {
+            insert_attribute(
+                &mut attributes,
+                cadmpeg_core::nonblank_const!("u3d.pdf_annotation_count"),
+                opened.annotations.len().to_string(),
+            );
+        }
+        if !opened.views.is_empty() {
+            insert_attribute(
+                &mut attributes,
+                cadmpeg_core::nonblank_const!("u3d.pdf_view_count"),
+                opened.views.len().to_string(),
+            );
+        }
+        if !opened.callouts.is_empty() {
+            insert_attribute(
+                &mut attributes,
+                cadmpeg_core::nonblank_const!("u3d.pdf_callout_count"),
+                opened.callouts.len().to_string(),
+            );
+        }
+        if opened.unresolved_link_count > 0 {
+            insert_attribute(
+                &mut attributes,
+                cadmpeg_core::nonblank_const!("u3d.pdf_unresolved_link_count"),
+                opened.unresolved_link_count.to_string(),
+            );
         }
     }
 
@@ -148,6 +193,34 @@ pub(crate) fn decode(ctx: &DecodeContext<'_>, root: View<'_>) -> Result<Decoded,
     }
 
     if holds_model {
+        for view in &opened.views {
+            let camera = view.to_view_camera();
+            let section = view.to_view_section();
+            if camera.is_none() && section.is_none() {
+                losses.push(U3dLossCode::PdfViewIncomplete.note(format!(
+                    "PDF /Type /3DView obj {} {} lacks complete camera or cross-section data for neutral SavedView",
+                    view.object_id.0, view.object_id.1
+                )));
+                continue;
+            }
+            let view_id = SavedViewId::mint(format!(
+                "u3d:model:saved-view#pdf-obj-{}-{}",
+                view.object_id.0, view.object_id.1
+            ))
+            .map_err(|error| CodecError::malformed(format_args!("u3d saved view id: {error}")))?;
+            ctx.charge_entities(1, "U3D PDF saved view")?;
+            let mut saved = SavedView::new(view_id, view.is_default);
+            saved.name = view.display_name().map(str::to_owned);
+            saved.camera = camera;
+            saved.section = section;
+            ir.model.saved_views.push(saved);
+        }
+        if !opened.callouts.is_empty() {
+            losses.push(U3dLossCode::PmiSemanticsUnavailable.note(format!(
+                "3D PDF carries {} graphic-only callout annotation(s); no semantic PMI requirement is inferred",
+                opened.callouts.len()
+            )));
+        }
         if has_compressed_faces {
             losses.push(U3dLossCode::CompressedContinuationPending.note(
                 "U3D arithmetic-coded CLOD Base Mesh Continuation face indices are pending decode",
@@ -186,7 +259,7 @@ pub(crate) fn decode(ctx: &DecodeContext<'_>, root: View<'_>) -> Result<Decoded,
                     .note("U3D extension or unrecognized block types were skipped"),
             );
         }
-    } else if has_model_content {
+    } else if has_model_content || !opened.views.is_empty() {
         body.source_holds(ArenaClass::Model);
     }
 
@@ -425,7 +498,9 @@ fn emit_stream_model(
                     "u3d:model:occurrence#stream-{stream_idx}-occ-{occ_counter}"
                 ))
                 .map_err(|error| CodecError::malformed(format_args!("u3d occ id: {error}")))?;
-                occ_counter += 1;
+                occ_counter = occ_counter
+                    .checked_add(1)
+                    .ok_or_else(|| CodecError::malformed("u3d occurrence counter overflow"))?;
 
                 let mut occ = Occurrence::new(occ_id.clone(), child_id.clone(), transform);
                 if !node.name.trim().is_empty() {
@@ -546,6 +621,17 @@ fn convert_u3d_matrix(m: [f32; 16], scale_to_mm: f64) -> Option<Transform> {
     Transform::affine(rows)
 }
 
+fn tessellation_lane_bytes(vertex_count: usize, triangle_count: usize) -> Result<u64, CodecError> {
+    let positions = u64_from_index(vertex_count)
+        .checked_mul(u64_from_index(std::mem::size_of::<FinitePoint3>()));
+    let triangles =
+        u64_from_index(triangle_count).checked_mul(u64_from_index(std::mem::size_of::<[u32; 3]>()));
+    positions
+        .zip(triangles)
+        .and_then(|(p, t)| p.checked_add(t))
+        .ok_or_else(|| CodecError::malformed("u3d mesh byte accounting overflow"))
+}
+
 struct MeshEmitArgs<'a> {
     stream_idx: usize,
     mesh_idx: usize,
@@ -628,9 +714,8 @@ fn emit_mesh_with_args(
         }
     };
 
-    let lane_bytes = base_mesh.positions.len() * std::mem::size_of::<FinitePoint3>()
-        + base_mesh.triangles.len() * std::mem::size_of::<[u32; 3]>();
-    ctx.retain_bytes(u64_from_index(lane_bytes), "retain U3D base mesh")?;
+    let lane_bytes = tessellation_lane_bytes(base_mesh.positions.len(), base_mesh.triangles.len())?;
+    ctx.retain_bytes(lane_bytes, "retain U3D base mesh")?;
 
     let tess_id = TessellationId::mint(format!(
         "u3d:model:tessellation#stream-{}-mesh-{}",
@@ -667,4 +752,23 @@ fn emit_mesh_with_args(
     ctx.charge_entities(1, "U3D tessellation")?;
     ir.model.tessellations.push(tessellation);
     Ok(true)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::tessellation_lane_bytes;
+    use cadmpeg_core::CodecError;
+    use cadmpeg_ir::scalar::FinitePoint3;
+
+    #[test]
+    fn tessellation_lane_bytes_checks_overflow() {
+        let expected = 3_u64 * u64::try_from(std::mem::size_of::<FinitePoint3>()).unwrap()
+            + 2_u64 * u64::try_from(std::mem::size_of::<[u32; 3]>()).unwrap();
+        assert_eq!(tessellation_lane_bytes(3, 2).expect("valid"), expected);
+        #[cfg(target_pointer_width = "64")]
+        assert!(matches!(
+            tessellation_lane_bytes(usize::MAX, usize::MAX),
+            Err(CodecError::Malformed(_))
+        ));
+    }
 }

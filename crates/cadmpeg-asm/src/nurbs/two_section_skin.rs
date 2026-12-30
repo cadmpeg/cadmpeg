@@ -7,6 +7,8 @@
 //! is linear between those rows within its fit tolerance, and each row ends on
 //! the section that the record states for it.
 
+#![cfg_attr(not(test), deny(clippy::arithmetic_side_effects))]
+
 use crate::nurbs::proc_curve::{take_bounded_base_curve, BaseCurve};
 use crate::nurbs::toks::Cur;
 use crate::sab::Token;
@@ -124,8 +126,8 @@ fn boundary_rows(surface: &NurbsSurface, tolerance: f64) -> Option<[Vec<Point3>;
     let degree = usize::try_from(v_degree).ok()?;
     let count = surface.v_count();
     let knots = surface.v_knots().as_slice();
-    let bezier = count == degree + 1
-        && knots.len() == 2 * count
+    let bezier = degree.checked_add(1) == Some(count)
+        && count.checked_mul(2) == Some(knots.len())
         && knots.iter().take(count).all(|knot| *knot == 0.0)
         && knots.iter().skip(count).all(|knot| *knot == 1.0);
     if !bezier || surface.u_periodic() || surface.v_periodic() || surface.pole_weights().is_some() {

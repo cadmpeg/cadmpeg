@@ -1142,6 +1142,11 @@ impl ProfileGeometryWork {
                 "profile selection(s) pick a Sketch curve that several profile loops use, and no history state selects one of the loops. The loop with the fewest curves was taken.",
             ),
             (
+                ProfileNotes::CUT_FACE_UNREAD,
+                F3dLossCode::FeatureProfileCutFaceUnread,
+                "profile selection(s) of a cut took regions from some of the planes it changed, while a changed face on another plane has an outline that is not read. The regions are assumed to be complete, as the edges that this face gains and loses show no other removed area.",
+            ),
+            (
                 ProfileNotes::HALF_LINE_SPAN,
                 F3dLossCode::FeatureProfileHalfLineSpanAssumed,
                 "profile selection(s) matched a profile loop from two boundary points spanning at least half of one line segment without checking the rest of the loop.",

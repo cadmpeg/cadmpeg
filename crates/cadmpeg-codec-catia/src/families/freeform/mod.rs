@@ -4041,7 +4041,7 @@ fn unique_endpoint_pair_match<T>(
     loci: [Point3; 2],
     candidates: impl Iterator<Item = (T, [Point3; 2])>,
 ) -> Option<(T, bool)> {
-    const TOLERANCE: f64 = 2e-3;
+    const TOLERANCE: f64 = crate::families::ENDPOINT_MATCH_TOLERANCE_MM;
     let mut matches = candidates.filter_map(|(identity, endpoints)| {
         let sense = EndMisses::new(loci, endpoints).within(TOLERANCE)?.sense()?;
         Some((identity, sense == Sense::Reversed))
@@ -4131,14 +4131,21 @@ fn unique_paired_surface_lift_match<'a, T>(
 
 /// The chart translation from `source` to `target` when both are the same locus.
 fn same_locus_chart_shift(source: &SurfaceGeometry, target: &SurfaceGeometry) -> Option<[f64; 2]> {
-    use SolvedSurfaceGeometry::{Cone, Cylinder, Plane};
-    if source == target {
-        return Some([0.0; 2]);
-    }
     let (SurfaceGeometry::Solved(source), SurfaceGeometry::Solved(target)) = (source, target)
     else {
         return None;
     };
+    same_locus_solved_shift(source, target)
+}
+
+fn same_locus_solved_shift(
+    source: &SolvedSurfaceGeometry,
+    target: &SolvedSurfaceGeometry,
+) -> Option<[f64; 2]> {
+    use SolvedSurfaceGeometry::{Cone, Cylinder, Plane};
+    if source == target {
+        return Some([0.0; 2]);
+    }
     let ([left, right], frames, apex_offset) = match (source, target) {
         (Plane(left), Plane(right)) => (
             [left.origin(), right.origin()],
@@ -4200,7 +4207,19 @@ fn rechart_equivalent_surface_pcurve(
     source: &SurfaceGeometry,
     target: &SurfaceGeometry,
 ) -> Result<Option<PcurveGeometry>, RechartFailure> {
-    let Some(shift) = same_locus_chart_shift(source, target) else {
+    let (SurfaceGeometry::Solved(source), SurfaceGeometry::Solved(target)) = (source, target)
+    else {
+        return Ok(None);
+    };
+    rechart_solved_surface_pcurve(pcurve, source, target)
+}
+
+fn rechart_solved_surface_pcurve(
+    pcurve: &PcurveGeometry,
+    source: &SolvedSurfaceGeometry,
+    target: &SolvedSurfaceGeometry,
+) -> Result<Option<PcurveGeometry>, RechartFailure> {
+    let Some(shift) = same_locus_solved_shift(source, target) else {
         return Ok(None);
     };
     if shift == [0.0; 2] {

@@ -166,6 +166,7 @@ fn selected_bodies(
             return Err(refuse("stored feature repeats a body"));
         }
     }
+    let child_lists = topology.child_lists();
     for id in ids {
         let body = topology
             .bodies
@@ -177,7 +178,7 @@ fn selected_bodies(
                 "stored body {id} is not a solid or a sheet"
             )));
         }
-        if topology.stated_body_regions(id).count() != 1 {
+        if child_lists.stated_body_regions(id).len() != 1 {
             return Err(refuse(format!(
                 "stored body {id} must own exactly one region"
             )));

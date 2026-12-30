@@ -10,6 +10,8 @@
 //! refuses an unknown tag, a non-finite number, a duplicate or unsorted key,
 //! a value past the slice limits, and trailing bytes.
 
+#![cfg_attr(not(test), deny(clippy::arithmetic_side_effects))]
+
 use cadmpeg_core::decode::View;
 use cadmpeg_core::CodecError;
 use serde_json::{Map, Number, Value};
@@ -108,14 +110,20 @@ impl Reader<'_> {
                 if tag == TAG_ARRAY {
                     let count = self.length(MAX_ITEMS, "array")?;
                     let mut items = Vec::with_capacity(count);
+                    let next_depth = depth
+                        .checked_add(1)
+                        .ok_or_else(|| CodecError::malformed("body slice nests too deeply"))?;
                     for _ in 0..count {
-                        items.push(self.value(depth + 1)?);
+                        items.push(self.value(next_depth)?);
                     }
                     Value::Array(items)
                 } else {
                     let count = self.length(MAX_ITEMS, "object")?;
                     let mut members = Map::new();
                     let mut last: Option<String> = None;
+                    let next_depth = depth
+                        .checked_add(1)
+                        .ok_or_else(|| CodecError::malformed("body slice nests too deeply"))?;
                     for _ in 0..count {
                         let key = self.string()?;
                         if last.as_ref().is_some_and(|last| *last >= key) {
@@ -123,7 +131,7 @@ impl Reader<'_> {
                                 "body slice object keys are duplicate or unsorted",
                             ));
                         }
-                        let value = self.value(depth + 1)?;
+                        let value = self.value(next_depth)?;
                         last = Some(key.clone());
                         members.insert(key, value);
                     }

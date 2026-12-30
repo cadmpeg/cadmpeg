@@ -1981,7 +1981,9 @@ pub(in crate::families) fn a5_surface_from_record_in_sources(
     if record.family() != ConsolidatedFamily::A || record.class() != 0x34 {
         return Ok(None);
     }
-    let Some(payload) = record.payload_bytes(data, sources) else {
+    let Some(payload) =
+        record.payload_bytes_charged(ctx, data, sources, "catia_a5_surface_payload")?
+    else {
         return Ok(None);
     };
     let source_pos = record.byte_offset();

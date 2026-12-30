@@ -2,6 +2,8 @@
 //! Maps parsed DWG curve, polyline, helix, multiline, and wipeout entities
 //! into neutral CADIR wire/sheet/point bodies with exact analytic and NURBS geometry.
 
+#![cfg_attr(not(test), deny(clippy::arithmetic_side_effects))]
+
 use std::collections::{HashMap, HashSet};
 use std::f64::consts::{PI, TAU};
 
@@ -66,6 +68,11 @@ pub(crate) fn bump_count(counter: &mut usize) {
     if let Some(next) = counter.checked_add(1) {
         *counter = next;
     }
+}
+
+/// Returns `(idx + 1) % len` without unchecked arithmetic.
+pub(crate) fn wrap_next_index(idx: usize, len: usize) -> Option<usize> {
+    idx.checked_add(1)?.checked_rem(len)
 }
 
 /// Summary counters emitted once per loss category across a drawing.
@@ -571,7 +578,7 @@ pub(crate) fn push_line_edge(
 }
 
 fn wrap_start_into_tau(t: f64) -> f64 {
-    let w = t.rem_euclid(TAU);
+    let w = f64::rem_euclid(t, TAU);
     if w >= TAU {
         0.0
     } else {
@@ -874,7 +881,7 @@ struct SheetOrdinals {
     vert: u32,
     pcurve: u32,
     shell: u32,
-    faces_in_shell: u32,
+    has_face_in_shell: bool,
     first_left: Option<SeamEdge>,
     prev_right: Option<SeamEdge>,
 }
@@ -899,14 +906,11 @@ impl SheetOrdinals {
     }
 
     fn record_face_seams(&mut self, left: SeamEdge, right: SeamEdge) {
-        if self.faces_in_shell == 0 {
+        if !self.has_face_in_shell {
             self.first_left = Some(left);
         }
         self.prev_right = Some(right);
-        self.faces_in_shell = self
-            .faces_in_shell
-            .checked_add(1)
-            .unwrap_or(self.faces_in_shell);
+        self.has_face_in_shell = true;
     }
 }
 
@@ -1739,12 +1743,12 @@ fn push_extruded_polyline_sheet(
         let t = space::ocs_to_wcs_mm([p1[0], p1[1], elev], extrusion, ctx.mm_per_unit);
         let s_top = [s[0] + off[0], s[1] + off[1], s[2] + off[2]];
         let t_top = [t[0] + off[0], t[1] + off[1], t[2] + off[2]];
-        if ords.faces_in_shell > 0
+        if ords.has_face_in_shell
             && ords.find_seam(s, s_top).is_none()
             && ords.find_seam(t, t_top).is_none()
         {
             ords.shell = ords.shell.checked_add(1)?;
-            ords.faces_in_shell = 0;
+            ords.has_face_in_shell = false;
             ords.first_left = None;
             ords.prev_right = None;
             shids.push(ids::shell_id(key, ords.shell));
@@ -1773,7 +1777,7 @@ fn push_extruded_polyline_sheet(
                     },
                     assoc,
                 ) {
-                    built += 1;
+                    built = built.checked_add(1)?;
                     continue;
                 }
             }
@@ -1790,7 +1794,7 @@ fn push_extruded_polyline_sheet(
                 assoc,
             },
         ) {
-            built += 1;
+            built = built.checked_add(1)?;
         }
     }
     if built == 0 {
@@ -1952,7 +1956,7 @@ fn map_arc(ctx: &mut MapContext<'_>, def_idx: usize, key: ObjectKey, e: &ArcEnti
     ) else {
         return false;
     };
-    let sweep = (e.end_angle - e.start_angle).rem_euclid(TAU);
+    let sweep = f64::rem_euclid(e.end_angle - e.start_angle, TAU);
     let assoc = source_assoc(key);
     if e.thickness.is_finite() && e.thickness != 0.0 {
         let thick_mm = e.thickness * ctx.mm_per_unit;
@@ -1971,7 +1975,7 @@ fn map_arc(ctx: &mut MapContext<'_>, def_idx: usize, key: ObjectKey, e: &ArcEnti
                 },
             )
         } else {
-            let t0 = e.start_angle.rem_euclid(TAU);
+            let t0 = f64::rem_euclid(e.start_angle, TAU);
             push_extruded_arc_sheet(
                 ctx,
                 def_idx,
@@ -2000,7 +2004,7 @@ fn map_arc(ctx: &mut MapContext<'_>, def_idx: usize, key: ObjectKey, e: &ArcEnti
         };
         id
     } else {
-        let t0 = e.start_angle.rem_euclid(TAU);
+        let t0 = f64::rem_euclid(e.start_angle, TAU);
         let t1 = t0 + sweep;
         let eval = |t: f64| -> [f64; 3] {
             let (s, c) = t.portable_sin_cos();
@@ -2080,7 +2084,7 @@ fn map_ellipse(
     } else if span > 0.0 {
         Some([e.start_param + shift, e.end_param + shift])
     } else {
-        let s = span.rem_euclid(TAU);
+        let s = f64::rem_euclid(span, TAU);
         if s == 0.0 {
             None
         } else {
@@ -2270,19 +2274,24 @@ fn map_lwpolyline(
         bump_count(&mut ctx.counts.width_not_transferred);
     }
     let assoc = source_assoc(key);
-    let seg_count = if e.is_closed() { n } else { n - 1 };
+    let Some(open_segs) = n.checked_sub(1) else {
+        return false;
+    };
+    let seg_count = if e.is_closed() { n } else { open_segs };
     if e.thickness.is_finite() && e.thickness != 0.0 {
         let thick_mm = e.thickness * ctx.mm_per_unit;
-        let segs: Vec<([f64; 2], [f64; 2], f64, f64)> = (0..seg_count)
-            .map(|i| {
-                (
-                    e.points[i],
-                    e.points[(i + 1) % n],
-                    e.elevation,
-                    e.bulges.get(i).copied().unwrap_or(0.0),
-                )
-            })
-            .collect();
+        let mut segs = Vec::with_capacity(seg_count);
+        for (i, &p0) in e.points.iter().take(seg_count).enumerate() {
+            let Some(next) = wrap_next_index(i, n) else {
+                return false;
+            };
+            segs.push((
+                p0,
+                e.points[next],
+                e.elevation,
+                e.bulges.get(i).copied().unwrap_or(0.0),
+            ));
+        }
         if push_extruded_polyline_sheet(
             ctx,
             def_idx,
@@ -2300,9 +2309,11 @@ fn map_lwpolyline(
     }
     let (mut eo, mut vo) = (0_u32, 0_u32);
     let mut edges = Vec::with_capacity(seg_count);
-    for i in 0..seg_count {
-        let p0 = e.points[i];
-        let p1 = e.points[(i + 1) % n];
+    for (i, &p0) in e.points.iter().take(seg_count).enumerate() {
+        let Some(next) = wrap_next_index(i, n) else {
+            return false;
+        };
+        let p1 = e.points[next];
         let bulge = e.bulges.get(i).copied().unwrap_or(0.0);
         if let Some(eid) = append_bulge_segment(
             ctx.ir,
@@ -2414,28 +2425,28 @@ fn map_polyline_2d(
     let has_thick = e.thickness.is_finite() && e.thickness != 0.0;
     if has_thick && primary.len() >= 2 {
         let thick_mm = e.thickness * ctx.mm_per_unit;
-        let seg_count = if closed {
-            primary.len()
-        } else {
-            primary.len() - 1
+        let Some(open_segs) = primary.len().checked_sub(1) else {
+            return false;
         };
-        let segs: Vec<([f64; 2], [f64; 2], f64, f64)> = (0..seg_count)
-            .map(|i| {
-                let a = primary[i];
-                let b = primary[(i + 1) % primary.len()];
-                let elev = if a.point_ocs[2] == 0.0 {
-                    e.elevation
-                } else {
-                    a.point_ocs[2]
-                };
-                (
-                    [a.point_ocs[0], a.point_ocs[1]],
-                    [b.point_ocs[0], b.point_ocs[1]],
-                    elev,
-                    a.bulge,
-                )
-            })
-            .collect();
+        let seg_count = if closed { primary.len() } else { open_segs };
+        let mut segs = Vec::with_capacity(seg_count);
+        for (i, &a) in primary.iter().take(seg_count).enumerate() {
+            let Some(next) = wrap_next_index(i, primary.len()) else {
+                return false;
+            };
+            let b = primary[next];
+            let elev = if a.point_ocs[2] == 0.0 {
+                e.elevation
+            } else {
+                a.point_ocs[2]
+            };
+            segs.push((
+                [a.point_ocs[0], a.point_ocs[1]],
+                [b.point_ocs[0], b.point_ocs[1]],
+                elev,
+                a.bulge,
+            ));
+        }
         if let Some((mut eo, mut vo)) = push_extruded_polyline_sheet(
             ctx,
             def_idx,
@@ -2446,15 +2457,20 @@ fn map_polyline_2d(
             assoc.as_ref(),
         ) {
             if frame_verts.len() >= 2 {
+                let Some(frame_open) = frame_verts.len().checked_sub(1) else {
+                    return true;
+                };
                 let frame_segs = if closed {
                     frame_verts.len()
                 } else {
-                    frame_verts.len() - 1
+                    frame_open
                 };
                 let mut edges = Vec::with_capacity(frame_segs);
-                for i in 0..frame_segs {
-                    let a = frame_verts[i];
-                    let b = frame_verts[(i + 1) % frame_verts.len()];
+                for (i, &a) in frame_verts.iter().take(frame_segs).enumerate() {
+                    let Some(next) = wrap_next_index(i, frame_verts.len()) else {
+                        break;
+                    };
+                    let b = frame_verts[next];
                     let elev = if a.point_ocs[2] == 0.0 {
                         e.elevation
                     } else {
@@ -2504,11 +2520,16 @@ fn map_polyline_2d(
         if verts.len() < 2 {
             return false;
         }
-        let segs = if closed { verts.len() } else { verts.len() - 1 };
+        let Some(open_segs) = verts.len().checked_sub(1) else {
+            return false;
+        };
+        let segs = if closed { verts.len() } else { open_segs };
         let mut edges = Vec::with_capacity(segs);
-        for i in 0..segs {
-            let a = verts[i];
-            let b = verts[(i + 1) % verts.len()];
+        for (i, &a) in verts.iter().take(segs).enumerate() {
+            let Some(next) = wrap_next_index(i, verts.len()) else {
+                return false;
+            };
+            let b = verts[next];
             let elev = if a.point_ocs[2] == 0.0 {
                 e.elevation
             } else {
@@ -2596,18 +2617,16 @@ fn map_polyline_3d(
         if pts.len() < 2 {
             return false;
         }
-        let segs = if closed { pts.len() } else { pts.len() - 1 };
+        let Some(open_segs) = pts.len().checked_sub(1) else {
+            return false;
+        };
+        let segs = if closed { pts.len() } else { open_segs };
         let mut edges = Vec::with_capacity(segs);
-        for i in 0..segs {
-            if let Some(eid) = push_line_edge(
-                ctx.ir,
-                key,
-                eo,
-                vo,
-                pts[i],
-                pts[(i + 1) % pts.len()],
-                assoc.as_ref(),
-            ) {
+        for (i, &p0) in pts.iter().take(segs).enumerate() {
+            let Some(next) = wrap_next_index(i, pts.len()) else {
+                return false;
+            };
+            if let Some(eid) = push_line_edge(ctx.ir, key, eo, vo, p0, pts[next], assoc.as_ref()) {
                 edges.push(eid);
             }
         }
@@ -2634,15 +2653,20 @@ fn map_mline(ctx: &mut MapContext<'_>, def_idx: usize, key: ObjectKey, e: &Mline
         return false;
     }
     let closed = (e.flags & 2) != 0;
-    let segs = if closed { n } else { n - 1 };
+    let Some(open_segs) = n.checked_sub(1) else {
+        return false;
+    };
+    let segs = if closed { n } else { open_segs };
     let assoc = source_assoc(key);
     let (mut eo, mut vo) = (0_u32, 0_u32);
     let mut edges = Vec::new();
     let s = ctx.mm_per_unit;
     for line_idx in 0..usize::from(e.num_lines) {
-        for i in 0..segs {
-            let v0 = &e.vertices[i];
-            let v1 = &e.vertices[(i + 1) % n];
+        for (i, v0) in e.vertices.iter().take(segs).enumerate() {
+            let Some(next) = wrap_next_index(i, n) else {
+                return false;
+            };
+            let v1 = &e.vertices[next];
             let (Some(lp0), Some(lp1)) = (v0.lines.get(line_idx), v1.lines.get(line_idx)) else {
                 continue;
             };
@@ -2760,16 +2784,13 @@ fn map_wipeout(
     let assoc = source_assoc(key);
     let (mut eo, mut vo) = (0_u32, 0_u32);
     let mut edges = Vec::with_capacity(pts.len());
-    for i in 0..pts.len() {
-        if let Some(eid) = push_line_edge(
-            ctx.ir,
-            key,
-            &mut eo,
-            &mut vo,
-            pts[i],
-            pts[(i + 1) % pts.len()],
-            assoc.as_ref(),
-        ) {
+    for (i, &p0) in pts.iter().enumerate() {
+        let Some(next) = wrap_next_index(i, pts.len()) else {
+            return false;
+        };
+        if let Some(eid) =
+            push_line_edge(ctx.ir, key, &mut eo, &mut vo, p0, pts[next], assoc.as_ref())
+        {
             edges.push(eid);
         }
     }

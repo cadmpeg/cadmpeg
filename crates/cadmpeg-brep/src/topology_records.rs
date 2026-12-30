@@ -2,6 +2,8 @@
 //! The location, polygon, triangulation, and topology records that the text
 //! and the binary form of a shape set store in one order.
 
+#![cfg_attr(not(test), deny(clippy::arithmetic_side_effects))]
+
 use cadmpeg_core::CodecError;
 use cadmpeg_ir::scalar::FiniteReal;
 use cadmpeg_ir::transform::Transform;
@@ -248,8 +250,15 @@ pub(super) fn read_shape_use(
     let Some((orientation, from_last)) = source.oriented_shape(rows.tshapes)? else {
         return Ok(None);
     };
+    let shape = (from_last > 0)
+        .then_some(rows.tshapes)
+        .and_then(|tshapes| tshapes.checked_sub(from_last))
+        .and_then(|offset| offset.checked_add(1))
+        .ok_or_else(|| {
+            CodecError::malformed(format_args!("shape use index {from_last} is out of range"))
+        })?;
     Ok(Some(TextShapeUse {
-        shape: rows.tshapes - from_last + 1,
+        shape,
         orientation,
         location: source
             .optional_index("shape use location", rows.locations)?

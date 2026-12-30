@@ -1,5 +1,6 @@
 // SPDX-License-Identifier: Apache-2.0
 //! The property sets of a document.
+#![cfg_attr(not(test), deny(clippy::arithmetic_side_effects))]
 
 use std::collections::{BTreeMap, BTreeSet};
 
@@ -263,8 +264,9 @@ fn walk_property_set<'a>(
     }
     let mut sections = Vec::new();
     for (ordinal, entry) in entries.iter().enumerate() {
-        let upper = entries
-            .get(ordinal + 1)
+        let upper = ordinal
+            .checked_add(1)
+            .and_then(|next| entries.get(next))
             .map_or(bytes.len(), |next| next.offset.min(bytes.len()));
         let slot = bytes.get(entry.offset..upper).unwrap_or_default();
         let frame = frame_section(source, list_end, entry.offset, upper);
@@ -284,8 +286,16 @@ fn frame_section(
     offset: usize,
     upper: usize,
 ) -> Result<Section<'_>, CodecError> {
+    let start = source
+        .start()
+        .checked_add(offset)
+        .ok_or_else(|| CodecError::malformed("OLE property-set section start overflows"))?;
+    let end = source
+        .start()
+        .checked_add(upper)
+        .ok_or_else(|| CodecError::malformed("OLE property-set section end overflows"))?;
     let slot = source
-        .child(source.start() + offset, source.start() + upper)
+        .child(start, end)
         .filter(|_| offset >= list_end && offset.is_multiple_of(4))
         .ok_or_else(|| {
             CodecError::malformed(
@@ -312,7 +322,12 @@ fn parse_section<'a>(
     }
     let slots = section.slots(ctx)?;
     if let Some(first) = slots.iter().next() {
-        let gap = section.list_end()..first.view.start() - section.view.start();
+        let gap_end = first
+            .view
+            .start()
+            .checked_sub(section.view.start())
+            .ok_or_else(|| CodecError::malformed("OLE property-set slot precedes section start"))?;
+        let gap = section.list_end()..gap_end;
         require_zero(
             section.view.window().get(gap).unwrap_or_default(),
             "property-directory gap",

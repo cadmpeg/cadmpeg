@@ -1,6 +1,8 @@
 // SPDX-License-Identifier: Apache-2.0
 //! W3C SVG physical length units, `viewBox`, and `preserveAspectRatio` parsing.
 
+#![cfg_attr(not(test), deny(clippy::arithmetic_side_effects))]
+
 /// Millimeters per international inch.
 pub(crate) const MM_PER_INCH: f64 = 25.4;
 /// W3C CSS reference pixels per inch (96 DPI).

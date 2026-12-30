@@ -6,6 +6,7 @@
 //! A feature whose slots do not resolve, or hold a value the specification
 //! does not state, stays unresolved and adds `feature.extent-unread`. Stored
 //! lengths are metres; the design states millimetres.
+#![cfg_attr(not(test), deny(clippy::arithmetic_side_effects))]
 
 mod combination;
 mod external_vertex;
@@ -571,9 +572,13 @@ fn between_planes(
             .ok_or("a limiting plane is perpendicular to the profile plane")
     };
     let first = height(frame, &start)?;
+    let diff = |a: LinearForm, b: LinearForm| LinearForm {
+        constant: a.constant - b.constant,
+        slope: [a.slope[0] - b.slope[0], a.slope[1] - b.slope[1]],
+    };
     let (mut stop, swap, note) = if plane_id != 0 {
         let plane = read_plane(plane_id)?;
-        let gap = height(frame, &plane)? - first;
+        let gap = diff(height(frame, &plane)?, first);
         let mut low = f64::INFINITY;
         let mut high = f64::NEG_INFINITY;
         let mut include = |[least, greatest]: [f64; 2]| {
@@ -584,7 +589,10 @@ fn between_planes(
             include([gap.constant; 2]);
         }
         for profile in run.geometry {
-            let gap = height(&profile.frame, &plane)? - height(&profile.frame, &start)?;
+            let gap = diff(
+                height(&profile.frame, &plane)?,
+                height(&profile.frame, &start)?,
+            );
             for range in profile.curves.iter().filter_map(|curve| gap.range(curve)) {
                 include(range);
             }
@@ -1323,7 +1331,10 @@ pub(crate) fn project(
                         "feature object {object_id:#x}: the profile side does not read; the feature keeps its profiles and extent and leaves its members unstated"
                     )));
                 }
-                let unread = profiles.len() - stated_profiles.len();
+                let unread = profiles
+                    .len()
+                    .checked_sub(stated_profiles.len())
+                    .ok_or_else(|| "the unread profile count underflows".to_owned())?;
                 if unread > 0 {
                     losses.push(SolidEdgeLossCode::FeatureExtentUnread.note(format!(
                         "feature object {:#x}: {unread} of {} profiles do not read; the feature \

@@ -9,6 +9,7 @@
 //! pick's ASM slot against the live entity set of its anchored state and
 //! populates `Picked.resolved` with derived or inferred exactness annotations.
 
+use self::consumed_slots::OmittedBody;
 use self::tail_slots::{TailBodies, TailSlot};
 use self::topo::{BaseGeometry, TopoIndex, TopoLayer};
 use super::exactness::{self, Mark, MarkOwner};
@@ -98,6 +99,8 @@ pub(crate) struct ScopePickRequest<'a> {
     pub(crate) scope_definition: &'a ProductDefinitionId,
     pub(crate) inputs: Inputs<'a>,
     pub(crate) head_consumed: &'a BTreeMap<(String, u64), BodyId>,
+    /// The working bodies of the kernel that the states omit.
+    pub(crate) head_working: &'a BTreeSet<BodyId>,
     /// The sketch derivations whose picks state where the source is, or that it
     /// is in the component of the Sketch.
     pub(crate) placed_sources: &'a BTreeSet<String>,
@@ -461,7 +464,7 @@ impl<'a: 'b, 'b> ScopeWalk<'a, 'b> {
             inputs: request.inputs,
             consumed_slots: consumed_slots::ConsumedSlots::new(
                 &states,
-                head_consumed,
+                (head_consumed, request.head_working),
                 std::iter::once(document.geometry)
                     .chain(
                         evaluations
@@ -552,6 +555,7 @@ fn walk_feature_in_scope(
         copy_sources: env.copy_sources.get(native_ref),
         consumed_slots: &env.consumed_slots,
         assumed_consumed: std::cell::RefCell::default(),
+        assumed_working: std::cell::RefCell::default(),
         assumed_identity: std::cell::Cell::new(false),
         assumed_tail: std::cell::Cell::new(false),
         assumed_body: std::cell::Cell::new(false),
@@ -621,15 +625,28 @@ fn walk_feature_in_scope(
             feature.id
         )));
     }
-    let assumed_consumed = walker.assumed_consumed.take();
-    if !assumed_consumed.is_empty() {
-        let slots = assumed_consumed
+    for (code, assumed, owner) in [
+        (
+            F3dLossCode::FeatureConsumedBodySlotAssumed,
+            walker.assumed_consumed.take(),
+            "a consumed body",
+        ),
+        (
+            F3dLossCode::FeatureWorkingBodySlotAssumed,
+            walker.assumed_working.take(),
+            "a working body of the modeling kernel",
+        ),
+    ] {
+        if assumed.is_empty() {
+            continue;
+        }
+        let slots = assumed
             .iter()
             .map(i64::to_string)
             .collect::<Vec<_>>()
             .join(", ");
-        losses.push(F3dLossCode::FeatureConsumedBodySlotAssumed.note(format!(
-            "feature {}: the input state omits the slots {slots} of its operands; they are assumed to belong to a consumed body that the input state omits too, and the picks name the entities of the other slots",
+        losses.push(code.note(format!(
+            "feature {}: the input state omits the slots {slots} of its operands; they are assumed to belong to {owner} that the input state omits too, and the picks name the entities of the other slots",
             feature.id
         )));
     }
@@ -3269,6 +3286,7 @@ struct FeatureWalker<'a, 'b> {
     copy_sources: Option<&'a BTreeMap<u64, BodyId>>,
     consumed_slots: &'a consumed_slots::ConsumedSlots<'b>,
     assumed_consumed: std::cell::RefCell<BTreeSet<i64>>,
+    assumed_working: std::cell::RefCell<BTreeSet<i64>>,
     assumed_identity: std::cell::Cell<bool>,
     assumed_tail: std::cell::Cell<bool>,
     assumed_body: std::cell::Cell<bool>,
@@ -3682,6 +3700,23 @@ impl FeatureWalker<'_, '_> {
         }
     }
 
+    /// The face of the input state that a limit or a profile member in another
+    /// component selects.
+    fn component_face(
+        &self,
+        stored: &[&LiveState],
+        &(source, face): &(&str, &DesignInputEntity),
+    ) -> Option<(Vec<EntityRef>, Exactness)> {
+        let face = self.states.match_slot(
+            stored,
+            self.prefix,
+            Some(source),
+            EntityKind::Face,
+            face.slot,
+        )?;
+        (entity_brep_source(face.id()) == Some(source)).then(|| (vec![face], Exactness::Inferred))
+    }
+
     fn resolve_pick_entity_slots(
         &self,
         stored: &[&LiveState],
@@ -3713,11 +3748,27 @@ impl FeatureWalker<'_, '_> {
         let names_several = tail_key.is_some_and(|key| self.tails.several.contains(&key));
         let owned = matches!(pick.target, PickTarget::Native { .. });
         if pick.resolved.is_some()
-            || pick.context.is_some()
             || !(pick.target == (PickTarget::Native { within: None })
                 || ((tail.is_some() || multi_tail.is_some()) && owned))
         {
             return None;
+        }
+        // Without the witness of the limit, the design does not hold its
+        // occurrence. The operand can then keep a face of its own component.
+        let limit = u32::try_from(value)
+            .ok()
+            .filter(|_| !asm_slot_direct)
+            .and_then(|record| {
+                let key = (self.stream, self.scope_record_index, record);
+                self.slots.component_faces.get(&key)
+            })
+            .filter(|(_, face)| {
+                pick.witness
+                    .as_ref()
+                    .is_some_and(|held| *held == face.witness || *held == face.outward_witness())
+            });
+        if pick.context.is_some() {
+            return self.component_face(stored, limit?);
         }
         let slot_resolution = if asm_slot_direct {
             Some((EntityKind::Face, vec![(value, None)], false))
@@ -3750,26 +3801,8 @@ impl FeatureWalker<'_, '_> {
                 return Some(found);
             }
         }
-        // Without the witness of the limit, the design does not hold its
-        // occurrence. The operand can then keep a face of its own component.
-        let limit = u32::try_from(value)
-            .ok()
-            .filter(|_| !asm_slot_direct)
-            .and_then(|record| {
-                let key = (self.stream, self.scope_record_index, record);
-                self.slots.component_faces.get(&key)
-            })
-            .filter(|(_, face)| pick.witness.as_ref() == Some(&face.witness));
-        if let Some(&(source, face)) = limit {
-            let face = self.states.match_slot(
-                stored,
-                self.prefix,
-                Some(source),
-                EntityKind::Face,
-                face.slot,
-            )?;
-            return (entity_brep_source(face.id()) == Some(source))
-                .then(|| (vec![face], Exactness::Inferred));
+        if let Some(limit) = limit {
+            return self.component_face(stored, limit);
         }
         if slot_resolution.is_none() {
             if let Some(&Some(component)) = tail_key
@@ -3823,6 +3856,7 @@ impl FeatureWalker<'_, '_> {
         let several = slots.len() > 1;
         let mut resolved = Vec::with_capacity(slots.len());
         let mut assumed_consumed = Vec::new();
+        let mut assumed_working = Vec::new();
         for (slot, brep) in slots {
             let source = source.or(brep);
             if several && !self.datum_element() {
@@ -3832,11 +3866,15 @@ impl FeatureWalker<'_, '_> {
                     (self.prefix, source),
                     (kind, slot),
                 ) {
-                    Some(Exactness::Inferred) => {
+                    Some(OmittedBody::Consumed) => continue,
+                    Some(OmittedBody::AssumedConsumed) => {
                         assumed_consumed.push(slot);
                         continue;
                     }
-                    Some(_) => continue,
+                    Some(OmittedBody::AssumedWorking) => {
+                        assumed_working.push(slot);
+                        continue;
+                    }
                     None => {}
                 }
             }
@@ -3891,13 +3929,18 @@ impl FeatureWalker<'_, '_> {
         if body_assumed {
             self.assumed_body.set(true);
         }
-        let exactness =
-            if inferred || body_assumed || self.datum_element() || !assumed_consumed.is_empty() {
-                Exactness::Inferred
-            } else {
-                Exactness::Derived
-            };
+        let exactness = if inferred
+            || body_assumed
+            || self.datum_element()
+            || !assumed_consumed.is_empty()
+            || !assumed_working.is_empty()
+        {
+            Exactness::Inferred
+        } else {
+            Exactness::Derived
+        };
         self.assumed_consumed.borrow_mut().extend(assumed_consumed);
+        self.assumed_working.borrow_mut().extend(assumed_working);
         Some((resolved, exactness))
     }
 

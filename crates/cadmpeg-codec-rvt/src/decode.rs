@@ -1,6 +1,8 @@
 // SPDX-License-Identifier: Apache-2.0
 //! Autodesk Revit L0 document decode.
 
+#![cfg_attr(not(test), deny(clippy::arithmetic_side_effects))]
+
 use std::collections::BTreeMap;
 
 use cadmpeg_container::compound::{CompoundEntry, CompoundSnapshot};
@@ -66,7 +68,7 @@ pub(crate) fn decode(ctx: &DecodeContext<'_>, root: View<'_>) -> Result<Decoded,
                 )?;
             }
         }
-        record_pending_streams(&snapshot, &mut attributes, &mut losses);
+        record_pending_streams(&snapshot, &mut attributes, &mut losses)?;
     }
 
     ir.source = Some(SourceMeta::classified(
@@ -359,11 +361,26 @@ fn read_preview(
     Ok(())
 }
 
+fn add_stream_totals(
+    count: &mut usize,
+    bytes: &mut u64,
+    size: u64,
+    kind: &str,
+) -> Result<(), CodecError> {
+    *count = count
+        .checked_add(1)
+        .ok_or_else(|| CodecError::Malformed(format!("Revit {kind} stream count overflow")))?;
+    *bytes = bytes
+        .checked_add(size)
+        .ok_or_else(|| CodecError::Malformed(format!("Revit {kind} stream byte count overflow")))?;
+    Ok(())
+}
+
 fn record_pending_streams(
     snapshot: &CompoundSnapshot<'_>,
     attributes: &mut BTreeMap<NonBlankString, String>,
     losses: &mut Vec<cadmpeg_ir::report::loss::LossNote>,
-) {
+) -> Result<(), CodecError> {
     let mut global_count = 0_usize;
     let mut global_bytes = 0_u64;
     let mut partition_count = 0_usize;
@@ -379,11 +396,14 @@ fn record_pending_streams(
             || path.starts_with(FORMATS_PREFIX)
             || path.eq_ignore_ascii_case(CONTENTS)
         {
-            global_count = global_count.checked_add(1).unwrap_or(global_count);
-            global_bytes = global_bytes.checked_add(size).unwrap_or(global_bytes);
+            add_stream_totals(&mut global_count, &mut global_bytes, size, "global")?;
         } else if path.starts_with(PARTITIONS_PREFIX) {
-            partition_count = partition_count.checked_add(1).unwrap_or(partition_count);
-            partition_bytes = partition_bytes.checked_add(size).unwrap_or(partition_bytes);
+            add_stream_totals(
+                &mut partition_count,
+                &mut partition_bytes,
+                size,
+                "partition",
+            )?;
         }
     }
 
@@ -407,5 +427,34 @@ fn record_pending_streams(
         losses.push(RvtLossCode::PartitionsPending.note(format!(
             "{partition_count} Revit model partition stream(s) ({partition_bytes} bytes) are not decoded"
         )));
+    }
+    Ok(())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::add_stream_totals;
+    use cadmpeg_core::CodecError;
+
+    #[test]
+    fn add_stream_totals_rejects_count_and_byte_overflow() {
+        let mut count = 1_usize;
+        let mut bytes = 10_u64;
+        add_stream_totals(&mut count, &mut bytes, 32, "global").expect("valid add");
+        assert_eq!((count, bytes), (2, 42));
+
+        let mut max_count = usize::MAX;
+        let mut ok_bytes = 0_u64;
+        assert!(matches!(
+            add_stream_totals(&mut max_count, &mut ok_bytes, 1, "partition"),
+            Err(CodecError::Malformed(_))
+        ));
+
+        let mut ok_count = 0_usize;
+        let mut max_bytes = u64::MAX;
+        assert!(matches!(
+            add_stream_totals(&mut ok_count, &mut max_bytes, 1, "global"),
+            Err(CodecError::Malformed(_))
+        ));
     }
 }

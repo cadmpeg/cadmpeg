@@ -274,7 +274,9 @@ pub(super) fn fillet_set_list(
 /// form of version 9, or the short form, and the places of the short sets
 /// complete the ordinals of the others.
 fn short_sets_keep_their_form(sets: &[DesignFilletSet], ordinals: &[u32]) -> bool {
-    let compact = EarlierConstantLayout::COMPACT.frame_length(0);
+    let Some(compact) = EarlierConstantLayout::COMPACT.frame_length(0) else {
+        return false;
+    };
     let placed = (0..)
         .zip(sets)
         .zip(ordinals)
@@ -501,7 +503,7 @@ fn earlier_constant_set(
     let after_owner = start + layout.radius_owner + MARKED_REFERENCE_LEN;
     let is_short = layout.unset_fields
         && !layout.weight
-        && len == layout.frame_length(0)
+        && Some(len) == layout.frame_length(0)
         && tangent_chain == 0
         && zeros_in(bytes, after_owner..end)
         && View::u32_le_at(bytes, next_index_at) == Some(group_record_index);

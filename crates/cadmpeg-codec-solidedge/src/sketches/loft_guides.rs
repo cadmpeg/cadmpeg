@@ -2,6 +2,8 @@
 //! The guide profiles of a lofted feature
 //! (`docs/formats/solidedge.md` §5.3).
 
+#![cfg_attr(not(test), deny(clippy::arithmetic_side_effects))]
+
 use cadmpeg_core::decode::View;
 
 use super::{pattern_profile, strided_ids, sweep_list, LOFT_GUIDE_COUNT_BASE, LOFT_SECTION_STRIDE};

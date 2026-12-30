@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: Apache-2.0
 //! Decoding and aggregation of Protein `DefinitionIteratorProperties.bin`
 //! catalog records (categories and descriptions).
+#![cfg_attr(not(test), deny(clippy::arithmetic_side_effects))]
 
 use std::collections::HashMap;
 
@@ -135,11 +136,15 @@ fn decode_definition_entry(record: &[u8]) -> Result<(DefinitionEntry, String), C
     if flag > 1 {
         return Err(malformed_definition_record());
     }
-    position += 1;
+    position = position
+        .checked_add(1)
+        .ok_or_else(malformed_definition_record)?;
     let asset_id = take_lp_utf8(record, &mut position).ok_or_else(malformed_definition_record)?;
     take_lp_utf8(record, &mut position).ok_or_else(malformed_definition_record)?;
     let version = View::u32_le_at(record, position).ok_or_else(malformed_definition_record)?;
-    position += 4;
+    position = position
+        .checked_add(4)
+        .ok_or_else(malformed_definition_record)?;
     if version > 3 {
         return Err(malformed_definition_record());
     }
@@ -175,7 +180,9 @@ fn decode_definition_entry(record: &[u8]) -> Result<(DefinitionEntry, String), C
 
 fn consume_catalog_strings(record: &[u8], position: &mut usize) -> Result<(), CodecError> {
     let count = View::u32_le_at(record, *position).ok_or_else(malformed_definition_record)?;
-    *position += 4;
+    *position = position
+        .checked_add(4)
+        .ok_or_else(malformed_definition_record)?;
     let count = record
         .len()
         .checked_sub(*position)

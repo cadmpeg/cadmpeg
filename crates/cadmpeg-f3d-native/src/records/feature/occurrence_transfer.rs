@@ -1,6 +1,8 @@
 // SPDX-License-Identifier: Apache-2.0
 //! Component occurrence ownership and placements carried by paste scopes.
 
+#![cfg_attr(not(test), deny(clippy::arithmetic_side_effects))]
+
 use super::assembly_features::OCCURRENCE_PLACEMENT_TYPE_GUID;
 use super::scope::DesignParameterScope;
 use crate::layout::{
@@ -340,10 +342,15 @@ fn stored_or_identity(
 /// The places of the member at `offset` behind `references` references, in each
 /// form of the prologue and of the references.
 fn prefix_offsets(offset: usize, references: usize) -> impl Iterator<Item = u64> {
-    [0, MARKED_PROLOGUE_BYTES]
+    [0_usize, MARKED_PROLOGUE_BYTES]
         .into_iter()
-        .flat_map(|marked| [(marked, 0), (marked, TYPED_REFERENCE_BYTES)])
-        .map(move |(marked, typed)| u64_from_index(offset + marked + references * typed))
+        .flat_map(|marked| [(marked, 0_usize), (marked, TYPED_REFERENCE_BYTES)])
+        .filter_map(move |(marked, typed)| {
+            let total = offset
+                .checked_add(marked)?
+                .checked_add(references.checked_mul(typed)?)?;
+            Some(u64_from_index(total))
+        })
 }
 
 /// Bytes that the marked prologue of a paste scope adds before its references.

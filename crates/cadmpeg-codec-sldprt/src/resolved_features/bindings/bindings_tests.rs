@@ -2,14 +2,15 @@
 
 use super::{
     bind_detached_legacy_sketch_objects, bind_scalar_operands_beside, bind_shared_sketch_objects,
-    bind_unresolved_detached_sketch_objects,
+    bind_unresolved_detached_sketch_objects, finalize_lane_bindings,
 };
 use crate::records::FeatureSource;
 use crate::records::ObjectId;
 use crate::records::{
     Feature as NativeFeature, FeatureHistory, FeatureInputClass, FeatureInputComponentPathEntry,
-    FeatureInputGeneratedSurfaceIdentity, FeatureInputLane, FeatureInputName, FeatureInputScalar,
-    FeatureInputScalarRole, SketchInputEntity, SketchInputKind,
+    FeatureInputGeneratedSurfaceIdentity, FeatureInputLane, FeatureInputName, FeatureInputOperand,
+    FeatureInputOperandKind, FeatureInputScalar, FeatureInputScalarRole, SketchInputEntity,
+    SketchInputKind,
 };
 use crate::test_support::history::bare_feature;
 use crate::test_support::history::bare_lane;
@@ -518,6 +519,7 @@ fn the_records_of_a_sketch_object_follow_the_profile_that_names_it() {
         let named = named.map(|(name, index)| (name.to_owned(), index));
         walk_of(&mut exact, MAIN_LANE).shared_sketches = named.to_vec();
         let object = |index, record| WalkedSketch {
+            at: record,
             index: Some(index),
             records: vec![(record, WalkedRecordKind::Point)],
             ..WalkedSketch::default()
@@ -539,7 +541,41 @@ fn the_records_of_a_sketch_object_follow_the_profile_that_names_it() {
     assert_eq!(owners(paired), ["first", "second"]);
     let crossed = [("Sketch1", 8), ("Sketch2", 7)];
     assert_eq!(owners(crossed), ["second", "first"]);
+    // The object of `Sketch2` alone, whose records the other feature holds by order.
+    let alone = [("Sketch2", 7), ("Sketch9", 8)];
+    assert_eq!(owners(alone), ["second", "second"]);
     // One object with two features.
     let doubled = [("Sketch1", 8), ("Sketch2", 8)];
     assert_eq!(owners(doubled), ["first", "second"]);
+}
+
+/// A feature that holds no marker any more leaves its scalar without the marker it named.
+#[test]
+fn a_scalar_of_a_feature_without_markers_names_none() {
+    let history = history(vec![user_sketch("first", 3, 0, "Sketch1")]);
+    let mut lane = handle_lane(200, 150, &[("a", 100)]);
+    let operand = FeatureInputOperand {
+        offset: 0,
+        reference_ref: String::new(),
+        kind: FeatureInputOperandKind::D6,
+        entity_index: 0,
+        entity_ref: Some("a".into()),
+    };
+    lane.scalars = vec![FeatureInputScalar {
+        id: "scalar".into(),
+        parent: CONFIG_LANE.into(),
+        feature_ref: Some("first".into()),
+        ordinal: 0,
+        offset: 50,
+        object_id: Some(1),
+        name: "name".into(),
+        value: None,
+        role: FeatureInputScalarRole::Driving,
+        operands: vec![operand],
+        archive_class: None,
+        archive_object_id: None,
+    }];
+    let linear = cadmpeg_ir::units::Tolerances::default().linear;
+    finalize_lane_bindings(std::slice::from_ref(&history), &mut lane, linear).unwrap();
+    assert_eq!(lane.scalars[0].operands[0].entity_ref, None);
 }

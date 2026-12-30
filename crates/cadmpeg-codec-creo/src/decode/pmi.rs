@@ -85,7 +85,12 @@ fn transfer_tolerances(
     losses: &mut Vec<LossNote>,
     given_up: &mut Vec<GivenUpPart>,
 ) -> Result<BTreeMap<u32, Vec<PmiTarget>>, CodecError> {
-    let Some(neutral) = section(scan, "NeuPrtSld") else {
+    let neutral = section(scan, "NeuPrtSld");
+    let stored = neutral
+        .map(|view| attributes::attributes(ctx, view))
+        .transpose()?;
+    super::metadata::transfer(ctx, scan, ir, losses, stored.as_ref())?;
+    let Some(neutral) = neutral else {
         return Ok(BTreeMap::new());
     };
     let has_pmi_attributes = [
@@ -99,9 +104,9 @@ fn transfer_tolerances(
     if !has_pmi_attributes {
         return Ok(BTreeMap::new());
     }
-    let attributes = match attributes::attributes(ctx, neutral)? {
-        Ok(attributes) => attributes,
-        Err(unread) => {
+    let attributes = match stored {
+        Some(Ok(attributes)) => attributes,
+        Some(Err(unread)) => {
             given_up.push(give_up_neutral(
                 ctx,
                 scan,
@@ -111,6 +116,7 @@ fn transfer_tolerances(
             )?);
             return Ok(BTreeMap::new());
         }
+        None => return Ok(BTreeMap::new()),
     };
     let mut tolerances = BTreeMap::<(u32, u32), Tolerance<'_>>::new();
     let mut unresolved = Vec::new();

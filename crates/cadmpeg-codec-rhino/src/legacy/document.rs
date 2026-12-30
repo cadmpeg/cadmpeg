@@ -2,6 +2,8 @@
 //! The V1 records that state the document and its display: revision history,
 //! notes, preview image, layers, views, construction planes, and spotlights.
 
+#![cfg_attr(not(test), deny(clippy::arithmetic_side_effects))]
+
 use std::collections::BTreeMap;
 
 use cadmpeg_core::decode::DecodeContext;
@@ -252,7 +254,16 @@ pub(super) fn layer_reference(data: &[u8], chunk: &Chunk) -> Result<Option<i64>,
     } else {
         0
     };
-    super::child_with_type(data, range.start + prefix..range.end, LAYER_REFERENCE)?
+    let start = range
+        .start
+        .checked_add(prefix)
+        .ok_or_else(|| CodecError::malformed("V1 point attribute offset overflow"))?;
+    if start > range.end {
+        return Err(CodecError::malformed(
+            "V1 point record is shorter than its coordinates",
+        ));
+    }
+    super::child_with_type(data, start..range.end, LAYER_REFERENCE)?
         .map(|child| value(&child))
         .transpose()
 }

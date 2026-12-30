@@ -3,6 +3,7 @@
 //! Practices for External References 3.1. The file that gives the shape of a
 //! part becomes the storage of its product definition; each other document is
 //! a source attribute of the definition.
+#![cfg_attr(not(test), deny(clippy::arithmetic_side_effects))]
 
 use std::collections::{BTreeMap, BTreeSet, HashMap, HashSet};
 
@@ -228,7 +229,9 @@ pub(super) fn decode(
             continue;
         }
         ctx.charge_entities(1, "step_document_reference_decode")?;
-        *admitted_ir_entities += 1;
+        *admitted_ir_entities = admitted_ir_entities
+            .checked_add(1)
+            .ok_or_else(|| CodecError::malformed("admitted IR entity count overflow"))?;
         ir.model.attributes.push(SourceAttribute {
             values: link.values(document),
             ..SourceAttribute::new(

@@ -1,5 +1,6 @@
 // SPDX-License-Identifier: Apache-2.0
 //! The owner roster between a Body-container owner and a component definition.
+#![cfg_attr(not(test), deny(clippy::arithmetic_side_effects))]
 
 use std::collections::BTreeSet;
 
@@ -84,10 +85,9 @@ impl RosterLinks<'_> {
 }
 
 pub fn roster_links(record: &[u8]) -> Option<RosterLinks<'_>> {
+    const ROSTER_FIXED_LEN: usize = roster_layout::LEN + LOCAL_REFERENCE_BYTES;
     let count = View::u32_le_at(record, roster_layout::OWNER_COUNT)?;
-    let list = record
-        .len()
-        .checked_sub(roster_layout::LEN + LOCAL_REFERENCE_BYTES)?;
+    let list = record.len().checked_sub(ROSTER_FIXED_LEN)?;
     let count = cadmpeg_core::decode::bounded_len(u64::from(count), LOCAL_REFERENCE_BYTES, list)?;
     (count.checked_mul(LOCAL_REFERENCE_BYTES)? == list).then_some(())?;
     let mut at = roster_layout::LEN;
@@ -111,7 +111,10 @@ pub fn names_once(record: &[u8], record_index: u64) -> bool {
     let mut matches = record.windows(LOCAL_REFERENCE_BYTES).filter(|reference| {
         reference[0] == 1
             && reference[1..=index.len()] == index
-            && reference[index.len() + 1..] == [0, 0]
+            && index
+                .len()
+                .checked_add(1)
+                .is_some_and(|start| reference.get(start..) == Some(&[0, 0][..]))
     });
     matches.next().is_some() && matches.next().is_none()
 }

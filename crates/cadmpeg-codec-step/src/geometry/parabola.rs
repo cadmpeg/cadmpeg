@@ -5,6 +5,8 @@
 //! axes. A CADIR parabola has the point `vertex + t² / (4 f) x + t y` at `t`,
 //! and its axes hold the speed of the parameter.
 
+#![cfg_attr(not(test), deny(clippy::arithmetic_side_effects))]
+
 use cadmpeg_ir::geometry::pcurve::ParabolaPcurve;
 use cadmpeg_ir::math::portable::Portable;
 use cadmpeg_ir::math::Point2;

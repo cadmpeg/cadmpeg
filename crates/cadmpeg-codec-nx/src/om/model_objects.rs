@@ -851,26 +851,26 @@ fn parse_model_spline(bytes: &[u8], length_scale: f64) -> Option<ModelSpline> {
     if bytes.get(hdr + 4) != Some(&0x04) {
         return None;
     }
-    let num_poles = usize::from(*bytes.get(hdr + 5)?).checked_sub(1)?;
-    let order = usize::from(*bytes.get(hdr + 6)?).checked_sub(1)?;
-    let form = *bytes.get(hdr + 7)?;
-    // Forms 5 (open) and 8 (periodic/closed) encode polynomial B-splines whose
-    // homogeneous weights are all 1.0.
-    if !matches!(form, 5 | 8) || order < 2 || num_poles < order {
+    let mut hat = hdr + 5;
+    let num_poles = read_list_len(bytes, &mut hat)?;
+    let order = read_list_len(bytes, &mut hat)?;
+    let form = *bytes.get(hat)?;
+    hat += 1;
+    // Forms 3 (clamped piecewise-polynomial), 5 (open), 7 (piecewise-linear),
+    // and 8 (periodic/closed) encode polynomial B-splines whose homogeneous
+    // weights are all 1.0.
+    if !matches!(form, 3 | 5 | 7 | 8) || order < 2 || num_poles < order {
         return None;
     }
     let degree = u32::try_from(order - 1).ok()?;
     let expected_knots = num_poles.checked_add(order)?;
 
-    let kp = find(bytes.get(hdr + 8..)?, &SPLINE_KNOTS_MARKER)? + hdr + 8;
+    let kp = find(bytes.get(hat..)?, &SPLINE_KNOTS_MARKER)? + hat;
     let mut at = kp + SPLINE_KNOTS_MARKER.len();
-    let raw_knot_count = usize::from(read_compact_u15(bytes, &mut at)?);
-    if raw_knot_count.checked_sub(1) != Some(expected_knots)
-        && !(raw_knot_count >= 0x100 && raw_knot_count == expected_knots)
-    {
+    let knot_count = read_list_len(bytes, &mut at)?;
+    if knot_count != expected_knots {
         return None;
     }
-    let knot_count = expected_knots;
     let mut knots = Vec::with_capacity(knot_count);
     for _ in 0..knot_count {
         knots.push(read_om_scalar(bytes, &mut at)?);
@@ -879,10 +879,8 @@ fn parse_model_spline(bytes: &[u8], length_scale: f64) -> Option<ModelSpline> {
     let pp = find(bytes.get(at..)?, &SPLINE_POLES_MARKER)? + at;
     let mut pat = pp + SPLINE_POLES_MARKER.len();
     let expected_coords = num_poles.checked_mul(4)?;
-    let raw_coord_count = usize::from(read_compact_u15(bytes, &mut pat)?);
-    if raw_coord_count.checked_sub(1) != Some(expected_coords)
-        && !(raw_coord_count >= 0x100 && raw_coord_count == expected_coords)
-    {
+    let coord_count = read_list_len(bytes, &mut pat)?;
+    if coord_count != expected_coords {
         return None;
     }
     let mut poles = Vec::with_capacity(num_poles);
