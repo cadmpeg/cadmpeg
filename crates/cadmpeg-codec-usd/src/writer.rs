@@ -2983,9 +2983,9 @@ impl<'ir> Writer<'ir, '_> {
             if let Some((start, end)) = ends {
                 let reach = records::edge_reach(&self.index, edge, crate::brep::DEFAULT_TOLERANCE);
                 let placed = crate::brep::nurbs::Nurbs {
-                    degree: usize::from(written.degree),
+                    degree: usize::try_from(written.degree).ok()?,
                     knots: written.knots.clone(),
-                    points: written.points.clone(),
+                    points: written.points.iter().map(|p| [p.x, p.y, p.z]).collect(),
                     weights: written.weights.clone(),
                 };
                 let (_, start_sq) = placed.nearest_with_distance([start.x, start.y, start.z])?;

@@ -289,10 +289,10 @@ fn faces(loops: Vec<Vec<Nurbs<2>>>, same_sense: bool) -> Result<(Vec<FaceLoops>,
     }
     let nesting = nesting(&polygons, [None; 2])
         .map_err(|_| "trim loop nesting exceeded periodic lift limits".to_owned())?;
-    let groups: Vec<(usize, Vec<usize>)> = nesting.alternating().collect();
+    let groups: Vec<(usize, &[usize])> = nesting.alternating().collect();
     let mut is_outer: Vec<Option<bool>> = vec![None; loops.len()];
-    for (outer, holes) in &groups {
-        is_outer[*outer] = Some(true);
+    for &(outer, holes) in &groups {
+        is_outer[outer] = Some(true);
         for &hole in holes {
             is_outer[hole] = Some(false);
         }
@@ -316,7 +316,7 @@ fn faces(loops: Vec<Vec<Nurbs<2>>>, same_sense: bool) -> Result<(Vec<FaceLoops>,
         .into_iter()
         .map(|(outer, holes)| {
             std::iter::once(outer)
-                .chain(holes)
+                .chain(holes.iter().copied())
                 .map(|loop_| oriented[loop_].clone())
                 .collect()
         })

@@ -84,6 +84,14 @@ fn orthonormal(frame: &Frame, scale: f64) -> Result<(Point3, Vector3, Vector3), 
     Ok((Point3::new(x, y, z), *axis.as_raw(), *reference.as_raw()))
 }
 
+fn is_periodic_conic(brep: &Brep, curve: Reference) -> bool {
+    matches!(curve, (Catalog::Analytic, index)
+    if matches!(
+        brep.analytic_curves.get(index).map(|curve| curve.kind),
+        Some(CurveKind::Circle | CurveKind::Ellipse)
+    ))
+}
+
 fn chart(brep: &Brep, surface: Reference, scale: f64) -> [f64; 2] {
     brep_scale::chart_units(brep, surface).map(|unit| unit.scale(scale, brep.angle_scale))
 }

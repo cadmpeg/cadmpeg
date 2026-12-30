@@ -2157,7 +2157,9 @@ impl AffineSpan {
         let weight = control[3];
         let partial_weight = near[3];
         let wide = high - low;
-        if !(isoline.holds_weight(weight)
+        if !(weight.is_finite()
+            && weight != 0.0
+            && weight.abs() >= isoline.weight_floor
             && partial_weight.is_finite()
             && wide.is_finite()
             && wide > 0.0)
