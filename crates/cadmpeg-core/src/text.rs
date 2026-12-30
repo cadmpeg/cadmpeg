@@ -47,10 +47,10 @@ pub fn windows_1252_defined(byte: u8) -> Option<char> {
         Some('ž'),
         Some('Ÿ'),
     ];
-    match byte {
-        0x80..=0x9f => HIGH[usize::from(byte - 0x80)],
-        _ => Some(char::from(byte)),
-    }
+    byte.checked_sub(0x80)
+        .and_then(|index| HIGH.get(usize::from(index)))
+        .copied()
+        .unwrap_or_else(|| Some(char::from(byte)))
 }
 
 /// Writes each item with `write_item`, with `separator` between items.
