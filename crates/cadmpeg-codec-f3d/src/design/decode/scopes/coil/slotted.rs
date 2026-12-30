@@ -1,5 +1,6 @@
 // SPDX-License-Identifier: Apache-2.0
 //! Coil scopes whose driving dimensions occupy nullable reference slots.
+#![cfg_attr(not(test), deny(clippy::arithmetic_side_effects))]
 
 use super::super::shared_frames::extrude_operation_at;
 use super::CoilDiscriminators;

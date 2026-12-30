@@ -9,6 +9,8 @@
 //! are scaled by `10.0` before optional rigid placement and merge into the
 //! document IR.
 
+#![cfg_attr(not(test), deny(clippy::arithmetic_side_effects))]
+
 use std::collections::BTreeMap;
 
 use cadmpeg_core::decode::{DecodeContext, View};
@@ -61,6 +63,8 @@ use crate::loss::VwxLossCode;
 const SLOT_COUNT: usize = 14;
 /// Byte width of each `(u16 section_id, u32 offset)` slot entry.
 const SLOT_ENTRY_BYTES: usize = 6;
+/// Byte width of the slot table body.
+const SLOT_TABLE_LEN: usize = SLOT_COUNT * SLOT_ENTRY_BYTES;
 /// Header preceding the slot table: `(u16 slot_header, u32 total_size)`.
 const SLOT_PREFIX_BYTES: usize = 6;
 /// Unused slot marker.
@@ -77,11 +81,10 @@ pub(crate) const VWX_XT_UNIT_SCALE: f64 = 10.0;
 /// payload: `0x4e` for format versions `< 203`, `0x56` for `203..210`, and
 /// `0x60` for `210..=232`.
 pub(crate) fn extract_section_19(raw: &[u8], tbl_offset: usize) -> Option<&[u8]> {
-    let table_len = SLOT_COUNT * SLOT_ENTRY_BYTES;
-    if tbl_offset < SLOT_PREFIX_BYTES || raw.len() < tbl_offset.checked_add(table_len)? {
+    if tbl_offset < SLOT_PREFIX_BYTES || raw.len() < tbl_offset.checked_add(SLOT_TABLE_LEN)? {
         return None;
     }
-    let total_size = usize::try_from(View::u32_le_at(raw, tbl_offset - 4)?).ok()?;
+    let total_size = usize::try_from(View::u32_le_at(raw, tbl_offset.checked_sub(4)?)?).ok()?;
     let end_limit = tbl_offset.checked_add(total_size)?;
     if end_limit > raw.len() {
         return None;
@@ -90,22 +93,22 @@ pub(crate) fn extract_section_19(raw: &[u8], tbl_offset: usize) -> Option<&[u8]>
     let mut active: [(u16, usize); SLOT_COUNT] = [(UNUSED_SLOT, 0); SLOT_COUNT];
     let mut active_len = 0_usize;
     for slot_idx in 0..SLOT_COUNT {
-        let entry_off = tbl_offset + slot_idx * SLOT_ENTRY_BYTES;
+        let entry_off = tbl_offset.checked_add(slot_idx.checked_mul(SLOT_ENTRY_BYTES)?)?;
         let sec = View::u16_le_at(raw, entry_off)?;
-        let rel = usize::try_from(View::u32_le_at(raw, entry_off + 2)?).ok()?;
+        let rel = usize::try_from(View::u32_le_at(raw, entry_off.checked_add(2)?)?).ok()?;
         if sec != UNUSED_SLOT {
-            active[active_len] = (sec, rel);
-            active_len += 1;
+            *active.get_mut(active_len)? = (sec, rel);
+            active_len = active_len.checked_add(1)?;
         }
     }
 
-    for i in 0..active_len {
-        let (sec, rel) = active[i];
+    let active_slots = active.get(..active_len)?;
+    for &(sec, rel) in active_slots {
         if sec != SECTION_PARASOLID {
             continue;
         }
         let start = tbl_offset.checked_add(rel)?;
-        let next_rel = active[..active_len]
+        let next_rel = active_slots
             .iter()
             .map(|&(_, r)| r)
             .filter(|&r| r > rel)
@@ -115,7 +118,7 @@ pub(crate) fn extract_section_19(raw: &[u8], tbl_offset: usize) -> Option<&[u8]>
             None => end_limit,
         };
         if start <= end && end <= end_limit {
-            return Some(&raw[start..end]);
+            return raw.get(start..end);
         }
         return None;
     }

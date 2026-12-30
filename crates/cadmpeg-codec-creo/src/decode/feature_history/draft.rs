@@ -1,5 +1,6 @@
 // SPDX-License-Identifier: Apache-2.0
 //! Schema, thicken, datum, and sweep-admission feature definitions.
+#![cfg_attr(not(test), deny(clippy::arithmetic_side_effects))]
 
 use super::super::holes::counterbore::{
     counterbore_axis_placement, counterbore_dimensions, counterbore_directed_placement,
@@ -41,13 +42,14 @@ use crate::decode::analytic::planes::{
 };
 use crate::decode::feature_record::FeatureRecord;
 use crate::decode::operation::{
-    Chamfer, CoordinateFrame, Edges, Effect, Extrude, Faces, Hole, HoleForm, HolePlacement,
-    Operation, PlaneFrame, Profile, Revolve, Round, SweepTravel, Thicken,
+    Chamfer, CoordinateFrame, Edges, Effect, Extrude, Faces, Hole, HoleExtent, HoleForm,
+    HolePlacement, Operation, PlaneFrame, Profile, Revolve, Round, SweepTravel, Thicken,
 };
 use crate::decode::sketch_transfer::recipe::{
     feature_recipe, feature_recipe_effect, feature_section_sweep_semantics_conflict,
     FeatureSchemaClasses,
 };
+use crate::feature::dimensions::{chamfer_size, RoundDimensionRadius};
 use crate::feature::schema::SchemaClass;
 use crate::uniqueness::exactly_one;
 use crate::vecmath::{local_system_lanes, normalize};
@@ -535,42 +537,72 @@ pub(in super::super) fn schema_operation(
             .or_else(|| drilled_dimensions.and_then(|(diameter, _, _)| Length::new(diameter)))
             .or_else(|| stepped_dimensions.and_then(|(diameter, _, _)| Length::new(diameter)))
             .and_then(|diameter| PositiveLength::try_from(diameter).ok());
-        return Ok(Operation::Hole(
-            crate::decode::holes::stored::with_stored_placement(
-                scan,
-                source_carriers,
-                feature_id,
-                Hole {
-                    entry,
-                    placements,
-                    direction_from_axis,
-                    form,
-                    diameter,
-                    depth: depth.or_else(|| {
-                        drilled_dimensions.and_then(|(_, _, depth)| NonZeroLength::new(depth))
-                    }),
-                    flat_bottom,
-                },
-            ),
-        ));
+        let mut hole_rows = scan
+            .features
+            .rows
+            .iter()
+            .filter(|row| {
+                row.feature_id == feature_id && row.root_schema_class == Some(SchemaClass::Hole)
+            })
+            .peekable();
+        let extent = if hole_rows.peek().is_some()
+            && hole_rows.all(crate::feature::rows::FeatureRow::hole_through_all)
+        {
+            HoleExtent::ThroughAll
+        } else if (depth.is_some() && drilled_dimensions.is_none())
+            || (drilled_dimensions.is_some() && boundary_drilled.is_some())
+        {
+            HoleExtent::Measured
+        } else {
+            HoleExtent::Stored
+        };
+        let mut hole = crate::decode::holes::stored::with_stored_placement(
+            scan,
+            source_carriers,
+            feature_id,
+            Hole {
+                entry,
+                placements,
+                direction_from_axis,
+                form,
+                diameter,
+                depth: depth.or_else(|| {
+                    drilled_dimensions.and_then(|(_, _, depth)| NonZeroLength::new(depth))
+                }),
+                extent,
+                flat_bottom,
+            },
+        );
+        if counterbore && hole.extent != HoleExtent::ThroughAll {
+            if let Some(length) = hole.depth.and_then(|measured| {
+                crate::decode::holes::counterbore::section::length(scan, feature_id, measured)
+            }) {
+                hole.depth = Some(length);
+                hole.extent = HoleExtent::SectionLength;
+            }
+        }
+        return Ok(Operation::Hole(hole));
     }
     if schema_class == Some(SchemaClass::Round) {
         return Ok(Operation::Round(Round {
-            edges: feature_edge_selection(scan, ir, feature_id)?.unwrap_or(Edges::Unread),
+            edges: feature_edge_selection(scan, ir, feature_id, schema_class)?
+                .unwrap_or(Edges::Unread),
             radius: round_constant_radius(ctx, scan, ir, source_carriers, feature_id)?
                 .and_then(PositiveLength::new),
         }));
     }
     if schema_class == Some(SchemaClass::Chamfer) {
-        let measured = chamfer_constant_distance(scan, ir, source_carriers, feature_id)?
-            .and_then(PositiveLength::new);
-        let (distance, distance_from_dimension) = chamfer_setback(measured, || {
-            crate::feature::dimensions::chamfer_distance(&scan.features.dimensions, feature_id)
-                .and_then(|distance| PositiveLength::new(distance.get()))
-        });
+        let distance = match chamfer_size(&scan.features.dimensions, feature_id) {
+            RoundDimensionRadius::Constant(distance) => Some(distance.get()),
+            RoundDimensionRadius::Ambiguous => None,
+            RoundDimensionRadius::NotPresent => {
+                chamfer_constant_distance(scan, ir, source_carriers, feature_id)?
+            }
+        }
+        .and_then(PositiveLength::new);
         return Ok(Operation::Chamfer(Chamfer {
-            edges: feature_edge_selection(scan, ir, feature_id)?.unwrap_or(Edges::Unread),
-            distance_from_dimension,
+            edges: feature_edge_selection(scan, ir, feature_id, schema_class)?
+                .unwrap_or(Edges::Unread),
             distance,
         }));
     }
@@ -783,6 +815,11 @@ pub(in super::super) fn schema_operation(
             return Ok(definition);
         }
     }
+    if let Some(operation) = schema_class.and_then(|class| {
+        super::class_steps::operation(scan, ir, source_carriers, feature_id, class.code())
+    }) {
+        return Ok(operation);
+    }
     Ok(Operation::Native {
         kind: kind.to_owned(),
     })
@@ -938,20 +975,6 @@ pub(in super::super) fn feature_is_sheet_extrusion_with(
         && feature_reference_name(scan, feature_id)
             .and_then(|name| std::str::from_utf8(name).ok())
             .is_some_and(|name| numbered_feature_name_has_family(name, "Extrude"))
-}
-
-fn chamfer_setback(
-    measured: Option<PositiveLength>,
-    stated: impl FnOnce() -> Option<PositiveLength>,
-) -> (Option<PositiveLength>, bool) {
-    match measured {
-        Some(distance) => (Some(distance), false),
-        None => {
-            let stated = stated();
-            let from_dimension = stated.is_some();
-            (stated, from_dimension)
-        }
-    }
 }
 
 pub(in super::super) fn feature_allows_linear_extrusion_with(

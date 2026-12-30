@@ -1,9 +1,12 @@
 // SPDX-License-Identifier: Apache-2.0
 //! Display points of an edge from the mesh boundary that its faces share.
 
+#![cfg_attr(not(test), deny(clippy::arithmetic_side_effects))]
+
 use std::collections::{HashMap, HashSet};
 
 use cadmpeg_core::decode::{index_from_u32, WorkBudget};
+use cadmpeg_core::CodecError;
 use cadmpeg_ir::document::CadIr;
 use cadmpeg_ir::ids::FaceId;
 use cadmpeg_ir::math::Point3;
@@ -31,8 +34,14 @@ pub(super) struct Outlines {
     budget: WorkBudget,
 }
 
+fn trace_budget(items: usize) -> Result<usize, CodecError> {
+    items
+        .checked_mul(MAX_TRACE_STEPS_PER_ITEM)
+        .ok_or_else(|| CodecError::malformed("CATIA edge trace work budget overflow"))
+}
+
 impl Outlines {
-    pub(super) fn new(ir: &CadIr) -> Self {
+    pub(super) fn new(ir: &CadIr) -> Result<Self, CodecError> {
         let mut welded = Welded::default();
         let mut faces = HashMap::new();
         let mut neighbors = HashMap::<u32, Vec<u32>>::new();
@@ -44,7 +53,11 @@ impl Outlines {
                 .into_iter()
                 .map(|point| welded.vertex(point.get()))
                 .collect::<Vec<_>>();
-            items += index_of.len() + mesh.feature_edges().len() + mesh.triangle_count();
+            items = items
+                .checked_add(index_of.len())
+                .and_then(|n| n.checked_add(mesh.feature_edges().len()))
+                .and_then(|n| n.checked_add(mesh.triangle_count()))
+                .ok_or_else(|| CodecError::malformed("CATIA edge trace item count overflow"))?;
             for segment in mesh.feature_edges() {
                 let [Some(a), Some(b)] =
                     segment.map(|end| index_of.get(index_from_u32(end)).copied().flatten())
@@ -80,13 +93,13 @@ impl Outlines {
             .iter()
             .filter_map(|point| welded.find(point.position().get()))
             .collect();
-        Self {
+        Ok(Self {
             points: welded.into_index(),
             faces,
             corners,
             neighbors,
-            budget: WorkBudget::new(items.checked_mul(MAX_TRACE_STEPS_PER_ITEM).unwrap_or(items)),
-        }
+            budget: WorkBudget::new(trace_budget(items)?),
+        })
     }
 
     pub(super) fn exhausted(&self) -> bool {
@@ -148,7 +161,11 @@ impl Outlines {
         let mut interior = Vec::new();
         let (mut before, mut at) = (start, first);
         for _ in 0..=self.neighbors.len() {
-            if !self.budget.charge_by(1 + stops.len()) {
+            let Some(cost) = stops.len().checked_add(1) else {
+                self.budget.exhaust();
+                return None;
+            };
+            if !self.budget.charge_by(cost) {
                 return None;
             }
             if stops.contains(&at) {
@@ -176,7 +193,11 @@ impl Outlines {
         let mut interior = Vec::new();
         let mut at = start;
         for next in walk {
-            if !self.budget.charge_by(1 + stops.len()) {
+            let Some(cost) = stops.len().checked_add(1) else {
+                self.budget.exhaust();
+                return None;
+            };
+            if !self.budget.charge_by(cost) {
                 return None;
             }
             if other.is_some_and(|other| !other.joins(at, next)) {
@@ -192,5 +213,16 @@ impl Outlines {
             at = next;
         }
         None
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::{trace_budget, MAX_TRACE_STEPS_PER_ITEM};
+
+    #[test]
+    fn trace_budget_rejects_overflow_instead_of_clamping() {
+        assert_eq!(trace_budget(3).expect("fits"), 3 * MAX_TRACE_STEPS_PER_ITEM);
+        assert!(trace_budget(usize::MAX / MAX_TRACE_STEPS_PER_ITEM + 1).is_err());
     }
 }

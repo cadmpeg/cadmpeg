@@ -1,5 +1,6 @@
 // SPDX-License-Identifier: Apache-2.0
 //! The typed values and the text of a property set.
+#![cfg_attr(not(test), deny(clippy::arithmetic_side_effects))]
 
 use std::borrow::Cow;
 
@@ -338,7 +339,12 @@ impl<'a> StoredText<'a> {
     /// state them.
     #[must_use]
     pub fn decoded_bound(&self) -> Option<u64> {
-        let units = u64_from_index(self.view.window().len() / unit_width(self.code_page));
+        let units = u64_from_index(
+            self.view
+                .window()
+                .len()
+                .checked_div(unit_width(self.code_page))?,
+        );
         units.checked_mul(if self.code_page == 65001 { 1 } else { 3 })
     }
 

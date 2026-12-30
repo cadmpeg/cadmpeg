@@ -1,5 +1,6 @@
 // SPDX-License-Identifier: Apache-2.0
 //! Independent counted reference runs in whole-body serialization tails.
+#![cfg_attr(not(test), deny(clippy::arithmetic_side_effects))]
 
 use serde::{Deserialize, Serialize};
 

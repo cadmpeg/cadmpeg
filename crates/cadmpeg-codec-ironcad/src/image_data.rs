@@ -1,6 +1,8 @@
 // SPDX-License-Identifier: Apache-2.0
 //! The `Image Data` stream (`ironcad.md` §1.6).
 
+#![cfg_attr(not(test), deny(clippy::arithmetic_side_effects))]
+
 use cadmpeg_container::compound::CompoundSnapshot;
 use cadmpeg_core::decode::{u64_from_index, DecodeContext, View};
 use cadmpeg_core::CodecError;
@@ -212,7 +214,8 @@ pub(crate) fn parse(payload: View<'_>) -> Result<Vec<RawImage<'_>>, ImageDataErr
 
 fn bmp_row_stride(width: u32) -> Option<usize> {
     let raw = usize::try_from(width).ok()?.checked_mul(3)?;
-    raw.checked_add(3).map(|padded| (padded / 4) * 4)
+    raw.checked_add(3)
+        .and_then(|padded| (padded / 4).checked_mul(4))
 }
 
 fn bmp_size(width: u32, height: u32) -> Option<usize> {
@@ -260,15 +263,20 @@ fn encode_bmp24(
     out[28..30].copy_from_slice(&24_u16.to_le_bytes());
     out[34..38].copy_from_slice(&image_size_u32.to_le_bytes());
 
-    for dst_row in 0..height_usize {
-        let src_row = height_usize - 1 - dst_row;
-        let src = &rgb_top_down[src_row * src_stride..(src_row + 1) * src_stride];
-        let dst = &mut out
-            [BMP_HEADER_LEN + dst_row * stride..BMP_HEADER_LEN + dst_row * stride + src_stride];
-        for px in 0..width_usize {
-            dst[px * 3] = src[px * 3 + 2];
-            dst[px * 3 + 1] = src[px * 3 + 1];
-            dst[px * 3 + 2] = src[px * 3];
+    let dst_rows = out
+        .get_mut(BMP_HEADER_LEN..)
+        .ok_or_else(|| CodecError::Malformed("image bitmap buffer shorter than header".into()))?
+        .chunks_exact_mut(stride);
+    for (src, dst) in rgb_top_down
+        .chunks_exact(src_stride)
+        .rev()
+        .zip(dst_rows)
+        .take(height_usize)
+    {
+        for (spx, dpx) in src.chunks_exact(3).zip(dst.chunks_exact_mut(3)) {
+            dpx[0] = spx[2];
+            dpx[1] = spx[1];
+            dpx[2] = spx[0];
         }
     }
     Ok(out)

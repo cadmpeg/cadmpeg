@@ -36,6 +36,7 @@ fn hole(placements: Vec<HolePlacement>) -> Hole {
         diameter: None,
         depth: NonZeroLength::new(10.),
         flat_bottom: true,
+        extent: crate::decode::operation::HoleExtent::Stored,
     }
 }
 
@@ -47,6 +48,7 @@ fn feat_defs_places_a_hole_without_a_geometric_position_and_keeps_its_depth() {
     assert_eq!(found.placements, vec![directed([0.; 3], [0., 0., 1.])]);
     assert!(!found.direction_from_axis);
     assert_eq!(found.depth, before.depth);
+    assert_eq!(found.depth_loss(), None);
     assert_eq!(found.entry, before.entry);
 }
 
@@ -91,6 +93,10 @@ fn feat_defs_start_before_the_bore_measures_the_depth_to_its_far_end() {
             Some(CreoLossCode::FeatureHoleStartOperandsUnread)
         );
         assert_eq!(found.depth, NonZeroLength::new(12.));
+        assert_eq!(
+            found.depth_loss(),
+            Some(CreoLossCode::FeatureHoleDepthComputed)
+        );
         assert_eq!(found.entry, None);
     }
 }
@@ -101,6 +107,7 @@ fn feat_defs_agreement_keeps_the_supported_depth_and_entry_face() {
     let before = found.clone();
     assert_eq!(apply(&mut found, &stored()), None);
     assert_eq!(found.depth, before.depth);
+    assert_eq!(found.depth_loss(), None);
     assert_eq!(found.entry, before.entry);
     assert!(!found.direction_from_axis);
     // The bore lies behind the start, so no depth is left along the stored sense.
@@ -203,4 +210,20 @@ fn a_changed_start_keeps_the_dimensions_of_the_counterbore() {
     let form = found.form;
     apply(&mut found, &stored());
     assert_eq!(found.form, form);
+}
+
+#[test]
+fn a_through_all_extent_survives_a_numeric_start_adjustment_without_a_depth_note() {
+    let mut found = hole(vec![directed([0., 0., 2.], [0., 0., 1.])]);
+    found.extent = crate::decode::operation::HoleExtent::ThroughAll;
+    assert_eq!(
+        apply(&mut found, &stored()),
+        Some(CreoLossCode::FeatureHoleStartOperandsUnread)
+    );
+    assert_eq!(found.depth, NonZeroLength::new(12.));
+    assert_eq!(
+        found.extent,
+        crate::decode::operation::HoleExtent::ThroughAll
+    );
+    assert_eq!(found.depth_loss(), None);
 }

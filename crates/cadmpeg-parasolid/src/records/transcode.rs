@@ -8,6 +8,8 @@
 //! writes each value in the neutral-binary encoding, so that one node reader
 //! serves every form.
 
+#![cfg_attr(not(test), deny(clippy::arithmetic_side_effects))]
+
 use std::collections::btree_map::Entry;
 use std::collections::BTreeMap;
 
@@ -388,7 +390,9 @@ impl<'s, S: Encoding> Walk<'s, S> {
             let count = self.byte()?;
             let plan = read_edit_program(self, header.version, kind, count)?;
             if plan.as_ref().is_some_and(|plan| plan.custom_name.is_some()) {
-                self.new_types += 1;
+                self.new_types = self.new_types.checked_add(1).ok_or_else(|| {
+                    CodecError::Malformed("Parasolid custom type count overflow".into())
+                })?;
             }
             plan
         } else {

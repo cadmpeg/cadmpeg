@@ -1,6 +1,8 @@
 // SPDX-License-Identifier: Apache-2.0
 //! Bentley `MicroStation` DGN V8 (OLE2/CFB) detection, inspection, metadata, and preview reader.
 
+#![cfg_attr(not(test), deny(clippy::arithmetic_side_effects))]
+
 use std::collections::BTreeMap;
 
 use cadmpeg_container::compound::{
@@ -298,41 +300,44 @@ struct ModelTextFields {
 fn parse_model_text_fields(buf: &[u8]) -> ModelTextFields {
     let mut fields = ModelTextFields::default();
     let mut offset = 0usize;
-    while offset + 12 <= buf.len() {
-        let is_marker = View::u16_le_at(buf, offset + 2) == Some(MODEL_TEXT_MARKER);
+    while let Some(header_end) = offset.checked_add(12).filter(|&end| end <= buf.len()) {
+        let Some(hdr) = buf.get(offset..header_end) else {
+            break;
+        };
+        let is_marker = View::u16_le_at(hdr, 2) == Some(MODEL_TEXT_MARKER);
         if !is_marker {
-            offset += 1;
+            let Some(next) = offset.checked_add(1) else {
+                break;
+            };
+            offset = next;
             continue;
         }
-        let Some(field_id) = View::u32_le_at(buf, offset + 4) else {
+        let Some(field_id) = View::u32_le_at(hdr, 4) else {
             break;
         };
-        let Some(value_len) =
-            View::u32_le_at(buf, offset + 8).and_then(|v| usize::try_from(v).ok())
-        else {
+        let Some(value_len) = View::u32_le_at(hdr, 8).and_then(|v| usize::try_from(v).ok()) else {
             break;
         };
-        let Some(val_start) = offset.checked_add(12) else {
+        let Some(next_step) = offset.checked_add(4) else {
             break;
         };
-        let Some(val_end) = val_start.checked_add(value_len) else {
-            offset += 4;
+        let Some(val_end) = header_end.checked_add(value_len) else {
+            offset = next_step;
             continue;
         };
         if val_end > buf.len() || value_len < 2 {
-            offset += 4;
+            offset = next_step;
             continue;
         }
-        let Some(raw) = buf.get(val_start..val_end) else {
+        let Some(raw) = buf.get(header_end..val_end) else {
             break;
         };
-        if raw.get(..2) != Some(&MODEL_TEXT_PREFIX) {
-            offset += 4;
+        let Some(utf16_bytes) = raw.strip_prefix(&MODEL_TEXT_PREFIX) else {
+            offset = next_step;
             continue;
-        }
-        let utf16_bytes = &raw[2..];
+        };
         if !utf16_bytes.len().is_multiple_of(2) {
-            offset += 4;
+            offset = next_step;
             continue;
         }
         let text = utf16le_lossy(utf16_bytes)
@@ -385,7 +390,13 @@ pub(crate) fn read_models(
             )));
             break;
         }
-        model_count += 1;
+        let Some(next_model_count) = model_count.checked_add(1) else {
+            losses.push(
+                DgnLossCode::BodyScanCapped.note("V8 model header scan hit counter overflow"),
+            );
+            break;
+        };
+        model_count = next_model_count;
         match read_bounded_stream(ctx, snapshot, stream, MAX_MODEL_HEADER_BYTES)? {
             Ok(view) => match inflate_dgn_stream(ctx, view, 0)? {
                 Ok(buf) => {
@@ -711,50 +722,143 @@ pub(crate) fn insert_attr(
     }
 }
 
+#[derive(Debug, PartialEq, Eq)]
+struct PendingStreamTotals {
+    element_streams: Option<usize>,
+    element_bytes: Option<u64>,
+    table_streams: Option<usize>,
+    table_bytes: Option<u64>,
+}
+
+impl PendingStreamTotals {
+    fn new() -> Self {
+        Self {
+            element_streams: Some(0),
+            element_bytes: Some(0),
+            table_streams: Some(0),
+            table_bytes: Some(0),
+        }
+    }
+
+    fn record(&mut self, path: &str, size: u64) {
+        if path.starts_with(DGN_MD_PREFIX) && (path.contains("/Dgn^G/") || path.contains("/Dgn^C/"))
+        {
+            self.element_streams = self.element_streams.and_then(|n| n.checked_add(1));
+            self.element_bytes = self.element_bytes.and_then(|b| b.checked_add(size));
+        } else if path.starts_with(DGN_NM_PREFIX) || path == DGN_S {
+            self.table_streams = self.table_streams.and_then(|n| n.checked_add(1));
+            self.table_bytes = self.table_bytes.and_then(|b| b.checked_add(size));
+        }
+    }
+}
+
+fn apply_pending_stream_totals(
+    totals: &PendingStreamTotals,
+    attributes: &mut BTreeMap<NonBlankString, String>,
+    losses: &mut Vec<LossNote>,
+) {
+    match totals.element_streams {
+        Some(0) => {}
+        Some(element_streams) => {
+            insert_attr(
+                attributes,
+                cadmpeg_core::nonblank_const!("dgn.v8.element_stream_count"),
+                element_streams.to_string(),
+            );
+            let bytes_label = match totals.element_bytes {
+                Some(bytes) => format!("{bytes} bytes"),
+                None => "byte total overflowed u64".to_owned(),
+            };
+            losses.push(DgnLossCode::ElementsPending.note(format!(
+                "{element_streams} V8 model element stream(s) ({bytes_label}) are not decoded"
+            )));
+        }
+        None => {
+            losses.push(
+                DgnLossCode::ElementsPending
+                    .note("V8 model element streams (count overflowed usize) are not decoded"),
+            );
+        }
+    }
+    match totals.table_streams {
+        Some(0) => {}
+        Some(table_streams) => {
+            insert_attr(
+                attributes,
+                cadmpeg_core::nonblank_const!("dgn.v8.table_stream_count"),
+                table_streams.to_string(),
+            );
+            let bytes_label = match totals.table_bytes {
+                Some(bytes) => format!("{bytes} bytes"),
+                None => "byte total overflowed u64".to_owned(),
+            };
+            losses.push(DgnLossCode::ModelMetadataPending.note(format!(
+                "{table_streams} V8 non-model/session stream(s) ({bytes_label}) are not decoded"
+            )));
+        }
+        None => {
+            losses.push(
+                DgnLossCode::ModelMetadataPending
+                    .note("V8 non-model/session streams (count overflowed usize) are not decoded"),
+            );
+        }
+    }
+}
+
 pub(crate) fn record_pending_streams(
     snapshot: &CompoundSnapshot<'_>,
     attributes: &mut BTreeMap<NonBlankString, String>,
     losses: &mut Vec<LossNote>,
 ) {
-    let mut element_streams = 0usize;
-    let mut element_bytes = 0u64;
-    let mut table_streams = 0usize;
-    let mut table_bytes = 0u64;
-
+    let mut totals = PendingStreamTotals::new();
     for entry in snapshot.entries() {
         let CompoundEntry::Stream(stream) = entry else {
             continue;
         };
-        let path = stream.path();
-        let size = stream.logical_size();
-        if path.starts_with(DGN_MD_PREFIX) && (path.contains("/Dgn^G/") || path.contains("/Dgn^C/"))
-        {
-            element_streams = element_streams.checked_add(1).unwrap_or(element_streams);
-            element_bytes = element_bytes.checked_add(size).unwrap_or(element_bytes);
-        } else if path.starts_with(DGN_NM_PREFIX) || path == DGN_S {
-            table_streams = table_streams.checked_add(1).unwrap_or(table_streams);
-            table_bytes = table_bytes.checked_add(size).unwrap_or(table_bytes);
-        }
+        totals.record(stream.path(), stream.logical_size());
     }
+    apply_pending_stream_totals(&totals, attributes, losses);
+}
 
-    if element_streams > 0 {
-        insert_attr(
-            attributes,
-            cadmpeg_core::nonblank_const!("dgn.v8.element_stream_count"),
-            element_streams.to_string(),
+#[cfg(test)]
+mod tests {
+    use std::collections::BTreeMap;
+
+    use super::{apply_pending_stream_totals, PendingStreamTotals};
+
+    #[test]
+    fn pending_stream_byte_totals_report_u64_overflow_instead_of_clamping() {
+        let mut totals = PendingStreamTotals::new();
+        totals.record("Dgn-Md/0/Dgn^G/a", u64::MAX - 5);
+        totals.record("Dgn-Md/0/Dgn^G/b", 10);
+        totals.record("Dgn^Nm/table-a", u64::MAX);
+        totals.record("Dgn~S", 1);
+
+        assert_eq!(totals.element_streams, Some(2));
+        assert_eq!(totals.element_bytes, None);
+        assert_eq!(totals.table_streams, Some(2));
+        assert_eq!(totals.table_bytes, None);
+
+        let mut attrs = BTreeMap::new();
+        let mut losses = Vec::new();
+        apply_pending_stream_totals(&totals, &mut attrs, &mut losses);
+
+        assert_eq!(losses.len(), 2);
+        assert!(losses[0].message.contains("byte total overflowed u64"));
+        assert!(losses[1].message.contains("byte total overflowed u64"));
+        assert_eq!(
+            attrs
+                .get(&cadmpeg_core::nonblank_const!(
+                    "dgn.v8.element_stream_count"
+                ))
+                .map(String::as_str),
+            Some("2")
         );
-        losses.push(DgnLossCode::ElementsPending.note(format!(
-            "{element_streams} V8 model element stream(s) ({element_bytes} bytes) are not decoded"
-        )));
-    }
-    if table_streams > 0 {
-        insert_attr(
-            attributes,
-            cadmpeg_core::nonblank_const!("dgn.v8.table_stream_count"),
-            table_streams.to_string(),
+        assert_eq!(
+            attrs
+                .get(&cadmpeg_core::nonblank_const!("dgn.v8.table_stream_count"))
+                .map(String::as_str),
+            Some("2")
         );
-        losses.push(DgnLossCode::ModelMetadataPending.note(format!(
-            "{table_streams} V8 non-model/session stream(s) ({table_bytes} bytes) are not decoded"
-        )));
     }
 }

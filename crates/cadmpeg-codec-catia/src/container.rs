@@ -10,6 +10,7 @@
 //! stream, and records the structural census used to select a
 //! [`crate::variant::Variant`]. [`summarize`] converts the scan into the
 //! container view returned by codec inspection.
+#![cfg_attr(not(test), deny(clippy::arithmetic_side_effects))]
 
 pub(crate) mod body_selection;
 pub(crate) mod scene_tree;
@@ -31,7 +32,6 @@ use crate::layout::extent_struct as extent;
 use crate::layout::fbb_face_row as fbb_row;
 use crate::layout::outer_header as outer_hdr;
 use crate::layout::stream_descriptor_header as stream_desc;
-use crate::wire::bytes::parse_count;
 use crate::wire::records::{
     LogicalExtents, SourceExtent, VERTEX_ROW, VERTEX_ROW_BYTES, VERTEX_TABLE,
 };
@@ -151,14 +151,20 @@ pub(crate) fn finjpl_segments(body: &BodyExtent<'_>) -> Vec<FinjplSegment> {
     }
 
     let positions = memchr::memmem::find_iter(&data[body_start..end], FINJPL_MARKER)
-        .map(|relative| body_start + relative)
+        .filter_map(|relative| body_start.checked_add(relative))
         .collect::<Vec<_>>();
     let mut segments = Vec::new();
     for (index, &pos) in positions.iter().enumerate() {
-        let Some(type_word) = View::u32_be_at(data, pos + FINJPL_MARKER.len()) else {
+        let Some(type_offset) = pos.checked_add(FINJPL_MARKER.len()) else {
             continue;
         };
-        let segment_end = positions.get(index + 1).copied().unwrap_or(end);
+        let Some(type_word) = View::u32_be_at(data, type_offset) else {
+            continue;
+        };
+        let segment_end = index
+            .checked_add(1)
+            .and_then(|next| positions.get(next).copied())
+            .unwrap_or(end);
         let name = finjpl_primary_name(data, pos, segment_end);
         segments.push(FinjplSegment {
             range: pos..segment_end,
@@ -170,10 +176,11 @@ pub(crate) fn finjpl_segments(body: &BodyExtent<'_>) -> Vec<FinjplSegment> {
 }
 
 fn finjpl_primary_name(data: &[u8], pos: usize, end: usize) -> Option<String> {
-    let length = View::u32_be_at(data, pos + 12).and_then(|value| usize::try_from(value).ok())?;
+    let length = View::u32_be_at(data, pos.checked_add(12)?)
+        .and_then(|value| usize::try_from(value).ok())?;
     let start = pos.checked_add(17)?;
     let name_end = start.checked_add(length)?;
-    if data.get(pos + 16) != Some(&0) || name_end > end {
+    if data.get(pos.checked_add(16)?) != Some(&0) || name_end > end {
         return None;
     }
     let value = data.get(start..name_end)?;
@@ -307,10 +314,12 @@ fn storage_properties_in_segments(data: &[u8], segments: &[FinjplSegment]) -> St
         for relative in finder.find_iter(bytes) {
             match parse_storage_property(bytes, relative) {
                 Some(StorageProperty::External { offset, target }) => {
-                    external_references.push(ExternalReference {
-                        offset: offset + segment.range.start,
-                        target,
-                    });
+                    if let Some(full_offset) = offset.checked_add(segment.range.start) {
+                        external_references.push(ExternalReference {
+                            offset: full_offset,
+                            target,
+                        });
+                    }
                 }
                 Some(StorageProperty::Identity { name }) => identities.push(name),
                 None => {}
@@ -331,22 +340,26 @@ fn storage_properties_in_segments(data: &[u8], segments: &[FinjplSegment]) -> St
 fn parse_storage_property(data: &[u8], start: usize) -> Option<StorageProperty> {
     let mut at = start;
     (length_prefixed_ascii(data, &mut at)? == "CATStorageProperty").then_some(())?;
-    (data.get(at..at + 6) == Some(&[0x80, 0x01, 0, 0, 0, 0])).then_some(())?;
-    at += 6;
-    (data.get(at..at + 9) == Some(&[0x22, 0x0c, 0, 0, 0, 0x34, 0x01, 0x01, 0x00])).then_some(())?;
-    at += 9;
+    let next = at.checked_add(6)?;
+    (data.get(at..next) == Some(&[0x80, 0x01, 0, 0, 0, 0])).then_some(())?;
+    at = next;
+    let next = at.checked_add(9)?;
+    (data.get(at..next) == Some(&[0x22, 0x0c, 0, 0, 0, 0x34, 0x01, 0x01, 0x00])).then_some(())?;
+    at = next;
     (length_prefixed_ascii(data, &mut at)? == "CATUnicodeString").then_some(())?;
-    (data.get(at..at + 6) == Some(&[0xa0, 0x02, 0, 0, 0, 0])).then_some(())?;
-    at += 6;
+    let next = at.checked_add(6)?;
+    (data.get(at..next) == Some(&[0xa0, 0x02, 0, 0, 0, 0])).then_some(())?;
+    at = next;
     (length_prefixed_ascii(data, &mut at)? == "CATIA").then_some(())?;
     (data.get(at) == Some(&0x9f)).then_some(())?;
-    at += 1;
-    (data.get(at..at + 6) == Some(&[0xa0, 0x02, 0, 0, 0, 0])).then_some(())?;
-    at += 6;
+    at = at.checked_add(1)?;
+    let next = at.checked_add(6)?;
+    (data.get(at..next) == Some(&[0xa0, 0x02, 0, 0, 0, 0])).then_some(())?;
+    at = next;
     let target_offset = at;
     let target = length_prefixed_ascii(data, &mut at)?;
     (data.get(at) == Some(&0x9f)).then_some(())?;
-    let tail = at + 1;
+    let tail = at.checked_add(1)?;
     if zero_identifier_tail(data, tail) {
         if target.is_empty() || is_catia_document_name(target) {
             return Some(StorageProperty::Identity {
@@ -366,9 +379,12 @@ fn parse_storage_property(data: &[u8], start: usize) -> Option<StorageProperty> 
 
 /// `3b 10` and sixteen zero bytes.
 fn zero_identifier_tail(data: &[u8], at: usize) -> bool {
-    data.get(at..at + 2) == Some(&[0x3b, 0x10])
+    let Some((mid, end)) = at.checked_add(2).zip(at.checked_add(18)) else {
+        return false;
+    };
+    data.get(at..mid) == Some(&[0x3b, 0x10])
         && data
-            .get(at + 2..at + 18)
+            .get(mid..end)
             .is_some_and(|bytes| bytes.iter().all(|byte| *byte == 0))
 }
 
@@ -376,7 +392,9 @@ fn null_pointer_atom(data: &[u8], at: usize) -> bool {
     if data.get(at) != Some(&0x00) {
         return false;
     }
-    let mut cursor = at + 1;
+    let Some(mut cursor) = at.checked_add(1) else {
+        return false;
+    };
     length_prefixed_ascii(data, &mut cursor) == Some("__NULL_POINTER")
 }
 
@@ -384,8 +402,8 @@ pub(crate) const LENGTH_PREFIXED_ASCII_HEADER: Option<NonZeroU32> = NonZeroU32::
 
 fn length_prefixed_ascii<'a>(data: &'a [u8], at: &mut usize) -> Option<&'a str> {
     (data.get(*at) == Some(&0x34)).then_some(())?;
-    let length = usize::from(*data.get(*at + 1)?);
-    let start = (*at).checked_add(2)?;
+    let length = usize::from(*data.get(at.checked_add(1)?)?);
+    let start = at.checked_add(2)?;
     let end = start.checked_add(length)?;
     let value = data.get(start..end)?;
     *at = end;
@@ -405,8 +423,11 @@ fn is_catia_document_name(value: &str) -> bool {
     ]
     .iter()
     .any(|extension| {
-        value.len() >= extension.len()
-            && value[value.len() - extension.len()..].eq_ignore_ascii_case(extension)
+        value
+            .len()
+            .checked_sub(extension.len())
+            .and_then(|start| value.get(start..))
+            .is_some_and(|tail| tail.eq_ignore_ascii_case(extension))
     })
 }
 
@@ -416,23 +437,26 @@ pub(crate) fn jpeg_extent(data: &[u8]) -> Option<(usize, JpegFrame)> {
     if data.get(..2) != Some(&[0xff, 0xd8]) {
         return None;
     }
-    let mut at = 2;
+    let mut at = 2_usize;
     let mut frame = None;
     let mut in_entropy = false;
-    while at + 1 < data.len() {
+    while let Some(next_at) = at.checked_add(1) {
+        if next_at >= data.len() {
+            break;
+        }
         if data[at] != 0xff {
             if in_entropy {
-                at += 1;
+                at = next_at;
                 continue;
             }
             return None;
         }
-        at += 1;
+        at = next_at;
         while data.get(at) == Some(&0xff) {
-            at += 1;
+            at = at.checked_add(1)?;
         }
         let marker = *data.get(at)?;
-        at += 1;
+        at = at.checked_add(1)?;
         if in_entropy && marker == 0x00 {
             continue;
         }
@@ -446,7 +470,7 @@ pub(crate) fn jpeg_extent(data: &[u8]) -> Option<(usize, JpegFrame)> {
         if length < 2 {
             return None;
         }
-        let payload = at + 2;
+        let payload = at.checked_add(2)?;
         let end = at.checked_add(length)?;
         if end > data.len() {
             return None;
@@ -578,7 +602,8 @@ pub(crate) fn outer_preamble_range(data: &[u8]) -> Option<Range<usize>> {
     let end = data
         .get(start..range.end)
         .and_then(|bytes| memchr::memmem::find(bytes, FINJPL_MARKER))
-        .map_or(range.end, |relative| start + relative);
+        .and_then(|relative| start.checked_add(relative))
+        .unwrap_or(range.end);
     Some(start..end)
 }
 
@@ -648,20 +673,30 @@ fn select_e5_record_stream(
 /// A stream may place the unframed `05 08 01` coordinate roster between E5
 /// records. No other gap is part of the walk.
 pub(crate) fn coherent_e5_record_count(data: &[u8]) -> usize {
-    let mut best = 0;
-    let mut search = 0;
+    let mut best = 0_usize;
+    let mut search = 0_usize;
     while search < data.len() {
-        if let Some(end) = e5_frame_end(data, search).filter(|_| data[search + 2] != 0x03) {
+        if let Some(end) = e5_frame_end(data, search).filter(|_| {
+            search
+                .checked_add(2)
+                .and_then(|at| data.get(at))
+                .is_some_and(|kind| *kind != 0x03)
+        }) {
             search = end;
             continue;
         }
         let Some(relative) = memchr::memmem::find(&data[search..], E5_MARKER) else {
             break;
         };
-        let start = search + relative;
+        let Some(start) = search.checked_add(relative) else {
+            break;
+        };
         let (count, consumed) = e5_record_walk_count(data, start);
         best = best.max(count);
-        search = consumed.max(start + 1);
+        let Some(next) = start.checked_add(1) else {
+            break;
+        };
+        search = consumed.max(next);
     }
     best
 }
@@ -675,28 +710,34 @@ const E5_TEMPLATE_KINDS: [u8; 2] = [0x83, 0xc3];
 /// Route selection uses [`coherent_e5_record_count`] because it needs a
 /// contiguous declared-stride walk of kind-`0x03` frames.
 pub(crate) fn all_e5_record_spans(data: &[u8]) -> impl Iterator<Item = Range<usize>> + '_ {
-    all_e5_frame_spans(data).filter(|range| E5_RECORD_KINDS.contains(&data[range.start + 2]))
+    all_e5_frame_spans(data).filter(|range| {
+        range
+            .start
+            .checked_add(2)
+            .and_then(|at| data.get(at))
+            .is_some_and(|kind| E5_RECORD_KINDS.contains(kind))
+    })
 }
 
 pub(crate) fn all_e5_frame_spans(data: &[u8]) -> impl Iterator<Item = Range<usize>> + '_ {
-    let mut search = 0;
+    let mut search = 0_usize;
     std::iter::from_fn(move || loop {
         let relative = memchr::memmem::find(data.get(search..)?, &E5_MARKER[..2])?;
-        let start = search + relative;
+        let start = search.checked_add(relative)?;
         let Some(end) = e5_frame_end(data, start) else {
-            search = start + 1;
+            search = start.checked_add(1)?;
             continue;
         };
-        if relative == 0 || E5_RECORD_KINDS.contains(&data[start + 2]) {
+        if relative == 0 || E5_RECORD_KINDS.contains(data.get(start.checked_add(2)?)?) {
             search = end;
             return Some(start..end);
         }
-        search = start + 1;
+        search = start.checked_add(1)?;
     })
 }
 
 fn e5_record_walk_count(data: &[u8], start: usize) -> (usize, usize) {
-    let mut count = 0;
+    let mut count = 0_usize;
     let mut position = start;
     let mut consumed = start;
     loop {
@@ -706,7 +747,10 @@ fn e5_record_walk_count(data: &[u8], start: usize) -> (usize, usize) {
         let Some(end) = e5_frame_end(data, position) else {
             break;
         };
-        count += 1;
+        let Some(next_count) = count.checked_add(1) else {
+            break;
+        };
+        count = next_count;
         position = end;
         consumed = end;
 
@@ -718,7 +762,10 @@ fn e5_record_walk_count(data: &[u8], start: usize) -> (usize, usize) {
             if !vertex_row_at(data, position) {
                 break;
             }
-            position += 15;
+            let Some(next_position) = position.checked_add(15) else {
+                return (count, consumed);
+            };
+            position = next_position;
         }
         if position == vertex_start {
             break;
@@ -1010,8 +1057,14 @@ pub(crate) fn logical_record_streams<'scan>(
             if let Cow::Borrowed(bytes) = stream {
                 // Descriptors can overlap, and each stream is parsed: charge what exceeds the file.
                 let within = bytes.len().min(room);
-                room -= within;
-                ctx.retain_bytes(u64_from_index(bytes.len() - within), operation)?;
+                room = room
+                    .checked_sub(within)
+                    .ok_or_else(|| CodecError::malformed("stream byte allowance underflow"))?;
+                let excess = bytes
+                    .len()
+                    .checked_sub(within)
+                    .ok_or_else(|| CodecError::malformed("stream byte allowance underflow"))?;
+                ctx.retain_bytes(u64_from_index(excess), operation)?;
             }
             stream
         } else {
@@ -1314,13 +1367,16 @@ fn catalogs_part_stream(directory: &InnerDir) -> bool {
 }
 
 fn contains_unprefixed_marker(data: &[u8], marker: &[u8], forbidden_prefix: u8) -> bool {
-    let mut search = 0;
+    let mut search = 0_usize;
     while let Some(pos) = find_from(data, marker, search) {
-        let preceded = pos > 0 && data[pos - 1] == forbidden_prefix;
+        let preceded = pos.checked_sub(1).and_then(|at| data.get(at)) == Some(&forbidden_prefix);
         if !preceded {
             return true;
         }
-        search = pos + 1;
+        let Some(next) = pos.checked_add(1) else {
+            return false;
+        };
+        search = next;
     }
     false
 }
@@ -1417,16 +1473,29 @@ pub(crate) fn is_standalone_cgr_prefix(prefix: &[u8]) -> bool {
 
 pub(crate) fn fbb_run_ranges(body: &[u8]) -> Vec<Range<usize>> {
     let mut ranges = Vec::new();
-    let mut position = 0;
-    while position + fbb_row::LEN <= body.len() {
+    let mut position = 0_usize;
+    while position
+        .checked_add(fbb_row::LEN)
+        .is_some_and(|end| end <= body.len())
+    {
         if is_fbb_row(&body[position..]) {
             let start = position;
-            while position + fbb_row::LEN <= body.len() && is_fbb_row(&body[position..]) {
-                position += fbb_row::LEN;
+            while position
+                .checked_add(fbb_row::LEN)
+                .is_some_and(|end| end <= body.len())
+                && is_fbb_row(&body[position..])
+            {
+                let Some(next) = position.checked_add(fbb_row::LEN) else {
+                    break;
+                };
+                position = next;
             }
             ranges.push(start..position);
         } else {
-            position += 1;
+            let Some(next) = position.checked_add(1) else {
+                break;
+            };
+            position = next;
         }
     }
     ranges
@@ -1442,32 +1511,41 @@ pub(crate) fn is_fbb_row(bytes: &[u8]) -> bool {
 
 const ANALYTIC_MARKER_KINDS: [u8; 8] = [0x30, 0x32, 0x33, 0x34, 0x35, 0x36, 0x37, 0x38];
 const UTF16_MAIN_DATA_STREAM: &[u8] = b"M\0a\0i\0n\0D\0a\0t\0a\0S\0t\0r\0e\0a\0m\0";
+const TWO_FBB_ROWS: usize = 2 * fbb_row::LEN;
 
 pub(crate) fn has_fbb_face_run(data: &[u8]) -> bool {
     fbb_run_ranges(data)
         .iter()
-        .any(|range| range.len() >= 2 * fbb_row::LEN)
+        .any(|range| range.len() >= TWO_FBB_ROWS)
 }
 
 pub(crate) fn has_counted_vertex_table(data: &[u8]) -> bool {
     memchr::memmem::find_iter(data, &VERTEX_TABLE).any(|header| {
-        let mut position = header + VERTEX_TABLE.len();
-        parse_count(data, &mut position).is_some_and(|count| count >= 1)
-            && vertex_row_at(data, position)
+        crate::wire::records::vertex_table(data, header)
+            .is_some_and(|(points, _)| !points.is_empty())
     })
 }
 
 pub(crate) fn has_framed_analytic_marker(data: &[u8]) -> bool {
-    let mut search = 5;
-    while search + 3 <= data.len() {
-        if data[search] == 0x00
-            && data[search + 1] == 0x33
-            && ANALYTIC_MARKER_KINDS.contains(&data[search + 2])
-            && data[search - 1] >= 2
-        {
-            return true;
+    let mut search = 5_usize;
+    while search.checked_add(3).is_some_and(|end| end <= data.len()) {
+        if let (Some(mid), Some(hi), Some(prev)) = (
+            search.checked_add(1),
+            search.checked_add(2),
+            search.checked_sub(1),
+        ) {
+            if data[search] == 0x00
+                && data[mid] == 0x33
+                && ANALYTIC_MARKER_KINDS.contains(&data[hi])
+                && data[prev] >= 2
+            {
+                return true;
+            }
         }
-        search += 1;
+        let Some(next) = search.checked_add(1) else {
+            break;
+        };
+        search = next;
     }
     false
 }
@@ -1488,13 +1566,20 @@ pub(crate) fn counted_vertex_tables(data: &[u8]) -> (Vec<Vec<FinitePoint3>>, boo
     let budget = cadmpeg_core::decode::WorkBudget::new(limit);
     let mut tables = Vec::new();
     let mut truncated = false;
-    let mut search = 0;
+    let mut search = 0_usize;
     while let Some(relative) = data
         .get(search..)
         .and_then(|rest| memchr::memmem::find(rest, &VERTEX_TABLE))
     {
-        let header = search + relative;
-        search = header + 1;
+        let Some(header) = search.checked_add(relative) else {
+            truncated = true;
+            break;
+        };
+        let Some(next) = header.checked_add(1) else {
+            truncated = true;
+            break;
+        };
+        search = next;
         match crate::wire::records::vertex_table_charged(data, header, &budget) {
             crate::wire::records::VertexTableRead::Points(points, end) => {
                 if !points.is_empty() {
@@ -1581,7 +1666,7 @@ fn directory_descriptors(
 ) -> Option<impl Iterator<Item = Descriptor> + '_> {
     directory.starts_with(DIR_MAGIC).then(|| {
         (stream_desc::EXTENT_COUNT..directory.len()).filter_map(move |count_at| {
-            let desc_offset = count_at - stream_desc::EXTENT_COUNT;
+            let desc_offset = count_at.checked_sub(stream_desc::EXTENT_COUNT)?;
             let extents = parse_extents(directory, desc_offset, physical_base, storage_len)?;
             Some(Descriptor {
                 name: descriptor_name(directory, desc_offset),
@@ -1603,7 +1688,7 @@ fn parse_extents(
     let count = word(count_at)?;
     let logical_length = word(desc_offset.checked_add(stream_desc::LOGICAL_STREAM_LENGTH)?)?;
     let stored = directory.len().checked_sub(count_at.checked_add(4)?)?;
-    if count == 0 || count > stored / extent::LEN {
+    if count == 0 || count > stored.checked_div(extent::LEN)? {
         return None;
     }
     let extents = (0..count).map_while(|index| read_extent_fields(directory, count_at, index));
@@ -1651,12 +1736,12 @@ fn read_extent_fields(dirbuf: &[u8], o: usize, index: usize) -> Option<(Extent, 
         .checked_add(extent::LEN.checked_mul(index)?)?;
     Some((
         Extent {
-            phys_off: View::u32_be_at(dirbuf, base + extent::PHYS_OFF)?,
-            phys_len: View::u32_be_at(dirbuf, base + extent::PHYS_LEN)?,
-            trailing_word: View::u32_be_at(dirbuf, base + extent::TRAILING_WORD)?,
+            phys_off: View::u32_be_at(dirbuf, base.checked_add(extent::PHYS_OFF)?)?,
+            phys_len: View::u32_be_at(dirbuf, base.checked_add(extent::PHYS_LEN)?)?,
+            trailing_word: View::u32_be_at(dirbuf, base.checked_add(extent::TRAILING_WORD)?)?,
         },
-        View::u32_be_at(dirbuf, base + extent::LOG_LEN)?,
-        View::u32_be_at(dirbuf, base + extent::LOG_OFF)?,
+        View::u32_be_at(dirbuf, base.checked_add(extent::LOG_LEN)?)?,
+        View::u32_be_at(dirbuf, base.checked_add(extent::LOG_OFF)?)?,
     ))
 }
 
@@ -1682,19 +1767,25 @@ fn descriptor_name(dirbuf: &[u8], ds: usize) -> String {
     if let Some(tail_start) = ds.checked_sub(3) {
         if dirbuf.get(tail_start..ds) == Some(&[0, 0, 0]) {
             let mut name_start = tail_start;
-            while name_start >= 2 {
-                let pair_start = name_start - 2;
-                if (0x20..0x7f).contains(&dirbuf[pair_start]) && dirbuf[pair_start + 1] == 0 {
+            while let Some(pair_start) = name_start.checked_sub(2) {
+                if (0x20..0x7f).contains(&dirbuf[pair_start])
+                    && pair_start.checked_add(1).and_then(|hi| dirbuf.get(hi)) == Some(&0)
+                {
                     name_start = pair_start;
                 } else {
                     break;
                 }
             }
             if name_start < tail_start
-                && View::u16_le_at(dirbuf, name_start)
-                    .is_some_and(|cell| usize::from(cell) == tail_start - name_start)
+                && View::u16_le_at(dirbuf, name_start).is_some_and(|cell| {
+                    tail_start
+                        .checked_sub(name_start)
+                        .is_some_and(|len| usize::from(cell) == len)
+                })
             {
-                name_start += 2;
+                if let Some(next) = name_start.checked_add(2) {
+                    name_start = next;
+                }
             }
             let name_bytes = &dirbuf[name_start..tail_start];
             if name_bytes.len() >= 6 {
@@ -1715,17 +1806,24 @@ fn descriptor_name(dirbuf: &[u8], ds: usize) -> String {
     let Some(header_name) = dirbuf.get(header_name_start..header_end) else {
         return String::new();
     };
-    let mut name_len = 0;
-    while name_len + 1 < header_name.len()
+    let mut name_len = 0_usize;
+    while name_len
+        .checked_add(1)
+        .is_some_and(|hi| hi < header_name.len() && header_name[hi] == 0)
         && (0x20..0x7f).contains(&header_name[name_len])
-        && header_name[name_len + 1] == 0
     {
-        name_len += 2;
+        let Some(next) = name_len.checked_add(2) else {
+            return String::new();
+        };
+        name_len = next;
     }
+    let Some(term_end) = name_len.checked_add(2) else {
+        return String::new();
+    };
     if name_len < 6
-        || header_name.get(name_len..name_len + 2) != Some(&[0, 0])
+        || header_name.get(name_len..term_end) != Some(&[0, 0])
         || header_name
-            .get(name_len + 2..)
+            .get(term_end..)
             .is_none_or(|rest| rest.iter().any(|byte| *byte != 0))
     {
         return String::new();
@@ -1894,37 +1992,39 @@ fn parse_outer_container_declarations(
 }
 
 fn framed_declaration(data: &[u8], start: usize) -> Option<FramedDeclaration<'_>> {
-    let table = data.get(start + 8..start + 12)?;
+    let table = data.get(start.checked_add(8)?..start.checked_add(12)?)?;
     if !DECLARATION_TABLES
         .iter()
         .any(|admitted| admitted.as_slice() == table)
     {
         return None;
     }
-    if data.get(start + 16..start + 24) != Some(DECLARATION_PREFIX)
-        || data.get(start + 28..start + 32) != Some(&[0, 0, 0, 0])
-        || data.get(start + 32..start + 36) != Some(CLASS_BLOCK)
+    if data.get(start.checked_add(16)?..start.checked_add(24)?) != Some(DECLARATION_PREFIX)
+        || data.get(start.checked_add(28)?..start.checked_add(32)?) != Some(&[0, 0, 0, 0])
+        || data.get(start.checked_add(32)?..start.checked_add(36)?) != Some(CLASS_BLOCK)
     {
         return None;
     }
-    let (class_name, base_class, consumed) = declaration_names(data.get(start + 40..)?)?;
+    let names_start = start.checked_add(40)?;
+    let (class_name, base_class, consumed) = declaration_names(data.get(names_start..)?)?;
     let name_units = name_unit_word(consumed)?;
-    if View::u32_le_at(data, start + 36)? != name_units {
+    if View::u32_le_at(data, start.checked_add(36)?)? != name_units {
         return None;
     }
     let padded = usize::try_from(name_units.checked_sub(1)?)
         .ok()?
         .checked_mul(8)?;
-    let names = data.get(start + 40..start + 40 + padded)?;
+    let terminal = names_start.checked_add(padded)?;
+    let names = data.get(names_start..terminal)?;
     if names[consumed..].iter().any(|byte| *byte != 0) {
         return None;
     }
-    let terminal = start + 40 + padded;
-    if data.get(terminal..terminal + DECLARATION_TERMINAL.len()) != Some(DECLARATION_TERMINAL) {
+    let uuid_at = terminal.checked_add(DECLARATION_TERMINAL.len())?;
+    if data.get(terminal..uuid_at) != Some(DECLARATION_TERMINAL) {
         return None;
     }
-    let uuid_at = terminal + DECLARATION_TERMINAL.len();
-    let uuid = data.get(uuid_at..uuid_at + 16)?;
+    let uuid_end = uuid_at.checked_add(16)?;
+    let uuid = data.get(uuid_at..uuid_end)?;
     let (word0, first, middle, last) = View::u32_be_at(uuid, 0)
         .zip(View::u32_be_at(uuid, 4))
         .zip(View::u32_be_at(uuid, 8))
@@ -1933,18 +2033,18 @@ fn framed_declaration(data: &[u8], start: usize) -> Option<FramedDeclaration<'_>
     Some(FramedDeclaration {
         class_name,
         base_class,
-        ordinal: View::u32_le_at(data, start + 12)?,
+        ordinal: View::u32_le_at(data, start.checked_add(12)?)?,
         stream_key: format!("{word0:x}_{first:x}_{middle:08x}_{last:x}"),
         primary_table: table == PRIMARY_DECLARATION_TABLE.as_slice(),
-        inline_content: stores_inline_content(data, start, uuid_at + 16).unwrap_or(false),
+        inline_content: stores_inline_content(data, start, uuid_end).unwrap_or(false),
     })
 }
 
 fn stores_inline_content(data: &[u8], start: usize, at: usize) -> Option<bool> {
     let units = |units: u32| usize::try_from(units).ok()?.checked_mul(8);
-    let length = units(View::u32_le_at(data, start + 4)?)?;
-    let blocks = View::u16_le_at(data, start + 10)?;
-    let mut at = at - start;
+    let length = units(View::u32_le_at(data, start.checked_add(4)?)?)?;
+    let blocks = View::u16_le_at(data, start.checked_add(10)?)?;
+    let mut at = at.checked_sub(start)?;
     let mut inline = false;
     for block in FIRST_CONTENT_BLOCK..=blocks {
         let head = start.checked_add(at)?;
@@ -1967,7 +2067,7 @@ fn declaration_names(data: &[u8]) -> Option<(&str, &str, usize)> {
     if first_end == 0 || second_len == 0 {
         return None;
     }
-    let second_end = second_start + second_len;
+    let second_end = second_start.checked_add(second_len)?;
     let first = data.get(..first_end)?;
     let second = data.get(second_start..second_end)?;
     if !first.iter().chain(second).all(u8::is_ascii_graphic) {
@@ -1976,7 +2076,7 @@ fn declaration_names(data: &[u8]) -> Option<(&str, &str, usize)> {
     Some((
         std::str::from_utf8(first).ok()?,
         std::str::from_utf8(second).ok()?,
-        second_end + 1,
+        second_end.checked_add(1)?,
     ))
 }
 
@@ -2050,10 +2150,12 @@ fn outer_stream_ambiguities(
                 .push(descriptor);
         }
     }
-    let mut count = 0usize;
+    let mut count = 0_usize;
     for descriptors in by_name.into_values() {
         if descriptors.len() > 1 && descriptors_differ(ctx, data, outer.inner, &descriptors)? {
-            count += 1;
+            count = count
+                .checked_add(1)
+                .ok_or_else(|| CodecError::malformed("outer stream ambiguity count overflows"))?;
         }
     }
     Ok(count)
@@ -2120,8 +2222,8 @@ fn unique_largest_descriptor<'a>(
     descriptors: impl IntoIterator<Item = &'a Descriptor>,
 ) -> Option<&'a Descriptor> {
     let mut selected = None;
-    let mut selected_length = 0;
-    let mut equal_count = 0;
+    let mut selected_length = 0_u64;
+    let mut equal_count = 0_usize;
     for descriptor in descriptors {
         let logical_length = descriptor.logical_length();
         if selected.is_none() || logical_length > selected_length {
@@ -2129,7 +2231,8 @@ fn unique_largest_descriptor<'a>(
             selected_length = logical_length;
             equal_count = 1;
         } else if logical_length == selected_length {
-            equal_count += 1;
+            let next = equal_count.checked_add(1)?;
+            equal_count = next;
         }
     }
     (equal_count == 1).then_some(selected).flatten()
@@ -2189,7 +2292,12 @@ pub(crate) fn scan_bytes<'a>(
         census.fbb_runs = fbb_ranges.len();
         census.fbb_face_rows = fbb_ranges
             .iter()
-            .map(|range| (range.end - range.start) / fbb_row::LEN)
+            .filter_map(|range| {
+                range
+                    .end
+                    .checked_sub(range.start)
+                    .and_then(|len| len.checked_div(fbb_row::LEN))
+            })
             .sum();
         census.edge_delimiters = count_subslice(b, EDGE_DELIMITER);
         census.vertex_markers = count_subslice(b, &VERTEX_ROW);

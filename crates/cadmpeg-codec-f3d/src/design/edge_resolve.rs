@@ -1,5 +1,6 @@
 // SPDX-License-Identifier: Apache-2.0
 //! Resolve edge-selection operands to stable edge identities.
+#![cfg_attr(not(test), deny(clippy::arithmetic_side_effects))]
 
 use crate::design::scope_members::Operands;
 use cadmpeg_core::matching::{self, Matching};
@@ -2022,7 +2023,7 @@ fn first_side_pair_changed_candidates(
         .filter(|lane| !lane.is_empty())
         .collect::<Vec<_>>();
     for (i, left) in shared_lanes.iter().enumerate() {
-        for right in &shared_lanes[i + 1..] {
+        for right in shared_lanes.get(i.checked_add(1_usize)?..)? {
             if left.iter().any(|edge| right.contains(edge)) {
                 return None;
             }
@@ -2043,7 +2044,7 @@ fn first_side_pair_changed_candidates(
     }
     let mut candidates = Vec::new();
     for (i, left) in changed_lanes.iter().enumerate() {
-        for right in &changed_lanes[i + 1..] {
+        for right in changed_lanes.get(i.checked_add(1_usize)?..)? {
             for edge in *left {
                 if right.contains(edge) {
                     candidates.push(*edge);
@@ -2343,7 +2344,7 @@ fn common_deleted_edge_group_candidates<'a>(
         .into_iter()
         .filter_map(|(edge_bearing, candidates)| edge_bearing.then_some(candidates));
     let first = candidate_sets.next()?;
-    let mut member_count = 1;
+    let mut member_count = 1_usize;
     let mut candidates = Vec::new();
     for candidate in first {
         candidates.push(*candidate);
@@ -2351,7 +2352,7 @@ fn common_deleted_edge_group_candidates<'a>(
     candidates.sort_unstable_by(Ord::cmp);
     candidates.dedup();
     for candidate_set in candidate_sets {
-        member_count += 1;
+        member_count = member_count.checked_add(1_usize)?;
         let mut normalized = Vec::new();
         for candidate in candidate_set {
             normalized.push(*candidate);
@@ -2575,13 +2576,13 @@ fn changed_boundary_count_edge_group_candidates<'a>(
         Item = &'a [cadmpeg_f3d_native::records::topology::edge_recipe::DesignEdgeRecipeSelectorContext],
     >,
 ) -> Option<Vec<i64>> {
-    let mut member_count = 0;
+    let mut member_count = 0_usize;
     let mut candidates = Vec::new();
     for selectors in members {
         if selectors.is_empty() {
             return None;
         }
-        member_count += 1;
+        member_count = member_count.checked_add(1_usize)?;
         for edge in selectors
             .iter()
             .flat_map(|selector| selector.boundary_count_matching_edge_slots.iter().copied())
@@ -2729,7 +2730,7 @@ pub(crate) fn primary_side_changed_reference_pair_evidence(
         .collect::<Option<Vec<_>>>()?;
     let mut shared = Vec::new();
     for (index, first) in lanes.iter().enumerate() {
-        for second in &lanes[index + 1..] {
+        for second in lanes.get(index.checked_add(1_usize)?..)? {
             for &edge in *first {
                 if second.contains(&edge)
                     && (operand.transition_deleted_edge_slots.is_empty()
@@ -2825,7 +2826,7 @@ pub(super) fn edge_operand_reference_edge_sets(
         let source = match &operand.local_topology_references {
             Some(ordinals) => usize::try_from(ordinals.get(selected)?.get())
                 .ok()?
-                .checked_sub(1)?,
+                .checked_sub(1_usize)?,
             None => selected,
         };
         if terminal {
@@ -2915,7 +2916,7 @@ where
         if candidate == Some(edge) {
             continue;
         }
-        let mut distinct_matches = 0;
+        let mut distinct_matches = 0_usize;
         for (index, edges) in reference_edge_sets.clone().enumerate() {
             if !edges.contains(&edge)
                 || reference_edge_sets.clone().take(index).any(|prior| {
@@ -2925,7 +2926,7 @@ where
             {
                 continue;
             }
-            distinct_matches += 1;
+            distinct_matches = distinct_matches.checked_add(1_usize)?;
             if distinct_matches == 2 {
                 break;
             }

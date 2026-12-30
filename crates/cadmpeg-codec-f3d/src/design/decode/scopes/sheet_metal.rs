@@ -1,6 +1,8 @@
 // SPDX-License-Identifier: Apache-2.0
 //! Exact sheet-metal base-flange and edge-flange operation frames.
 
+#![cfg_attr(not(test), deny(clippy::arithmetic_side_effects))]
+
 pub(crate) mod corner_flange;
 pub(super) mod hem;
 
@@ -76,32 +78,38 @@ pub(super) fn exact_base_flange_operation(
     else {
         return None;
     };
+    let slice =
+        |from: usize, to: usize| bytes.get(start.checked_add(from)?..start.checked_add(to)?);
     if paired_at.checked_sub(start)? != base_flange::LEN
-        || View::u32_le_at(bytes, start + 73)? != 1
-        || bytes.get(start + 81) != Some(&1)
-        || View::u32_le_at(bytes, start + base_flange::SETTINGS_RECORD_INDEX)?
-            != *settings_record_index
-        || bytes.get(start + 86..start + 92)? != [0; 6]
-        || View::u32_le_at(bytes, start + 92)? != 1
-        || bytes.get(start + 112) != Some(&1)
-        || View::u32_le_at(bytes, start + base_flange::THICKNESS_RECORD_INDEX)?
-            != *thickness_record_index
-        || bytes.get(start + 117..start + base_flange::THICKNESS_COPY)? != [0; 6]
-        || View::u32_le_at(bytes, start + 141)? != 1
-        || bytes.get(start + 145) != Some(&1)
-        || View::u32_le_at(bytes, start + base_flange::PROFILE_GROUP_RECORD_INDEX)?
-            != *profile_group_record_index
-        || bytes.get(start + 150..start + 156)? != [0; 6]
+        || View::u32_le_at(bytes, start.checked_add(73_usize)?)? != 1
+        || bytes.get(start.checked_add(81_usize)?) != Some(&1)
+        || View::u32_le_at(
+            bytes,
+            start.checked_add(base_flange::SETTINGS_RECORD_INDEX)?,
+        )? != *settings_record_index
+        || slice(86, 92)? != [0; 6]
+        || View::u32_le_at(bytes, start.checked_add(92_usize)?)? != 1
+        || bytes.get(start.checked_add(112_usize)?) != Some(&1)
+        || View::u32_le_at(
+            bytes,
+            start.checked_add(base_flange::THICKNESS_RECORD_INDEX)?,
+        )? != *thickness_record_index
+        || slice(117, base_flange::THICKNESS_COPY)? != [0; 6]
+        || View::u32_le_at(bytes, start.checked_add(141_usize)?)? != 1
+        || bytes.get(start.checked_add(145_usize)?) != Some(&1)
+        || View::u32_le_at(
+            bytes,
+            start.checked_add(base_flange::PROFILE_GROUP_RECORD_INDEX)?,
+        )? != *profile_group_record_index
+        || slice(150, 156)? != [0; 6]
     {
         return None;
     }
-    let thickness = cadmpeg_ir::scalar::PositiveReal::new(View::f64_le_at(
-        bytes,
-        start + base_flange::THICKNESS_COPY,
-    )?)?;
+    let thickness_at = start.checked_add(base_flange::THICKNESS_COPY)?;
+    let thickness = cadmpeg_ir::scalar::PositiveReal::new(View::f64_le_at(bytes, thickness_at)?)?;
     Some(DesignBaseFlangeOperation {
         thickness,
-        thickness_offset: u64::try_from(start + base_flange::THICKNESS_COPY).ok()?,
+        thickness_offset: u64::try_from(thickness_at).ok()?,
         profile_group_record_index: *profile_group_record_index,
         profile_record_index: *profile_record_index,
         thickness_record_index: *thickness_record_index,
@@ -234,18 +242,23 @@ struct LegacyEdgeFlangeLayout {
 }
 
 impl LegacyEdgeFlangeLayout {
-    fn width_owner_count(self) -> usize {
+    fn width_owner_count(self) -> Option<usize> {
         match self.width_mode {
-            DesignEdgeWidthMode::FullEdge => 0,
-            DesignEdgeWidthMode::Symmetric => 1,
-            DesignEdgeWidthMode::TwoSides => 2,
-            DesignEdgeWidthMode::SymmetricPerEdge => self.edge_columns.len(),
-            DesignEdgeWidthMode::TwoSidesPerEdge => 2 * self.edge_columns.len(),
+            DesignEdgeWidthMode::FullEdge => Some(0_usize),
+            DesignEdgeWidthMode::Symmetric => Some(1_usize),
+            DesignEdgeWidthMode::TwoSides => Some(2_usize),
+            DesignEdgeWidthMode::SymmetricPerEdge => Some(self.edge_columns.len()),
+            DesignEdgeWidthMode::TwoSidesPerEdge => self.edge_columns.len().checked_mul(2_usize),
         }
     }
 
-    fn reference_count(self) -> usize {
-        4 + 4 * self.edge_columns.len() + self.width_owner_count() + self.auxiliary_reference_count
+    fn reference_count(self) -> Option<usize> {
+        self.edge_columns
+            .len()
+            .checked_mul(4_usize)?
+            .checked_add(4_usize)?
+            .checked_add(self.width_owner_count()?)?
+            .checked_add(self.auxiliary_reference_count)
     }
 }
 
@@ -422,7 +435,7 @@ fn legacy_edge_flange_operation_at(
     layout: LegacyEdgeFlangeLayout,
 ) -> Option<DesignEdgeFlangeOperation> {
     let edge_count = layout.edge_columns.len();
-    if references.len() != layout.reference_count()
+    if Some(references.len()) != layout.reference_count()
         || paired_at.checked_sub(start)? != layout.frame_length
         || View::u32_le_at(bytes, start.checked_add(layout.edge_count_offset)?)?
             != u32::try_from(edge_count).ok()?
@@ -487,11 +500,12 @@ fn legacy_edge_flange_operation_at(
         .map(|group| unclaimed.operand(*group))
         .collect::<Option<Vec<_>>>()?;
     let Unclaimed(mut unclaimed) = unclaimed;
-    let aggregate_operand_start = layout.width_owner_count() + layout.auxiliary_reference_count;
+    let width_owner_count = layout.width_owner_count()?;
+    let aggregate_operand_start =
+        width_owner_count.checked_add(layout.auxiliary_reference_count)?;
     let aggregate_operand_record_indices = unclaimed.split_off(aggregate_operand_start);
-    let width_distance_owner_record_indices = unclaimed
-        .drain(..layout.width_owner_count())
-        .collect::<Vec<_>>();
+    let width_distance_owner_record_indices =
+        unclaimed.drain(..width_owner_count).collect::<Vec<_>>();
     let auxiliary_reference_record_indices = unclaimed;
     let width_distance_owner_record_indices_by_edge =
         if layout.width_mode == DesignEdgeWidthMode::TwoSidesPerEdge {
@@ -634,7 +648,7 @@ fn edge_flange_operation_at(
     // names one edge group and one aggregate group in the same two slots, so
     // neither the further groups nor the order of their operands against the
     // aggregate operands is established, and such a frame is refused.
-    if !(8..=8 + MAX_EDGE_WIDTH_DISTANCE_OWNERS).contains(&references.len()) {
+    if !(8..=const { 8 + MAX_EDGE_WIDTH_DISTANCE_OWNERS }).contains(&references.len()) {
         return None;
     }
     let common = start.checked_add(85)?.checked_add(header_shift)?;

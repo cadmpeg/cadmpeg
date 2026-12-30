@@ -191,7 +191,7 @@ pub(super) fn write(
         &destinations,
         losses,
     )?;
-    let names = configuration_entry_names(&written.documents);
+    let names = configuration_entry_names(&written.documents)?;
     let mut placed = Vec::with_capacity(names.len());
     for (index, (document, (name, fault))) in written.documents.iter().zip(names).enumerate() {
         if let Some(fault) = fault {

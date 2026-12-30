@@ -2,6 +2,8 @@
 //! The parents and freedom entries of a registered motion record, read by its
 //! member grammar.
 
+#![cfg_attr(not(test), deny(clippy::arithmetic_side_effects))]
+
 use cadmpeg_core::decode::{u64_from_index, View};
 use cadmpeg_core::text::NonBlankString;
 
@@ -273,7 +275,7 @@ pub(in crate::design::decode) fn skip_reference<'a>(
             rest.first() == Some(&1) && rest.get(9) == Some(&1) && rest.get(18) == Some(&0)
         })
         .and_then(|_| {
-            lp_ascii_filtered_view(record, at + 19, 36..=36, |byte| {
+            lp_ascii_filtered_view(record, at.checked_add(19)?, 36..=36, |byte| {
                 byte.is_ascii_hexdigit() || *byte == b'-'
             })
         });

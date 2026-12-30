@@ -1,6 +1,6 @@
 # cadmpeg-codec-qif
 
-Read-only decoder for ISO 23952 Quality Information Framework (`.qif`) XML documents into `cadmpeg-ir`.
+Read and write codec for ISO 23952 Quality Information Framework (`.qif`) XML documents.
 
 <!-- generated: capability qif -->
 

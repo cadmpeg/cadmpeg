@@ -59,4 +59,42 @@ Root element namespaces and attributes:
 - `<DatumDefinitions>` and `<DatumReferenceFrames>`: datum labels (`<DatumLabel>`) and datum reference frames.
 - `<Features>`: three-tier feature model (`<FeatureDefinitions>`, `<FeatureNominals>`, `<FeatureItems>`).
 - `<Characteristics>`: formal standard reference (`<FormalStandard>`) and three-tier GD&T / dimensional characteristic model (`<CharacteristicDefinitions>`, `<CharacteristicNominals>`, `<CharacteristicItems>`).
-- `<Plan>`, `<Results>`, `<MeasurementResources>`, and `<Rules>`: inspection planning, measured features and characteristics (`<MeasurementResultsSet>`), measurement resources, and inspection rules.
+- `<Plan>`, `<Results>`, `<MeasurementResources>`, `<Statistics>`, and `<Rules>`: inspection planning, measured features and characteristics (`<MeasurementResultsSet>`), measurement resources, statistical studies, and inspection rules.
+
+## 6. Inspection exchange contract and typed `qif` native arenas
+
+When reading QIF 3.0 XML, `cadmpeg-codec-qif` retains typed inspection records inside the `qif` native namespace alongside neutral CADIR product definitions, occurrences, transforms, tessellations, and point clouds:
+
+| QIF area | Native arena | Read | Write | Notes |
+| --- | --- | --- | --- | --- |
+| Document context & units | `documents` | yes | yes | `versionQIF`, `idMax`, `QPId`, `Revision`, `ReportNumber`, `PrimaryUnits`, `OtherUnits`, `ExternalQIFDocumentReferences`, optional `Signature` metadata, SHA-256 original/current digests |
+| Product & assembly paths | `product_meta` | yes | yes | Part/assembly revisions, `QPId`s, components, `AssemblyPathSet` / `ComponentPathSet` preserving occurrence identity independent of row order or file-local ID renumbering |
+| Datums & DRFs | `datums` | yes | yes | `DatumDefinitions`, `DatumTargets`, and ordered `DatumReferenceFrames` with precedence and material modifiers |
+| Features | `features` | yes | yes | `FeatureDefinitions`, `FeatureNominals` (multiple split-face `EntityInternalIds` and scoped AP242 `EntityExternalIds`), and `FeatureItems` |
+| Characteristics | `characteristics` | yes | yes | `FormalStandard`, `CharacteristicDefinitions` (units, zone shape, modifiers), `CharacteristicNominals`, and `CharacteristicItems` (assembly path, revision, `ExternalItem`) |
+| Measurement resources | `resources` | yes | yes | `MeasurementDevices` (manufacturer, model, serial, `QPId`, dated `Calibrations` history), `Fixtures`, `Sensors`, `MeasurementRooms` |
+| Rules | `rules` | yes | yes | `PlanCreationRules` kept distinct from `RefinementRules` |
+| Plans & methods | `plans` | yes | yes | `OrderedPlanElement` / `UnorderedPlanElement`, acquisition (`MeasureFeatureAction`) vs evaluation/re-evaluation (`ReEvaluateCharacteristicAction`), local `PlanId` vs `ExternalPlanRef`, preferred vs alternate `ActionMethod`s and fixtures |
+| Results | `results` | yes | yes | Distinct `ReportNumber` per measurement set, `ActualComponentSet`, `MeasuredFeatures`, `CharacteristicMeasurements` retaining original value, units, reported decision (never recomputed), `ExternalItem`, and actual device IDs |
+| Statistics & studies | `statistics` | yes | yes | Study plan version, separate actual vs planned device evidence, supplier `ReportedStatistics`, `MeasuredValues` (1-based index exclusions) vs `MeasuredIds` (ID-bound exclusions), and scoped `Subgroups` |
+| Offline validation & signatures | (diagnostics) | yes | n/a | Offline schema catalog including pinned W3C `xmldsig-core-schema.xsd` with network fallback disabled; structural signature presence never implies cryptographic verification, and editing covered bytes invalidates prior caller verification |
+
+### 6.1 Offline validation and diagnostics
+
+The codec never fetches remote schemas or external documents. Missing schema dependencies (including the `http://www.w3.org/TR/2002/REC-xmldsig-core-20020212/xmldsig-core-schema.xsd` import even on unsigned inputs) report `qif/validation.schema-dependency-unresolved`. Internal and cross-file checks report:
+
+- `qif/plan.reference-unresolved`: nonexistent item IDs in ordered or unordered plans, or unresolved local/external plan references.
+- `qif/resource.fixture-unresolved`: missing fixture dependency on preferred, alternate, or selected `ActionMethod` records.
+- `qif/resource.device-unresolved`: absent or unresolvable actual-device evidence (kept unknown rather than substituted from planned resources).
+- `qif/statistics.exclusion-invalid`: `MeasuredValues` exclusion indices outside `1..=n` (such as `0` or `n+1`), or subgroup exclusions naming IDs present only in a sibling subgroup.
+- `qif/results.actual-component-invalid`: measurements whose `ActualComponentId` points to a plan/item record instead of an actual component (nominal occurrence is never substituted and decisions are never recomputed).
+- `qif/results.revision-mismatch`: changed revision across nominal/item/measurement records (prior decisions cannot be inherited silently).
+- `qif/results.external-item-mismatch`: cross-file `ExternalItem` pointing to an incompatible characteristic kind (such as a diameter measurement bound to a position characteristic item).
+- `qif/document.signature-not-verified`: structurally present `<Signature>` not cryptographically verified by the codec, or invalidated after editing covered bytes.
+- `qif/document.shared-qpid-conflict`: multiple documents sharing a `QPId` with differing content (originals are retained without overwriting or duplicating observations).
+
+### 6.2 Device substitution and statistical exclusions
+
+- Device equivalence never relies on display name or repeated file-local IDs; semantic identity uses `(manufacturer, model_number, serial_number, QPId)`.
+- Exporting a study with its dependencies retains its referenced device record, calibration history snapshot, plan version, rule sets, and supplier results so later changes to another study or current calibration do not rewrite it.
+- Moving a reading under `MeasuredValues` updates its 1-based exclusion index to track the moved observation; under `MeasuredIds`, the exclusion stays attached to the measurement ID. In both modes, excluded observations, exclusion reasons, and supplier-reported statistics remain intact.

@@ -330,20 +330,29 @@ fn dot3_finite_bounded(a: [f64; 3], b: [f64; 3]) -> f64 {
     crate::scalar::sum::dot_after_plain(a, b, [p0, p1, p2])
 }
 
-/// Solve the normal-range 2×2 Gauss-Newton system directly in IEEE-754
-/// binary64, avoiding `ExactSignedSum` stalls when `du · r ≈ 0` at
-/// convergence. Falls back to [`least_squares_step`] for extreme scales or
-/// ill-conditioned Jacobians.
 #[inline]
-#[must_use]
-pub fn fast_gauss_newton_step(
+fn normal_or_small_dot3(a: [f64; 3], b: [f64; 3]) -> Option<f64> {
+    let p0 = a[0] * b[0];
+    let p1 = a[1] * b[1];
+    let p2 = a[2] * b[2];
+    let scale = max_finite(max_finite(p0.abs(), p1.abs()), p2.abs());
+    if scale < 1.0e-250 {
+        return None;
+    }
+    let sum = ((0.0 + p0) + p1) + p2;
+    if sum.abs() >= scale * f64::EPSILON {
+        return Some(sum);
+    }
+    crate::scalar::sum::exact_small_dot(a, b, [p0, p1, p2]).map(FiniteReal::get)
+}
+
+#[cold]
+#[inline(never)]
+fn fast_gauss_newton_step_slow(
     du: FiniteVector3,
     dv: FiniteVector3,
     residual: Vector3,
 ) -> Option<(FiniteReal, FiniteReal)> {
-    if !residual.is_finite() {
-        return None;
-    }
     let (du_v, dv_v) = (du.get(), dv.get());
     let du_s = max3_abs_finite(du_v);
     let dv_s = max3_abs_finite(dv_v);
@@ -352,9 +361,6 @@ pub fn fast_gauss_newton_step(
         && (1.0e-100..=1.0e100).contains(&dv_s)
         && res_s <= 1.0e100
     {
-        if res_s == 0.0 {
-            return Some((FiniteReal::ZERO, FiniteReal::ZERO));
-        }
         let du_a = [du_v.x, du_v.y, du_v.z];
         let dv_a = [dv_v.x, dv_v.y, dv_v.z];
         let r_a = [residual.x, residual.y, residual.z];
@@ -382,6 +388,97 @@ pub fn fast_gauss_newton_step(
         }
     }
     least_squares_step(du, dv, residual)
+}
+
+/// Solve the normal-range 2×2 Gauss-Newton system directly in IEEE-754
+/// binary64, avoiding `ExactSignedSum` stalls when `du · r ≈ 0` at
+/// convergence. Falls back to [`least_squares_step`] for extreme scales or
+/// ill-conditioned Jacobians.
+#[inline]
+#[must_use]
+pub fn fast_gauss_newton_step(
+    du: FiniteVector3,
+    dv: FiniteVector3,
+    residual: Vector3,
+) -> Option<(FiniteReal, FiniteReal)> {
+    if !residual.is_finite() {
+        return None;
+    }
+    let (du_v, dv_v) = (du.get(), dv.get());
+    let du_s = max3_abs_finite(du_v);
+    let dv_s = max3_abs_finite(dv_v);
+    let res_s = max3_abs_finite(residual);
+    if (1.0e-70..=1.0e70).contains(&du_s) && (1.0e-70..=1.0e70).contains(&dv_s) && res_s <= 1.0e70 {
+        if res_s == 0.0 {
+            return Some((FiniteReal::ZERO, FiniteReal::ZERO));
+        }
+        let du_a = [du_v.x, du_v.y, du_v.z];
+        let dv_a = [dv_v.x, dv_v.y, dv_v.z];
+        let r_a = [residual.x, residual.y, residual.z];
+        if let (Some(juv), Some(gu), Some(gv)) = (
+            normal_or_small_dot3(du_a, dv_a),
+            normal_or_small_dot3(du_a, r_a),
+            normal_or_small_dot3(dv_a, r_a),
+        ) {
+            let juu = (du_v.x * du_v.x + du_v.y * du_v.y) + du_v.z * du_v.z;
+            let jvv = (dv_v.x * dv_v.x + dv_v.y * dv_v.y) + dv_v.z * dv_v.z;
+            let j_det = juu * jvv - juv * juv;
+            if j_det > 1.0e-14 * (juu * jvv) {
+                let step_u = (jvv * gu - juv * gv) / j_det;
+                let step_v = (juu * gv - juv * gu) / j_det;
+                if let (Some(step_u), Some(step_v)) =
+                    (FiniteReal::new(step_u), FiniteReal::new(step_v))
+                {
+                    return Some((step_u, step_v));
+                }
+            }
+        }
+    }
+    fast_gauss_newton_step_slow(du, dv, residual)
+}
+
+/// Fast plain IEEE-754 2×2 Gauss-Newton step for `cadmpeg-measure`'s
+/// `FastNormFootJet` Newton loop. When `du · r` or `du · dv` cancels below
+/// `1e-16 * scale`, the true Newton step is already far below `surface_foot`'s
+/// stopping tolerance, so skipping compensated/exact-sum fallback avoids
+/// stalling on converged/orthogonal steps without changing geometry callers.
+#[inline]
+#[must_use]
+pub fn fast_gauss_newton_step_plain(
+    du: FiniteVector3,
+    dv: FiniteVector3,
+    residual: Vector3,
+) -> Option<(FiniteReal, FiniteReal)> {
+    if !residual.is_finite() {
+        return None;
+    }
+    let (du_v, dv_v) = (du.get(), dv.get());
+    let du_s = max3_abs_finite(du_v);
+    let dv_s = max3_abs_finite(dv_v);
+    let res_s = max3_abs_finite(residual);
+    if (1.0e-70..=1.0e70).contains(&du_s) && (1.0e-70..=1.0e70).contains(&dv_s) {
+        if res_s == 0.0 {
+            return Some((FiniteReal::ZERO, FiniteReal::ZERO));
+        }
+        if (1.0e-70..=1.0e70).contains(&res_s) {
+            let juu = (du_v.x * du_v.x + du_v.y * du_v.y) + du_v.z * du_v.z;
+            let juv = (du_v.x * dv_v.x + du_v.y * dv_v.y) + du_v.z * dv_v.z;
+            let jvv = (dv_v.x * dv_v.x + dv_v.y * dv_v.y) + dv_v.z * dv_v.z;
+            let j_det = juu * jvv - juv * juv;
+            if j_det > 1.0e-14 * (juu * jvv) {
+                let gu = (du_v.x * residual.x + du_v.y * residual.y) + du_v.z * residual.z;
+                let gv = (dv_v.x * residual.x + dv_v.y * residual.y) + dv_v.z * residual.z;
+                let step_u = (jvv * gu - juv * gv) / j_det;
+                let step_v = (juu * gv - juv * gu) / j_det;
+                if let (Some(step_u), Some(step_v)) =
+                    (FiniteReal::new(step_u), FiniteReal::new(step_v))
+                {
+                    return Some((step_u, step_v));
+                }
+            }
+        }
+    }
+    fast_gauss_newton_step_slow(du, dv, residual)
 }
 
 /// Solves `matrix · x = rhs` in place by elimination with partial pivoting.

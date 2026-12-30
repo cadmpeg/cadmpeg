@@ -1,5 +1,6 @@
 // SPDX-License-Identifier: Apache-2.0
 //! Decode of standalone transmit files through the shared XT driver.
+#![cfg_attr(not(test), deny(clippy::arithmetic_side_effects))]
 
 use std::collections::BTreeMap;
 
@@ -22,6 +23,7 @@ use cadmpeg_parasolid::records::transcode::TransmitStopReason;
 use cadmpeg_parasolid::records::PrimaryRecords;
 use cadmpeg_parasolid::xt::attribute::attribute_facts_with_primary;
 use cadmpeg_parasolid::xt::driver::{XtHost, XtHostHooks};
+use cadmpeg_parasolid::xt::file::TransmitFileGuise;
 use cadmpeg_parasolid::xt::graph::ParsedStreams;
 use cadmpeg_parasolid::xt::identity::{
     ParasolidAnnotationProfile, ParasolidIdentityProfile, XtIdentityKind, XtProfiles, XtScopeRole,
@@ -62,7 +64,7 @@ pub(crate) fn decode(ctx: &DecodeContext<'_>, root: View<'_>) -> Result<Decoded,
                 .to_owned(),
         });
     }
-    let (mut attributes, mut losses) = preamble_metadata(&opened.preamble);
+    let (mut attributes, mut losses) = preamble_metadata(&opened.preamble)?;
     if let Some(description) = opened.description() {
         insert_text(
             &mut attributes,
@@ -80,6 +82,36 @@ pub(crate) fn decode(ctx: &DecodeContext<'_>, root: View<'_>) -> Result<Decoded,
     );
     if ctx.container_only() {
         losses.extend(layer_losses);
+        return Ok(decoded(
+            ctx,
+            CadIr::decoded(source_meta),
+            SourceFidelity::new(decode_digest),
+            losses,
+            false,
+        ));
+    }
+    let non_transmit_guise = match opened.preamble.guise() {
+        TransmitFileGuise::Journal => Some(("journal", true)),
+        TransmitFileGuise::Schema => Some(("schema", true)),
+        TransmitFileGuise::Transmit | TransmitFileGuise::Other => opened
+            .description()
+            .and_then(cadmpeg_parasolid::stream::non_transmit_description_guise)
+            .map(|guise| (guise, false)),
+    };
+    if let Some((guise, from_preamble)) = non_transmit_guise {
+        losses.extend(layer_losses);
+        let message = if from_preamble {
+            format!(
+                "the Parasolid file declares GUISE={guise}; it is not a transmit model and \
+                 carries no geometry"
+            )
+        } else {
+            format!(
+                "the Parasolid stream is a {guise} file, not a transmit model; it carries no \
+                 geometry"
+            )
+        };
+        losses.push(XtLossCode::SourceNonTransmitGuise.note(message));
         return Ok(decoded(
             ctx,
             CadIr::decoded(source_meta),
@@ -112,10 +144,13 @@ pub(crate) fn decode(ctx: &DecodeContext<'_>, root: View<'_>) -> Result<Decoded,
         }
         if let Some(stop) = bare_stream.stop {
             stopped = true;
+            let file_byte = stream_start.checked_add(stop.offset).ok_or_else(|| {
+                CodecError::malformed("bare-binary XT stop offset overflows usize")
+            })?;
             losses.extend(stop_losses(
                 XtLossCode::SourceBareStreamUnframed,
                 "bare-binary",
-                stream_start + stop.offset,
+                file_byte,
                 stop.reason,
             ));
         }
@@ -375,6 +410,14 @@ impl XtHostHooks for XtFileHost<'_> {
                     .push(stream_groups(&stream.graph, index, &extras));
             }
             let facts = attribute_facts_with_primary(stream.source, parsed.primary(index))?;
+            let non_utf8 = facts.non_utf8_string_offsets().len();
+            if non_utf8 > 0 {
+                self.notes
+                    .push(XtLossCode::MetadataAttributeTextNonUtf8.note(format!(
+                    "{non_utf8} type-84 CHAR_VALUES record(s) are not UTF-8; U+FFFD stands for \
+                     each byte sequence that does not decode"
+                )));
+            }
             self.attributes
                 .push(stream_attributes(&stream.graph, index, facts));
             self.assemblies.push(stream_assembly(stream.source, index));

@@ -33,9 +33,17 @@ impl ExtrefSlot {
     }
 
     pub(crate) fn offset(self) -> u64 {
-        cadmpeg_core::decode::u64_from_index(
-            crate::layout::extrefstream_handle_set_record::ID_SLOTS,
-        ) + u64::from(u8::from(self)) * 4
+        const FIRST: usize = crate::layout::extrefstream_handle_set_record::ID_SLOTS;
+        const SECOND: usize = FIRST + 4;
+        const THIRD: usize = FIRST + 8;
+        const FOURTH: usize = FIRST + 12;
+        let offset = match self {
+            Self::First => FIRST,
+            Self::Second => SECOND,
+            Self::Third => THIRD,
+            Self::Fourth => FOURTH,
+        };
+        cadmpeg_core::decode::u64_from_index(offset)
     }
 }
 

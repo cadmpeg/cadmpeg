@@ -1,5 +1,6 @@
 // SPDX-License-Identifier: Apache-2.0
 //! Container IR bootstrap and model-entity assembly.
+#![cfg_attr(not(test), deny(clippy::arithmetic_side_effects))]
 
 use std::collections::{BTreeMap, BTreeSet};
 
@@ -39,7 +40,6 @@ use super::report::has_transferred_geometry;
 use crate::decode::analytic::planes::placed_plane_surfaces;
 use crate::decode::source_carriers::{CarrierRecord, SourceUnitCarriers};
 use crate::loss::CreoLossCode;
-use crate::uniqueness::UniqueById;
 use crate::vecmath::dot;
 
 pub(in super::super) struct BuiltIr {
@@ -441,9 +441,15 @@ fn transfer_datum_plane_surfaces(
     losses: &mut Vec<LossNote>,
     source_carriers: &mut SourceUnitCarriers,
 ) -> Result<(), CodecError> {
-    let by_id = UniqueById::new(&scan.planes.datums, |plane| plane.id);
+    let unique_ids = cadmpeg_core::decode::unique_keys(
+        scan.planes
+            .datums
+            .iter()
+            .map(|plane| plane.id)
+            .chain(scan.planes.datum_frames.iter().map(|plane| plane.row.id)),
+    );
     for plane in &scan.planes.datums {
-        if by_id.get(plane.id).is_none() {
+        if !unique_ids.contains(&plane.id) {
             losses.push(CreoLossCode::VisibGeomSurfaceAmbiguous.note(format!(
                 "ActDatums plane {} at byte {} shares its id with another plane and gives no \
                      carrier",
@@ -497,6 +503,45 @@ fn transfer_datum_plane_surfaces(
                 offset: plane.offset_in_payload,
                 tag: "datum_plane_outline",
                 object: format_args!("ActDatums:{}", plane.id),
+            },
+        )?;
+    }
+    for plane in &scan.planes.datum_frames {
+        if !unique_ids.contains(&plane.row.id) {
+            losses.push(CreoLossCode::VisibGeomSurfaceAmbiguous.note(format!(
+                "ActDatums plane {} at byte {} shares its id with another plane and gives no \
+                     carrier",
+                plane.row.id, plane.row.offset
+            )));
+            continue;
+        }
+        let id = crate::identity::compose_checked::<SurfaceId>(
+            &crate::identity::ACTDATUM_SURFACE,
+            plane.row.id,
+        )?;
+        let Some(carrier) = stated_plane(
+            losses,
+            format_args!(
+                "ActDatums plane {} at byte {}",
+                plane.row.id, plane.row.offset
+            ),
+            plane.frame.origin(),
+            plane.frame.axis(),
+            Vector3::from(plane.frame.ref_direction()),
+        ) else {
+            continue;
+        };
+        source_carriers.admit_row_surface(
+            ctx,
+            ir,
+            annotations,
+            id,
+            carrier,
+            CarrierRecord {
+                section: "ActDatums",
+                offset: plane.row.offset,
+                tag: "datum_plane_frame",
+                object: format_args!("ActDatums:{}", plane.row.id),
             },
         )?;
     }
@@ -806,6 +851,7 @@ pub(in super::super) fn build_ir(
             .iter()
             .any(|occurrence| occurrence.transform.is_some());
     push_length_unit_assumed_loss(scan, &source_carriers, has_geometry, &mut transfer_losses);
+    let blend_losses = super::design_v11::blends::settle(scan, &mut source_carriers);
     collect_feature_coverage(
         scan,
         source_carriers.features(),
@@ -830,11 +876,13 @@ pub(in super::super) fn build_ir(
             &mut ir,
             &mut transfer_losses,
             |ir, losses| {
-                super::design_v11::project(ctx, scan, &source_carriers, ir, &definition, losses)
+                super::design_v11::project(ctx, scan, &source_carriers, ir, &definition, losses)?;
+                super::super::metadata::transfer_parameters(ctx, scan, ir, losses)
             },
         )?;
         super::design_v11::mark_inferred(scan, &source_carriers, &ir, &mut annotations)?;
     }
+    transfer_losses.extend(blend_losses);
     let transferred_geometry = has_transferred_geometry(&ir, source_carriers.sections());
     let mut annotations = annotations.build();
     let read = source_carriers.record_ids();

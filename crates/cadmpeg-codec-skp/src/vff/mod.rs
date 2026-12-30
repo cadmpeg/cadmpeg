@@ -2,6 +2,8 @@
 //! `SketchUp` 2021+ VFF header, embedded ZIP role mapping, `meta/meta.dat`,
 //! `model.dat` TLV decoding into [`SkpModel`], and material/style XML readers.
 
+#![cfg_attr(not(test), deny(clippy::arithmetic_side_effects))]
+
 mod model;
 mod resolve;
 mod tags;

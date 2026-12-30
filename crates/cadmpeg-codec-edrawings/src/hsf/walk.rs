@@ -6,6 +6,8 @@
 //! version pair `(major, minor)`. The walker never searches for the next
 //! record and copies no bulk data; variable-length payloads borrow the stream.
 
+#![cfg_attr(not(test), deny(clippy::arithmetic_side_effects))]
+
 mod records;
 
 use cadmpeg_core::decode::{u64_from_index, View};
@@ -514,10 +516,13 @@ impl<'a> Walker<'a> {
     }
 
     fn push_scope(&mut self) -> Result<(), WalkError> {
-        self.depth += 1;
-        if self.depth > MAX_SEGMENT_DEPTH {
+        let Some(next_depth) = self.depth.checked_add(1) else {
+            return self.undecoded("segment nesting exceeds the cap");
+        };
+        if next_depth > MAX_SEGMENT_DEPTH {
             return self.undecoded("segment nesting exceeds the cap");
         }
+        self.depth = next_depth;
         Ok(())
     }
 
@@ -561,7 +566,10 @@ impl<'a> Walker<'a> {
         let Some(pos) = rest.iter().position(|&b| b == b'\n') else {
             return self.fail("comment is missing line feed");
         };
-        self.take(pos + 1)
+        let len = pos
+            .checked_add(1)
+            .ok_or_else(|| self.fail_msg("comment length overflows"))?;
+        self.take(len)
     }
 
     pub(super) fn next(&mut self) -> Result<Record<'a>, WalkError> {
@@ -614,10 +622,10 @@ impl<'a> Walker<'a> {
                 Ok(Record::Open(name))
             }
             b')' => {
-                if self.depth == 0 {
+                let Some(next_depth) = self.depth.checked_sub(1) else {
                     return self.fail("unbalanced segment close");
-                }
-                self.depth -= 1;
+                };
+                self.depth = next_depth;
                 Ok(Record::Close)
             }
             b's' => {

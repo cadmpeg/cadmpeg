@@ -2,6 +2,8 @@
 //! Bounded BRL-CAD v5 (`.g`) big-endian object framing, `_GLOBAL` metadata
 //! parsing, `ID_BOT` mesh parsing, and `ID_COMBINATION` tree parsing.
 
+#![cfg_attr(not(test), deny(clippy::arithmetic_side_effects))]
+
 use std::collections::BTreeMap;
 
 use cadmpeg_core::decode::{index_from_u32, index_from_u64, View, WorkBudget};
@@ -605,7 +607,9 @@ pub(crate) fn parse_v5(
             break;
         };
 
-        let fixed_and_len = header_probe.position().abs_diff(record_offset);
+        let Some(fixed_and_len) = header_probe.position().checked_sub(record_offset) else {
+            break;
+        };
         let Some(min_record_bytes) = fixed_and_len.checked_add(1) else {
             break;
         };
@@ -1418,7 +1422,11 @@ fn parse_comb_body(
                         rpn_valid = false;
                         break;
                     }
-                    stack_depth -= 1;
+                    let Some(next_depth) = stack_depth.checked_sub(1) else {
+                        rpn_valid = false;
+                        break;
+                    };
+                    stack_depth = next_depth;
                     if let Some(next) = union_op_count.checked_add(1) {
                         union_op_count = next;
                     }
@@ -1428,7 +1436,11 @@ fn parse_comb_body(
                         rpn_valid = false;
                         break;
                     }
-                    stack_depth -= 1;
+                    let Some(next_depth) = stack_depth.checked_sub(1) else {
+                        rpn_valid = false;
+                        break;
+                    };
+                    stack_depth = next_depth;
                     if let Some(next) = intersect_op_count.checked_add(1) {
                         intersect_op_count = next;
                     }
@@ -1439,7 +1451,11 @@ fn parse_comb_body(
                         rpn_valid = false;
                         break;
                     }
-                    stack_depth -= 1;
+                    let Some(next_depth) = stack_depth.checked_sub(1) else {
+                        rpn_valid = false;
+                        break;
+                    };
+                    stack_depth = next_depth;
                     if let Some(next) = subtract_op_count.checked_add(1) {
                         subtract_op_count = next;
                     }
@@ -1450,7 +1466,11 @@ fn parse_comb_body(
                         rpn_valid = false;
                         break;
                     }
-                    stack_depth -= 1;
+                    let Some(next_depth) = stack_depth.checked_sub(1) else {
+                        rpn_valid = false;
+                        break;
+                    };
+                    stack_depth = next_depth;
                     if let Some(next) = xor_op_count.checked_add(1) {
                         xor_op_count = next;
                     }

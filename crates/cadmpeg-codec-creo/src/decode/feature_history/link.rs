@@ -160,6 +160,12 @@ pub(in super::super) fn retained_table_circle_profile_source(
     circular_profile_table_source(feature_id, table, rows, true, |source| {
         section_ids.contains(&source)
     })
+    .filter(|id| {
+        !definition
+            .segments
+            .as_ref()
+            .is_some_and(|table| table.rows.excludes_profile(*id))
+    })
 }
 
 fn circular_profile_table_source(

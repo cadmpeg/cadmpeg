@@ -1,6 +1,8 @@
 // SPDX-License-Identifier: Apache-2.0
 //! VFF material and style XML parsing and bounded texture member loading.
 
+#![cfg_attr(not(test), deny(clippy::arithmetic_side_effects))]
+
 use std::collections::{BTreeMap, HashMap};
 
 use cadmpeg_container::{ArchiveSnapshot, MemberPath};
@@ -90,7 +92,9 @@ fn read_texture_bytes(
                 format!("texture member cap of {MAX_TEXTURE_MEMBERS} reached"),
                 None,
             );
-            *texture_count = MAX_TEXTURE_MEMBERS + 1;
+            if let Some(next) = MAX_TEXTURE_MEMBERS.checked_add(1) {
+                *texture_count = next;
+            }
         }
         return LoadedTexture::Missing;
     }
@@ -512,8 +516,15 @@ fn parse_xml_attr_value(
                 .children()
                 .filter(|n| n.is_element() && n.tag_name().name() == "value")
             {
-                let item =
-                    parse_xml_attr_value(ctx, v, arr_depth + 1, xml_budget, xml_capped, model);
+                let Some(next_depth) = arr_depth.checked_add(1) else {
+                    model.push_diagnostic(
+                        DiagnosticKind::NestingExceeded,
+                        "XML attribute value nesting limit exceeded",
+                        None,
+                    );
+                    break;
+                };
+                let item = parse_xml_attr_value(ctx, v, next_depth, xml_budget, xml_capped, model);
                 if ctx
                     .admit_optional(
                         u64_from_index(size_of::<AttrValue>()),
@@ -617,15 +628,22 @@ fn merge_material_xml_attrs(
         for (key, value) in entries {
             model.attr_entries.push(AttrEntry { key, value });
         }
-        let entry_span = Span::from_usize(entry_start, entry_count).unwrap_or(Span::EMPTY);
+        let Some(entry_span) = Span::from_usize(entry_start, entry_count) else {
+            model.attr_entries.truncate(entry_base);
+            model.attr_dicts.truncate(start);
+            return;
+        };
         model.attr_dicts.push(AttrDict {
             name,
             entries: entry_span,
         });
     }
-    if let Some(span) = Span::from_usize(start, combined_len) {
-        model.materials[idx].attr_dicts = span;
-    }
+    let Some(span) = Span::from_usize(start, combined_len) else {
+        model.attr_entries.truncate(entry_base);
+        model.attr_dicts.truncate(start);
+        return;
+    };
+    model.materials[idx].attr_dicts = span;
 }
 
 pub(super) fn load_material_xmls(
@@ -656,7 +674,15 @@ pub(super) fn load_material_xmls(
                 );
                 break;
             }
-            *xml_count += 1;
+            let Some(next) = xml_count.checked_add(1) else {
+                model.push_diagnostic(
+                    DiagnosticKind::ScanCapped,
+                    "XML member counter overflowed",
+                    None,
+                );
+                break;
+            };
+            *xml_count = next;
             members.push(entry.name.clone());
         }
     }
@@ -742,7 +768,15 @@ pub(super) fn load_style_xmls(
                 );
                 break;
             }
-            *xml_count += 1;
+            let Some(next) = xml_count.checked_add(1) else {
+                model.push_diagnostic(
+                    DiagnosticKind::ScanCapped,
+                    "XML member counter overflowed",
+                    None,
+                );
+                break;
+            };
+            *xml_count = next;
             members.push(entry.name.clone());
         }
     }

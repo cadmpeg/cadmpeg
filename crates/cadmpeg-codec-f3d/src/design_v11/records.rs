@@ -10,6 +10,7 @@ use cadmpeg_core::CodecError;
 use cadmpeg_ir::native::NativeNamespace;
 
 use crate::design::decode::body_reference_tails::TailBodyNodes;
+use crate::design::decode::operands::lost_references::LostReferences;
 use crate::design::decode::placement_construction::work_planes::foot_origin_placements;
 use crate::design::features::Feature;
 use crate::design::sketches::{Sketches, Sources};
@@ -86,13 +87,14 @@ pub(super) struct IndexedStateBodySlots {
     pub(super) bodies: Option<Vec<i64>>,
 }
 
-/// What the ASM histories of merged documents state and their stored native
-/// records omit.
+/// What the ASM histories and the Design streams of merged documents state and
+/// their stored native records omit.
 #[derive(Debug, Default)]
 pub(crate) struct HistoryFacts {
     pub(crate) body_states: BTreeSet<String>,
     body_slots: BodySlotIndex,
     histories: Vec<AsmHistory>,
+    lost_references: LostReferences,
     pub(crate) items: ItemHistories,
 }
 
@@ -106,6 +108,8 @@ impl HistoryFacts {
                 history.id = map_id(&history.id);
                 history
             }));
+        self.lost_references
+            .merge_mapped(other.lost_references, &map_id);
         self.items.merge(other.items.mapped(map_id));
     }
 }
@@ -473,6 +477,7 @@ macro_rules! declare_records {
             pub(super) design_configurations: Vec<DesignConfiguration>,
             pub(super) histories: Vec<AsmHistory>,
             pub(crate) removed_occurrences: crate::design::decode::removed_occurrences::RemovalTargets,
+            pub(crate) lost_references: LostReferences,
             pub(super) body_slots: BodySlotIndex,
             pub(super) stored_histories: bool,
             pub(super) body_states: BTreeSet<String>,
@@ -529,6 +534,7 @@ macro_rules! declare_records {
                     histories,
                     body_slots: BodySlotIndex::default(),
                     removed_occurrences: crate::design::decode::removed_occurrences::RemovalTargets::default(),
+                    lost_references: LostReferences::default(),
                 };
                 records.compact_histories(&[], None);
                 Ok(records)
@@ -590,6 +596,7 @@ macro_rules! declare_records {
                     histories: native.asm_histories,
                     body_slots: BodySlotIndex::default(),
                     removed_occurrences: crate::design::decode::removed_occurrences::RemovalTargets::default(),
+                    lost_references: LostReferences::default(),
                 }
             }
         }
@@ -701,6 +708,7 @@ impl Records {
             body_states: std::mem::take(&mut self.body_states),
             body_slots: std::mem::take(&mut self.body_slots),
             histories: std::mem::take(&mut self.histories),
+            lost_references: std::mem::take(&mut self.lost_references),
             items: std::mem::take(&mut self.item_histories),
         }
     }
@@ -709,6 +717,8 @@ impl Records {
         self.body_states.extend(facts.body_states);
         self.body_slots
             .merge_mapped(&facts.body_slots, str::to_owned);
+        self.lost_references
+            .merge_mapped(facts.lost_references, str::to_owned);
         self.item_histories.merge(facts.items);
         self.histories.extend(facts.histories);
         self.histories

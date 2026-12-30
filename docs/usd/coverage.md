@@ -41,7 +41,8 @@ Forms:
 | `attributes` | Schema | `CadmpegAttributeAPI` |
 | `presentation_layers` | USD | `CollectionAPI` for prims. Layer members that are B-rep elements use `CadmpegSelectionAPI`. |
 | `pmi` | Schema | The `cadmpegPmi` library |
-| `physical_materials`, `mass_properties`, `rigid_bodies`, `colliders`, `articulations`, `physics_scenes`, `solver_settings` | USD | `UsdPhysics` and solver schemas |
+| `physical_materials`, `mass_properties`, `rigid_bodies`, `colliders`, `articulations`, `physics_scenes`, `solver_settings` | USD, Schema | `UsdPhysics` and solver schemas. `CadmpegMaterialDataAPI` holds the engineering data of a material. |
+| `saved_views` | USD, Record | `Camera` below a `CadmpegRecord` with the domain `presentation`. Section planes are a record. |
 | `declared_measures` | Record | `CadmpegRecord` |
 | `drawings` | Record | `CadmpegRecord` with the domain `drawing` |
 
@@ -58,6 +59,12 @@ Forms:
 | `evaluations` | USD, Schema | `PrelimBrep` prims below `CadmpegState`. Each state is complete. The delta chain is not kept. |
 | `names` | Schema | `CadmpegTopologyNames` |
 | `spreadsheets`, `sheet_metal_rules`, `programs`, `publications` | Record | `CadmpegRecord` with the domain `design` |
+| `configuration_rules` | Record | `CadmpegRecord`. OpenUSD does not apply a rule. |
+| `welds` | Record | `CadmpegRecord` |
+| `cable_routes` | USD, Record | `BasisCurves` with the purpose `guide` below a `CadmpegRecord` |
+| `motion_studies` | Record | `CadmpegRecord`. Time samples would animate the stage for each application that opens it. |
+| `motion_traces` | USD, Record | `BasisCurves` with the purpose `guide` below a `CadmpegRecord` |
+| `contact_sets` | Record | `CadmpegRecord`. `PhysicsCollisionGroup` turns contact off, and a contact set states that parts touch. |
 
 ## 5. CADIR joints
 
@@ -65,8 +72,8 @@ Forms:
 | --- | --- | --- |
 | Rigid, revolute, slider, ball, distance | USD, Schema | The UsdPhysics joint of the same motion, with `CadmpegMateAPI` |
 | Cylindrical, planar, pin slot | USD, Schema | `PhysicsJoint` with `LimitAPI`, with `CadmpegMateAPI` |
-| Gear, rack and pinion | USD, Schema | The PhysX joint, with `CadmpegMateAPI` |
-| Coincident, concentric, insert, angle, parallel, perpendicular, tangent, point on axis, symmetric, width, slot, path, belt, screw, native | Schema | `CadmpegMateAPI` on a `CadmpegFeature` |
+| Gear, belt, rack and pinion, screw, linear | USD, Schema | The PhysX joint, with `CadmpegMateAPI`, and the form that Newton reads ([USD §16.4](../formats/usd.md)) |
+| Coincident, concentric, insert, angle, parallel, perpendicular, tangent, point on axis, symmetric, width, slot, path, cam, native | Schema | `CadmpegMateAPI` on a `CadmpegFeature` |
 
 In a stage with no rigid body, `CadmpegMateAPI` applies to a `CadmpegFeature` for each kind.
 
@@ -90,6 +97,15 @@ These records reach OpenUSD through the CADIR arenas above.
 | Annotations, drawings | `model.pmi`, `model.drawings` |
 | Appearances, meshes, point clouds | `model.appearances`, `model.tessellations`, `model.point_clouds` |
 | Sheet rules | `design.sheet_metal_rules` |
+| Conditional configuration rules, ranges, and allowed values | `design.configuration_rules` |
+| Welds, weld sequence, and weld symbols | `design.welds` |
+| Cable routes | `design.cable_routes` |
+| Cams and follower profiles | A coupling feature |
+| Motion studies and traced points | `design.motion_studies`, `design.motion_traces` |
+| Contact sets | `design.contact_sets` |
+| Engineering material data | `model.physical_materials` |
+| Named views and saved sections | `model.saved_views` |
+| Cell fields, living hinges, and plate joints | Features |
 
 A SolidCraft feature kind with no CADIR operation is a `native` operation.
 
@@ -99,17 +115,8 @@ A USD schema cannot carry these records from cadmpeg until CADIR has a record fo
 
 | SolidCraft record | USD form |
 | --- | --- |
-| Conditional configuration rules, ranges, and allowed values | Record |
-| Welds, weld sequence, and weld symbols | Schema for the symbol as an annotation; Record for the process |
-| Cable routes | `BasisCurves` for the path; Record |
-| Cams and follower profiles | Record on the mate |
-| Motion studies | Time samples of the joint drives; Record for the keys |
-| Contact sets | `PhysicsCollisionGroup` |
-| Engineering material data other than density and friction | Record on the material |
 | Surface texture | Schema, as an annotation |
-| Named views and saved sections | `Camera`; Record for section planes |
 | Render setup | `UsdRender`, `UsdLux` |
-| Seeded cell fields, plate joints, and other generated features | `CadmpegFeature` with `cadmpeg:op:` properties |
 | Plug-in data and features of a later format version | Asset |
 
 The legacy switches of a SolidCraft feature change its geometry on a rebuild. They stay as `cadmpeg:op:` properties of the feature. A writer that drops one reports it.
@@ -128,7 +135,8 @@ The codec reads and writes these forms:
 
 - the geometry, scene, material, and physics forms of USD;
 - `CadmpegBrepExactCarrierAPI` and `CadmpegBrepMeshAPI`;
-- `CadmpegDesign`, `CadmpegParameter`, `CadmpegHistory`, `CadmpegFeature` with its operand schemas, `CadmpegSketch`, and `CadmpegTopologyNames`.
+- `CadmpegDesign`, `CadmpegParameter`, `CadmpegHistory`, `CadmpegFeature` with its operand schemas, `CadmpegSketch`, `CadmpegTopologyNames`, and `CadmpegRecord` with its view prims;
+- `CadmpegMaterialDataAPI`.
 
 It holds these arenas in a different form from the target:
 

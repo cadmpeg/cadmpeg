@@ -1,6 +1,8 @@
 // SPDX-License-Identifier: Apache-2.0
 //! The one value that a set of candidates gives.
 
+#![cfg_attr(not(test), deny(clippy::arithmetic_side_effects))]
+
 pub(crate) use cadmpeg_core::agreement::{unanimous, unanimous_by};
 
 pub(crate) fn sole<T>(items: impl IntoIterator<Item = T>) -> Option<T> {
@@ -26,7 +28,16 @@ pub(crate) fn only_pair<K: Copy + PartialEq, V: Copy>(
     items: &[(K, V)],
     fits: impl Fn(V, V) -> bool,
 ) -> Option<[K; 2]> {
-    only_pairs_with(items, |index| &items[index + 1..], fits)
+    only_pairs_with(
+        items,
+        |index| {
+            index
+                .checked_add(1)
+                .and_then(|start| items.get(start..))
+                .unwrap_or(&[])
+        },
+        fits,
+    )
 }
 
 fn only_pairs_with<'a, K: Copy + PartialEq, A: Copy, B: Copy + 'a>(

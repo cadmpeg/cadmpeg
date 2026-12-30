@@ -299,6 +299,18 @@ impl SymmetricTensor3 {
         }
     }
 
+    /// The principal values, smallest first, and the unit axis of each. The
+    /// axes are a right-handed frame.
+    #[must_use]
+    pub fn principal(self) -> ([f64; 3], [[f64; 3]; 3]) {
+        let eigen = crate::eigen::symmetric_eigen(self.as_matrix());
+        let [first, second, _] = eigen.vectors;
+        (
+            eigen.values,
+            [first, second, cadmpeg_ir::math::array::cross(first, second)],
+        )
+    }
+
     /// Maximum absolute component-wise difference between two tensors.
     #[must_use]
     pub fn max_abs_diff(self, other: Self) -> f64 {

@@ -2,6 +2,8 @@
 //! Validated pairing of a [`RawSabArchive`] with its stream bytes, batch
 //! binding, and budgeted single-record materialization.
 
+#![cfg_attr(not(test), deny(clippy::arithmetic_side_effects))]
+
 use std::fmt;
 use std::sync::Arc;
 
@@ -380,7 +382,9 @@ impl<'a> ArchiveLease<'a> {
             name: self.archive.kind_name(meta.kind()).to_owned(),
             tokens: TokenSlice::empty(),
             offset: start,
-            len: end - start,
+            len: end
+                .checked_sub(start)
+                .ok_or_else(|| malformed("record extent is inverted"))?,
         };
         Ok((record, TokenSlice::summary(sink.flags)))
     }
@@ -401,7 +405,7 @@ impl<'a> ArchiveLease<'a> {
 
     fn payload_cursor(&self, meta: &RevisionMeta) -> Option<TokenCursor<'a>> {
         let (start, end) = Self::extent(meta)?;
-        let payload = start + usize::from(meta.header_len());
+        let payload = start.checked_add(usize::from(meta.header_len()))?;
         Some(TokenCursor::new(*self, payload, end, payload > start))
     }
 
@@ -620,8 +624,10 @@ impl<'a> BoundRevisions<'a> {
                 let first = slab.len();
                 let (record, flags) = self.lease.read_record(meta?, &mut slab)?;
                 let part = u32::try_from(first)
-                    .and_then(|first| Ok((first, u32::try_from(slab.len())? - first)))
-                    .map_err(|_| malformed("batch token slab exceeds u32 index space"))?;
+                    .ok()
+                    .zip(u32::try_from(slab.len()).ok())
+                    .and_then(|(first, end)| end.checked_sub(first).map(|len| (first, len)))
+                    .ok_or_else(|| malformed("batch token slab exceeds u32 index space"))?;
                 read.push((record, part, flags));
             }
             let slab: Arc<[Token]> = slab.into();

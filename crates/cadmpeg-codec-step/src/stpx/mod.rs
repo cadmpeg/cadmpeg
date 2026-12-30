@@ -3,6 +3,8 @@
 //! (ISO/TS 10303-3001) and Domain Model XML (ISO/TS 10303-4442) documents
 //! (`.stpx` and compressed `.stpxZ` / `.stpA`).
 
+#![cfg_attr(not(test), deny(clippy::arithmetic_side_effects))]
+
 use std::collections::{BTreeMap, BTreeSet, HashMap};
 
 use cadmpeg_core::container::{ContainerRole, EntryStorage, VerbatimLabel};
@@ -36,7 +38,7 @@ use crate::reader::product::{document_definition_id, MAX_OCCURRENCES};
 mod pmi;
 mod schema;
 mod write;
-mod xml;
+pub(crate) mod xml;
 
 pub(crate) use write::{write_stpx_package, StpxWriteProfile, WrittenPartMember};
 
@@ -163,7 +165,9 @@ pub(crate) fn inspect(
     let mut file_count = 0usize;
     let mut unknown_counts: BTreeMap<&str, usize> = BTreeMap::new();
     for container in xml::children(root_el, "DataContainer") {
-        container_count += 1;
+        container_count = container_count
+            .checked_add(1_usize)
+            .ok_or_else(|| CodecError::malformed("AP242 XML container count overflow"))?;
         let container_type = match xml::resolve_ap242_xsi_type(container, root_ns) {
             Ok(t) => t,
             Err(foreign) => {
@@ -184,10 +188,21 @@ pub(crate) fn inspect(
         for el in container.children().filter(Node::is_element) {
             let name = xml::local_name(el);
             match name {
-                "Part" => part_count += 1,
-                "File" => file_count += 1,
+                "Part" => {
+                    part_count = part_count
+                        .checked_add(1_usize)
+                        .ok_or_else(|| CodecError::malformed("AP242 XML part count overflow"))?;
+                }
+                "File" => {
+                    file_count = file_count
+                        .checked_add(1_usize)
+                        .ok_or_else(|| CodecError::malformed("AP242 XML file count overflow"))?;
+                }
                 _ if !is_supported_or_benign_root(name) => {
-                    *unknown_counts.entry(name).or_default() += 1;
+                    let count = unknown_counts.entry(name).or_default();
+                    *count = count
+                        .checked_add(1_usize)
+                        .ok_or_else(|| CodecError::malformed("AP242 XML element count overflow"))?;
                 }
                 _ => {}
             }
@@ -366,7 +381,10 @@ pub(crate) fn decode(
                     pmi_collector.visit_container_child(el);
                 }
                 _ if !SUPPORTED_OR_BENIGN_ROOTS.contains(&name) => {
-                    *unsupported_counts.entry(name).or_default() += 1;
+                    let count = unsupported_counts.entry(name).or_default();
+                    *count = count.checked_add(1_usize).ok_or_else(|| {
+                        CodecError::malformed("AP242 XML unsupported element count overflow")
+                    })?;
                 }
                 _ => {}
             }
@@ -423,7 +441,9 @@ pub(crate) fn decode(
                         }
                     };
                     let def_id = allocate_def_id(v_uid, view_counter, &mut used_def_ids);
-                    view_counter += 1;
+                    view_counter = view_counter
+                        .checked_add(1_usize)
+                        .ok_or_else(|| CodecError::malformed("AP242 XML view counter overflow"))?;
                     if let Some(u) = v_uid {
                         if index.record_uid(u, view) {
                             view_by_uid.insert(u, idx);
@@ -477,7 +497,9 @@ pub(crate) fn decode(
         }
         if !had_view {
             let def_id = allocate_def_id(part_uid, view_counter, &mut used_def_ids);
-            view_counter += 1;
+            view_counter = view_counter
+                .checked_add(1_usize)
+                .ok_or_else(|| CodecError::malformed("AP242 XML view counter overflow"))?;
             let mut bom_properties = BTreeMap::new();
             if let Some(pt) = &part_type {
                 insert_bom(&mut bom_properties, "part_type", pt);
@@ -620,14 +642,18 @@ pub(crate) fn decode(
                     doc.path.as_ref().map_or("", NonBlankString::as_str)
                 )));
                 extra_attributes.push(make_document_attribute(&view.def_id, &doc, attr_counter));
-                attr_counter += 1;
+                attr_counter = attr_counter
+                    .checked_add(1_usize)
+                    .ok_or_else(|| CodecError::malformed("AP242 XML attribute counter overflow"))?;
             } else {
                 storage = Storage::External(doc);
                 view.has_external_storage = true;
             }
             for sec in secondary_docs {
                 extra_attributes.push(make_document_attribute(&view.def_id, &sec, attr_counter));
-                attr_counter += 1;
+                attr_counter = attr_counter
+                    .checked_add(1_usize)
+                    .ok_or_else(|| CodecError::malformed("AP242 XML attribute counter overflow"))?;
             }
         }
         let mut def = ProductDefinition::new(view.def_id.clone(), storage);
@@ -675,7 +701,9 @@ pub(crate) fn decode(
                 break;
             }
             let occ_id = allocate_occ_id(None, occ_counter, &mut used_occ_ids);
-            occ_counter += 1;
+            occ_counter = occ_counter
+                .checked_add(1_usize)
+                .ok_or_else(|| CodecError::malformed("AP242 XML occurrence counter overflow"))?;
             let proto = views[root_idx].def_id.clone();
             ir.model.occurrences.push(Occurrence::new(
                 occ_id.clone(),
@@ -714,11 +742,15 @@ pub(crate) fn decode(
             match walk.enter(edge.child_idx) {
                 Ok(()) => {}
                 Err(Refusal::Depth) => {
-                    depth_truncated += 1;
+                    depth_truncated = depth_truncated.checked_add(1_usize).ok_or_else(|| {
+                        CodecError::malformed("AP242 XML depth truncation counter overflow")
+                    })?;
                     continue;
                 }
                 Err(Refusal::Cycle) => {
-                    cycle_count += 1;
+                    cycle_count = cycle_count
+                        .checked_add(1_usize)
+                        .ok_or_else(|| CodecError::malformed("AP242 XML cycle counter overflow"))?;
                     continue;
                 }
             }
@@ -727,7 +759,9 @@ pub(crate) fn decode(
                 break 'roots;
             }
             let occ_id = allocate_occ_id(edge.rel_uid, occ_counter, &mut used_occ_ids);
-            occ_counter += 1;
+            occ_counter = occ_counter
+                .checked_add(1_usize)
+                .ok_or_else(|| CodecError::malformed("AP242 XML occurrence counter overflow"))?;
             let proto = views[edge.child_idx].def_id.clone();
             if edge.transform.is_none() && !edge.placement_diagnosed {
                 body.losses
@@ -1665,7 +1699,8 @@ enum ResolvedMember {
 
 fn prefix_identity_scope(id: &str, prefix: &str) -> Option<String> {
     let (format, rest) = id.split_once(':')?;
-    let mut out = String::with_capacity(id.len() + prefix.len());
+    let cap = id.len().checked_add(prefix.len())?;
+    let mut out = String::with_capacity(cap);
     out.push_str(format);
     out.push(':');
     out.push_str(prefix);

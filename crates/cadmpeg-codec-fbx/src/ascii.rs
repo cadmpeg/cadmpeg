@@ -1,6 +1,8 @@
 // SPDX-License-Identifier: Apache-2.0
 //! Bounded Autodesk FBX ASCII text node-tree parser.
 
+#![cfg_attr(not(test), deny(clippy::arithmetic_side_effects))]
+
 use cadmpeg_core::decode::{DecodeContext, WorkBudget};
 use cadmpeg_core::CodecError;
 use cadmpeg_ir::report::loss::LossNote;
@@ -114,24 +116,32 @@ impl AsciiParser<'_, '_> {
         self.bytes.get(self.pos).copied()
     }
 
+    fn advance(&mut self, step: usize) {
+        self.pos = self
+            .pos
+            .checked_add(step)
+            .map_or(self.bytes.len(), |next| next.min(self.bytes.len()));
+    }
+
     fn skip_ws_and_comments(&mut self) {
         while let Some(b) = self.peek() {
             match b {
                 b' ' | b'\t' | b'\r' | b'\n' => {
-                    self.pos += 1;
+                    self.advance(1);
                 }
                 b';' => {
-                    let line_start = self.pos + 1;
+                    let line_start = self.pos.checked_add(1).unwrap_or(self.bytes.len());
                     while let Some(c) = self.peek() {
-                        self.pos += 1;
+                        self.advance(1);
                         if c == b'\n' {
                             break;
                         }
                     }
                     if self.comment_version.is_none() {
-                        let line = &self.src[line_start..self.pos];
-                        if let Some(ver) = parse_fbx_comment_version(line) {
-                            self.comment_version = Some(ver);
+                        if let Some(line) = self.src.get(line_start..self.pos) {
+                            if let Some(ver) = parse_fbx_comment_version(line) {
+                                self.comment_version = Some(ver);
+                            }
                         }
                     }
                 }
@@ -143,7 +153,7 @@ impl AsciiParser<'_, '_> {
     fn skip_inline_ws(&mut self) {
         while let Some(b) = self.peek() {
             if b == b' ' || b == b'\t' {
-                self.pos += 1;
+                self.advance(1);
             } else {
                 break;
             }
@@ -172,10 +182,10 @@ impl AsciiParser<'_, '_> {
             };
             if b == b'}' {
                 if stop_at_brace {
-                    self.pos += 1;
+                    self.advance(1);
                 } else {
                     self.note_syntax("FBX ASCII contains unexpected top-level `}`");
-                    self.pos += 1;
+                    self.advance(1);
                 }
                 break;
             }
@@ -199,15 +209,21 @@ impl AsciiParser<'_, '_> {
                 self.skip_to_next_line();
                 continue;
             }
-            self.pos += 1; // consume ':'
+            self.advance(1); // consume ':'
 
-            self.node_count += 1;
+            self.node_count = self
+                .node_count
+                .checked_add(1)
+                .ok_or_else(|| CodecError::malformed("FBX ASCII node count overflowed"))?;
             let properties = self.read_property_list(&name);
 
             self.skip_ws_and_comments();
             let children = if self.peek() == Some(b'{') {
-                self.pos += 1;
-                self.parse_node_list(depth + 1, true)?
+                self.advance(1);
+                let next_depth = depth.checked_add(1).ok_or_else(|| {
+                    CodecError::malformed("FBX ASCII node nesting depth overflowed")
+                })?;
+                self.parse_node_list(next_depth, true)?
             } else {
                 Vec::new()
             };
@@ -226,7 +242,7 @@ impl AsciiParser<'_, '_> {
         let start = self.pos;
         while let Some(b) = self.peek() {
             if b.is_ascii_alphanumeric() || b == b'_' || b == b'-' || b == b'.' {
-                self.pos += 1;
+                self.advance(1);
             } else {
                 break;
             }
@@ -234,13 +250,13 @@ impl AsciiParser<'_, '_> {
         if self.pos == start {
             None
         } else {
-            Some(self.src[start..self.pos].to_owned())
+            self.src.get(start..self.pos).map(str::to_owned)
         }
     }
 
     fn skip_to_next_line(&mut self) {
         while let Some(b) = self.peek() {
-            self.pos += 1;
+            self.advance(1);
             if b == b'\n' {
                 break;
             }
@@ -298,7 +314,7 @@ impl AsciiParser<'_, '_> {
             let saved = self.pos;
             self.skip_ws_and_comments();
             if self.peek() == Some(b',') {
-                self.pos += 1;
+                self.advance(1);
                 self.skip_ws_and_comments();
                 // Guard against trailing comma right before `{` or `}`.
                 if matches!(self.peek(), None | Some(b'{' | b'}')) {
@@ -365,16 +381,16 @@ impl AsciiParser<'_, '_> {
             b'"' => Some(ScalarValue::String(self.read_quoted_string())),
             b'*' => {
                 // Array length marker like `*24`
-                self.pos += 1;
+                self.advance(1);
                 let start = self.pos;
                 while let Some(c) = self.peek() {
                     if c.is_ascii_digit() {
-                        self.pos += 1;
+                        self.advance(1);
                     } else {
                         break;
                     }
                 }
-                let digits = &self.src[start..self.pos];
+                let digits = self.src.get(start..self.pos).unwrap_or_default();
                 if let Ok(n) = digits.parse::<i64>() {
                     Some(ScalarValue::ArrayHint(n))
                 } else {
@@ -387,12 +403,12 @@ impl AsciiParser<'_, '_> {
                     if matches!(c, b',' | b'{' | b'}' | b'\n' | b'\r' | b';' | b' ' | b'\t') {
                         break;
                     }
-                    self.pos += 1;
+                    self.advance(1);
                 }
                 if self.pos == start {
                     return None;
                 }
-                let token = &self.src[start..self.pos];
+                let token = self.src.get(start..self.pos)?;
                 if let Ok(i) = token.parse::<i64>() {
                     Some(ScalarValue::Int(i))
                 } else if let Ok(f) = token.parse::<f64>() {
@@ -405,17 +421,17 @@ impl AsciiParser<'_, '_> {
     }
 
     fn read_quoted_string(&mut self) -> String {
-        self.pos += 1; // opening '"'
+        self.advance(1); // opening '"'
         let mut out = String::new();
         while let Some(b) = self.peek() {
             if b == b'"' {
-                self.pos += 1;
+                self.advance(1);
                 break;
             }
             if b == b'\\' {
-                if let Some(&next) = self.bytes.get(self.pos + 1) {
+                if let Some(&next) = self.pos.checked_add(1).and_then(|idx| self.bytes.get(idx)) {
                     if next == b'"' || next == b'\\' {
-                        self.pos += 2;
+                        self.advance(2);
                         if out.len() < MAX_ASCII_STRING_BYTES {
                             out.push(char::from(next));
                         }
@@ -423,10 +439,17 @@ impl AsciiParser<'_, '_> {
                     }
                 }
             }
-            let ch = self.src[self.pos..].chars().next();
+            let ch = self
+                .src
+                .get(self.pos..)
+                .and_then(|tail| tail.chars().next());
             let Some(ch) = ch else { break };
-            self.pos += ch.len_utf8();
-            if out.len() + ch.len_utf8() <= MAX_ASCII_STRING_BYTES {
+            self.advance(ch.len_utf8());
+            if out
+                .len()
+                .checked_add(ch.len_utf8())
+                .is_some_and(|next| next <= MAX_ASCII_STRING_BYTES)
+            {
                 out.push(ch);
             } else {
                 self.note_capped("FBX ASCII string literal exceeded size cap");

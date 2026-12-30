@@ -1,6 +1,8 @@
 // SPDX-License-Identifier: Apache-2.0
 //! Indexed visualization-point tables and the trim chains they declare.
 
+#![cfg_attr(not(test), deny(clippy::arithmetic_side_effects))]
+
 use cadmpeg_core::decode::{bounded_len, index_from_u32, View, WorkBudget};
 
 use crate::layout::indexed_visualization_point_row as point_row;
@@ -332,7 +334,13 @@ pub(crate) const REPEATED_ROW: u8 = 1;
 /// The control code of row `index`: two bits for each row, the lowest first.
 pub(crate) fn row_control(source: &[u8], controls: usize, index: usize) -> Option<u8> {
     let packed = *source.get(controls.checked_add(index / 4)?)?;
-    Some((packed >> (2 * (index % 4))) & 3)
+    let shift = match index % 4 {
+        0 => 0_u32,
+        1 => 2_u32,
+        2 => 4_u32,
+        _ => 6_u32,
+    };
+    Some(packed.checked_shr(shift)? & 3)
 }
 
 /// The rows of a coordinate block that stores only the coordinates that differ

@@ -5,6 +5,8 @@
 //! the neutral-binary form. The native binary form (§9) stores each logical
 //! index as a u32 and the description length as a u16.
 
+#![cfg_attr(not(test), deny(clippy::arithmetic_side_effects))]
+
 use cadmpeg_core::decode::View;
 use cadmpeg_core::CodecError;
 
@@ -137,7 +139,7 @@ impl Encoding for LittleEndian<'_> {
         count: usize,
         out: &mut Vec<u8>,
     ) -> Result<(), Stop> {
-        let (width, words) = match data_type {
+        let (width, words): (usize, usize) = match data_type {
             DataType::Pointer => {
                 for _ in 0..count {
                     let index = self.index()?;
@@ -156,8 +158,9 @@ impl Encoding for LittleEndian<'_> {
             DataType::Box => (8, 6),
             DataType::Unestablished(_) => return Err(Stop::UnsupportedField),
         };
-        let bytes = count
-            .checked_mul(words * width)
+        let bytes = words
+            .checked_mul(width)
+            .and_then(|element_width| count.checked_mul(element_width))
             .and_then(|length| self.view.take(length))
             .ok_or(Stop::Truncated)?;
         for value in bytes.chunks_exact(width) {

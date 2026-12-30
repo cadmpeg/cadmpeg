@@ -6,7 +6,10 @@ use cadmpeg_core::decode::{DecodeArena, DecodeContext, DecodePolicy};
 mod entities;
 mod public_decode;
 
-use super::{parse_header, read_model, CDIB_MARKER, VERSION_MAP_MARKER, VERSION_MAP_TERMINATOR};
+use super::{
+    parse_header, read_model, scan_structure, ClassicHeader, CDIB_MARKER, VERSION_MAP_MARKER,
+    VERSION_MAP_TERMINATOR,
+};
 use crate::container::{parse_preamble, PreambleOutcome};
 use crate::test_support::{minimal_png, push_mfc_utf16};
 use crate::SkpCodec;
@@ -986,4 +989,21 @@ pub(super) fn build_custom_classic(opts: &CustomV20Opts) -> Vec<u8> {
         push_u32(&mut out, 1);
     }
     out
+}
+
+#[test]
+fn scan_structure_rejects_inverted_version_map_offset() {
+    let bytes = [0_u8; 8];
+    let root = cadmpeg_core::decode::View::over_retained(&bytes);
+    let header = ClassicHeader {
+        model_guid: [0; 16],
+        saved_path: String::new(),
+        saved_timestamp: 0,
+        version_map_offset: 6,
+        version_map_entries_offset: 2,
+    };
+    let scan = scan_structure(root, &header);
+    assert!(!scan.version_map.terminated);
+    assert_eq!(scan.version_map.byte_len, 0);
+    assert_eq!(scan.model_offset, 2);
 }

@@ -281,8 +281,8 @@ pub(super) fn projection_differential(
         return Err(refusal.into());
     }
     if let SolvedSurfaceGeometry::Plane(plane) = solved {
-        let normal = *plane.frame().axis().as_raw();
-        let project = |vector: Vector3| vector - normal.scale(vector.dot(normal));
+        let normal = *plane.frame().axis();
+        let project = |vector: Vector3| normal.perpendicular_part(vector);
         return Ok(ModelCurveDifferential {
             point,
             tangent: source
@@ -357,9 +357,10 @@ pub(super) fn offset_differential(
     let tangent = source.acceleration.and_then(|second| {
         let across = curve.normal.cross(first);
         let speed = across.norm();
-        let side = across.scale(1.0 / speed);
+        let side = crate::scalar::UnitVector3::new(across.scale(1.0 / speed))
+            .ok_or(EvaluationFailure::NoValue)?;
         let turn = curve.normal.cross(second.get());
-        let turn = (turn - side.scale(turn.dot(side))).scale(1.0 / speed);
+        let turn = side.perpendicular_part(turn).scale(1.0 / speed);
         admit_derivative(first + turn.scale(curve.distance))
     });
     Ok(ModelCurveDifferential {

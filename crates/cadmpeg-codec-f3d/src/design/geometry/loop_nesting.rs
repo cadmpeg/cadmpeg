@@ -2,6 +2,8 @@
 //! Divide whole-loop regions into the atomic regions of the sketch's loop
 //! nesting.
 
+#![cfg_attr(not(test), deny(clippy::arithmetic_side_effects))]
+
 use super::{
     analytic_segment_intersections, certified_curve_pieces, certified_pieces_separated,
     nested_or_apart, padded_bounds, profile_boundaries, provably_disjoint, strict_nesting,
@@ -89,9 +91,10 @@ pub(in crate::design) fn atomic_loop_regions(
         let clear = |left, right| nested_or_apart(&nesting, &boundaries, left, right);
         let decided = (0..boundaries.len()).all(|other| other == outer || clear(outer, other))
             && related.iter().enumerate().all(|(position, left)| {
-                related[position + 1..]
-                    .iter()
-                    .all(|right| clear(*left, *right))
+                position
+                    .checked_add(1_usize)
+                    .and_then(|start| related.get(start..))
+                    .is_some_and(|rest| rest.iter().all(|right| clear(*left, *right)))
             });
         if !decided {
             return LoopDivision::Unchanged;

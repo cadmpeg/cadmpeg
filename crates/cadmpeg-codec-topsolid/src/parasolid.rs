@@ -3,6 +3,8 @@
 //! (`**ABCDEFGHIJKLMNOPQRSTUVWXYZ**`, `SCH_...`, and binary Parasolid headers)
 //! inside `TopSolid` containers under [`WorkBudget`].
 
+#![cfg_attr(not(test), deny(clippy::arithmetic_side_effects))]
+
 use cadmpeg_core::bytes;
 use cadmpeg_core::decode::{View, WorkBudget};
 
@@ -343,7 +345,11 @@ pub(crate) fn extract_schema_at(slice: &[u8], start: usize) -> Option<(String, u
     if !rest.starts_with(PARASOLID_SCHEMA_PREFIX) {
         return None;
     }
-    if start > 0 && slice[start - 1].is_ascii_alphanumeric() {
+    if start
+        .checked_sub(1)
+        .and_then(|idx| slice.get(idx))
+        .is_some_and(u8::is_ascii_alphanumeric)
+    {
         return None;
     }
     let mut len = PARASOLID_SCHEMA_PREFIX.len();
@@ -351,7 +357,10 @@ pub(crate) fn extract_schema_at(slice: &[u8], start: usize) -> Option<(String, u
     while len < max_len {
         let b = rest[len];
         if b.is_ascii_alphanumeric() || b == b'_' {
-            len += 1;
+            let Some(next) = len.checked_add(1) else {
+                break;
+            };
+            len = next;
         } else {
             break;
         }

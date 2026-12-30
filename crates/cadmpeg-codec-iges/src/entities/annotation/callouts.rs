@@ -2,6 +2,8 @@
 //! Dimensions, labels, and symbols: their semantic dimensions, their leaders,
 //! and their lines.
 
+#![cfg_attr(not(test), deny(clippy::arithmetic_side_effects))]
+
 use super::frame::Space;
 use super::notes::{angle_option, integer_option, length_option, text_option, PendingNote, Source};
 use crate::directory::DirectoryEntry;
@@ -57,9 +59,16 @@ impl Parts {
                 .collect::<Vec<_>>()
         };
         let list = |count_index: usize| {
-            (0..record.count(count_index).unwrap_or_default())
-                .filter_map(|offset| one(count_index + 1 + offset))
-                .collect::<Vec<_>>()
+            let Some(count) = record.count(count_index) else {
+                return Vec::new();
+            };
+            let Some(start) = count_index.checked_add(1_usize) else {
+                return Vec::new();
+            };
+            let Some(end) = start.checked_add(count) else {
+                return Vec::new();
+            };
+            (start..end).filter_map(one).collect::<Vec<_>>()
         };
         Some(match (entry.entity_type, entry.form) {
             (202, _) => Self {
@@ -126,9 +135,10 @@ impl Parts {
             },
             (228, _) => {
                 let geometry = record.count(2).unwrap_or_default();
+                let leaders = geometry.checked_add(3_usize).map_or_else(Vec::new, list);
                 Self {
                     note: one(1),
-                    leaders: list(3 + geometry),
+                    leaders,
                     strokes: list(2),
                     ..Self::default()
                 }
@@ -196,7 +206,10 @@ struct Path {
 }
 
 fn pair(record: &ParameterRecord, index: usize) -> Option<[f64; 2]> {
-    Some([record.number(index)?, record.number(index + 1)?])
+    Some([
+        record.number(index)?,
+        record.number(index.checked_add(1_usize)?)?,
+    ])
 }
 
 /// The path of the Type 214 leader `record`, from its arrowhead.
@@ -205,7 +218,7 @@ fn leader_path(record: &ParameterRecord) -> Option<Path> {
     Some(Path {
         depth: record.number(4)?,
         points: (0..=tails)
-            .map(|index| pair(record, 5 + 2 * index))
+            .map(|index| pair(record, index.checked_mul(2_usize)?.checked_add(5_usize)?))
             .collect::<Option<_>>()?,
     })
 }
@@ -217,7 +230,7 @@ fn witness_path(record: &ParameterRecord) -> Option<Path> {
     Some(Path {
         depth: record.number(3)?,
         points: (0..count)
-            .map(|index| pair(record, 4 + 2 * index))
+            .map(|index| pair(record, index.checked_mul(2_usize)?.checked_add(4_usize)?))
             .collect::<Option<_>>()?,
     })
 }
@@ -361,9 +374,15 @@ pub(super) fn measured_geometry(source: &Source<'_>) -> BTreeMap<u32, Measured> 
             continue;
         };
         let of = measured.entry(dimension).or_default();
-        let (first, stride) = if entry.form == 13 { (4, 1) } else { (6, 5) };
+        let (first, stride): (usize, usize) = if entry.form == 13 { (4, 1) } else { (6, 5) };
         for index in 0..count {
-            if let Some(entity) = pointer(first + stride * index) {
+            let Some(field) = index
+                .checked_mul(stride)
+                .and_then(|offset| first.checked_add(offset))
+            else {
+                break;
+            };
+            if let Some(entity) = pointer(field) {
                 if !of.entities.contains(&entity) {
                     of.entities.push(entity);
                 }
@@ -385,18 +404,23 @@ pub(super) fn measured_geometry(source: &Source<'_>) -> BTreeMap<u32, Measured> 
         let factor = source.global.length_factor_mm();
         let points = (0..count)
             .map(|index| {
-                let start = first + stride * index;
-                let coordinate =
-                    |offset: usize| Some(record.number_or(start + offset, 0.0)? * factor);
+                let start = index
+                    .checked_mul(stride)
+                    .and_then(|offset| first.checked_add(offset))?;
+                let coordinate = |offset: usize| {
+                    Some(record.number_or(start.checked_add(offset)?, 0.0)? * factor)
+                };
                 FinitePoint3::new(Point3::new(coordinate(2)?, coordinate(3)?, coordinate(4)?))
                     .map(NativeOption::Point)
             })
             .collect::<Option<Vec<_>>>();
         let locations = (0..count)
             .map(|index| {
-                record
-                    .integer(first + stride * index + 1)
-                    .map(integer_option)
+                let field = index
+                    .checked_mul(stride)
+                    .and_then(|offset| first.checked_add(offset))
+                    .and_then(|start| start.checked_add(1_usize))?;
+                record.integer(field).map(integer_option)
             })
             .collect::<Option<Vec<_>>>();
         of.points_lost |= points.is_none();
@@ -911,7 +935,15 @@ impl Callout<'_> {
             );
             return None;
         }
-        let rounding = 0.5 * 10.0_f64.powi(-written.decimals) * unit;
+        let Some(exponent) = written.decimals.checked_neg() else {
+            self.loss(
+                losses,
+                IgesLossCode::DimensionValueNotStated,
+                format_args!("the dimension states no value: its number is not finite"),
+            );
+            return None;
+        };
+        let rounding = 0.5 * 10.0_f64.powi(exponent) * unit;
         let tolerance = rounding + EPS_DRAWN_MEASURE_RELATIVE * value.abs();
         let drawn = self
             .drawn(kind)

@@ -10,6 +10,7 @@
 //! Each body stream is decoded independently through the shared
 //! `cadmpeg_parasolid::xt::driver::decode` path so one unreadable body charges
 //! a loss for that body without aborting the workspace.
+#![cfg_attr(not(test), deny(clippy::arithmetic_side_effects))]
 
 use std::collections::{BTreeMap, BTreeSet};
 use std::sync::Arc;
@@ -489,7 +490,9 @@ fn collect_shapes(
     let mut saw_payload = false;
     let outcome = db.scan_table("Shapes", |row| {
         let key = shape_key(&row, index);
-        index += 1;
+        index = index
+            .checked_add(1)
+            .ok_or_else(|| CodecError::malformed("Shapes row index overflow"))?;
         let Some(bytes) = row.get_bytes("ShapeData") else {
             saw_payload = true;
             losses.push(

@@ -3,6 +3,8 @@
 //! streams (`\x05SummaryInformation`, `\x05DocumentSummaryInformation`) and
 //! structured `KeyCreator` / CADKEY header/body key-value records.
 
+#![cfg_attr(not(test), deny(clippy::arithmetic_side_effects))]
+
 use std::collections::BTreeMap;
 
 use cadmpeg_container::property_set::frame::{
@@ -27,6 +29,9 @@ pub(crate) const DOC_SUMMARY_INFO_STREAM: &str = "\u{5}DocumentSummaryInformatio
 
 // resource-cap: MAX_METADATA_VALUE_CHARS = 1
 const MAX_METADATA_VALUE_CHARS: usize = 256;
+
+// resource-cap: MAX_UTF16_LINE_CHARS = 1
+const MAX_UTF16_LINE_CHARS: usize = MAX_METADATA_VALUE_CHARS + 64;
 
 // resource-cap: MAX_OLE_PROPERTIES = 2
 const MAX_OLE_PROPERTIES: usize = 128;
@@ -271,12 +276,21 @@ fn extract_utf16le_key_values(slice: &[u8], meta: &mut CkdMetadata) {
         if end > slice.len() {
             break;
         }
-        let preceded_by_ascii = index > 0 && slice[index - 1].is_ascii_graphic();
-        if !preceded_by_ascii && slice[index].is_ascii_alphabetic() && slice[index + 1] == 0 {
+        let preceded_by_ascii = index
+            .checked_sub(1)
+            .and_then(|prev| slice.get(prev))
+            .is_some_and(u8::is_ascii_graphic);
+        let Some(first_hi_idx) = index.checked_add(1) else {
+            break;
+        };
+        if !preceded_by_ascii
+            && slice[index].is_ascii_alphabetic()
+            && slice.get(first_hi_idx) == Some(&0)
+        {
             let start = index;
             let mut decoded = String::new();
             while let Some(hi_idx) = index.checked_add(1) {
-                if hi_idx >= slice.len() || decoded.len() >= MAX_METADATA_VALUE_CHARS + 64 {
+                if hi_idx >= slice.len() || decoded.len() >= MAX_UTF16_LINE_CHARS {
                     break;
                 }
                 let lo = slice[index];
@@ -413,7 +427,7 @@ fn split_key_value(line: &str) -> Option<(&str, &str)> {
         (None, None) => return None,
     };
     let key = line.get(..idx)?.trim();
-    let val = line.get(idx + 1..)?.trim();
+    let val = line.get(idx.checked_add(1)?..)?.trim();
     if key.is_empty() || key.len() > 40 || val.is_empty() {
         return None;
     }

@@ -1,5 +1,6 @@
 // SPDX-License-Identifier: Apache-2.0
 //! Resolved revolution and extrusion surface and vertex-orbit transfer.
+#![cfg_attr(not(test), deny(clippy::arithmetic_side_effects))]
 
 use super::super::native::annotate;
 use super::super::sketch::geometry::{
@@ -25,8 +26,8 @@ use super::link::{
 };
 use crate::container::ContainerScan;
 use crate::decode::sketch_transfer::identity::{
-    ambiguous_section_segment_external_ids, saved_section_external_id,
-    semantic_saved_section_entities, unique_saved_section_internal_ids,
+    ambiguous_section_segment_external_ids, saved_section_entities, saved_section_external_id,
+    unique_saved_section_internal_ids,
 };
 use crate::decode::sketch_transfer::recipe::{
     feature_recipe, feature_revolution_extent, unique_feature_revolution_extent,
@@ -82,7 +83,7 @@ pub(in super::super) fn transfer_resolved_revolution_surfaces(
     source_carriers: &mut SourceUnitCarriers,
 ) -> Result<usize, cadmpeg_core::CodecError> {
     let counts = definition_id_counts(scan);
-    let mut transferred = 0;
+    let mut transferred = 0_usize;
     for definition in &scan.features.definitions {
         let Some(feature_id) = definition.identity.owner_feature_id() else {
             continue;
@@ -207,7 +208,7 @@ pub(in super::super) fn transfer_resolved_revolution_surfaces(
                 feature_id,
                 &scan.features.entity_tables,
                 order,
-                semantic_saved_section_entities(definition).filter_map(|entity| match entity {
+                saved_section_entities(definition).filter_map(|entity| match entity {
                     crate::feature::definitions::FeatureSavedEntity::Spline(spline) => {
                         saved_section_external_id(
                             order,
@@ -268,24 +269,27 @@ pub(in super::super) fn transfer_resolved_revolution_surfaces(
                     segment.external_id
                 ),
             };
-            transferred += usize::from(source_carriers.admit_row_surface(
-                ctx,
-                ir,
-                annotations,
-                surface_id,
-                surface,
-                CarrierRecord {
-                    section: "FeatDefs",
-                    offset: segment.offset,
-                    tag: "evaluated_analytic_revolution_surface",
-                    object: format_args!("{object}"),
-                },
-            )?);
+            transferred = transferred
+                .checked_add(usize::from(source_carriers.admit_row_surface(
+                    ctx,
+                    ir,
+                    annotations,
+                    surface_id,
+                    surface,
+                    CarrierRecord {
+                        section: "FeatDefs",
+                        offset: segment.offset,
+                        tag: "evaluated_analytic_revolution_surface",
+                        object: format_args!("{object}"),
+                    },
+                )?))
+                .ok_or_else(|| {
+                    cadmpeg_core::CodecError::malformed("Creo revolution surface count overflows")
+                })?;
         }
         if let Some(order) = definition.order_table.as_ref() {
             for (internal_id, section_geometry, offset) in
-                semantic_saved_section_entities(definition)
-                    .filter_map(saved_section_entity_geometry)
+                saved_section_entities(definition).filter_map(saved_section_entity_geometry)
             {
                 let Some(external_id) = saved_section_external_id(
                     order,
@@ -313,27 +317,31 @@ pub(in super::super) fn transfer_resolved_revolution_surfaces(
                     &crate::identity::VISIBGEOM_SURFACE,
                     native_surface,
                 )?;
-                transferred += usize::from(source_carriers.admit_row_surface(
-                    ctx,
-                    ir,
-                    annotations,
-                    surface_id,
-                    surface,
-                    CarrierRecord {
-                        section: "FeatDefs",
-                        offset,
-                        tag: "evaluated_saved_analytic_revolution_surface",
-                        object: format_args!("VisibGeom:{native_surface}"),
-                    },
-                )?);
+                transferred = transferred
+                    .checked_add(usize::from(source_carriers.admit_row_surface(
+                        ctx,
+                        ir,
+                        annotations,
+                        surface_id,
+                        surface,
+                        CarrierRecord {
+                            section: "FeatDefs",
+                            offset,
+                            tag: "evaluated_saved_analytic_revolution_surface",
+                            object: format_args!("VisibGeom:{native_surface}"),
+                        },
+                    )?))
+                    .ok_or_else(|| {
+                        cadmpeg_core::CodecError::malformed(
+                            "Creo revolution surface count overflows",
+                        )
+                    })?;
             }
         }
-        for spline in
-            semantic_saved_section_entities(definition).filter_map(|entity| match entity {
-                crate::feature::definitions::FeatureSavedEntity::Spline(spline) => Some(spline),
-                _ => None,
-            })
-        {
+        for spline in saved_section_entities(definition).filter_map(|entity| match entity {
+            crate::feature::definitions::FeatureSavedEntity::Spline(spline) => Some(spline),
+            _ => None,
+        }) {
             let suffix = if let Some(entity_id) = spline.entity_id {
                 format!("{entity_id}")
             } else {
@@ -427,7 +435,7 @@ pub(in super::super) fn transfer_resolved_revolution_surfaces(
                 "revolution_surface_construction",
                 Exactness::Derived,
             )?;
-            source_carriers.admit_procedural_surface(
+            source_carriers.admit_procedural(
                 ir,
                 &surface_id,
                 cadmpeg_ir::geometry::surface_payloads::RevolutionSurfaceConstruction::try_new(
@@ -457,7 +465,9 @@ pub(in super::super) fn transfer_resolved_revolution_surfaces(
                 })
                 .map_err(cadmpeg_core::CodecError::malformed)?,
             )?;
-            transferred += 1;
+            transferred = transferred.checked_add(1_usize).ok_or_else(|| {
+                cadmpeg_core::CodecError::malformed("Creo revolution surface count overflows")
+            })?;
         }
     }
     Ok(transferred)
@@ -476,21 +486,25 @@ fn admit_vertex_orbit_curves(
     orbits: Vec<VertexOrbit>,
     tag: &'static str,
 ) -> Result<usize, cadmpeg_core::CodecError> {
-    let mut transferred = 0;
+    let mut transferred = 0_usize;
     for (id, geometry, offset, object) in orbits {
-        transferred += usize::from(source_carriers.admit_row_curve(
-            ctx,
-            ir,
-            annotations,
-            id,
-            geometry,
-            CarrierRecord {
-                section: "FeatDefs",
-                offset,
-                tag,
-                object: format_args!("{object}"),
-            },
-        )?);
+        transferred = transferred
+            .checked_add(usize::from(source_carriers.admit_row_curve(
+                ctx,
+                ir,
+                annotations,
+                id,
+                geometry,
+                CarrierRecord {
+                    section: "FeatDefs",
+                    offset,
+                    tag,
+                    object: format_args!("{object}"),
+                },
+            )?))
+            .ok_or_else(|| {
+                cadmpeg_core::CodecError::malformed("Creo vertex orbit curve count overflows")
+            })?;
     }
     Ok(transferred)
 }

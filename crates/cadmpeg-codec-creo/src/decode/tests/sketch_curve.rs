@@ -27,6 +27,7 @@ fn placed_extrusion_arc_defines_cylinder() {
     )
     .expect("valid section frame");
     let segment = crate::feature::definitions::FeatureSegment {
+        construction: false,
         kind: crate::feature::definitions::FeatureSegmentKind::Arc([1, 2]),
         directions: [None; 3],
         center_id: Some(3),

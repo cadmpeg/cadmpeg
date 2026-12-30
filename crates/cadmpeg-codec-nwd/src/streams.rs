@@ -3,6 +3,8 @@
 //! subsystem marker classification, publish metadata extraction, and read-only
 //! protection/expiry flag reporting.
 
+#![cfg_attr(not(test), deny(clippy::arithmetic_side_effects))]
+
 use cadmpeg_container::compression::{inflate_zlib_member_probe, ZlibMemberProbe};
 use cadmpeg_container::property_set::frame::{PropertySetStream, Section};
 use cadmpeg_container::property_set::value::{Value, ValueHeader, CODE_PAGE_WIN1252, VT_LPSTR};
@@ -31,6 +33,9 @@ const MAX_ZLIB_INSPECT_BYTES: usize = 256 * 1024;
 
 // resource-cap: MAX_METADATA_VALUE_CHARS = 1
 const MAX_METADATA_VALUE_CHARS: usize = 256;
+
+// resource-cap: MAX_UTF16_LINE_CHARS = 1
+const MAX_UTF16_LINE_CHARS: usize = MAX_METADATA_VALUE_CHARS + 64;
 
 // resource-cap: MAX_UTF16_SCAN_BYTES = 2
 const MAX_UTF16_SCAN_BYTES: usize = 256 * 1024;
@@ -446,20 +451,38 @@ fn extract_ascii_metadata(slice: &[u8], meta: &mut PublishMetadata) {
 fn extract_utf16le_metadata(slice: &[u8], meta: &mut PublishMetadata) {
     let capped = &slice[..slice.len().min(MAX_UTF16_SCAN_BYTES)];
     let mut i = 0usize;
-    while i + 8 <= capped.len() {
+    while let Some(min_end) = i.checked_add(8) {
+        if min_end > capped.len() {
+            break;
+        }
         // Look for an ASCII-range UTF-16LE run (lo in 0x20..=0x7e, hi == 0),
         // avoiding grabbing the final character + NUL terminator of a preceding
         // single-byte ASCII string.
-        let preceded_by_ascii = i > 0 && capped[i - 1].is_ascii_graphic();
-        if !preceded_by_ascii && capped[i].is_ascii_alphabetic() && capped[i + 1] == 0 {
+        let preceded_by_ascii = i
+            .checked_sub(1)
+            .and_then(|prev| capped.get(prev))
+            .is_some_and(u8::is_ascii_graphic);
+        let Some(first_hi_idx) = i.checked_add(1) else {
+            break;
+        };
+        if !preceded_by_ascii
+            && capped[i].is_ascii_alphabetic()
+            && capped.get(first_hi_idx) == Some(&0)
+        {
             let start = i;
             let mut decoded = String::new();
-            while i + 1 < capped.len() && decoded.len() < MAX_METADATA_VALUE_CHARS + 64 {
+            while let Some(hi_idx) = i.checked_add(1) {
+                if hi_idx >= capped.len() || decoded.len() >= MAX_UTF16_LINE_CHARS {
+                    break;
+                }
                 let lo = capped[i];
-                let hi = capped[i + 1];
+                let hi = capped[hi_idx];
                 if hi == 0 && (0x20..=0x7e).contains(&lo) {
                     decoded.push(char::from(lo));
-                    i += 2;
+                    let Some(next) = i.checked_add(2) else {
+                        break;
+                    };
+                    i = next;
                 } else {
                     break;
                 }
@@ -468,10 +491,16 @@ fn extract_utf16le_metadata(slice: &[u8], meta: &mut PublishMetadata) {
                 apply_metadata_line(&decoded, meta);
             }
             if i == start {
-                i += 2;
+                let Some(next) = i.checked_add(2) else {
+                    break;
+                };
+                i = next;
             }
         } else {
-            i += 1;
+            let Some(next) = i.checked_add(1) else {
+                break;
+            };
+            i = next;
         }
     }
 }
@@ -540,7 +569,7 @@ fn split_key_value(line: &str) -> Option<(&str, &str)> {
         (None, None) => return None,
     };
     let key = line.get(..idx)?.trim();
-    let val = line.get(idx + 1..)?.trim();
+    let val = line.get(idx.checked_add(1)?..)?.trim();
     if key.is_empty() || key.len() > 40 {
         return None;
     }

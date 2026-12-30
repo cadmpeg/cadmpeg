@@ -9,6 +9,8 @@
 //! moved by the solved frame. Onshape mates move along and about the
 //! connector's z axis.
 
+#![cfg_attr(not(test), deny(clippy::arithmetic_side_effects))]
+
 use std::collections::BTreeSet;
 
 use cadmpeg_core::decode::DecodeContext;
@@ -100,10 +102,10 @@ pub(in crate::reader) fn project(
     if features.is_empty() && grounded.is_empty() {
         return Ok(());
     }
-    ctx.charge_entities(
-        cadmpeg_core::decode::u64_from_index(features.len()) + 2,
-        "Onshape assembly design",
-    )?;
+    let charge = cadmpeg_core::decode::u64_from_index(features.len())
+        .checked_add(2)
+        .ok_or_else(|| CodecError::malformed("assembly entity charge overflows"))?;
+    ctx.charge_entities(charge, "Onshape assembly design")?;
     let container = super::super::id("container", "Assembly");
     let container_id: cadmpeg_ir::design::ids::ContainerId = container
         .clone()

@@ -3,6 +3,8 @@
 //! OPC core properties, UTF-8 / UTF-16LE text metadata records, and OLE2
 //! `\x05SummaryInformation` / `\x05DocumentSummaryInformation` streams.
 
+#![cfg_attr(not(test), deny(clippy::arithmetic_side_effects))]
+
 use cadmpeg_container::property_set::frame::{PropertySetStream, Section};
 use cadmpeg_container::property_set::value::{
     Value, ValueHeader, CODE_PAGE_WIN1252, VT_LPSTR, VT_LPWSTR,
@@ -455,19 +457,36 @@ fn extract_ascii_metadata(slice: &[u8], meta: &mut TopSolidMetadata, flags: &mut
 }
 
 fn extract_utf16le_metadata(slice: &[u8], meta: &mut TopSolidMetadata, flags: &mut SubsystemFlags) {
+    // resource-cap: MAX_DECODED_LEN = 1
+    const MAX_DECODED_LEN: usize = MAX_METADATA_VALUE_CHARS + 64;
     let capped = &slice[..slice.len().min(MAX_UTF16_SCAN_BYTES)];
     let mut i = 0usize;
-    while i + 8 <= capped.len() {
-        let preceded_by_ascii = i > 0 && capped[i - 1].is_ascii_graphic();
-        if !preceded_by_ascii && capped[i].is_ascii_alphabetic() && capped[i + 1] == 0 {
+    while i.checked_add(8).is_some_and(|end| end <= capped.len()) {
+        let preceded_by_ascii = i
+            .checked_sub(1)
+            .and_then(|idx| capped.get(idx))
+            .is_some_and(u8::is_ascii_graphic);
+        if !preceded_by_ascii
+            && capped.get(i).is_some_and(u8::is_ascii_alphabetic)
+            && i.checked_add(1).and_then(|idx| capped.get(idx)) == Some(&0)
+        {
             let start = i;
             let mut decoded = String::new();
-            while i + 1 < capped.len() && decoded.len() < MAX_METADATA_VALUE_CHARS + 64 {
-                let lo = capped[i];
-                let hi = capped[i + 1];
+            while i.checked_add(1).is_some_and(|idx| idx < capped.len())
+                && decoded.len() < MAX_DECODED_LEN
+            {
+                let Some(lo) = capped.get(i).copied() else {
+                    break;
+                };
+                let Some(hi) = i.checked_add(1).and_then(|idx| capped.get(idx).copied()) else {
+                    break;
+                };
                 if hi == 0 && (0x20..=0x7e).contains(&lo) {
                     decoded.push(char::from(lo));
-                    i += 2;
+                    let Some(next) = i.checked_add(2) else {
+                        return;
+                    };
+                    i = next;
                 } else {
                     break;
                 }
@@ -476,10 +495,16 @@ fn extract_utf16le_metadata(slice: &[u8], meta: &mut TopSolidMetadata, flags: &m
                 apply_metadata_line(&decoded, meta, flags);
             }
             if i == start {
-                i += 2;
+                let Some(next) = i.checked_add(2) else {
+                    return;
+                };
+                i = next;
             }
         } else {
-            i += 1;
+            let Some(next) = i.checked_add(1) else {
+                return;
+            };
+            i = next;
         }
     }
 }
@@ -572,7 +597,7 @@ fn split_key_value(line: &str) -> Option<(&str, &str)> {
         (None, None) => return None,
     };
     let key = line.get(..idx)?.trim();
-    let val = line.get(idx + 1..)?.trim();
+    let val = line.get(idx.checked_add(1)?..)?.trim();
     if key.is_empty() || key.len() > 40 {
         return None;
     }

@@ -1,6 +1,8 @@
 // SPDX-License-Identifier: Apache-2.0
 //! VFF annotations, fonts, cameras, axes, shadows, and scenes.
 
+#![cfg_attr(not(test), deny(clippy::arithmetic_side_effects))]
+
 use std::num::NonZeroU64;
 
 use cadmpeg_core::decode::{u64_from_index, DecodeContext, View};
@@ -41,7 +43,9 @@ use super::super::tlv::{
     read_utf8_charged, read_var_le_u64,
 };
 
-use super::{DrawingHeader, PendingDimRefs, PendingSceneRefs, PendingTextRefs, VffBuilder};
+use super::{
+    add_depth, DrawingHeader, PendingDimRefs, PendingSceneRefs, PendingTextRefs, VffBuilder,
+};
 
 type DimHead = (DrawingHeader, Option<String>, Option<u64>, Option<u32>);
 
@@ -64,7 +68,7 @@ impl VffBuilder {
         let _d = ctx.enter_nested("skp connection")?;
         while let Some((tag, mut val)) = self.next_tlv(&mut payload, "connection") {
             if tag == TAG_CONNECTION {
-                return self.parse_connection(ctx, val, depth + 1);
+                return self.parse_connection(ctx, val, add_depth(depth, 1)?);
             }
             match tag {
                 TAG_CONNECTION_POINT => {
@@ -128,7 +132,9 @@ impl VffBuilder {
         while let Some((tag, val)) = self.next_tlv(&mut payload, "text") {
             let bytes = val.window();
             match tag {
-                TAG_DRAWING => hdr = self.parse_drawing_header(ctx, val, depth + 1, None)?,
+                TAG_DRAWING => {
+                    hdr = self.parse_drawing_header(ctx, val, add_depth(depth, 1)?, None)?;
+                }
                 TAG_TEXT_STRING => {
                     if let Some(s) =
                         read_utf8_charged(ctx, bytes, &mut self.model, "skp text string")
@@ -139,7 +145,7 @@ impl VffBuilder {
                 TAG_TEXT_SCREEN_X => screen_x = read_f64_array::<1>(bytes).map(|a| a[0]),
                 TAG_TEXT_SCREEN_Y => screen_y = read_f64_array::<1>(bytes).map(|a| a[0]),
                 TAG_TEXT_ANCHOR => {
-                    let conn = self.parse_connection(ctx, val, depth + 1)?;
+                    let conn = self.parse_connection(ctx, val, add_depth(depth, 1)?)?;
                     anchor = conn.point;
                     attached_entity_id = conn.target_entity_id;
                 }
@@ -261,10 +267,10 @@ impl VffBuilder {
             match tag {
                 TAG_DIM_HEAD => {
                     (hdr, text, font_id, arrow_type) =
-                        self.parse_dim_head(ctx, val, depth + 2, "dimension head")?;
+                        self.parse_dim_head(ctx, val, add_depth(depth, 2)?, "dimension head")?;
                 }
-                TAG_DIM_START => start = self.parse_connection(ctx, val, depth + 1)?,
-                TAG_DIM_END => end = Some(self.parse_connection(ctx, val, depth + 1)?),
+                TAG_DIM_START => start = self.parse_connection(ctx, val, add_depth(depth, 1)?)?,
+                TAG_DIM_END => end = Some(self.parse_connection(ctx, val, add_depth(depth, 1)?)?),
                 TAG_DIM_NORMAL => normal = read_f64_array::<3>(bytes),
                 TAG_DIM_XAXIS => x_axis = read_f64_array::<3>(bytes),
                 TAG_DIM_OFFSET => offset = read_f64_array::<1>(bytes).map(|a| a[0]),
@@ -347,8 +353,12 @@ impl VffBuilder {
             let bytes = val.window();
             match tag {
                 TAG_DIM_HEAD => {
-                    (hdr, text, font_id, arrow_type) =
-                        self.parse_dim_head(ctx, val, depth + 2, "radial dimension head")?;
+                    (hdr, text, font_id, arrow_type) = self.parse_dim_head(
+                        ctx,
+                        val,
+                        add_depth(depth, 2)?,
+                        "radial dimension head",
+                    )?;
                 }
                 TAG_DIM_RADIAL_TARGET => target_entity_id = read_var_le_u64(bytes),
                 TAG_DIM_RADIAL_ANGLE => radial_angle = read_f64_array::<1>(bytes).map(|a| a[0]),
@@ -442,7 +452,9 @@ impl VffBuilder {
                         let bytes = ival.window();
                         match it {
                             TAG_ENTITY_BASE => {
-                                eid = self.parse_entity_base(ctx, ival, depth + 4, None)?.0;
+                                eid = self
+                                    .parse_entity_base(ctx, ival, add_depth(depth, 4)?, None)?
+                                    .0;
                             }
                             TAG_FONT_NAME => {
                                 if let Some(s) =
@@ -760,7 +772,7 @@ impl VffBuilder {
                     TAG_PAGE_ITEMS => {
                         while let Some((pt, pval)) = self.next_tlv(&mut items, "pages") {
                             if pt == TAG_PAGE {
-                                self.parse_page(ctx, pval, depth + 3)?;
+                                self.parse_page(ctx, pval, add_depth(depth, 3)?)?;
                             }
                         }
                     }
@@ -809,7 +821,7 @@ impl VffBuilder {
                         match bt {
                             TAG_ENTITY_BASE => {
                                 let (id, attrs) =
-                                    self.parse_entity_base(ctx, bval, depth + 2, None)?;
+                                    self.parse_entity_base(ctx, bval, add_depth(depth, 2)?, None)?;
                                 eid = id;
                                 attr_dicts = attrs;
                             }
@@ -838,7 +850,9 @@ impl VffBuilder {
                     }
                 }
                 TAG_PAGE_FLAGS => flags = read_u32_exact(bytes).unwrap_or(0),
-                TAG_PAGE_CAMERA => camera = self.parse_camera_wrapper(ctx, val, depth + 1)?,
+                TAG_PAGE_CAMERA => {
+                    camera = self.parse_camera_wrapper(ctx, val, add_depth(depth, 1)?)?;
+                }
                 TAG_PAGE_HIDDEN_LAYERS => {
                     hidden_layer_ids = read_len_prefixed_id_list_charged(
                         ctx,
@@ -849,10 +863,13 @@ impl VffBuilder {
                 }
                 TAG_PAGE_STYLE => style_id = read_var_le_u64(bytes),
                 TAG_PAGE_RENDERING => {
-                    rendering_options = self.parse_rendering_wrapper(ctx, val, depth + 1)?;
+                    rendering_options =
+                        self.parse_rendering_wrapper(ctx, val, add_depth(depth, 1)?)?;
                 }
-                TAG_PAGE_SHADOWS => shadows = self.parse_shadows_wrapper(ctx, val, depth + 1)?,
-                TAG_PAGE_AXES => axes = self.parse_axes_wrapper(ctx, val, depth + 1)?,
+                TAG_PAGE_SHADOWS => {
+                    shadows = self.parse_shadows_wrapper(ctx, val, add_depth(depth, 1)?)?;
+                }
+                TAG_PAGE_AXES => axes = self.parse_axes_wrapper(ctx, val, add_depth(depth, 1)?)?,
                 TAG_PAGE_HIDDEN_ENTITIES => {
                     hidden_entity_ids = read_len_prefixed_id_list_charged(
                         ctx,

@@ -1,6 +1,8 @@
 // SPDX-License-Identifier: Apache-2.0
 //! The maps of the archive walk, which a speculative read saves and gives back.
 
+#![cfg_attr(not(test), deny(clippy::arithmetic_side_effects))]
+
 use std::collections::HashMap;
 use std::hash::Hash;
 use std::sync::Arc;
@@ -47,7 +49,10 @@ impl<K: Copy + Eq + Hash, V> LayeredMap<K, V> {
 
     pub(crate) fn iter(&self) -> impl Iterator<Item = (&K, &V)> {
         self.layers.iter().enumerate().flat_map(|(at, layer)| {
-            let later = self.layers.get(at + 1..).unwrap_or_default();
+            let later = at
+                .checked_add(1_usize)
+                .and_then(|start| self.layers.get(start..))
+                .unwrap_or_default();
             layer
                 .iter()
                 .filter(move |(key, _)| !later.iter().any(|layer| layer.contains_key(key)))

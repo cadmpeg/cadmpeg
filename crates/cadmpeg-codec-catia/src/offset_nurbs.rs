@@ -1,6 +1,8 @@
 // SPDX-License-Identifier: Apache-2.0
 //! A spline surface, or the surface at a distance from one.
 
+#![cfg_attr(not(test), deny(clippy::arithmetic_side_effects))]
+
 use std::cell::OnceCell;
 
 use cadmpeg_core::decode::{DecodeContext, ResourceLimit};
@@ -108,10 +110,16 @@ fn still_intervals(nurbs: &NurbsSurface) -> [Vec<Still>; 2] {
     };
     [
         still_lane(nurbs.u_degree(), nurbs.u_knots(), u_domain, |u| {
-            (0..v_count).any(|v| moves([u, v], [u + 1, v]))
+            (0..v_count).any(|v| {
+                u.checked_add(1)
+                    .is_some_and(|next| moves([u, v], [next, v]))
+            })
         }),
         still_lane(nurbs.v_degree(), nurbs.v_knots(), v_domain, |v| {
-            (0..u_count).any(|u| moves([u, v], [u, v + 1]))
+            (0..u_count).any(|u| {
+                v.checked_add(1)
+                    .is_some_and(|next| moves([u, v], [u, next]))
+            })
         }),
     ]
 }
@@ -131,7 +139,11 @@ fn still_lane(
         if low >= end {
             break;
         }
-        if low >= high || (index - degree..index).any(&moves) {
+        if low >= high
+            || index
+                .checked_sub(degree)
+                .is_none_or(|start| (start..index).any(&moves))
+        {
             continue;
         }
         match intervals.last_mut() {

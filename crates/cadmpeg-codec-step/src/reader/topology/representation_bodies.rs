@@ -2,6 +2,7 @@
 //! The bodies that a representation stands for: those of its items, and those
 //! of each representation that its mapped items and its shape representation
 //! relationships lead to.
+#![cfg_attr(not(test), deny(clippy::arithmetic_side_effects))]
 
 use std::collections::BTreeMap;
 use std::rc::Rc;
@@ -90,7 +91,7 @@ impl<T> GroupCache<T> {
         }
         let mut walk = Walk::<E>::new();
         walk.open(root, &mut open)?;
-        let mut set = 0;
+        let mut set: usize = 0;
         while let Some(group) = walk.groups.last().copied() {
             if walk.links.len() > group.links {
                 let Some(next) = walk.links.pop() else {
@@ -220,8 +221,9 @@ impl RepresentationBodies {
                 }
                 bodies.sort_unstable();
                 bodies.dedup();
+                let index = sets.len();
                 sets.push(bodies.into());
-                Ok(sets.len() - 1)
+                Ok(index)
             },
         )?;
         Ok(Rc::clone(self.groups.summary(set)))

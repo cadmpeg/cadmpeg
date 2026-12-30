@@ -2,9 +2,11 @@
 //! Bounded decode of standalone Siemens JT (`.jt`, ISO 14306) files into
 //! [`cadmpeg_ir::document::CadIr`].
 
+#![cfg_attr(not(test), deny(clippy::arithmetic_side_effects))]
+
 use std::collections::{BTreeMap, BTreeSet, HashMap};
 
-use cadmpeg_core::decode::{DecodeContext, View, WorkBudget};
+use cadmpeg_core::decode::{u64_from_index, DecodeContext, View, WorkBudget};
 use cadmpeg_core::dialect::{Admission, DialectLayers};
 use cadmpeg_core::text::NonBlankString;
 use cadmpeg_core::CodecError;
@@ -222,7 +224,9 @@ pub(crate) fn decode(ctx: &DecodeContext<'_>, root: View<'_>) -> Result<Decoded,
             entry.segment_byte_len,
         );
         if !seen_segments.insert(dedup_key) {
-            duplicate_count += 1;
+            duplicate_count = duplicate_count
+                .checked_add(1)
+                .ok_or_else(|| CodecError::malformed("JT duplicate TOC entry count overflow"))?;
             continue;
         }
         let seg_start = usize::try_from(entry.segment_offset)
@@ -250,12 +254,15 @@ pub(crate) fn decode(ctx: &DecodeContext<'_>, root: View<'_>) -> Result<Decoded,
             )));
             continue;
         }
+        let payload_start = seg_start
+            .checked_add(SEGMENT_HEADER_LEN)
+            .ok_or_else(|| CodecError::malformed("JT segment payload offset overflows"))?;
         segments.push(SegmentSlice {
             ordinal: entry.ordinal,
             segment_id: seg_hdr.segment_id,
             segment_type: seg_hdr.segment_type,
             segment_offset: entry.segment_offset,
-            payload_start: seg_start + SEGMENT_HEADER_LEN,
+            payload_start,
             payload_end: seg_end,
         });
     }
@@ -321,9 +328,16 @@ fn decode_document(
             JtSegmentType::LogicalSceneGraph
             | JtSegmentType::Shape
             | JtSegmentType::ShapeLod(_) => {}
-            JtSegmentType::XtBrep => xt_brep_count += 1,
+            JtSegmentType::XtBrep => {
+                xt_brep_count = xt_brep_count
+                    .checked_add(1)
+                    .ok_or_else(|| CodecError::malformed("JT XT B-Rep segment count overflow"))?;
+            }
             other => {
-                *unread_segments.entry(other.slug()).or_insert(0) += 1;
+                let count = unread_segments.entry(other.slug()).or_insert(0);
+                *count = count
+                    .checked_add(1)
+                    .ok_or_else(|| CodecError::malformed("JT unread segment count overflow"))?;
             }
         }
     }
@@ -440,7 +454,9 @@ fn decode_document(
                         },
                     );
                 } else {
-                    invalid_transforms += 1;
+                    invalid_transforms = invalid_transforms.checked_add(1).ok_or_else(|| {
+                        CodecError::malformed("JT invalid transform counter overflow")
+                    })?;
                 }
             } else if element.object_type_id == MATERIAL_ATTRIBUTE_TYPE {
                 let parsed = if header.version.major() < 9 {
@@ -462,21 +478,29 @@ fn decode_document(
                         },
                     );
                 } else {
-                    invalid_materials += 1;
+                    invalid_materials = invalid_materials.checked_add(1).ok_or_else(|| {
+                        CodecError::malformed("JT invalid material counter overflow")
+                    })?;
                 }
             } else {
-                undecoded_elements += 1;
+                undecoded_elements = undecoded_elements.checked_add(1).ok_or_else(|| {
+                    CodecError::malformed("JT undecoded element counter overflow")
+                })?;
             }
             continue;
         }
         if element.object_base_type > 2 {
-            undecoded_elements += 1;
+            undecoded_elements = undecoded_elements
+                .checked_add(1)
+                .ok_or_else(|| CodecError::malformed("JT undecoded element counter overflow"))?;
             continue;
         }
         if let Some(node) = parse_lsg_node(ctx, element, body, header.version.major())? {
             nodes.insert(node.object_id, node);
         } else {
-            undecoded_elements += 1;
+            undecoded_elements = undecoded_elements
+                .checked_add(1)
+                .ok_or_else(|| CodecError::malformed("JT undecoded element counter overflow"))?;
         }
     }
 
@@ -675,7 +699,10 @@ impl SceneWalkContext<'_, '_> {
             return Ok(());
         }
         if !visiting.insert(object_id) {
-            self.cycles_detected += 1;
+            self.cycles_detected = self
+                .cycles_detected
+                .checked_add(1)
+                .ok_or_else(|| CodecError::malformed("JT cycle counter overflow"))?;
             return Ok(());
         }
 
@@ -719,8 +746,15 @@ impl SceneWalkContext<'_, '_> {
 
         if node.kind == LsgNodeKind::Lod {
             if let Some(&finest) = node.children.first() {
-                if node.children.len() > 1 {
-                    self.omitted_coarser_lods += node.children.len() - 1;
+                if let Some(omitted) = node.children.len().checked_sub(1) {
+                    if omitted > 0 {
+                        self.omitted_coarser_lods = self
+                            .omitted_coarser_lods
+                            .checked_add(omitted)
+                            .ok_or_else(|| {
+                                CodecError::malformed("JT omitted LOD counter overflow")
+                            })?;
+                    }
                 }
                 self.walk(finest, state, false, visiting)?;
             }
@@ -761,7 +795,10 @@ impl SceneWalkContext<'_, '_> {
                 .charge_entities(1, "JT external product definition")?;
             self.ir.model.product_definitions.push(def);
             self.external_defs.insert(file_name.to_owned(), id.clone());
-            self.external_partitions += 1;
+            self.external_partitions = self
+                .external_partitions
+                .checked_add(1)
+                .ok_or_else(|| CodecError::malformed("JT external partition counter overflow"))?;
             id
         };
 
@@ -785,28 +822,32 @@ impl SceneWalkContext<'_, '_> {
         Ok(())
     }
 
+    fn note_undecoded_shape(&mut self) -> Result<(), CodecError> {
+        self.undecoded_shapes = self
+            .undecoded_shapes
+            .checked_add(1)
+            .ok_or_else(|| CodecError::malformed("JT undecoded shape counter overflow"))?;
+        Ok(())
+    }
+
     fn emit_tri_strip_shape(
         &mut self,
         shape_object_id: u32,
         state: &WalkState,
     ) -> Result<(), CodecError> {
         let Some(binding) = self.shape_bindings.get(&shape_object_id) else {
-            self.undecoded_shapes += 1;
-            return Ok(());
+            return self.note_undecoded_shape();
         };
         let Some(seg) = self.segments_by_id.get(&binding.segment_id) else {
-            self.undecoded_shapes += 1;
-            return Ok(());
+            return self.note_undecoded_shape();
         };
         if self.header.version.major() != 9 {
-            self.undecoded_shapes += 1;
-            return Ok(());
+            return self.note_undecoded_shape();
         }
         let payload = &self.bytes[seg.payload_start..seg.payload_end];
         let Some((elements, _)) = parse_element_sequence_lenient(payload, self.header.byte_order)
         else {
-            self.undecoded_shapes += 1;
-            return Ok(());
+            return self.note_undecoded_shape();
         };
         let target = elements
             .iter()
@@ -819,14 +860,12 @@ impl SceneWalkContext<'_, '_> {
                     .find(|e| e.object_type_id == TRI_STRIP_LOD_TYPE)
             });
         let Some(element) = target else {
-            self.undecoded_shapes += 1;
-            return Ok(());
+            return self.note_undecoded_shape();
         };
         let lod_body = &payload[element.body.clone()];
         let Some(decoded_mesh) = decode_jt9_tri_strip_mesh(self.ctx, &self.work_bound, lod_body)?
         else {
-            self.undecoded_shapes += 1;
-            return Ok(());
+            return self.note_undecoded_shape();
         };
 
         let mut rendered = Vec::new();
@@ -837,8 +876,7 @@ impl SceneWalkContext<'_, '_> {
             let Ok(corners): Result<&[(u32, Option<u32>); 3], _> =
                 polygon.corners.as_slice().try_into()
             else {
-                self.undecoded_shapes += 1;
-                return Ok(());
+                return self.note_undecoded_shape();
             };
             rendered.push((
                 corners.map(|(vertex, _)| vertex),
@@ -846,15 +884,13 @@ impl SceneWalkContext<'_, '_> {
             ));
         }
         if rendered.is_empty() {
-            self.undecoded_shapes += 1;
-            return Ok(());
+            return self.note_undecoded_shape();
         }
 
         let Some(placement) = PositiveReal::new(self.mm_per_unit)
             .and_then(|scale| state.placement.scaled_translation(scale))
         else {
-            self.undecoded_shapes += 1;
-            return Ok(());
+            return self.note_undecoded_shape();
         };
         let mm_per_unit = self.mm_per_unit;
         let convert_point = |index: u32| -> Option<FinitePoint3> {
@@ -879,13 +915,11 @@ impl SceneWalkContext<'_, '_> {
             let mut tex_counts = Vec::new();
             for ch in &decoded_mesh.texture_channels {
                 let Some(first) = ch.values.first() else {
-                    self.undecoded_shapes += 1;
-                    return Ok(());
+                    return self.note_undecoded_shape();
                 };
                 let count = first.len();
                 if !(1..=4).contains(&count) || !ch.values.iter().all(|v| v.len() == count) {
-                    self.undecoded_shapes += 1;
-                    return Ok(());
+                    return self.note_undecoded_shape();
                 }
                 tex_counts.push(count);
             }
@@ -894,33 +928,28 @@ impl SceneWalkContext<'_, '_> {
 
             for (tri, attrs) in rendered {
                 let Ok(base) = u32::try_from(vertices.len()) else {
-                    self.undecoded_shapes += 1;
-                    return Ok(());
+                    return self.note_undecoded_shape();
                 };
                 for (coord_idx, attr_opt) in tri.into_iter().zip(attrs) {
                     let Some(pt) = convert_point(coord_idx) else {
-                        self.undecoded_shapes += 1;
-                        return Ok(());
+                        return self.note_undecoded_shape();
                     };
                     vertices.push(pt);
                     let Some(attr_idx) = attr_opt.and_then(|a| usize::try_from(a).ok()) else {
-                        self.undecoded_shapes += 1;
-                        return Ok(());
+                        return self.note_undecoded_shape();
                     };
                     if let (Some(normals), Some(out)) =
                         (decoded_mesh.normals.as_ref(), normal_vectors.as_mut())
                     {
                         let Some(n) = normals.get(attr_idx) else {
-                            self.undecoded_shapes += 1;
-                            return Ok(());
+                            return self.note_undecoded_shape();
                         };
                         let [nx, ny, nz] = n.map(FiniteReal::from);
                         out.push(FiniteVector3::from_components(nx, ny, nz));
                     }
                     if let Some(colors) = decoded_mesh.colors.as_ref() {
                         let Some(c) = colors.get(attr_idx) else {
-                            self.undecoded_shapes += 1;
-                            return Ok(());
+                            return self.note_undecoded_shape();
                         };
                         for comp in c {
                             color_data.extend_from_slice(&comp.get().to_le_bytes());
@@ -928,8 +957,7 @@ impl SceneWalkContext<'_, '_> {
                     }
                     for (ch, data) in decoded_mesh.texture_channels.iter().zip(&mut tex_data) {
                         let Some(vals) = ch.values.get(attr_idx) else {
-                            self.undecoded_shapes += 1;
-                            return Ok(());
+                            return self.note_undecoded_shape();
                         };
                         for comp in vals {
                             data.extend_from_slice(&comp.get().to_le_bytes());
@@ -937,15 +965,13 @@ impl SceneWalkContext<'_, '_> {
                     }
                     if let Some(vflags) = decoded_mesh.vertex_flags.as_ref() {
                         let Some(f) = vflags.get(attr_idx) else {
-                            self.undecoded_shapes += 1;
-                            return Ok(());
+                            return self.note_undecoded_shape();
                         };
                         flag_data.extend_from_slice(&f.to_le_bytes());
                     }
                 }
                 let (Some(b1), Some(b2)) = (base.checked_add(1), base.checked_add(2)) else {
-                    self.undecoded_shapes += 1;
-                    return Ok(());
+                    return self.note_undecoded_shape();
                 };
                 triangles.push([base, b1, b2]);
             }
@@ -1010,12 +1036,10 @@ impl SceneWalkContext<'_, '_> {
             let mut vertices = Vec::with_capacity(decoded_mesh.points_m.len());
             for idx in 0..decoded_mesh.points_m.len() {
                 let Ok(idx_u32) = u32::try_from(idx) else {
-                    self.undecoded_shapes += 1;
-                    return Ok(());
+                    return self.note_undecoded_shape();
                 };
                 let Some(pt) = convert_point(idx_u32) else {
-                    self.undecoded_shapes += 1;
-                    return Ok(());
+                    return self.note_undecoded_shape();
                 };
                 vertices.push(pt);
             }
@@ -1023,16 +1047,14 @@ impl SceneWalkContext<'_, '_> {
             (vertices, triangles, None, Vec::new())
         };
 
-        let lane_bytes = vertices.len() * std::mem::size_of::<FinitePoint3>()
-            + triangles.len() * std::mem::size_of::<[u32; 3]>()
-            + normal_vectors
-                .as_ref()
-                .map_or(0, |n| n.len() * std::mem::size_of::<FiniteVector3>())
-            + channels.iter().map(|c| c.data().len()).sum::<usize>();
-        self.ctx.retain_bytes(
-            cadmpeg_core::decode::u64_from_index(lane_bytes),
-            "retain JT tessellation",
+        let lane_bytes = tessellation_lane_bytes(
+            vertices.len(),
+            triangles.len(),
+            normal_vectors.as_ref().map(Vec::len),
+            channels.iter().map(|c| c.data().len()),
         )?;
+        self.ctx
+            .retain_bytes(lane_bytes, "retain JT tessellation")?;
 
         let node_path = state
             .node_path
@@ -1052,13 +1074,11 @@ impl SceneWalkContext<'_, '_> {
         let tessellation = Tessellation::from_parts(tess_id.clone(), mesh, channels)
             .map_err(|error| CodecError::malformed(format_args!("jt tessellation: {error}")))?;
         let Some(tessellation) = tessellation.placed(placement).ok() else {
-            self.undecoded_shapes += 1;
-            return Ok(());
+            return self.note_undecoded_shape();
         };
         let Some(object_id_str) = NonBlankString::new(format!("jt:shape-node#{shape_object_id}"))
         else {
-            self.undecoded_shapes += 1;
-            return Ok(());
+            return self.note_undecoded_shape();
         };
         let tessellation = tessellation.with_source_object(Some(SourceObjectAssociation {
             instance_path: state.instance_path.clone(),
@@ -1066,8 +1086,13 @@ impl SceneWalkContext<'_, '_> {
         }));
 
         let annotation_stream = StreamHandle::new(cadmpeg_ir::stream_name!("jt:container"));
-        let source_offset = seg.segment_offset
-            + cadmpeg_core::decode::u64_from_index(SEGMENT_HEADER_LEN + element.offset);
+        let element_rel = SEGMENT_HEADER_LEN
+            .checked_add(element.offset)
+            .ok_or_else(|| CodecError::malformed("JT element annotation offset overflows"))?;
+        let source_offset = seg
+            .segment_offset
+            .checked_add(u64_from_index(element_rel))
+            .ok_or_else(|| CodecError::malformed("JT source annotation offset overflows"))?;
         self.annotations.note(
             &tess_id,
             &annotation_stream,
@@ -1092,9 +1117,41 @@ impl SceneWalkContext<'_, '_> {
 
         self.ctx.charge_entities(1, "JT tessellation")?;
         self.ir.model.tessellations.push(tessellation);
-        self.emitted_tessellations += 1;
+        self.emitted_tessellations = self
+            .emitted_tessellations
+            .checked_add(1)
+            .ok_or_else(|| CodecError::malformed("JT tessellation counter overflow"))?;
         Ok(())
     }
+}
+
+fn tessellation_lane_bytes(
+    vertex_count: usize,
+    triangle_count: usize,
+    normal_count: Option<usize>,
+    channel_lens: impl IntoIterator<Item = usize>,
+) -> Result<u64, CodecError> {
+    let point_bytes = u64_from_index(vertex_count)
+        .checked_mul(u64_from_index(std::mem::size_of::<FinitePoint3>()))
+        .ok_or_else(|| CodecError::malformed("JT vertex lane byte size overflow"))?;
+    let tri_bytes = u64_from_index(triangle_count)
+        .checked_mul(u64_from_index(std::mem::size_of::<[u32; 3]>()))
+        .ok_or_else(|| CodecError::malformed("JT triangle lane byte size overflow"))?;
+    let normal_bytes = match normal_count {
+        Some(count) => u64_from_index(count)
+            .checked_mul(u64_from_index(std::mem::size_of::<FiniteVector3>()))
+            .ok_or_else(|| CodecError::malformed("JT normal lane byte size overflow"))?,
+        None => 0,
+    };
+    let channel_bytes = channel_lens.into_iter().try_fold(0_u64, |acc, len| {
+        acc.checked_add(u64_from_index(len))
+            .ok_or_else(|| CodecError::malformed("JT channel lane byte size overflow"))
+    })?;
+    point_bytes
+        .checked_add(tri_bytes)
+        .and_then(|n| n.checked_add(normal_bytes))
+        .and_then(|n| n.checked_add(channel_bytes))
+        .ok_or_else(|| CodecError::malformed("JT tessellation lane byte size overflow"))
 }
 
 fn attach_tessellation_color(
@@ -1353,4 +1410,31 @@ fn definition_id(ordinal: u32) -> Result<ProductDefinitionId, CodecError> {
 fn occurrence_id(ordinal: u32) -> Result<OccurrenceId, CodecError> {
     OccurrenceId::mint(format!("jt:model:occurrence#{ordinal}"))
         .map_err(|error| CodecError::malformed(format_args!("jt occurrence id: {error}")))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn tessellation_lane_bytes_uses_checked_u64_arithmetic() {
+        let point_size = u64_from_index(std::mem::size_of::<FinitePoint3>());
+        let tri_size = u64_from_index(std::mem::size_of::<[u32; 3]>());
+        let normal_size = u64_from_index(std::mem::size_of::<FiniteVector3>());
+        assert_eq!(
+            tessellation_lane_bytes(2, 1, Some(2), [8]).ok(),
+            Some(2 * point_size + tri_size + 2 * normal_size + 8)
+        );
+        if let Ok(big) = usize::try_from(u32::MAX) {
+            assert_eq!(
+                tessellation_lane_bytes(big, 0, None, []).ok(),
+                Some(u64::from(u32::MAX) * point_size)
+            );
+        }
+        #[cfg(target_pointer_width = "64")]
+        assert!(matches!(
+            tessellation_lane_bytes(usize::MAX, 0, None, []),
+            Err(CodecError::Malformed(_))
+        ));
+    }
 }

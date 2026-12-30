@@ -158,7 +158,9 @@ pub fn wrap_dib_as_bmp(dib: &[u8], max_bytes: usize) -> Result<Vec<u8>, &'static
     let palette_entries = if colors_used != 0 {
         usize::try_from(colors_used).map_err(|_| "CF_DIB palette count overflow")?
     } else if bit_count > 0 && bit_count <= 8 {
-        1_usize << bit_count
+        1_usize
+            .checked_shl(u32::from(bit_count))
+            .ok_or("CF_DIB palette shift overflow")?
     } else {
         0
     };
