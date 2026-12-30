@@ -25,7 +25,7 @@ mod swept;
 #[cfg(test)]
 mod tests;
 
-use super::{error, warning};
+use super::{error, missing_record, warning};
 
 use cadmpeg_ir::design::feature::{Feature, FeatureDefinition, FeatureOperation};
 use cadmpeg_ir::queries::design::{DesignRecords, MemberKey};

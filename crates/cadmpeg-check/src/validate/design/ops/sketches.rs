@@ -11,7 +11,7 @@ use std::collections::{BTreeMap, BTreeSet};
 use cadmpeg_core::graph::keyed_cycles;
 
 use super::body::{self, RunKind};
-use super::{error, Site};
+use super::{error, missing_record, Site};
 use cadmpeg_ir::design::dimension::Dimension;
 use cadmpeg_ir::design::feature::{Feature, FeatureOperation};
 use cadmpeg_ir::design::ids::SketchId;
@@ -354,9 +354,10 @@ fn check_ownership(index: &DesignRecords<'_>, findings: &mut Vec<Finding>) {
         );
     for (sketch, owner, named, block) in owners {
         let Some(feature) = index.features.get(owner) else {
-            error(
+            missing_record(
                 findings,
                 sketch,
+                owner,
                 cadmpeg_ir::rule!(
                     "design.sketch-owner-no-feature-design",
                     "the sketch's owner {owner} is no feature of the design"
@@ -427,9 +428,10 @@ fn check_ownership(index: &DesignRecords<'_>, findings: &mut Vec<Finding>) {
             index.spatial_sketches.get(own).map(|s| s.owner.as_str())
         };
         if owner != Some(feature.id.as_str()) {
-            error(
+            missing_record(
                 findings,
                 feature.id.as_str(),
+                own,
                 cadmpeg_ir::rule!(
                     "design.feature-sketch-operation-names-no-sketch",
                     "the feature's sketch operation names {own}, which is no sketch it owns"
@@ -715,9 +717,10 @@ fn check_sketch_space<S: Space>(
             ),
         );
     } else {
-        error(
+        missing_record(
             findings,
             record,
+            sketch,
             cadmpeg_ir::rule!(
                 "design.record-names-sketch-no-sketch",
                 "the record names sketch {sketch}, which is no {} sketch",
