@@ -394,6 +394,7 @@ fn run_two_history_sibling_failure(
             digests: super::super::DigestCache::default(),
             losses: &mut losses,
             head_consumed: &mut BTreeMap::new(),
+            head_working: &mut BTreeSet::new(),
             inferred: &mut BTreeSet::new(),
         };
         let mut marks = Marks::new();
@@ -436,6 +437,7 @@ fn run_two_history_sibling_failure(
                 projected_ends: 0,
                 losses: Vec::new(),
                 head_consumed: BTreeMap::new(),
+                head_working: BTreeSet::new(),
                 pose_gap: None,
                 pairs: BTreeMap::new(),
                 unbound: BTreeMap::new(),
@@ -703,6 +705,7 @@ fn skipped_sibling_body_add_remove_and_source_match_between_emitters() {
                 digests: super::super::DigestCache::default(),
                 losses: &mut losses,
                 head_consumed: &mut BTreeMap::new(),
+                head_working: &mut BTreeSet::new(),
                 inferred: &mut BTreeSet::new(),
             };
             let mut marks = Marks::new();
@@ -769,6 +772,7 @@ fn skipped_sibling_body_add_remove_and_source_match_between_emitters() {
                     projected_ends,
                     losses: Vec::new(),
                     head_consumed: BTreeMap::new(),
+                    head_working: BTreeSet::new(),
                     pose_gap: None,
                     pairs: BTreeMap::new(),
                     unbound: BTreeMap::new(),
