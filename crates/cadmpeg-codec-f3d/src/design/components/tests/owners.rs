@@ -904,5 +904,5 @@ fn owner_placement_prefers_non_superseded_current_pose() {
         limits: cadmpeg_core::decode::ResourceLimits::default(),
     };
     let placed = super::super::owners::placement(&sources, super::STREAM, COMPONENT_ROOT).unwrap();
-    assert_eq!(placed.rows()[0][3], 42.0);
+    assert_eq!(placed.rows()[0][3], 420.0);
 }

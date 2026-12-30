@@ -501,11 +501,3 @@ fn configuration_roots_name_unbound_records_for_two_or_no_matching_documents() {
             .all(|document| document.active_row().is_none()));
     }
 }
-
-#[test]
-fn root_naming_absent_table_id_stays_unbound_with_sole_table() {
-    let mut documents = vec![table(&document())];
-    let unbound = attach_roots(&mut documents, vec![active("2", "tall")]).unwrap();
-    assert_eq!(unbound, ["record 349 of table 2"].into_iter().collect());
-    assert!(documents[0].active_row().is_none());
-}

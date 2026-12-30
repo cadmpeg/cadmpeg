@@ -325,7 +325,7 @@ fn retain_native_arenas(
     if let Some(namespace) = native.own_get_mut(token) {
         namespace
             .arenas_mut()
-            .retain(|name, records| keep(name.as_str(), records) && !records.is_empty());
+            .retain(|name, records| keep(name.as_str(), records));
     }
     if native
         .own(token)
@@ -5422,7 +5422,7 @@ pub(crate) fn compact_root_source_backed_except(
                 true
             }
         });
-        true
+        !records.is_empty()
     });
 }
 
@@ -5504,7 +5504,7 @@ fn compact_source_backed_native_with_streams(
                 true
             }
         });
-        true
+        !records.is_empty()
     });
     for id in &dropped_ids {
         source_fidelity.annotations.remove_record(id);
@@ -5544,7 +5544,7 @@ pub(crate) fn compact_root_source_backed(token: NativeToken, ir: &mut CadIr, ref
         if cadmpeg_f3d_native::native::HISTORY_CHILD_ARENAS.contains(&arena_name)
             && supplied_arenas.contains(arena_name)
         {
-            return true;
+            return !records.is_empty();
         }
         if supplied_arenas.contains(arena_name) {
             records.retain(|record| {
@@ -5555,7 +5555,7 @@ pub(crate) fn compact_root_source_backed(token: NativeToken, ir: &mut CadIr, ref
         } else {
             records.retain(|record| !cadmpeg_f3d_native::ids::is_root_identity(record.id()));
         }
-        true
+        !records.is_empty()
     });
 }
 
@@ -5582,7 +5582,7 @@ pub(crate) fn release_projection_inputs(
                 }
             });
         }
-        true
+        !records.is_empty()
     });
 }
 
