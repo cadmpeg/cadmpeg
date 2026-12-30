@@ -161,6 +161,7 @@ struct Symbol<'a> {
     kind: u8,
     value: &'a [u8],
     unit: Option<i32>,
+    description: &'a [u8],
 }
 
 const TYPED: i32 = 0x0820;
@@ -174,6 +175,7 @@ fn text<'a>(name: &'a str, value: &'a [u8]) -> Symbol<'a> {
         kind: 0x33,
         value,
         unit: None,
+        description: b"\xe1",
     }
 }
 
@@ -273,7 +275,7 @@ impl Symbols {
         self.put(1, "type", &[row.kind]);
         self.put(kind, value, row.value);
         self.put(0, "bak_val", b"\xe1");
-        self.put(10, "description", b"\xe1");
+        self.put(10, "description", row.description);
         if row.unit.is_some() {
             self.put(0, "sym_rstr", b"\xe3");
             self.put(1, "unit_id", &compact(row.unit));
@@ -599,6 +601,44 @@ fn text_that_does_not_decode_leaves_a_parameter_without_a_value() {
     let parameter = stored_parameters(&decoded)[0];
     assert_eq!(parameter.kind, Some(ValueKind::Text));
     assert_eq!(parameter.value, None);
+    assert_eq!(notes(&decoded, CreoLossCode::MetadataUnread).len(), 1);
+}
+
+#[test]
+fn a_description_that_does_not_decode_is_reported_and_an_empty_one_is_not() {
+    for (description, comment, noted) in [
+        (&b"Outer width\0"[..], Some("Outer width"), 0),
+        (b"\0", None, 0),
+        (b"\xe1", None, 0),
+        (b"\xff\xfe\0", None, 1),
+    ] {
+        let decoded = symbols(
+            false,
+            &[Symbol {
+                description,
+                ..text("WIDTH", b"40\0")
+            }],
+        );
+        assert_valid(&decoded);
+        let found = stored_parameters(&decoded);
+        assert_eq!(found.len(), 1);
+        assert_eq!(found[0].comment.as_deref(), comment);
+        assert_eq!(found[0].value, Some(ParameterValue::Text("40".into())));
+        assert_eq!(notes(&decoded, CreoLossCode::MetadataUnread).len(), noted);
+    }
+}
+
+#[test]
+fn several_symbol_sets_of_the_part_state_no_common_order() {
+    let mut table = Symbols::new(false, 2);
+    table.set(None, 2, "symtbl", &[text("FIRST", b"1\0")]);
+    table.set(None, 2, "symtbl", &[text("SECOND", b"2\0")]);
+    let decoded = decode_symbols(table);
+    assert_valid(&decoded);
+    assert_eq!(names(&decoded), ["FIRST", "SECOND"]);
+    assert!(stored_parameters(&decoded)
+        .iter()
+        .all(|parameter| parameter.position.is_none()));
     assert_eq!(notes(&decoded, CreoLossCode::MetadataUnread).len(), 1);
 }
 

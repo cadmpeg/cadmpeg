@@ -406,10 +406,7 @@ fn project(
             kind: content.kind,
             unit: content.unit,
             value: content.value,
-            comment: std::str::from_utf8(row.description)
-                .ok()
-                .filter(|text| !text.is_empty())
-                .map(str::to_owned),
+            comment: comment(row.description, notes),
             ..DesignParameter::new(
                 crate::identity::compose_checked::<ParameterId>(
                     &cadmpeg_ir::identity_namespace!("creo", "metadata", "parameter"),
@@ -422,7 +419,12 @@ fn project(
     }
     if part_sets.len() > 1 {
         for parameter in &mut projected {
-            parameter.position = None;
+            if parameter.position.take().is_some() {
+                notes.add(
+                    CreoLossCode::MetadataUnread,
+                    "Parameters of a part with several symbol sets have no common stored order and are left without a position",
+                );
+            }
         }
     }
     if !projected.is_empty() {
@@ -431,6 +433,18 @@ fn project(
     ir.design.parameters.append(&mut projected);
     ir.design.parameters.sort_by(|a, b| a.id.cmp(&b.id));
     Ok(())
+}
+
+/// The stored description; an empty one is no comment and no loss.
+fn comment(description: &[u8], notes: &mut Notes) -> Option<String> {
+    let Ok(text) = std::str::from_utf8(description) else {
+        notes.add(
+            CreoLossCode::MetadataUnread,
+            "Parameter descriptions have an unread text encoding and are left out of their parameters",
+        );
+        return None;
+    };
+    (!text.is_empty()).then(|| text.to_owned())
 }
 
 fn owner_key(owner: Option<&ParameterOwner>) -> Option<String> {

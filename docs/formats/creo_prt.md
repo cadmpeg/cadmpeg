@@ -8877,8 +8877,10 @@ are read as inch and millimetre. This is an assumption with
 `metadata.parameter-unit-assumed`: the section does not name its unit identifiers.
 Another identifier, an unknown unit name in the neutral table, and an empty unit
 name in the neutral table give a parameter with the stored number, no quantity, and
-`metadata.unit-unresolved`. Text uses strict UTF-8. A value that does not decode
-leaves its parameter without a value and charges `metadata.record-unresolved`.
+`metadata.unit-unresolved`. Text uses strict UTF-8. A value or a description that
+does not decode leaves its parameter without it and charges
+`metadata.record-unresolved`. When the part has more than one set, the slots give
+no common order: its parameters have no position, with the same charge.
 
 `relset_code_tree` holds the relations of a set. An operand has `own_id`,
 `own_type`, and `sym_id`; `sym_id` is the slot of the symbol in the set that the
