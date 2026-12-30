@@ -2,12 +2,12 @@
 //! Writing of Fixed ASCII cards.
 #![cfg_attr(not(test), deny(clippy::arithmetic_side_effects))]
 
-use super::{counted_string, CountedStringFault, CARD_WIDTH};
+use super::{counted_string, CardWidth, CountedStringFault, CARD_WIDTH};
 use crate::error::malformed;
 use cadmpeg_core::CodecError;
 
-pub(crate) const CARD_DATA_WIDTH: usize = 72;
-pub(crate) const PARAMETER_DATA_WIDTH: usize = 64;
+pub(crate) const CARD_DATA_WIDTH: usize = CardWidth::GLOBAL.columns();
+pub(crate) const PARAMETER_DATA_WIDTH: usize = CardWidth::PARAMETER.columns();
 const CARD_LINE_WIDTH: usize = CARD_WIDTH + 1;
 const CARD_SEQUENCE_START: usize = CARD_DATA_WIDTH + 1;
 const SEVEN_DIGIT_LIMIT: u32 = 10_000_000;
@@ -217,9 +217,10 @@ pub(crate) enum FreeFormat {
 impl FreeFormat {
     const fn width(self) -> usize {
         match self {
-            Self::Global => CARD_DATA_WIDTH,
-            Self::Parameter => PARAMETER_DATA_WIDTH,
+            Self::Global => CardWidth::GLOBAL,
+            Self::Parameter => CardWidth::PARAMETER,
         }
+        .columns()
     }
 
     const fn name(self) -> &'static str {

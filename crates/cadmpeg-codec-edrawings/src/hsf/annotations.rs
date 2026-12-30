@@ -13,7 +13,7 @@
 //! - stream-level document properties (`documentproperties`) and node metadata
 //!   options into [`SourceAttribute`] records;
 //! - sketch picture carriers (`sketchbitmaps/sketchbitmap*`) into embedded
-//!   [`Asset`]s and image presentations without creating geometry bodies;
+//!   [`cadmpeg_ir::assets::Asset`]s and image presentations without creating geometry bodies;
 //! - saved views, cameras, section planes, markups, exploded states,
 //!   animations, unmapped texts, and remaining side geometry/image records as
 //!   explicit per-kind loss notes.
@@ -31,7 +31,7 @@ use std::rc::Rc;
 use cadmpeg_core::decode::{u64_from_index, DecodeContext, View};
 use cadmpeg_core::text::NonBlankString;
 use cadmpeg_core::CodecError;
-use cadmpeg_ir::assets::{Asset, AssetId};
+use cadmpeg_ir::assets::AssetId;
 use cadmpeg_ir::attributes::{AttributeTarget, AttributeValue, SourceAttribute};
 use cadmpeg_ir::declared_measures::{
     DeclaredMeasure, DeclaredQuantity, DeclaredTarget, MeasureBasis,
@@ -71,8 +71,8 @@ use super::drawings::{
 use super::images::ImageTable;
 use super::shape::MILLIMETRES_PER_METRE;
 use super::structure::{
-    column_transform, first_segment_matrix, is_identity_matrix, is_numbered, unit_to_mm,
-    NodeMatrix, Structure, RIGID_MATRIX_TOL,
+    column_transform, first_segment_matrix, is_numbered, unit_to_mm, NodeMatrix, Structure,
+    RIGID_MATRIX_TOL,
 };
 use super::tree::{
     apply_text_font, decode_colour_map, decode_text, for_each_option, latin1, layer_display_name,
@@ -319,20 +319,16 @@ impl Projector<'_, '_> {
     }
 
     fn next_curve_id(&mut self) -> Result<CurveId, CodecError> {
-        let key = format!("annot-curve-{}", self.next_curve);
-        bump(&mut self.next_curve, "annotation curve index overflow")?;
         Ok(CurveId::compose(
             &cadmpeg_ir::identity_namespace!("edrawings", "model", "curve"),
-            IdentityKey::encode_segment(&key),
+            next_key(&mut self.next_curve, "annot-curve")?,
         ))
     }
 
     fn next_point_id(&mut self) -> Result<PointId, CodecError> {
-        let key = format!("annot-point-{}", self.next_point);
-        bump(&mut self.next_point, "annotation point index overflow")?;
         Ok(PointId::compose(
             &cadmpeg_ir::identity_namespace!("edrawings", "model", "point"),
-            IdentityKey::encode_segment(&key),
+            next_key(&mut self.next_point, "annot-point")?,
         ))
     }
 
@@ -639,8 +635,7 @@ impl Projector<'_, '_> {
                 })
                 .collect();
             if !layer_children.is_empty() {
-                let (root_matrix, extra_mats) = first_segment_matrix(tree, segment)
-                    .ok_or_else(|| CodecError::malformed("extra matrix count overflow"))?;
+                let (root_matrix, extra_mats) = first_segment_matrix(tree, segment)?;
                 bump_by(
                     &mut self.counters.extra_matrices,
                     extra_mats,
@@ -1573,8 +1568,7 @@ impl Projector<'_, '_> {
         let Some(segment) = tree.segment(seg_id) else {
             return Ok(());
         };
-        let (matrix, extra_mats) = first_segment_matrix(tree, segment)
-            .ok_or_else(|| CodecError::malformed("extra matrix count overflow"))?;
+        let (matrix, extra_mats) = first_segment_matrix(tree, segment)?;
         bump_by(
             &mut self.counters.extra_matrices,
             extra_mats,
@@ -1592,35 +1586,19 @@ impl Projector<'_, '_> {
             return Ok(());
         };
         let image = found.value.image;
-        let Some(media_type) = cadmpeg_ir::assets::image_media_type_from_bytes(image.data)
-            .filter(|mime| matches!(*mime, "image/jpeg" | "image/png"))
-        else {
-            bump(
-                &mut self.counters.dropped_sketch_bitmaps,
-                "dropped sketch bitmap count overflow",
-            )?;
-            return Ok(());
-        };
-        bump_by(
-            &mut self.counters.duplicate_images,
-            usize::from(found.contested),
-            "duplicate image count overflow",
-        )?;
-        claimed.objects.extend(found.value.reopened_id);
         let asset_id = AssetId::compose(
             &cadmpeg_ir::identity_namespace!("edrawings", "model", "asset"),
             IdentityKey::encode_segment(&format!("sketch-{}", self.next_asset)),
         );
-        let name = latin1(image.name);
-        let asset = Asset::embed(
-            self.ctx,
-            RETAIN_IMAGE,
-            asset_id.clone(),
-            Some(name.as_str()).filter(|name| !name.trim().is_empty()),
-            Some(media_type),
-            image.data,
-        )?;
-        if let Some(asset) = asset {
+        if let Some((asset, _)) =
+            super::images::image_asset(self.ctx, RETAIN_IMAGE, asset_id.clone(), &image, None)?
+        {
+            bump_by(
+                &mut self.counters.duplicate_images,
+                usize::from(found.contested),
+                "duplicate image count overflow",
+            )?;
+            claimed.objects.extend(found.value.reopened_id);
             bump(&mut self.next_asset, "sketch asset index overflow")?;
             ir.model.assets.push(asset);
             let placement = matrix.and_then(|matrix| {
@@ -1665,7 +1643,8 @@ impl Projector<'_, '_> {
         let c = &self.counters;
         if c.assumed_encoding > 0 {
             losses.push(EdrawingsLossCode::PropertyEncodingAssumed.note(format!(
-                "{} narrow user option strings contain non-ASCII bytes without a stated code page; Latin-1 decoding was assumed",
+                "{} user option strings contain non-ASCII bytes without a stated code page or \
+                 malformed UTF-16LE; Latin-1 or lossy UTF-16 decoding was assumed",
                 c.assumed_encoding
             )));
         }
@@ -2139,7 +2118,18 @@ fn collect_dim_subtree(
         let (layer_name, layer_assumed) = layer_display_name(tree, seg_id);
         state.layer = Some((seg_id, layer_name, layer_assumed));
     }
-    let mut saw_local_matrix = false;
+    let (first_matrix, extra_mats) = first_segment_matrix(tree, segment)?;
+    bump_by(
+        &mut out.extra_matrices,
+        extra_mats,
+        "extra matrix count overflow",
+    )?;
+    if let Some(m) = first_matrix {
+        state.matrix = out.composed(m, parent_matrix)?;
+        if name.starts_with("textseg") && out.fallback_matrix.is_none() {
+            out.fallback_matrix = state.matrix;
+        }
+    }
     let version = tree.grammar.version();
     for record in &segment.records {
         if name == "r"
@@ -2163,125 +2153,87 @@ fn collect_dim_subtree(
         {
             continue;
         }
-        match record.kind {
-            RecordKind::ModellingMatrix(span) => {
-                if let Some(Record::ModellingMatrix(m)) = tree.parse_record(span) {
-                    if saw_local_matrix {
-                        if !is_identity_matrix(&m) {
-                            bump(&mut out.extra_matrices, "extra matrix count overflow")?;
-                        }
-                        continue;
-                    }
-                    saw_local_matrix = true;
-                    state.matrix = out.composed(m, parent_matrix)?;
-                    if name.starts_with("textseg") && out.fallback_matrix.is_none() {
-                        out.fallback_matrix = state.matrix;
-                    }
+        if let RecordKind::Slot {
+            id, closed_segment, ..
+        } = record.kind
+        {
+            let closed_seg = slot_segment(closed_segment).and_then(|cid| tree.segment(cid));
+            let closed_is_text = closed_seg.is_some_and(|s| s.name.starts_with("textseg"));
+            if state.collect_texts
+                && (closed_is_text || name.starts_with("textseg") || name.starts_with("text"))
+            {
+                let child_matrix = match closed_seg {
+                    Some(child_seg) => first_segment_matrix(tree, child_seg)?.0,
+                    None => None,
+                };
+                let mat = match child_matrix {
+                    Some(inner) => out.composed(inner, state.matrix)?,
+                    None => state.matrix,
+                };
+                if mat.is_some_and(|m| rigid_matrix(m).is_none()) {
+                    bump(
+                        &mut out.non_rigid_matrices,
+                        "non-rigid text matrix count overflow",
+                    )?;
+                }
+                let (entry, undecoded) =
+                    read_text_slot(tree, id, mat, state.text_align, state.text_rgb, unit_scale)?;
+                bump_by(
+                    &mut out.undecoded_texts,
+                    undecoded,
+                    "undecoded text count overflow",
+                )?;
+                if let Some(entry) = entry {
+                    claimed.texts.insert(id);
+                    out.texts.push(entry);
+                } else if undecoded > 0 {
+                    claimed.texts.insert(id);
                 }
             }
-            RecordKind::Slot {
-                id, closed_segment, ..
-            } => {
-                let closed_seg = slot_segment(closed_segment).and_then(|cid| tree.segment(cid));
-                let closed_is_text = closed_seg.is_some_and(|s| s.name.starts_with("textseg"));
-                if state.collect_texts
-                    && (closed_is_text || name.starts_with("textseg") || name.starts_with("text"))
-                {
-                    let child_matrix = match closed_seg {
-                        Some(child_seg) => {
-                            first_segment_matrix(tree, child_seg)
-                                .ok_or_else(|| {
-                                    CodecError::malformed("extra matrix count overflow")
-                                })?
-                                .0
-                        }
-                        None => None,
-                    };
-                    let mat = match child_matrix {
-                        Some(inner) => out.composed(inner, state.matrix)?,
-                        None => state.matrix,
-                    };
-                    if mat.is_some_and(|m| rigid_matrix(m).is_none()) {
-                        bump(
-                            &mut out.non_rigid_matrices,
-                            "non-rigid text matrix count overflow",
-                        )?;
+            if !claimed.objects.contains(&id) && has_dim_layer_record(tree, id, true) {
+                let slot_layer = state.layer.clone().or_else(|| {
+                    let cid = slot_segment(closed_segment)?;
+                    let seg = tree.segment(cid)?;
+                    if !seg.name.starts_with("layer") {
+                        return None;
                     }
-                    let (entry, undecoded) = read_text_slot(
-                        tree,
-                        id,
-                        mat,
-                        state.text_align,
-                        state.text_rgb,
-                        unit_scale,
-                    )?;
-                    bump_by(
-                        &mut out.undecoded_texts,
-                        undecoded,
-                        "undecoded text count overflow",
-                    )?;
-                    if let Some(entry) = entry {
-                        claimed.texts.insert(id);
-                        out.texts.push(entry);
-                    } else if undecoded > 0 {
-                        claimed.texts.insert(id);
-                    }
-                }
-                if !claimed.objects.contains(&id) && has_dim_layer_record(tree, id, true) {
-                    let slot_layer = state.layer.clone().or_else(|| {
-                        let cid = slot_segment(closed_segment)?;
-                        let seg = tree.segment(cid)?;
-                        if !seg.name.starts_with("layer") {
-                            return None;
-                        }
-                        let (layer_name, layer_assumed) = layer_display_name(tree, cid);
-                        Some((cid, layer_name, layer_assumed))
-                    });
-                    if let Some((layer_seg_id, layer_name, layer_assumed)) = slot_layer {
-                        if out.seen_curve_slots.insert(id) {
-                            let child_matrix = match closed_seg {
-                                Some(child_seg) => {
-                                    first_segment_matrix(tree, child_seg)
-                                        .ok_or_else(|| {
-                                            CodecError::malformed("extra matrix count overflow")
-                                        })?
-                                        .0
-                                }
-                                None => None,
-                            };
-                            let mat = match child_matrix {
-                                Some(inner) => out.composed(inner, state.matrix)?,
-                                None => state.matrix,
-                            };
-                            if let Some(geom) = read_dim_geometry(
-                                ctx,
-                                tree,
-                                id,
-                                CurveFrame::StreamUnits(mat.unwrap_or_else(Transform::identity)),
-                                unit_scale,
-                                true,
-                            )? {
-                                if !geom.curves.is_empty() || !geom.points.is_empty() {
-                                    if layer_assumed && out.seen_assumed_layers.insert(layer_seg_id)
-                                    {
-                                        bump(
-                                            &mut out.assumed_encoding,
-                                            "assumed encoding count overflow",
-                                        )?;
-                                    }
-                                    if !geom.curves.is_empty() {
-                                        out.curves.push((id, layer_name.clone(), geom.curves));
-                                    }
-                                    if !geom.points.is_empty() {
-                                        out.points.push((id, layer_name, geom.points));
-                                    }
-                                }
+                    let (layer_name, layer_assumed) = layer_display_name(tree, cid);
+                    Some((cid, layer_name, layer_assumed))
+                });
+                if let Some((layer_seg_id, layer_name, layer_assumed)) = slot_layer {
+                    if out.seen_curve_slots.insert(id) {
+                        let child_matrix = match closed_seg {
+                            Some(child_seg) => first_segment_matrix(tree, child_seg)?.0,
+                            None => None,
+                        };
+                        let mat = match child_matrix {
+                            Some(inner) => out.composed(inner, state.matrix)?,
+                            None => state.matrix,
+                        };
+                        if let Some(geom) = read_dim_geometry(
+                            ctx,
+                            tree,
+                            id,
+                            CurveFrame::StreamUnits(mat.unwrap_or_else(Transform::identity)),
+                            unit_scale,
+                            true,
+                        )? {
+                            if (!geom.curves.is_empty() || !geom.points.is_empty())
+                                && layer_assumed
+                                && out.seen_assumed_layers.insert(layer_seg_id)
+                            {
+                                bump(&mut out.assumed_encoding, "assumed encoding count overflow")?;
+                            }
+                            if !geom.curves.is_empty() {
+                                out.curves.push((id, layer_name.clone(), geom.curves));
+                            }
+                            if !geom.points.is_empty() {
+                                out.points.push((id, layer_name, geom.points));
                             }
                         }
                     }
                 }
             }
-            _ => {}
         }
     }
     for &child in &segment.children {
