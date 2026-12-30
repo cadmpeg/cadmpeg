@@ -948,6 +948,8 @@ A circle has one edge. Its first point is the centre, and its radius is the
 length of the vector in slots `3` and `4`. The second point is the centre or the
 point of the circle at the end of the vector. A construction line has one edge
 and two points, and has no ends. An edge that ends where it starts is no curve.
+A circle whose radius is not positive is not stated, and
+`ironcad/sketch.curve-degenerate` reports it.
 Where such an edge has a radius in slot `3`, an arc of that radius replaces the
 corner at the point, tangent to the lines on both sides. A chain of edges that
 does not close is a reference line and bounds no region.
