@@ -1,6 +1,8 @@
 // SPDX-License-Identifier: Apache-2.0
 //! Rhino 3DM headers, chunks, checksums, and bounded readers.
 
+#![cfg_attr(not(test), deny(clippy::arithmetic_side_effects))]
+
 use std::borrow::{Borrow, Cow};
 use std::fmt;
 
@@ -249,10 +251,21 @@ pub(crate) fn parse_header(bytes: &[u8]) -> Result<Header, FramingError> {
     if bytes.len() < header_end {
         return Err(FramingError::Truncated {
             offset: bytes.len(),
-            needed: header_end - bytes.len(),
+            needed: header_end
+                .checked_sub(bytes.len())
+                .ok_or(FramingError::Overflow {
+                    offset: bytes.len(),
+                })?,
         });
     }
-    let version = &bytes[start_offset + file_header::ARCHIVE_VERSION..header_end];
+    let version_start = start_offset
+        .checked_add(file_header::ARCHIVE_VERSION)
+        .ok_or(FramingError::Overflow {
+            offset: start_offset,
+        })?;
+    let version = bytes
+        .get(version_start..header_end)
+        .ok_or(FramingError::InvalidHeader)?;
     let first_digit = version
         .iter()
         .position(u8::is_ascii_digit)
@@ -321,8 +334,12 @@ impl<'a> BoundedReader<'a> {
     }
 
     pub(crate) fn advance_past(&mut self, chunk: &Chunk) -> Result<(), FramingError> {
+        let position = self.position();
         let end = chunk.next_offset();
-        self.skip(end - self.position())
+        let count = end.checked_sub(position).ok_or_else(|| {
+            FramingError::structural(position, "chunk ends before reader position")
+        })?;
+        self.skip(count)
     }
 
     /// Reads an `i32` count and returns it as a `usize`.
@@ -516,6 +533,7 @@ enum ChunkBody {
     Long {
         body: std::ops::Range<usize>,
         checksum: Option<ChecksumKind>,
+        end: usize,
     },
 }
 
@@ -545,8 +563,14 @@ impl Chunk {
     pub(crate) fn value(&self) -> Result<i64, FramingError> {
         match &self.form {
             ChunkBody::Short { value, .. } => Ok(*value),
-            ChunkBody::Long { body, checksum } => {
-                i64::try_from(body.len() + checksum.map_or(0, ChecksumKind::width)).map_err(|_| {
+            ChunkBody::Long { body, checksum, .. } => {
+                let len = body
+                    .len()
+                    .checked_add(checksum.map_or(0_usize, ChecksumKind::width))
+                    .ok_or(FramingError::Overflow {
+                        offset: self.header_start,
+                    })?;
+                i64::try_from(len).map_err(|_| {
                     FramingError::structural(self.header_start, "chunk length exceeds i64")
                 })
             }
@@ -566,10 +590,7 @@ impl Chunk {
 
     pub(crate) fn next_offset(&self) -> usize {
         match &self.form {
-            ChunkBody::Short { end, .. } => *end,
-            ChunkBody::Long { body, checksum } => {
-                body.end + checksum.map_or(0, ChecksumKind::width)
-            }
+            ChunkBody::Short { end, .. } | ChunkBody::Long { end, .. } => *end,
         }
     }
 }
@@ -637,13 +658,16 @@ pub(crate) fn chunk_at(
             needed: checksum_width,
         });
     }
-    let body_end = declared_end - checksum_width;
+    let body_end = declared_end
+        .checked_sub(checksum_width)
+        .ok_or(FramingError::Overflow { offset: body_start })?;
     Ok(Chunk {
         header_start: offset,
         typecode,
         form: ChunkBody::Long {
             body: body_start..body_end,
             checksum: kind,
+            end: declared_end,
         },
     })
 }
@@ -888,6 +912,7 @@ where
     let ChunkBody::Long {
         body,
         checksum: Some(kind),
+        ..
     } = &chunk.form
     else {
         return Ok(ChecksumStatus::NotPresent);
@@ -1133,6 +1158,7 @@ mod direct_range_tests {
             form: ChunkBody::Long {
                 body: 0..10,
                 checksum: Some(ChecksumKind::Crc32),
+                end: 14,
             },
         };
         let mut bytes: Vec<u8> = (0..10).collect();
@@ -1141,6 +1167,25 @@ mod direct_range_tests {
             verify_checksum_ranges(&bytes, &chunk, &direct),
             Ok(ChecksumStatus::Valid)
         );
+    }
+
+    #[test]
+    fn advance_past_rejects_chunk_ending_before_reader_position() {
+        let bytes = [0_u8; 16];
+        let mut reader = super::BoundedReader::new(&bytes, 8, 16).expect("reader");
+        let earlier = Chunk {
+            header_start: 0,
+            typecode: 0,
+            form: ChunkBody::Long {
+                body: 0..4,
+                checksum: None,
+                end: 4,
+            },
+        };
+        assert!(matches!(
+            reader.advance_past(&earlier),
+            Err(FramingError::Structural { offset: 8, .. })
+        ));
     }
 }
 

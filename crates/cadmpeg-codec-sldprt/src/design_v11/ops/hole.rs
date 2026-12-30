@@ -1,6 +1,8 @@
 // SPDX-License-Identifier: Apache-2.0
 //! Holes and cosmetic threads.
 
+#![cfg_attr(not(test), deny(clippy::arithmetic_side_effects))]
+
 use std::collections::{BTreeSet, HashMap, HashSet};
 
 use cadmpeg_ir::design::dimension::Dimension;
@@ -309,7 +311,7 @@ impl<'a> Reader<'a> {
         let (mut points, mut drilled) = (0usize, 0usize);
         let (mut free, mut only_free) = (Vec::new(), true);
         for (entity, point) in context.position_points(&sketch) {
-            points += 1;
+            points = points.checked_add(1_usize)?;
             let unused = entity.roles.is_empty();
             if unused {
                 free.push(Some(Picked::new(PickTarget::SketchEntity(
@@ -320,7 +322,9 @@ impl<'a> Reader<'a> {
             let bored = bores
                 .iter()
                 .any(|surface| cylinder_through(surface, normal, at).is_some());
-            drilled += usize::from(bored);
+            if bored {
+                drilled = drilled.checked_add(1_usize)?;
+            }
             only_free &= bored == unused;
         }
         if drilled == 0 || drilled == points {
@@ -1021,7 +1025,7 @@ fn chained_bodies<O: MemberOrder>(reader: &Reader<'_>, makers: &[String]) -> Opt
         if makers[..index].contains(maker) {
             return None;
         }
-        let last = index + 1 == makers.len();
+        let last = index.checked_add(1_usize) == Some(makers.len());
         let mut records = context
             .read
             .histories

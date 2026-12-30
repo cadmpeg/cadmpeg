@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: Apache-2.0
 //! Document settings: the typed property sets of `PSMcluster0` and the
 //! document unit system they select (`docs/formats/solidedge.md` §2).
+#![cfg_attr(not(test), deny(clippy::arithmetic_side_effects))]
 
 use std::collections::BTreeSet;
 
@@ -80,7 +81,12 @@ pub(crate) fn property_sets(ctx: &DecodeContext<'_>, bytes: &[u8]) -> Vec<Proper
                 sets.push(set);
                 at = end;
             }
-            None => at = found + 1,
+            None => {
+                let Some(next) = found.checked_add(1) else {
+                    break;
+                };
+                at = next;
+            }
         }
     }
     sets
@@ -93,14 +99,14 @@ fn find(bytes: &[u8], from: usize) -> Option<usize> {
         .get(from..)?
         .windows(opening.len())
         .position(|window| window == opening)
-        .map(|offset| from + offset)
+        .and_then(|offset| from.checked_add(offset))
 }
 
 fn walk(ctx: &DecodeContext<'_>, bytes: &[u8], start: usize) -> Option<(PropertySet, usize)> {
     let index = View::u32_le_at(bytes, start.checked_add(header::INDEX)?)?;
     let count = usize::try_from(View::u32_le_at(bytes, start.checked_add(header::COUNT)?)?).ok()?;
     let mut at = start.checked_add(header::LEN)?;
-    if count > bytes.len().checked_sub(at)? / MIN_RECORD_LEN {
+    if count > bytes.len().checked_sub(at)?.checked_div(MIN_RECORD_LEN)? {
         return None;
     }
     let mut properties = Vec::new();
@@ -114,24 +120,24 @@ fn walk(ctx: &DecodeContext<'_>, bytes: &[u8], start: usize) -> Option<(Property
 
 fn record(ctx: &DecodeContext<'_>, bytes: &[u8], at: usize) -> Option<(Property, usize)> {
     let length = usize::try_from(View::u32_le_at(bytes, at)?).ok()?;
-    if !(4..=MAX_NAME_BYTES).contains(&length) || length % 2 != 0 {
+    if !(4..=MAX_NAME_BYTES).contains(&length) || !length.is_multiple_of(2) {
         return None;
     }
     let start = at.checked_add(4)?;
     let name = nul_padded_utf16(ctx, bytes, start, length, false, "Solid Edge property name")?;
-    let fields = start + length;
-    let kind = View::u32_le_at(bytes, fields + 8)?;
-    let value_at = fields + 12;
+    let fields = start.checked_add(length)?;
+    let kind = View::u32_le_at(bytes, fields.checked_add(8)?)?;
+    let value_at = fields.checked_add(12)?;
     let (value, width) = match kind {
-        1 | 2 | 6 => (Value::Word(View::u32_le_at(bytes, value_at)?), 4),
-        4 => (Value::Real(View::f64_le_at(bytes, value_at)?), 8),
+        1 | 2 | 6 => (Value::Word(View::u32_le_at(bytes, value_at)?), 4_usize),
+        4 => (Value::Real(View::f64_le_at(bytes, value_at)?), 8_usize),
         5 => {
             let text_bytes = usize::try_from(View::u32_le_at(bytes, value_at)?).ok()?;
             let text_at = value_at.checked_add(4)?;
             let (text, width) = if text_bytes == 0 {
-                (String::new(), 4)
+                (String::new(), 4_usize)
             } else {
-                if text_bytes > MAX_STRING_BYTES || text_bytes % 2 != 0 {
+                if text_bytes > MAX_STRING_BYTES || !text_bytes.is_multiple_of(2) {
                     return None;
                 }
                 let text = nul_padded_utf16(
@@ -148,7 +154,7 @@ fn record(ctx: &DecodeContext<'_>, bytes: &[u8], at: usize) -> Option<(Property,
         }
         _ => return None,
     };
-    Some((Property { name, value }, value_at + width))
+    Some((Property { name, value }, value_at.checked_add(width)?))
 }
 
 fn nul_padded_utf16(
@@ -161,7 +167,8 @@ fn nul_padded_utf16(
 ) -> Option<String> {
     let raw = bytes.get(start..start.checked_add(length)?)?;
     let units = raw.chunks_exact(2).position(|unit| unit == [0, 0])?;
-    if raw[units * 2..].iter().any(|byte| *byte != 0) {
+    let tail = raw.get(units.checked_mul(2)?..)?;
+    if tail.iter().any(|byte| *byte != 0) {
         return None;
     }
     let text = cadmpeg_core::decode::utf16le_text(raw, units, false).ok()?;

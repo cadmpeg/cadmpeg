@@ -3,6 +3,8 @@
 //! from their feature-input objects, and the plane each offset plane is
 //! offset from.
 
+#![cfg_attr(not(test), deny(clippy::arithmetic_side_effects))]
+
 use super::compact_reference_planes::principal_sketch_frame;
 use super::reference_geometry::{
     coordinate_systems, reference_axes, reference_planes, reference_points,
@@ -269,8 +271,9 @@ pub(crate) fn offset_frame(
             && normal.dot(*own_normal) >= (1.0 - EPS_OFFSET_AXES_NORMAL) * lengths[0] * lengths[1]
             && normal.dot(*own_u).abs() <= EPS_OFFSET_AXES_U * lengths[0] * lengths[2]
     });
+    let step = normal.scale(distance.get() / length);
     (
-        origin + normal.scale(distance.get() / length),
+        Point3::new(origin.x + step.x, origin.y + step.y, origin.z + step.z),
         normal,
         own.map_or(u_axis, |(_, own_u)| own_u),
     )
@@ -849,9 +852,12 @@ impl<'a> Nodes<'a> {
         frames: &mut HashMap<usize, PlaneFrame>,
         report: &mut OffsetSideReport,
     ) {
-        let mut next = 0;
+        let mut next = 0_usize;
         while let Some(&reference) = placed.get(next) {
-            next += 1;
+            let Some(following) = next.checked_add(1) else {
+                break;
+            };
+            next = following;
             for &index in dependents.get(&reference).into_iter().flatten() {
                 if self.place(index, reference, frames, report) {
                     placed.push(index);

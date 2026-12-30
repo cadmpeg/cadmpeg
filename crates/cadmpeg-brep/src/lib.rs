@@ -1,6 +1,8 @@
 // SPDX-License-Identifier: Apache-2.0
 //! Shared Open CASCADE B-rep text and binary framing, table parsing, and CADIR transfer.
 
+#![cfg_attr(not(test), deny(clippy::arithmetic_side_effects))]
+
 mod geometry_records;
 /// Canonical OCCT location-chain identity normalization and bounded composition.
 pub mod location_identity;
@@ -212,11 +214,13 @@ pub fn detect_header(prefix: &[u8]) -> Option<BrepHeader> {
 fn detect_binary_header(prefix: &[u8]) -> Option<u8> {
     let mut rest = prefix;
     loop {
-        let end = rest
-            .iter()
-            .position(|&byte| byte == b'\n')
-            .unwrap_or(rest.len());
-        let line = &rest[..end];
+        let (line, tail) = match rest.iter().position(|&byte| byte == b'\n') {
+            Some(end) => {
+                let (line, rest) = rest.split_at_checked(end)?;
+                (line, rest.split_first().map(|(_, tail)| tail))
+            }
+            None => (rest, None),
+        };
         let trimmed = line.trim_ascii();
         if !trimmed.is_empty() {
             let tail = trimmed.strip_prefix(b"Open CASCADE Topology V")?;
@@ -230,10 +234,7 @@ fn detect_binary_header(prefix: &[u8]) -> Option<u8> {
                 .is_none_or(|&byte| byte == b' ' || byte == b'(' || byte == b'\r' || byte == b'\t');
             return valid_boundary.then_some(version);
         }
-        if end == rest.len() {
-            return None;
-        }
-        rest = &rest[end + 1..];
+        rest = tail?;
     }
 }
 
@@ -849,12 +850,16 @@ impl<T> TableRef<T> {
 
     /// Returns or computes `resolve`.
     pub fn resolve(self, table: &[T]) -> Result<&T, CodecError> {
-        table.get(self.index.get() - 1).ok_or_else(|| {
-            CodecError::malformed(format_args!(
-                "table reference {} is out of range",
-                self.index
-            ))
-        })
+        self.index
+            .get()
+            .checked_sub(1)
+            .and_then(|position| table.get(position))
+            .ok_or_else(|| {
+                CodecError::malformed(format_args!(
+                    "table reference {} is out of range",
+                    self.index
+                ))
+            })
     }
 }
 
@@ -1027,12 +1032,10 @@ pub enum TextCurve2d {
 }
 
 fn nested_depth(inner: usize, kind: &str) -> Result<usize, String> {
-    let depth = inner + 1;
-    if depth > MAX_GEOMETRY_NESTING_DEPTH {
-        return Err(format!(
-            "{kind} nesting exceeds {MAX_GEOMETRY_NESTING_DEPTH}"
-        ));
-    }
+    let depth = inner
+        .checked_add(1)
+        .filter(|&depth| depth <= MAX_GEOMETRY_NESTING_DEPTH)
+        .ok_or_else(|| format!("{kind} nesting exceeds {MAX_GEOMETRY_NESTING_DEPTH}"))?;
     Ok(depth)
 }
 
@@ -1463,10 +1466,10 @@ impl ShapeSet {
         let mut surfaces = BTreeMap::new();
         let mut topology = BTreeMap::new();
         for curve in &self.curve2ds {
-            count_curve(CensusCurve::Parameter(curve), &mut curves_2d);
+            count_curve(CensusCurve::Parameter(curve), &mut curves_2d)?;
         }
         for curve in &self.curves {
-            count_curve(CensusCurve::Model(curve), &mut curves_3d);
+            count_curve(CensusCurve::Model(curve), &mut curves_3d)?;
         }
         for surface in &self.surfaces {
             count_surface(ctx, surface, depth_label, &mut surfaces, &mut curves_3d)?;
@@ -1484,7 +1487,7 @@ impl ShapeSet {
                     TextShapeKind::CompSolid => "compsolid",
                     TextShapeKind::Compound => "compound",
                 },
-            );
+            )?;
         }
         Ok(FamilyCounts {
             curves_2d,
@@ -1495,12 +1498,15 @@ impl ShapeSet {
     }
 }
 
-fn increment(counts: &mut BTreeMap<String, u64>, family: &str) {
+fn increment(counts: &mut BTreeMap<String, u64>, family: &str) -> Result<(), CodecError> {
     if let Some(count) = counts.get_mut(family) {
-        *count += 1;
+        *count = count
+            .checked_add(1)
+            .ok_or_else(|| CodecError::Malformed("B-rep family count overflow".into()))?;
     } else {
         counts.insert(family.to_owned(), 1);
     }
+    Ok(())
 }
 
 enum CensusCurve<'a> {
@@ -1508,7 +1514,10 @@ enum CensusCurve<'a> {
     Parameter(&'a TextCurve2d),
 }
 
-fn count_curve(mut curve: CensusCurve<'_>, counts: &mut BTreeMap<String, u64>) {
+fn count_curve(
+    mut curve: CensusCurve<'_>,
+    counts: &mut BTreeMap<String, u64>,
+) -> Result<(), CodecError> {
     use CensusCurve::{Model, Parameter};
     loop {
         let (family, basis) = match curve {
@@ -1535,8 +1544,8 @@ fn count_curve(mut curve: CensusCurve<'_>, counts: &mut BTreeMap<String, u64>) {
                 ("offset", Some(Parameter(basis.curve())))
             }
         };
-        increment(counts, family);
-        let Some(basis) = basis else { return };
+        increment(counts, family)?;
+        let Some(basis) = basis else { return Ok(()) };
         curve = basis;
     }
 }
@@ -1557,26 +1566,23 @@ fn count_surface(
         TextSurface::Torus { .. } => "torus",
         TextSurface::Nurbs(_) => "nurbs",
         TextSurface::Extrusion { directrix, .. } => {
-            increment(counts, "extrusion");
-            count_curve(CensusCurve::Model(directrix.curve()), curves);
-            return Ok(());
+            increment(counts, "extrusion")?;
+            return count_curve(CensusCurve::Model(directrix.curve()), curves);
         }
         TextSurface::Revolution { directrix, .. } => {
-            increment(counts, "revolution");
-            count_curve(CensusCurve::Model(directrix.curve()), curves);
-            return Ok(());
+            increment(counts, "revolution")?;
+            return count_curve(CensusCurve::Model(directrix.curve()), curves);
         }
         TextSurface::Trimmed { basis, .. } => {
-            increment(counts, "trimmed");
+            increment(counts, "trimmed")?;
             return count_surface(ctx, basis.surface(), depth_label, counts, curves);
         }
         TextSurface::Offset { basis, .. } => {
-            increment(counts, "offset");
+            increment(counts, "offset")?;
             return count_surface(ctx, basis.surface(), depth_label, counts, curves);
         }
     };
-    increment(counts, family);
-    Ok(())
+    increment(counts, family)
 }
 
 /// Parses a text OCCT B-rep stream (`CASCADE Topology V1..V3`).
@@ -1772,7 +1778,10 @@ pub fn periodic_knot_padding(knots: &[FiniteReal], degree: u32) -> Result<usize,
             "periodic B-spline endpoint knots are invalid".into(),
         ));
     }
-    Ok(degree + 1 - first_multiplicity)
+    degree
+        .checked_sub(first_multiplicity)
+        .and_then(|remaining| remaining.checked_add(1))
+        .ok_or_else(|| CodecError::Malformed("periodic B-spline knot padding overflows".into()))
 }
 
 /// Extends a periodic B-spline knot vector, control points, and optional weights by `padding`.
@@ -1832,7 +1841,10 @@ where
     };
     let association = (profile.association)(object_id)?;
     for (index, item) in items.iter().enumerate() {
-        let id = model_identity(profile.model_id, kind, payload.id, &(index + 1).to_string())?;
+        let ordinal = index
+            .checked_add(1)
+            .ok_or_else(|| CodecError::Malformed("B-rep item index overflow".into()))?;
+        let id = model_identity(profile.model_id, kind, payload.id, &ordinal.to_string())?;
         append(item, id, &association, &mut transfer)?;
     }
     Ok(transfer)

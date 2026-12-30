@@ -10,6 +10,7 @@
 //! identity metadata, sheet/template structure, and external 3D model
 //! references, and reports explicit typed losses for unmodeled 2D drawing
 //! sheets, views, dimensions, and annotations.
+#![cfg_attr(not(test), deny(clippy::arithmetic_side_effects))]
 
 use std::collections::{BTreeMap, BTreeSet};
 
@@ -160,7 +161,7 @@ fn positive_sheet_size((width_mm, height_mm): (f64, f64)) -> Option<SheetSize> {
     Some(SheetSize { width, height })
 }
 
-fn extract_step_meta(part: &Part21) -> StepDrawingMeta {
+fn extract_step_meta(part: &Part21) -> Result<StepDrawingMeta, CodecError> {
     let product_version = part
         .instances
         .values()
@@ -218,8 +219,16 @@ fn extract_step_meta(part: &Part21) -> StepDrawingMeta {
     let mut template_step_ids = BTreeSet::new();
     for instance in part.instances.values() {
         if TEMPLATE_ENTITIES.contains(&instance.name.as_str()) {
-            let name = first_non_empty_string(instance)
-                .map_or_else(|| format!("Template{}", templates.len() + 1), str::to_owned);
+            let name = match first_non_empty_string(instance) {
+                Some(name) => name.to_owned(),
+                None => format!(
+                    "Template{}",
+                    templates
+                        .len()
+                        .checked_add(1)
+                        .ok_or_else(|| CodecError::malformed("drawing template count overflows"))?
+                ),
+            };
             let size_mm = first_two_positive_cm_as_mm(instance);
             template_step_ids.insert(instance.id);
             templates.push(TemplateMeta {
@@ -240,8 +249,16 @@ fn extract_step_meta(part: &Part21) -> StepDrawingMeta {
     for instance in part.instances.values() {
         let name = instance.name.as_str();
         if SHEET_ENTITIES.contains(&name) {
-            let sheet_name = first_non_empty_string(instance)
-                .map_or_else(|| format!("Sheet{}", sheets.len() + 1), str::to_owned);
+            let sheet_name = match first_non_empty_string(instance) {
+                Some(name) => name.to_owned(),
+                None => format!(
+                    "Sheet{}",
+                    sheets
+                        .len()
+                        .checked_add(1)
+                        .ok_or_else(|| CodecError::malformed("drawing sheet count overflows"))?
+                ),
+            };
             let size_mm = first_two_positive_cm_as_mm(instance);
             let template_step_id = instance.args.iter().find_map(|arg| {
                 let id = arg.as_ref()?;
@@ -253,14 +270,20 @@ fn extract_step_meta(part: &Part21) -> StepDrawingMeta {
                 template_step_id,
             });
         } else if VIEW_ENTITIES.contains(&name) {
-            view_count += 1;
+            view_count = view_count
+                .checked_add(1)
+                .ok_or_else(|| CodecError::malformed("drawing view count overflows"))?;
             if let Some(label) = first_non_empty_string(instance) {
                 view_names.push(label.to_owned());
             }
         } else if DIMENSION_ENTITIES.contains(&name) {
-            dimension_count += 1;
+            dimension_count = dimension_count
+                .checked_add(1)
+                .ok_or_else(|| CodecError::malformed("drawing dimension count overflows"))?;
         } else if ANNOTATION_ENTITIES.contains(&name) {
-            annotation_count += 1;
+            annotation_count = annotation_count
+                .checked_add(1)
+                .ok_or_else(|| CodecError::malformed("drawing annotation count overflows"))?;
         } else if name == "REPOSITORYVERSIONREFERENCE" {
             if let Some(reference) = references::stated(instance) {
                 refs.push(reference);
@@ -268,7 +291,7 @@ fn extract_step_meta(part: &Part21) -> StepDrawingMeta {
         }
     }
 
-    StepDrawingMeta {
+    Ok(StepDrawingMeta {
         product_version,
         source_name,
         description,
@@ -282,7 +305,7 @@ fn extract_step_meta(part: &Part21) -> StepDrawingMeta {
         dimension_count,
         annotation_count,
         references: refs,
-    }
+    })
 }
 
 fn collect_referenced_models(
@@ -361,7 +384,7 @@ pub(crate) fn inspect_notes(
 ) -> Result<Vec<String>, CodecError> {
     let step_meta = match readable(container.optional_stream(ctx, STEP_STREAM))? {
         Some(Some(stream)) => match crate::part21::parse(ctx, stream.window()) {
-            Ok(part) => Some(extract_step_meta(&part)),
+            Ok(part) => Some(extract_step_meta(&part)?),
             Err(CodecError::Malformed(_)) => None,
             Err(error) => return Err(error),
         },
@@ -445,7 +468,7 @@ pub(crate) fn decode_drawing<'a>(
                 if let Some(message) = part.unread.message() {
                     losses.push(AlibreLossCode::DrawingStreamUnread.note(message));
                 }
-                Some(extract_step_meta(&part))
+                Some(extract_step_meta(&part)?)
             }
             Err(CodecError::Malformed(reason)) => {
                 losses.push(AlibreLossCode::DrawingStreamUnread.note(format!(
@@ -590,7 +613,11 @@ pub(crate) fn decode_drawing<'a>(
             drawing.unstated = Some(Unstated::Members);
             ir.model.drawings.push(drawing);
             set_sheets.push(SetSheet {
-                number: NonBlankString::new((idx + 1).to_string()),
+                number: NonBlankString::new(
+                    idx.checked_add(1)
+                        .ok_or_else(|| CodecError::malformed("drawing sheet index overflows"))?
+                        .to_string(),
+                ),
                 ..SetSheet::new(id)
             });
         }

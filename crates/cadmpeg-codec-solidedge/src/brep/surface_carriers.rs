@@ -1,5 +1,6 @@
 // SPDX-License-Identifier: Apache-2.0
 //! Construction surface carriers and their dependency boundary.
+#![cfg_attr(not(test), deny(clippy::arithmetic_side_effects))]
 
 use super::{curve_id, ptr, resolved_surface, surface_id, Emitted};
 use crate::carrier;
@@ -29,6 +30,8 @@ use std::convert::Infallible;
 
 // resource-cap: MAX_OFFSET_LINKS = 2
 const MAX_OFFSET_LINKS: usize = 32;
+// resource-cap: MAX_OFFSET_LINEAGE_STEPS = 2
+const MAX_OFFSET_LINEAGE_STEPS: usize = MAX_OFFSET_LINKS + 1;
 const EPS_EQUAL_RADII: f64 = 1.0e-9;
 
 pub(super) fn admit_procedural_surface(
@@ -183,10 +186,11 @@ fn spine_stations(spine: &Curve) -> Option<[f64; 2]> {
     let knots = nurbs.knots().as_slice();
     let degree = usize::try_from(nurbs.degree()).ok()?;
     let last = nurbs.pole_count();
-    Some([
-        knots[degree + (last - degree) / 2],
-        0.5 * knots[degree] + 0.5 * knots[last],
-    ])
+    let mid_offset = last.checked_sub(degree)?.checked_div(2)?;
+    let mid_index = degree.checked_add(mid_offset)?;
+    let start = *knots.get(degree)?;
+    let end = *knots.get(last)?;
+    Some([*knots.get(mid_index)?, 0.5 * start + 0.5 * end])
 }
 
 fn construction_surface_inner(
@@ -209,11 +213,14 @@ fn construction_surface_inner(
     if depth >= MAX_OFFSET_LINKS {
         return Ok(false);
     }
+    let next_depth = depth
+        .checked_add(1)
+        .ok_or_else(|| CodecError::malformed("surface carrier depth overflow"))?;
     let Some(node) = nodes.get(&index).copied() else {
         return Ok(false);
     };
     let dependency = |index, ir: &mut CadIr, emitted: &mut Emitted, losses: &mut Vec<LossNote>| {
-        construction_surface(ctx, source, ir, emitted, index, depth + 1, losses)
+        construction_surface(ctx, source, ir, emitted, index, next_depth, losses)
     };
     if matches!(node.kind(), kind::SPUN_SURF | kind::SWEPT_SURF) {
         if node.kind() == kind::SPUN_SURF {
@@ -391,7 +398,7 @@ pub(super) fn spun_lineage(nodes: &Nodes<'_>, surface: Node<'_>) -> bool {
 }
 
 fn offset_terminal<'a>(nodes: &Nodes<'a>, surface: Node<'a>) -> Option<Node<'a>> {
-    let Ok(base) = walk_offset_lineage(&surface, MAX_OFFSET_LINKS + 1, |node| {
+    let Ok(base) = walk_offset_lineage(&surface, MAX_OFFSET_LINEAGE_STEPS, |node| {
         if node.kind() != kind::OFFSET_SURF {
             return Ok::<_, Infallible>(OffsetStep::Base(*node));
         }

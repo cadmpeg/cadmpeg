@@ -131,6 +131,7 @@ mod grounded_occurrences;
 mod history_scale;
 mod inconsistent_records;
 mod inline_mesh;
+mod lost_selection_references;
 mod measured_geometry;
 mod merged_history_rows;
 mod mesh_current_bodies;

@@ -1,6 +1,8 @@
 // SPDX-License-Identifier: Apache-2.0
 //! Readers for the fields that the Extrude prologue layouts hold in common.
 
+#![cfg_attr(not(test), deny(clippy::arithmetic_side_effects))]
+
 use cadmpeg_core::decode::{u64_from_index, View};
 
 use super::shared_frames::{extrude_operation_at, MARKED_REFERENCE_LEN};
@@ -90,9 +92,33 @@ pub(super) fn all_members(slots: &[Option<u32>], members: &[u32]) -> bool {
 }
 
 #[derive(Clone, Copy)]
+struct CommonOffsets {
+    operation: u64,
+    direction: u64,
+    face_extend: u64,
+    direction_reversed: u64,
+    geometry_kind: u64,
+    start_support: u64,
+}
+
+impl CommonOffsets {
+    fn at(operation_offset: usize) -> Option<Self> {
+        let field = |offset: usize| operation_offset.checked_add(offset).map(u64_from_index);
+        Some(Self {
+            operation: field(operation_fields::OPERATION)?,
+            direction: field(operation_fields::DIRECTION)?,
+            face_extend: field(operation_fields::FACE_EXTEND)?,
+            direction_reversed: field(operation_fields::DIRECTION_REVERSED)?,
+            geometry_kind: field(operation_fields::GEOMETRY_KIND)?,
+            start_support: field(operation_fields::START_SUPPORT)?,
+        })
+    }
+}
+
+#[derive(Clone, Copy)]
 pub(super) struct Fields {
     pub(super) prefix_marker_offset: Option<usize>,
-    pub(super) operation_offset: usize,
+    offsets: CommonOffsets,
     pub(super) operation: DesignExtrudeOperation,
     pub(super) direction_face_extend_values: [u32; 2],
     pub(super) direction_reversed: bool,
@@ -116,20 +142,20 @@ macro_rules! prologue {
             $($own: $value,)*
             common: cadmpeg_f3d_native::records::feature::extrude::ExtrudeShiftedCommon {
                 operation: $fields.operation,
-                operation_offset: $fields.offset(operation_fields::OPERATION),
+                operation_offset: $fields.offsets.operation,
                 direction_face_extend_values: $fields.direction_face_extend_values,
                 side_extent_discriminators: $codes,
                 side_extent_discriminator_offsets: $offsets.map(u64_from_index),
                 direction_face_extend_offsets: [
-                    $fields.offset(operation_fields::DIRECTION),
-                    $fields.offset(operation_fields::FACE_EXTEND),
+                    $fields.offsets.direction,
+                    $fields.offsets.face_extend,
                 ],
                 direction_reversed: $fields.direction_reversed,
-                direction_reversed_offset: $fields.offset(operation_fields::DIRECTION_REVERSED),
+                direction_reversed_offset: $fields.offsets.direction_reversed,
                 solid_operation: $fields.solid_operation,
-                solid_operation_offset: $fields.offset(operation_fields::GEOMETRY_KIND),
+                solid_operation_offset: $fields.offsets.geometry_kind,
                 start: $fields.start,
-                start_offset: $fields.offset(operation_fields::START_SUPPORT),
+                start_offset: $fields.offsets.start_support,
             },
         }
     };
@@ -140,7 +166,7 @@ impl Fields {
         let field = |offset: usize| operation_offset.checked_add(offset);
         Some(Self {
             prefix_marker_offset: None,
-            operation_offset,
+            offsets: CommonOffsets::at(operation_offset)?,
             operation: extrude_operation_at(bytes, operation_offset)?,
             direction_face_extend_values: u32_pair_at(
                 bytes,
@@ -159,17 +185,13 @@ impl Fields {
         operation_offset.checked_add(operation_fields::LEN)?;
         Some(Self {
             prefix_marker_offset: None,
-            operation_offset,
+            offsets: CommonOffsets::at(operation_offset)?,
             operation: prologue.operation(),
             direction_face_extend_values: prologue.direction_face_extend_values()?,
             direction_reversed: prologue.direction_reversed(),
             solid_operation: prologue.solid_operation(),
             start: prologue.start(),
         })
-    }
-
-    fn offset(self, field: usize) -> u64 {
-        u64_from_index(self.operation_offset + field)
     }
 
     pub(super) fn legacy_shifted(

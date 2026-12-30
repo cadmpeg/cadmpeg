@@ -7,8 +7,8 @@ use cadmpeg_core::decode::tree::XmlDocument;
 use cadmpeg_core::CodecError;
 
 use crate::native::{
-    DynamicPropertyMeta, ExtensionRecord, LinkTarget, LinkTargetWire, ObjectRecord, PropertyFamily,
-    PropertyRecord, ValueRecord,
+    unique_child_element, DynamicPropertyMeta, ExtensionRecord, LinkTarget, LinkTargetWire,
+    ObjectRecord, PropertyFamily, PropertyRecord, ValueRecord,
 };
 use crate::property_type::{is_xlink_type, link_form, property_family, LinkForm};
 
@@ -150,12 +150,6 @@ pub(crate) fn resolve_side_entries(
             continue;
         };
         for name in side_entries.iter().filter(|name| !has_entry(name)) {
-            if required_files.contains(name) && property.type_name != EXACT_SHAPE_TYPE {
-                return Err(CodecError::malformed(format_args!(
-                    "property {} references missing side entry {name}",
-                    property.id
-                )));
-            }
             if given_up.contains(name) {
                 continue;
             }
@@ -408,57 +402,39 @@ pub(crate) fn parse_document(
 
     let mut properties = Vec::new();
     let mut extensions = Vec::new();
-    let document_property_nodes = root
-        .children()
-        .filter(|node| node.has_tag_name("Properties"))
-        .collect::<Vec<_>>();
-    match document_property_nodes.as_slice() {
-        [] => {}
-        [document_properties] => {
-            parse_properties(
-                xml,
-                *document_properties,
-                &crate::native::native_id("document", "0"),
-                &mut properties,
-                &mut losses,
-            )?;
-        }
-        _ => {
-            return Err(CodecError::Malformed(
-                "Document.xml has multiple root Properties containers".into(),
-            ));
-        }
+    if let Some(document_properties) = unique_child_element(
+        root,
+        "Properties",
+        "Document.xml has multiple root Properties containers",
+    )? {
+        parse_properties(
+            xml,
+            document_properties,
+            &crate::native::native_id("document", "0"),
+            &mut properties,
+            &mut losses,
+        )?;
     }
     for object in &objects {
         let data = data_by_name.get(object.name()).ok_or_else(|| {
             CodecError::malformed(format_args!("missing ObjectData for {}", object.name()))
         })?;
-        let child_nodes = data
-            .children()
-            .filter(roxmltree::Node::is_element)
-            .collect::<Vec<_>>();
-        let mut extension_containers = child_nodes
-            .iter()
-            .filter(|node| node.has_tag_name("Extensions"))
-            .copied();
-        let extension_container = extension_containers.next();
-        if extension_containers.next().is_some() {
-            return Err(CodecError::malformed(format_args!(
+        let extension_container = unique_child_element(
+            *data,
+            "Extensions",
+            format_args!(
                 "object {} has multiple direct Extensions containers",
                 object.id()
-            )));
-        }
-        let mut property_containers = child_nodes
-            .iter()
-            .filter(|node| node.has_tag_name("Properties"))
-            .copied();
-        let property_container = property_containers.next();
-        if property_containers.next().is_some() {
-            return Err(CodecError::malformed(format_args!(
+            ),
+        )?;
+        let property_container = unique_child_element(
+            *data,
+            "Properties",
+            format_args!(
                 "object {} has multiple direct Properties containers",
                 object.id()
-            )));
-        }
+            ),
+        )?;
         if let (Some(extensions), Some(properties)) = (extension_container, property_container) {
             if extensions.range().start > properties.range().start {
                 return Err(CodecError::malformed(format_args!(
@@ -761,7 +737,7 @@ pub(crate) fn parse_link_targets(
     let Some(grammar) = link_form(type_name) else {
         return Ok(Vec::new());
     };
-    let root = single_value_element(property, grammar.root(), type_name)?;
+    let root = sole_tagged_element(property, grammar.root(), type_name)?;
     match grammar {
         LinkForm::Link => {
             reject_nested_link_value(root)?;
@@ -823,16 +799,20 @@ pub(crate) fn sole_element<'a, 'input>(
     elements.next().filter(|_| elements.next().is_none())
 }
 
-fn single_value_element<'a, 'input>(
-    property: roxmltree::Node<'a, 'input>,
+pub(crate) fn sole_tagged_element<'a, 'input>(
+    node: roxmltree::Node<'a, 'input>,
     tag: &str,
-    type_name: &str,
+    subject: impl std::fmt::Display,
 ) -> Result<roxmltree::Node<'a, 'input>, CodecError> {
-    sole_element(property)
-        .filter(|value| value.has_tag_name(tag))
-        .ok_or_else(|| {
-            CodecError::malformed(format_args!("{type_name} requires exactly one {tag} value"))
-        })
+    let root = sole_element(node).ok_or_else(|| {
+        CodecError::malformed(format_args!("{subject} requires exactly one {tag} value"))
+    })?;
+    if !root.has_tag_name(tag) {
+        return Err(CodecError::malformed(format_args!(
+            "{subject} requires a leading {tag} value"
+        )));
+    }
+    Ok(root)
 }
 
 fn counted_children<'a, 'input>(
@@ -971,8 +951,12 @@ fn required_section<'a, 'input>(
     root: roxmltree::Node<'a, 'input>,
     tag: &str,
 ) -> Result<roxmltree::Node<'a, 'input>, CodecError> {
-    unique_section(root, tag)?
-        .ok_or_else(|| CodecError::malformed(format_args!("Document.xml has no {tag} section")))
+    unique_child_element(
+        root,
+        tag,
+        format_args!("Document.xml has duplicate {tag} sections"),
+    )?
+    .ok_or_else(|| CodecError::malformed(format_args!("Document.xml has no {tag} section")))
 }
 
 fn extension_id(owner: &str, name: &str, order: usize) -> String {
@@ -994,21 +978,6 @@ fn required_attr<'a>(node: roxmltree::Node<'a, '_>, name: &str) -> Result<&'a st
 
 fn bool_attr(value: Option<&str>) -> Option<bool> {
     value.map(|value| matches!(value, "1" | "true" | "True" | "TRUE"))
-}
-
-pub(crate) fn unique_section<'a, 'input>(
-    root: roxmltree::Node<'a, 'input>,
-    tag: &str,
-) -> Result<Option<roxmltree::Node<'a, 'input>>, CodecError> {
-    let mut sections = root.children().filter(|node| node.has_tag_name(tag));
-    let first = sections.next();
-    if sections.next().is_some() {
-        Err(CodecError::malformed(format_args!(
-            "Document.xml has duplicate {tag} sections"
-        )))
-    } else {
-        Ok(first)
-    }
 }
 
 #[cfg(test)]

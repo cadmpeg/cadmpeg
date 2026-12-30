@@ -1,5 +1,6 @@
 // SPDX-License-Identifier: Apache-2.0
 //! Independent resource accounting for optional decode evidence.
+#![cfg_attr(not(test), deny(clippy::arithmetic_side_effects))]
 
 use std::ops::Deref;
 

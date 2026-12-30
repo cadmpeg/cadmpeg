@@ -12,6 +12,7 @@
 //! several faces of the body, each with the piece records of the split: the
 //! record then names no single face, and each piece is named as a piece of the
 //! face it came from.
+#![cfg_attr(not(test), deny(clippy::arithmetic_side_effects))]
 
 use std::collections::{BTreeMap, BTreeSet};
 
@@ -295,7 +296,7 @@ impl Selections {
                         earliest_split_at: None,
                         planes: Some(Vec::new()),
                     });
-                    accum.pieces += faces.len();
+                    accum.pieces = [accum.pieces, faces.len()].into_iter().sum();
                     let entry = autograph
                         .face(*first)
                         .filter(|entry| entry.numbers.len() <= 1);

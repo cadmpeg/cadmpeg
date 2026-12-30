@@ -1,4 +1,5 @@
 //! The author record of a detail folder (`moDetailFolder_c`).
+#![cfg_attr(not(test), deny(clippy::arithmetic_side_effects))]
 
 use super::super::super::reader::{Reader, Res, V};
 use super::{block, objat};
@@ -30,7 +31,13 @@ pub(super) fn author_record(r: &mut Reader<'_>, class: &str) -> Res<Option<(V, V
         .iter()
         .filter(|&&byte| byte != 0)
         .count();
-    if lead_set > AUTHOR_LEAD_SET || !r.eq(r.p + AUTHOR_LEAD + AUTHOR_WORD, &STRING_MARKER) {
+    let Some(marker_at) =
+        r.p.checked_add(AUTHOR_LEAD)
+            .and_then(|at| at.checked_add(AUTHOR_WORD))
+    else {
+        return Ok(None);
+    };
+    if lead_set > AUTHOR_LEAD_SET || !r.eq(marker_at, &STRING_MARKER) {
         return Ok(None);
     }
     r.skip(AUTHOR_LEAD);
@@ -38,7 +45,10 @@ pub(super) fn author_record(r: &mut Reader<'_>, class: &str) -> Res<Option<(V, V
     let author = r.cstring()?;
     r.u32()?;
     let kids = block(r, class, false)?;
-    if !objat(r, r.p) && r.zeros(r.p, AUTHOR_WORD) && objat(r, r.p + AUTHOR_WORD) {
+    if !objat(r, r.p)
+        && r.zeros(r.p, AUTHOR_WORD)
+        && r.p.checked_add(AUTHOR_WORD).is_some_and(|at| objat(r, at))
+    {
         // The folder's u32 `0` after the block.
         r.skip(AUTHOR_WORD);
     }

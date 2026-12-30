@@ -8,6 +8,8 @@
 //! template. The object stores that value in four f64 cells. The bend radius
 //! is the template's own scalar named `D1`.
 
+#![cfg_attr(not(test), deny(clippy::arithmetic_side_effects))]
+
 use std::collections::HashMap;
 
 use cadmpeg_core::decode::View;
@@ -114,7 +116,11 @@ fn cells_at(object: &[u8], at: usize) -> Option<f64> {
     }
     CELL_GAPS
         .iter()
-        .all(|gap| View::f64_le_at(object, at + gap).is_some_and(|other| same_length(value, other)))
+        .all(|gap| {
+            at.checked_add(*gap)
+                .and_then(|pos| View::f64_le_at(object, pos))
+                .is_some_and(|other| same_length(value, other))
+        })
         .then_some(value)
 }
 

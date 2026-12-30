@@ -1,4 +1,6 @@
 // SPDX-License-Identifier: Apache-2.0
+#![cfg_attr(not(test), deny(clippy::arithmetic_side_effects))]
+
 use std::borrow::Cow;
 
 use cadmpeg_ir::design::options::BooleanOp;
@@ -998,7 +1000,7 @@ pub(super) fn validate_dependencies(
                         }
                         found => found?,
                     };
-                    superseded += explicit
+                    let extra = explicit
                         .iter()
                         .filter(|named| {
                             *named != &producer
@@ -1006,6 +1008,9 @@ pub(super) fn validate_dependencies(
                                 && inputs.created_before(named, &producer)
                         })
                         .count();
+                    superseded = superseded
+                        .checked_add(extra)
+                        .ok_or("superseded producer count overflows")?;
                     if explicit.iter().any(|named| {
                         named != &producer
                             && !((created || untyped) && inputs.created_before(named, &producer))

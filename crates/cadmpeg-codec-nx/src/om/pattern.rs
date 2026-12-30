@@ -1,6 +1,8 @@
 // SPDX-License-Identifier: Apache-2.0
 //! Pattern row layouts with their exact scalar families.
 
+#![cfg_attr(not(test), deny(clippy::arithmetic_side_effects))]
+
 use cadmpeg_ir::scalar::FiniteReal;
 use serde::{Deserialize, Serialize};
 
@@ -168,11 +170,11 @@ impl PatternInstance {
     /// Reads `01 01 03  place[2]  key  00 00 ff 00 00`, and gives the offset
     /// of the first place.
     pub(super) fn read_row_end(bytes: &[u8], at: &mut usize) -> Option<(Self, usize)> {
-        let start = *at + INSTANCE_MARK.len();
+        let start = at.checked_add(INSTANCE_MARK.len())?;
         bytes.get(*at..start)?.eq(&INSTANCE_MARK).then_some(())?;
         let instance = Self::read(bytes.get(start..)?)?;
-        let end = start + instance.byte_len();
-        let next = end + INSTANCE_END.len();
+        let end = start.checked_add(instance.byte_len()?)?;
+        let next = end.checked_add(INSTANCE_END.len())?;
         bytes.get(end..next)?.eq(&INSTANCE_END).then_some(())?;
         *at = next;
         Some((instance, start))
@@ -182,7 +184,7 @@ impl PatternInstance {
         let first = StateIndexToken::read_at(bytes, 0)?;
         let mut at = first.raw().len();
         let second = StateIndexToken::read_at(bytes, at)?;
-        at += second.raw().len();
+        at = at.checked_add(second.raw().len())?;
         let tokens = [first, second, StateIndexToken::read_at(bytes, at)?];
         let [Some(first), Some(second), Some(key)] = tokens.map(StateIndexToken::object_number)
         else {
@@ -193,7 +195,7 @@ impl PatternInstance {
 
     pub(crate) fn from_wire(place: [u32; 2], key: u32, raw: &[u8]) -> Result<Self, &'static str> {
         let instance = Self::read(raw)
-            .filter(|instance| instance.byte_len() == raw.len())
+            .filter(|instance| instance.byte_len() == Some(raw.len()))
             .ok_or("must contain two places and a key")?;
         if instance.place() != place || instance.key() != key {
             return Err("decoded place or key disagrees with its token");
@@ -220,8 +222,10 @@ impl PatternInstance {
             .collect()
     }
 
-    fn byte_len(&self) -> usize {
-        self.0.iter().map(|token| token.raw().len()).sum()
+    fn byte_len(&self) -> Option<usize> {
+        self.0
+            .iter()
+            .try_fold(0_usize, |total, token| total.checked_add(token.raw().len()))
     }
 }
 
@@ -257,37 +261,6 @@ impl<O: Copy> PatternRows<O> {
         match self {
             Self::Scalar(rows) => rows.as_slice().iter().map(|row| row.end).collect(),
             Self::Wide(rows) => rows.as_slice().iter().map(|row| row.end).collect(),
-        }
-    }
-
-    pub(crate) fn map<P>(self, mut offset: impl FnMut(O) -> P) -> PatternRows<P> {
-        match self {
-            Self::Scalar(rows) => PatternRows::Scalar(rows.map_indexed(|_, row| PatternRow {
-                values: PatternValue {
-                    scalar: row.values.scalar,
-                    offset: offset(row.values.offset),
-                },
-                end: LocatedPatternInstance {
-                    instance: row.end.instance,
-                    offset: offset(row.end.offset),
-                },
-            })),
-            Self::Wide(rows) => PatternRows::Wide(rows.map_indexed(|_, row| PatternRow {
-                values: PatternWideValues {
-                    first: row.values.first.map(|value| PatternValue {
-                        scalar: value.scalar,
-                        offset: offset(value.offset),
-                    }),
-                    terminal: PatternValue {
-                        scalar: row.values.terminal.scalar,
-                        offset: offset(row.values.terminal.offset),
-                    },
-                },
-                end: LocatedPatternInstance {
-                    instance: row.end.instance,
-                    offset: offset(row.end.offset),
-                },
-            })),
         }
     }
 }

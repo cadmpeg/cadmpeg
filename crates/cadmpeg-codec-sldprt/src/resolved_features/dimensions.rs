@@ -1,5 +1,7 @@
 //! Dimensioned sketch geometry and radial circle records.
 
+#![cfg_attr(not(test), deny(clippy::arithmetic_side_effects))]
+
 use super::curve_cells::{curve_body, wide_curve_body, ArcTail, CurveHead, Locus};
 use super::grid::{native_cell, quantize, GridCoordinate, GridPoint, QUANTUM};
 use crate::sole::sole;
@@ -1038,31 +1040,36 @@ pub(crate) fn project_relation_point_dimensioned_circles(
 }
 
 fn compact_radial_circle_index(payload: &[u8], offset: usize) -> Option<usize> {
-    let marker = payload.get(offset..offset + LEGACY_SKETCH_MARKER.len());
+    let slice = |start: usize, end: usize| {
+        offset
+            .checked_add(start)
+            .zip(offset.checked_add(end))
+            .and_then(|(s, e)| payload.get(s..e))
+    };
+    let marker = slice(0, LEGACY_SKETCH_MARKER.len());
     if marker != Some(LEGACY_SKETCH_MARKER) && marker != Some(LEGACY_EXTENDED_SKETCH_MARKER) {
         return None;
     }
     let head = CurveHead::at(payload, offset)?;
     let ordinary = matches!(head, CurveHead(1 | 2, Locus::Profile, 1, 1, 0x04))
-        && payload.get(offset + 60..offset + 64) == Some(&1u32.to_le_bytes());
+        && slice(60, 64) == Some(&1u32.to_le_bytes());
     let construction = marker == Some(LEGACY_SKETCH_MARKER)
         && head == CurveHead(7, Locus::Profile, 2, 0, 0x0c)
-        && payload.get(offset + 5..offset + 13)
-            == Some(&[0xff, 0xff, 0xff, 0xff, 0x04, 0x00, 0xff, 0xff])
-        && payload.get(offset + 60..offset + 64) == Some(&0u32.to_le_bytes())
-        && payload.get(offset + 72..offset + 76) == Some(&1i32.to_le_bytes())
-        && payload.get(offset + 76..offset + 78) == Some(&8u16.to_le_bytes())
-        && payload.get(offset + 78..offset + 94) == Some(&MINUS_TWO_QUAD)
-        && payload.get(offset + 94..offset + 96) == Some(&[0; 2])
+        && slice(5, 13) == Some(&[0xff, 0xff, 0xff, 0xff, 0x04, 0x00, 0xff, 0xff])
+        && slice(60, 64) == Some(&0u32.to_le_bytes())
+        && slice(72, 76) == Some(&1i32.to_le_bytes())
+        && slice(76, 78) == Some(&8u16.to_le_bytes())
+        && slice(78, 94) == Some(&MINUS_TWO_QUAD)
+        && slice(94, 96) == Some(&[0; 2])
         && sketch_marker_follows(payload, offset, 104);
     if !(ordinary || construction)
-        || payload.get(offset + 64..offset + 72) != Some(&(-1.0f64).to_le_bytes())
+        || slice(64, 72) != Some(&(-1.0f64).to_le_bytes())
         || (ordinary && compact_indexed_curve_record_end(payload, offset).is_none())
     {
         return None;
     }
-    let first = View::u16_le_at(payload, offset + 56)?;
-    let second = View::u16_le_at(payload, offset + 58)?;
+    let first = View::u16_le_at(payload, offset.checked_add(56)?)?;
+    let second = View::u16_le_at(payload, offset.checked_add(58)?)?;
     (first == second).then_some(usize::from(first))
 }
 
@@ -1090,18 +1097,27 @@ fn radial_circle_records(payload: &[u8]) -> Vec<(usize, usize, bool)> {
 }
 
 fn extended_terminal_repeated_radial_circle_index(payload: &[u8], offset: usize) -> Option<usize> {
+    let slice = |start: usize, end: usize| {
+        offset
+            .checked_add(start)
+            .zip(offset.checked_add(end))
+            .and_then(|(s, e)| payload.get(s..e))
+    };
     if !has_prefix(payload, offset, LEGACY_EXTENDED_SKETCH_MARKER)
         || CurveHead::at(payload, offset) != Some(CurveHead(2, Locus::Profile, 1, 1, 0x04))
         || !curve_body(payload, offset, 56, 1)
         || !matches!(ArcTail::at(payload, offset, 56), Some(ArcTail(-1, _, _)))
-        || payload.get(offset + 56..offset + 58) != payload.get(offset + 58..offset + 60)
-        || payload.get(offset + 56..offset + 58) == Some(&[0; 2])
-        || payload.get(offset + 94..offset + 104) != Some(&[0; 10])
+        || slice(56, 58) != slice(58, 60)
+        || slice(56, 58) == Some(&[0; 2])
+        || slice(94, 104) != Some(&[0; 10])
         || sketch_marker_prefix_at(payload, offset.checked_add(104)?)
     {
         return None;
     }
-    Some(usize::from(View::u16_le_at(payload, offset + 56)?))
+    Some(usize::from(View::u16_le_at(
+        payload,
+        offset.checked_add(56)?,
+    )?))
 }
 
 fn terminal_repeated_radial_circle_pairs<'a>(
@@ -1141,13 +1157,19 @@ fn terminal_repeated_radial_circle_pairs<'a>(
 }
 
 pub(super) fn extended_radial_circle_index(payload: &[u8], offset: usize) -> Option<usize> {
-    let index = View::u16_le_at(payload, offset + 64)?;
+    let slice = |start: usize, end: usize| {
+        offset
+            .checked_add(start)
+            .zip(offset.checked_add(end))
+            .and_then(|(s, e)| payload.get(s..e))
+    };
+    let index = View::u16_le_at(payload, offset.checked_add(64)?)?;
     let supported = has_prefix(payload, offset, LEGACY_EXTENDED_SKETCH_MARKER)
         && CurveHead::at(payload, offset) == Some(CurveHead(2, Locus::Profile, 1, 1, 0x04))
         && wide_curve_body(payload, offset, 1)
-        && payload.get(offset + 64..offset + 66) == payload.get(offset + 66..offset + 68)
-        && payload.get(offset + 64..offset + 66) != Some(&[0; 2])
-        && payload.get(offset + 80..offset + 84) == Some(&1u32.to_le_bytes());
+        && slice(64, 66) == slice(66, 68)
+        && slice(64, 66) != Some(&[0; 2])
+        && slice(80, 84) == Some(&1u32.to_le_bytes());
     supported.then_some(usize::from(index))
 }
 
@@ -1593,11 +1615,9 @@ pub(crate) fn project_marker_dimensioned_circles(
                 .and_then(|index| index.checked_sub(1))
             {
                 let (_, [cu, cv]) = roster[center_index];
-                if marker_circle_one_to_one(
-                    &roster[center_index + 1..],
-                    &radial_dimensions,
-                    [cu, cv],
-                ) {
+                if center_index.checked_add(1).is_some_and(|next| {
+                    marker_circle_one_to_one(&roster[next..], &radial_dimensions, [cu, cv])
+                }) {
                     let carrier_radius = roster
                         .get(radial_index)
                         .map(|(_, [ru, rv])| (ru - cu).hypot(rv - cv) * NATIVE_TO_IR);
@@ -1713,7 +1733,7 @@ pub(crate) fn project_marker_dimensioned_circles(
                     let lane_key = lane.key();
                     let id = format!("sldprt:model:sketch-entity#repeated-radial-circle:{lane_key}:{offset}:{index}");
                     let circle = marker_circle(id, sketch_id, center, *radius, parameter)?;
-                    Some(if index == pairs.len() - 1 {
+                    Some(if pairs.len().checked_sub(1) == Some(index) {
                         circle.with_native_ref(Some(marker_circle_carrier_reference(lane_key, *offset)))
                     } else {
                         circle

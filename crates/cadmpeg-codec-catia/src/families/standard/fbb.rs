@@ -1,6 +1,8 @@
 //! Byte-level parsing for standard nested CATIA V5 B-rep (`FBB`) streams:
 //! edge/vertex tables, trim records, packet triangles, and face parsers.
 
+#![cfg_attr(not(test), deny(clippy::arithmetic_side_effects))]
+
 use cadmpeg_core::decode::DecodeContext;
 use cadmpeg_core::CodecError;
 use cadmpeg_ir::scalar::FinitePoint3;
@@ -21,12 +23,16 @@ pub(super) const EDGE_DELIMITER: [u8; 8] = [0x10, 0x24, 0x04, 0xff, 0xff, 0x00, 
 fn edge_delimiter_family(bytes: &[u8], position: usize) -> Option<u8> {
     let delimiter = bytes.get(position..position.checked_add(edge_delimiter::LEN)?)?;
     let family = delimiter[edge_delimiter::FAMILY];
-    (delimiter[0] == EDGE_DELIMITER[0]
+    if delimiter[0] == EDGE_DELIMITER[0]
         && family & 0x0f == 0x04
         && family >= 0x14
         && delimiter[edge_delimiter::SUFFIX..edge_delimiter::BLUE]
-            == EDGE_DELIMITER[edge_delimiter::SUFFIX..edge_delimiter::BLUE])
-        .then_some(family >> 4)
+            == EDGE_DELIMITER[edge_delimiter::SUFFIX..edge_delimiter::BLUE]
+    {
+        family.checked_shr(4)
+    } else {
+        None
+    }
 }
 
 const STANDARD_DELIMITER_FAMILY: u8 = 2;
@@ -115,8 +121,8 @@ pub(crate) fn standard_multi_population_face_colors(bytes: &[u8]) -> Option<Vec<
         }
         ranges
             .into_iter()
-            .map(|range| (range.start, range.len() / fbb_row::LEN))
-            .collect()
+            .map(|range| Some((range.start, range.len().checked_div(fbb_row::LEN)?)))
+            .collect::<Option<Vec<_>>>()?
     };
     let mut populations = Vec::with_capacity(runs.len());
     for (start, count) in runs {
@@ -131,7 +137,7 @@ pub(crate) fn concatenated_face_colors(bytes: &[u8]) -> Option<Vec<[u8; 4]>> {
         colors.extend(face_run_colors(
             bytes,
             range.start,
-            range.len() / fbb_row::LEN,
+            range.len().checked_div(fbb_row::LEN)?,
         )?);
     }
     (!colors.is_empty()).then_some(colors)
@@ -139,11 +145,13 @@ pub(crate) fn concatenated_face_colors(bytes: &[u8]) -> Option<Vec<[u8; 4]>> {
 
 fn face_run_colors(bytes: &[u8], start: usize, count: usize) -> Option<Vec<[u8; 4]>> {
     let marker = bytes
-        .get(start..start + fbb_row::ALPHA)
+        .get(start..start.checked_add(fbb_row::ALPHA)?)
         .and_then(|bytes| <[u8; 4]>::try_from(bytes).ok())?;
     let mut colors = Vec::new();
     for index in 0..count {
-        let row = bytes.get(start + index * fbb_row::LEN..start + (index + 1) * fbb_row::LEN)?;
+        let row_start = start.checked_add(index.checked_mul(fbb_row::LEN)?)?;
+        let row_end = row_start.checked_add(fbb_row::LEN)?;
+        let row = bytes.get(row_start..row_end)?;
         if row[..fbb_row::ALPHA] != marker {
             return None;
         }
@@ -184,7 +192,10 @@ pub(super) fn standard_face_frame_vectors(
         let mut combined = Vec::new();
         let mut complete = true;
         for range in &runs {
-            let Some(vectors) = FbbFaceRun::try_new(range.start, range.len() / fbb_row::LEN)
+            let Some(vectors) = range
+                .len()
+                .checked_div(fbb_row::LEN)
+                .and_then(|count| FbbFaceRun::try_new(range.start, count))
                 .and_then(|run| trim_frame_vectors(bytes, &run))
             else {
                 complete = false;
@@ -291,24 +302,28 @@ pub(crate) fn read_edge_table_rows(
     handle_width: usize,
     rows: &mut Vec<Vec<u32>>,
 ) -> Option<usize> {
-    *position += 2;
+    *position = position.checked_add(2)?;
     let count = parse_count(bytes, position)?;
     for _ in 0..count {
         if bytes.get(*position) != Some(&0x02) {
             return None;
         }
-        *position += 1;
+        *position = position.checked_add(1)?;
         let arity = parse_count(bytes, position)?;
         if arity < 2 {
             return None;
         }
-        if arity > bytes.get(*position..).map_or(0, <[u8]>::len) / handle_width {
+        let max_arity = bytes
+            .get(*position..)
+            .map_or(0, <[u8]>::len)
+            .checked_div(handle_width)?;
+        if arity > max_arity {
             return None;
         }
         let mut handles = Vec::new();
         for _ in 0..arity {
             handles.push(read_handle(bytes, *position, handle_width)?);
-            *position += handle_width;
+            *position = position.checked_add(handle_width)?;
         }
         rows.push(handles);
     }
@@ -321,15 +336,16 @@ pub(super) fn parse_fbb_edge_tables_width(
     handle_width: usize,
 ) -> Option<EdgeTables> {
     let mut rows = Vec::new();
-    let mut first_table_rows = 0;
-    let mut table_count = 0;
+    let mut first_table_rows = 0_usize;
+    let mut table_count = 0_usize;
     let mut delimiter_family = None;
     loop {
         if bytes.get(position) != Some(&0x01) {
             return None;
         }
-        let kind = *bytes.get(position + 1)?;
-        let expected_kind = u8::try_from(table_count + 1).ok()?;
+        let kind = *bytes.get(position.checked_add(1)?)?;
+        let next_table_count = table_count.checked_add(1)?;
+        let expected_kind = u8::try_from(next_table_count).ok()?;
         if kind != expected_kind {
             return None;
         }
@@ -337,7 +353,7 @@ pub(super) fn parse_fbb_edge_tables_width(
         if table_count == 0 {
             first_table_rows = rows.len();
         }
-        table_count += 1;
+        table_count = next_table_count;
         let family = edge_delimiter_family(bytes, position)?;
         if handle_width == 2 && family == STANDARD_DELIMITER_FAMILY {
             return None;
@@ -348,8 +364,8 @@ pub(super) fn parse_fbb_edge_tables_width(
         {
             return None;
         }
-        position += EDGE_DELIMITER.len();
-        if bytes.get(position..position + 2) == Some(&VERTEX_TABLE) {
+        position = position.checked_add(EDGE_DELIMITER.len())?;
+        if bytes.get(position..position.checked_add(2)?) == Some(&VERTEX_TABLE) {
             break;
         }
     }
@@ -362,21 +378,28 @@ pub(super) fn parse_fbb_edge_tables_width(
 }
 
 fn pattern_matches_at(cycle: &[u32], pattern: &[u32], start: usize) -> bool {
+    let at = |offset: usize| {
+        start
+            .checked_add(offset)
+            .and_then(|index| index.checked_rem(cycle.len()))
+            .and_then(|index| cycle.get(index))
+    };
     let forward = pattern
         .iter()
         .enumerate()
-        .all(|(offset, handle)| cycle[(start + offset) % cycle.len()] == *handle);
+        .all(|(offset, handle)| at(offset) == Some(handle));
     let reversed = pattern
         .iter()
         .rev()
         .enumerate()
-        .all(|(offset, handle)| cycle[(start + offset) % cycle.len()] == *handle);
+        .all(|(offset, handle)| at(offset) == Some(handle));
     forward || reversed
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub(crate) struct FbbFaceRun {
     face_start: usize,
+    face_count: usize,
     after_faces: usize,
 }
 impl FbbFaceRun {
@@ -384,6 +407,7 @@ impl FbbFaceRun {
         let after_faces = face_start.checked_add(face_count.checked_mul(fbb_row::LEN)?)?;
         Some(Self {
             face_start,
+            face_count,
             after_faces,
         })
     }
@@ -393,7 +417,7 @@ impl FbbFaceRun {
     }
 
     pub(crate) fn face_count(&self) -> usize {
-        (self.after_faces - self.face_start) / fbb_row::LEN
+        self.face_count
     }
 
     pub(crate) fn after_faces(&self) -> usize {
@@ -476,9 +500,11 @@ pub(super) fn standard_fbb_groups(
 ) -> Result<Vec<FbbFaceRun>, CodecError> {
     let mut groups = Vec::new();
     for range in crate::container::fbb_run_ranges(bytes) {
-        if let Some(group) =
-            parse_standard_group(ctx, bytes, range.start, range.len() / fbb_row::LEN)?
-        {
+        let count = range
+            .len()
+            .checked_div(fbb_row::LEN)
+            .ok_or_else(|| CodecError::malformed("FBB row length divisor is zero"))?;
+        if let Some(group) = parse_standard_group(ctx, bytes, range.start, count)? {
             groups.push(group);
         }
     }
@@ -535,7 +561,11 @@ pub(super) fn population_spine<'a>(
 pub(crate) fn fbb_population_layouts(bytes: &[u8]) -> Vec<FbbPopulationLayout> {
     let mut layouts = Vec::new();
     for range in crate::container::fbb_run_ranges(bytes) {
-        let Some(face_run) = FbbFaceRun::try_new(range.start, range.len() / fbb_row::LEN) else {
+        let Some(face_run) = range
+            .len()
+            .checked_div(fbb_row::LEN)
+            .and_then(|count| FbbFaceRun::try_new(range.start, count))
+        else {
             continue;
         };
         let after_faces = face_run.after_faces();
@@ -545,7 +575,9 @@ pub(crate) fn fbb_population_layouts(bytes: &[u8]) -> Vec<FbbPopulationLayout> {
         else {
             continue;
         };
-        let mut count_position = tables.vertex_table + 2;
+        let Some(mut count_position) = tables.vertex_table.checked_add(2) else {
+            continue;
+        };
         let Some(vertex_count) = parse_count(bytes, &mut count_position) else {
             continue;
         };
@@ -594,7 +626,10 @@ pub(crate) fn selected_standard_run(
 ) -> Result<Option<FbbFaceRun>, CodecError> {
     let ranges = crate::container::fbb_run_ranges(bytes);
     if let [range] = ranges.as_slice() {
-        return Ok(FbbFaceRun::try_new(range.start, range.len() / fbb_row::LEN));
+        return Ok(range
+            .len()
+            .checked_div(fbb_row::LEN)
+            .and_then(|count| FbbFaceRun::try_new(range.start, count)));
     }
     let groups = standard_fbb_groups(ctx, bytes)?;
     Ok(match groups.as_slice() {
@@ -607,16 +642,21 @@ pub(crate) fn selected_standard_run(
 pub(crate) fn largest_fbb_run(bytes: &[u8]) -> Option<FbbFaceRun> {
     let mut best: Option<FbbFaceRun> = None;
     let mut tied = false;
-    let mut position = 0;
-    while position + fbb_row::LEN <= bytes.len() {
+    let mut position = 0_usize;
+    while position
+        .checked_add(fbb_row::LEN)
+        .is_some_and(|end| end <= bytes.len())
+    {
         if crate::container::is_fbb_row(&bytes[position..]) {
             let start = position;
-            let mut count = 0;
-            while position + fbb_row::LEN <= bytes.len()
+            let mut count = 0_usize;
+            while position
+                .checked_add(fbb_row::LEN)
+                .is_some_and(|end| end <= bytes.len())
                 && crate::container::is_fbb_row(&bytes[position..])
             {
-                count += 1;
-                position += fbb_row::LEN;
+                count = count.checked_add(1)?;
+                position = position.checked_add(fbb_row::LEN)?;
             }
             if best.is_none_or(|run| count > run.face_count()) {
                 best = Some(FbbFaceRun::try_new(start, count)?);
@@ -625,7 +665,7 @@ pub(crate) fn largest_fbb_run(bytes: &[u8]) -> Option<FbbFaceRun> {
                 tied = true;
             }
         } else {
-            position += 1;
+            position = position.checked_add(1)?;
         }
     }
     if tied {
@@ -705,7 +745,7 @@ fn parse_standard_edge_tables_width(
         if bytes.get(position) != Some(&0x01) {
             return None;
         }
-        let kind = *bytes.get(position + 1)?;
+        let kind = *bytes.get(position.checked_add(1)?)?;
         if !matches!(kind, 0x01 | 0x02) {
             return None;
         }
@@ -714,7 +754,7 @@ fn parse_standard_edge_tables_width(
         let compact = handle_width == 1 && first_table_rows.is_none() && kind == 0x01 && count > 0;
         let first_table_rows = *first_table_rows.get_or_insert(rows.len());
         if family == COMPACT_DELIMITER_FAMILY && compact {
-            position += edge_delimiter::LEN;
+            position = position.checked_add(edge_delimiter::LEN)?;
             vertex_table(bytes, position)?;
             return Some(EdgeTables {
                 rows,
@@ -727,9 +767,9 @@ fn parse_standard_edge_tables_width(
             return None;
         }
         while edge_delimiter_family(bytes, position) == Some(STANDARD_DELIMITER_FAMILY) {
-            position += edge_delimiter::LEN;
+            position = position.checked_add(edge_delimiter::LEN)?;
         }
-        if bytes.get(position..position + 2) == Some(&VERTEX_TABLE) {
+        if bytes.get(position..position.checked_add(2)?) == Some(&VERTEX_TABLE) {
             return Some(EdgeTables {
                 rows,
                 first_table_rows,
@@ -797,7 +837,7 @@ fn parse_trim_chain_with_length_encoding(
     let budget = chain_budget(prefix.len());
     let mut predecessors = HashMap::<usize, Vec<usize>>::new();
     for start in memchr::memchr_iter(0x01, prefix) {
-        let Some(&kind) = prefix.get(start + 1) else {
+        let Some(&kind) = start.checked_add(1).and_then(|at| prefix.get(at)) else {
             continue;
         };
         if !TRIM_KINDS.contains(&kind) {
@@ -821,7 +861,9 @@ fn parse_trim_chain_with_length_encoding(
     });
     let mut frame_had_solution = vec![false];
     while !frames.is_empty() && solutions.len() <= 1 {
-        let frame = frames.len() - 1;
+        let Some(frame) = frames.len().checked_sub(1) else {
+            break;
+        };
         if frames[frame].remaining == 0 {
             let chain_start = frames[frame].end;
             let records = reversed.iter().rev().cloned().collect();
@@ -843,8 +885,8 @@ fn parse_trim_chain_with_length_encoding(
             backtrack(&mut frames, &mut reversed);
             continue;
         };
-        frames[frame].next_predecessor += 1;
-        let remaining = frames[frame].remaining - 1;
+        frames[frame].next_predecessor = frames[frame].next_predecessor.checked_add(1)?;
+        let remaining = frames[frame].remaining.checked_sub(1)?;
         if dead_states.contains(&(start, remaining)) {
             continue;
         }
@@ -947,13 +989,28 @@ fn rows_cover_cycle(
             PatternStart::Ambiguous => return Ok(false),
             PatternStart::Unique(start) => start,
         };
+        let Some(step_count) = row.len().checked_sub(1) else {
+            return Ok(false);
+        };
         let first_step = if pattern.len() == row.len() {
             start
         } else {
-            start + length - 1
+            start
+                .checked_add(length)
+                .and_then(|value| value.checked_sub(1))
+                .ok_or_else(|| CodecError::malformed("FBB cycle step overflow"))?
         };
-        for step in first_step..first_step + row.len() - 1 {
-            if std::mem::replace(&mut covered[step % length], true) {
+        let end_step = first_step
+            .checked_add(step_count)
+            .ok_or_else(|| CodecError::malformed("FBB cycle step overflow"))?;
+        for step in first_step..end_step {
+            let Some(slot) = step
+                .checked_rem(length)
+                .and_then(|index| covered.get_mut(index))
+            else {
+                return Ok(false);
+            };
+            if std::mem::replace(slot, true) {
                 return Ok(false);
             }
         }
@@ -982,7 +1039,7 @@ fn unique_pattern_start(
     pattern: &[u32],
 ) -> PatternStart {
     let length = cycle.len();
-    let mut anchor_at = 0;
+    let mut anchor_at = 0_usize;
     let mut anchor_count = usize::MAX;
     for (index, handle) in pattern.iter().enumerate() {
         let count = positions.get(handle).map_or(0, Vec::len);
@@ -994,14 +1051,25 @@ fn unique_pattern_start(
             anchor_at = index;
         }
     }
-    let Some(anchor_positions) = positions.get(&pattern[anchor_at]) else {
+    let Some(anchor_handle) = pattern.get(anchor_at) else {
         return PatternStart::Absent;
     };
-    let reverse_at = pattern.len() - 1 - anchor_at;
+    let Some(anchor_positions) = positions.get(anchor_handle) else {
+        return PatternStart::Absent;
+    };
+    let Some(reverse_at) = pattern
+        .len()
+        .checked_sub(1)
+        .and_then(|last| last.checked_sub(anchor_at))
+    else {
+        return PatternStart::Absent;
+    };
     let mut found = None;
     for &position in anchor_positions {
         for index in [anchor_at, reverse_at] {
-            let start = start_for_anchor(length, position, index);
+            let Some(start) = start_for_anchor(length, position, index) else {
+                return PatternStart::Absent;
+            };
             if found == Some(start) || !pattern_matches_at(cycle, pattern, start) {
                 continue;
             }
@@ -1013,12 +1081,12 @@ fn unique_pattern_start(
     found.map_or(PatternStart::Absent, PatternStart::Unique)
 }
 
-const fn start_for_anchor(length: usize, position: usize, pattern_index: usize) -> usize {
-    let shift = pattern_index % length;
+fn start_for_anchor(length: usize, position: usize, pattern_index: usize) -> Option<usize> {
+    let shift = pattern_index.checked_rem(length)?;
     if position >= shift {
-        position - shift
+        position.checked_sub(shift)
     } else {
-        position + length - shift
+        position.checked_add(length)?.checked_sub(shift)
     }
 }
 

@@ -367,6 +367,55 @@ mod projection {
             .expect("row projected")
     }
 
+    /// The stream of another configuration repeats the rows of a sketch that the design draws once.
+    #[test]
+    fn a_repeated_table_adds_only_the_rows_that_the_drawn_one_does_not_hold() {
+        let fixture = fixture();
+        let other = "sldprt:feature-input:resolved-features#other";
+        let mut repeat = fixture.lane.clone();
+        repeat.id = other.into();
+        for marker in &mut repeat.sketch_entities {
+            let mut renamed = SketchInputEntity::new(
+                format!("other:{}", marker.offset()),
+                other,
+                0,
+                marker.offset(),
+                SketchInputKind::Point,
+            );
+            renamed.feature_ref.clone_from(&marker.feature_ref);
+            *marker = renamed;
+        }
+        let project = |lanes: &[FeatureInputLane]| {
+            let sketches = HashMap::from([(FEATURE, &fixture.sketch)]);
+            let mut constraints = Vec::new();
+            project_relation_tables(&mut constraints, &sketches, &fixture.entities, lanes);
+            let ids = constraints.into_iter().map(|constraint| constraint.id);
+            ids.collect::<Vec<_>>()
+        };
+        let alone = project(std::slice::from_ref(&fixture.lane));
+        assert!(!alone.is_empty());
+        let lanes = [fixture.lane.clone(), repeat.clone()];
+        assert_eq!(project(&lanes), alone);
+        // The projection of the other stream alone gives its rows, which that of all streams names.
+        let sketches = HashMap::from([(FEATURE, &fixture.sketch)]);
+        let read = crate::resolved_features::relation_table::project_relation_tables_with_cache(
+            crate::resolved_features::lane_cache::CachedLaneContext::default(),
+            &mut Vec::new(),
+            &sketches,
+            &fixture.entities,
+            &lanes,
+        );
+        let mut other_rows = Vec::new();
+        project_relation_tables(&mut other_rows, &sketches, &fixture.entities, &lanes[1..]);
+        assert_eq!(other_rows.len(), alone.len());
+        assert!(other_rows.iter().all(|row| read.repeats(row)));
+        let mut payload = repeat.native_payload.to_vec();
+        payload[fixture.rows[0]] = 5;
+        repeat.native_payload = payload.into();
+        let changed = project(&[fixture.lane.clone(), repeat]);
+        assert_eq!(changed.len(), alone.len() + 1);
+    }
+
     #[test]
     fn a_flag_zero_row_types_and_a_flag_one_row_or_a_row_the_geometry_breaks_stays_native() {
         let fixture = fixture();
@@ -395,6 +444,49 @@ mod projection {
             by_row(&constraints, coincident).definition.kind(),
             SketchConstraintDefinitionInput::Native { .. }
         ));
+    }
+
+    /// The definition of the tangency row of the fixture with flag `0`, code `code` and the lines
+    /// `cells`, or its own operands where there are none.
+    fn recoded(
+        fixture: &mut Fixture,
+        code: u32,
+        cells: Option<[u16; 2]>,
+    ) -> SketchConstraintDefinitionInput {
+        let [_, tangent, ..] = fixture.rows;
+        let mut payload = fixture.lane.native_payload.to_vec();
+        payload[tangent..tangent + 4].copy_from_slice(&code.to_le_bytes());
+        payload[tangent + 6..tangent + 8].copy_from_slice(&[0, 0]);
+        for (cell, slot) in cells.into_iter().flatten().enumerate() {
+            let at = tangent + 14 + 12 * cell;
+            payload[at..at + 2].copy_from_slice(&LINE_TAG.to_le_bytes());
+            payload[at + 2..at + 4].copy_from_slice(&slot.to_le_bytes());
+        }
+        fixture.lane.native_payload = payload.into();
+        let mut constraints = Vec::new();
+        project(fixture, &mut constraints);
+        by_row(&constraints, tangent).definition.kind().clone()
+    }
+
+    /// `docs/formats/sldprt.md`, "relation rows": code `62` is a tangency, and code `56` joins two
+    /// pieces of one carrier.
+    #[test]
+    fn a_tangency_at_an_end_and_two_pieces_of_a_line_are_typed() {
+        use SketchConstraintDefinitionInput as Def;
+        let mut fixture = fixture();
+        let tangent = recoded(&mut fixture, EQUAL_TANGENT, None);
+        assert!(matches!(tangent, Def::Tangent { .. }), "{tangent:?}");
+        let corner = recoded(&mut fixture, INTERSECTION, Some([0, 1]));
+        assert!(matches!(corner, Def::Native { .. }), "{corner:?}");
+        let mut lines = fixture.entities.iter_mut();
+        let second = lines.find(|entity| entity.id().as_str().ends_with(":l1"));
+        let line = SketchGeometryDefinition::Line {
+            start: Point2::new(5.0, 0.0),
+            end: Point2::new(20.0, 0.0),
+        };
+        second.unwrap().geometry = SketchGeometry::try_from(line).unwrap();
+        let pieces = recoded(&mut fixture, INTERSECTION, Some([0, 1]));
+        assert!(matches!(pieces, Def::Collinear { .. }), "{pieces:?}");
     }
 
     #[test]
@@ -545,4 +637,116 @@ fn a_point_can_halve_an_arc() {
         let [point, curve] = operands;
         assert_eq!(typed_definition(12, &[curve, point]), midpoint);
     }
+}
+
+/// `docs/formats/sldprt.md`, "relation rows": two splines are symmetric where a line maps the
+/// control points of one onto those of the other.
+#[test]
+fn two_splines_are_symmetric_where_their_poles_mirror() {
+    use crate::design_read::sketches::SketchGeometry;
+    use cadmpeg_ir::geometry::pcurve::PcurveNurbs;
+
+    let sketch = mint::<SketchId>("sldprt:model:sketch#test");
+    let id =
+        |name: &str| mint::<SketchEntityId>(&format!("sldprt:model:sketch-entity#test:{name}"));
+    let spline = |name: &str, poles: [[f64; 2]; 3]| {
+        let points = poles.map(|[u, v]| Point2::new(u, v)).to_vec();
+        let knots = vec![0.0, 0.0, 0.0, 1.0, 1.0, 1.0];
+        let poles = PcurveNurbsPoles::Polynomial { points };
+        let curve = PcurveNurbs::new(2, knots, poles, false).unwrap();
+        SketchEntity::new(id(name), sketch.clone(), SketchGeometry::nurbs(curve))
+    };
+    let axis = SketchGeometryDefinition::Line {
+        start: Point2::new(0.0, -1.0),
+        end: Point2::new(0.0, 4.0),
+    };
+    let entities = [
+        spline("one", [[1.0, 0.0], [2.0, 1.0], [4.0, 3.0]]),
+        spline("image", [[-1.0, 0.0], [-2.0, 1.0], [-4.0, 3.0]]),
+        spline("other", [[-1.0, 0.0], [-2.0, 1.5], [-4.0, 3.0]]),
+        SketchEntity::new(
+            id("axis"),
+            sketch.clone(),
+            SketchGeometry::try_from(axis).unwrap(),
+        ),
+    ];
+    let entities = entities.iter().map(|entity| (entity.id(), entity));
+    let entities = entities.collect::<HashMap<_, _>>();
+    let symmetric = |second: &str| {
+        let definition = SketchConstraintDefinitionInput::Symmetric {
+            first: SketchLocus::Entity(id("one")),
+            second: SketchLocus::Entity(id(second)),
+            axis: id("axis"),
+        };
+        holds(&definition, &entities)
+    };
+    assert!(symmetric("image"));
+    assert!(!symmetric("other"));
+}
+
+/// The class map of a lane holds no wide class tag, and the walk reads the class of its object.
+#[test]
+fn a_wide_handle_tag_takes_the_class_that_the_walk_reads() {
+    let mut payload = Vec::new();
+    push_fields(&mut payload, "u32:32 u32:2");
+    let cells = payload.len();
+    push_fields(&mut payload, "u16:32767 u32:2147523631 u16:4 i32:-1 u32:0");
+    let row = WalkedRow {
+        at: 0,
+        cells,
+        place: None,
+        applied: true,
+        index: 0,
+        operands: vec![("sgSplineHandle".to_owned(), Some(4))],
+    };
+    let row = RelationRow::walked(&payload, &row, &[]).unwrap();
+    let [operand] = &row.operands[..] else {
+        panic!("one operand");
+    };
+    let kind = operand_kind(operand, &HashMap::new(), None);
+    assert_eq!((kind, operand.slot), (Some(ArrayKind::Spline), 4));
+}
+
+#[test]
+fn the_instances_of_the_taken_dimensions_lie_in_their_objects() {
+    let dimension = |at: usize, name: &str, slot: u16| WalkedDimension {
+        at,
+        end: at + 100,
+        class: "sgCircleDim".into(),
+        name: name.into(),
+        measure: Some(15),
+        applied: true,
+        operands: vec![("sgArcHandle".into(), Some(slot))],
+    };
+    let instance = |offset: u64| crate::records::FeatureInputRelationInstance {
+        id: format!("instance#{offset}"),
+        parent: "lane".into(),
+        ordinal: 0,
+        offset,
+        family: crate::classification::FeatureInputRelationFamily::CircleDiameter,
+        class_ref: "class".into(),
+        feature_ref: "feature".into(),
+        scalars: crate::records::relation_scalars::RelationScalars::from_refs(
+            vec!["scalar".into()],
+            Some("scalar".into()),
+            None,
+        )
+        .expect("scalars"),
+        operands: Vec::new(),
+    };
+    let mut lane = feature_lane("other", Vec::new());
+    lane.relation_instances = [40, 160, 260, 300].map(instance).to_vec();
+    let drawn = [dimension(900, "D1", 0), dimension(1000, "D2", 1)];
+    let drawn = drawn.iter().map(dimension_key).collect::<HashSet<_>>();
+    // The first two repeat a drawn dimension; the third names another arc.
+    let other = [
+        dimension(0, "D1", 0),
+        dimension(100, "D2", 1),
+        dimension(200, "D2", 2),
+    ];
+    let repeated = instances_within(&lane, &other, |one| drawn.contains(&dimension_key(one)));
+    assert_eq!(
+        repeated.collect::<Vec<_>>(),
+        ["instance#40", "instance#160"]
+    );
 }

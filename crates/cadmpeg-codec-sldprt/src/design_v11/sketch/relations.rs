@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: Apache-2.0
 //! The relation that a relation record of a planar sketch states.
 
-use std::collections::{HashMap, HashSet};
+use std::collections::{BTreeMap, HashMap, HashSet};
 
 use cadmpeg_core::text::NonBlankString;
 use cadmpeg_ir::design::construction::ScalarDimension;
@@ -251,7 +251,6 @@ pub(super) fn native_name(name: &str) -> NonBlankString {
 }
 
 pub(super) fn native_options(kind: &Kind) -> NativeOptions {
-    let mut options = NativeOptions::new();
     let Kind::Native {
         native_flags,
         native_properties,
@@ -259,8 +258,18 @@ pub(super) fn native_options(kind: &Kind) -> NativeOptions {
         ..
     } = kind
     else {
-        return options;
+        return NativeOptions::new();
     };
+    stored_options(native_properties, *native_flags, operands)
+}
+
+/// What the row of a native relation stores beside its code and the records that it names.
+pub(in crate::design_v11) fn stored_options(
+    native_properties: &BTreeMap<String, String>,
+    native_flags: Option<u64>,
+    operands: &[SketchNativeOperand],
+) -> NativeOptions {
+    let mut options = NativeOptions::new();
     let mut state = |name: &str, value| {
         if let Some((name, value)) =
             CodecName::new(&cadmpeg_ir::codec_id!("sldprt"), name).zip(value)

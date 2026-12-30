@@ -89,7 +89,7 @@ and colors, and with a line format on two edges whose positions differ, at a vie
 
 **Question.** Which line pattern does each `DrawStyle` value state, and in which unit are `LineWidth` and `PointSize`?
 
-**Known.** `DrawStyle` is an `App::PropertyEnumeration` that stores an integer. The stored value is 0. `LineWidth` and `PointSize` are `App::PropertyFloatConstraint` values without a unit.
+**Known.** `DrawStyle` is an `App::PropertyEnumeration` that stores an integer. Nonzero stored values `1`, `2`, and `3` occur alongside `0`. `LineWidth` and `PointSize` are `App::PropertyFloatConstraint` values without a unit.
 
 **Need.** Saved objects with each `DrawStyle` value and with several line widths, and their rendered edges at a known view scale.
 

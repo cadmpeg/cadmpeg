@@ -195,7 +195,7 @@ impl RevolvedForm {
                 );
             }
         }
-        let radial = radial - self.z.scale(radial.dot(self.z));
+        let radial = UnitVector3::new(self.z)?.perpendicular_part(radial);
         let largest = [point, self.origin]
             .iter()
             .flat_map(|at| [at.x, at.y, at.z])

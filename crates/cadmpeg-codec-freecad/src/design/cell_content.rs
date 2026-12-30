@@ -2,6 +2,7 @@
 //! A spreadsheet cell's content, read as `FreeCAD`'s `Cell::setContent`
 //! reads it: an `=` content is a formula, a number, a number with a unit, or
 //! a fraction of those is a value, and every other content is text.
+#![cfg_attr(not(test), deny(clippy::arithmetic_side_effects))]
 
 use cadmpeg_core::text::NonBlankString;
 use cadmpeg_ir::design::units::{Quantity, Unit as IrUnit, UnitFactor, UnitSymbol};
@@ -184,11 +185,9 @@ impl Unit {
     fn times(self, other: Self, sign: i8) -> Option<Self> {
         let symbols = match (self.symbols, other.symbols) {
             (Some(mut left), Some(right)) => {
-                left.extend(
-                    right
-                        .into_iter()
-                        .map(|(symbol, power)| (symbol, power * i32::from(sign))),
-                );
+                for (symbol, power) in right {
+                    left.push((symbol, power.checked_mul(i32::from(sign))?));
+                }
                 Some(left)
             }
             _ => None,
@@ -263,9 +262,9 @@ fn parse_unit_term<S: UnitCursor>(source: &mut S, nesting: &mut usize) -> Option
             source.over_limit();
             return None;
         }
-        *nesting += 1;
+        *nesting = nesting.checked_add(1)?;
         let inner = parse_unit_expression(source, nesting);
-        *nesting -= 1;
+        *nesting = nesting.checked_sub(1)?;
         let inner = inner?;
         if !source.eat(')') {
             return None;
@@ -325,47 +324,59 @@ impl<'a> Cursor<'a> {
     fn eat(&mut self, expected: char) -> bool {
         let found = self.peek() == Some(expected);
         if found {
-            self.at += expected.len_utf8();
+            if let Some(next) = self.at.checked_add(expected.len_utf8()) {
+                self.at = next;
+            }
         }
         found
     }
 
     fn skip_space(&mut self) {
-        while self.peek().is_some_and(char::is_whitespace) {
-            self.at += self.peek().map_or(0, char::len_utf8);
+        while let Some(ch) = self.peek().filter(|ch| ch.is_whitespace()) {
+            let Some(next) = self.at.checked_add(ch.len_utf8()) else {
+                break;
+            };
+            self.at = next;
         }
     }
 
     fn digits(&mut self) -> usize {
         let start = self.at;
         while self.peek().is_some_and(|ch| ch.is_ascii_digit()) {
-            self.at += 1;
+            let Some(next) = self.at.checked_add(1) else {
+                break;
+            };
+            self.at = next;
         }
-        self.at - start
+        self.text.get(start..self.at).map_or(0, str::len)
     }
 
     fn number(&mut self) -> Option<f64> {
         let start = self.at;
         let whole = self.digits();
-        let rest = &self.text.as_bytes()[self.at..];
+        let rest = self.text.as_bytes().get(self.at..)?;
         if matches!(rest, [b'.' | b',', next, ..] if next.is_ascii_digit()) {
-            self.at += 1;
+            self.at = self.at.checked_add(1)?;
             self.digits();
         } else if whole == 0 {
             self.at = start;
             return None;
         }
-        let rest = &self.text.as_bytes()[self.at..];
+        let rest = self.text.as_bytes().get(self.at..)?;
         let exponent = match rest {
             [b'e' | b'E', next, ..] if next.is_ascii_digit() => 1,
             [b'e' | b'E', b'+' | b'-', next, ..] if next.is_ascii_digit() => 2,
             _ => 0,
         };
         if exponent > 0 {
-            self.at += exponent;
+            self.at = self.at.checked_add(exponent)?;
             self.digits();
         }
-        self.text[start..self.at].replace(',', ".").parse().ok()
+        self.text
+            .get(start..self.at)?
+            .replace(',', ".")
+            .parse()
+            .ok()
     }
 
     fn term(&mut self, number: f64, nesting: usize) -> (f64, Option<Unit>) {
@@ -379,9 +390,9 @@ impl<'a> Cursor<'a> {
     }
 
     fn denominator(&mut self) -> Option<(f64, Option<Unit>)> {
-        let mut groups = 0;
+        let mut groups = 0_usize;
         while self.eat('(') {
-            groups += 1;
+            groups = groups.checked_add(1)?;
             if groups > formula::MAX_NESTING {
                 return None;
             }
@@ -406,8 +417,8 @@ impl<'a> Cursor<'a> {
         let end = text
             .find(|ch: char| !ch.is_alphanumeric() && ch != '_')
             .unwrap_or(text.len());
-        let number = formula::math_constant(&text[..end])?;
-        self.at += end;
+        let number = formula::math_constant(text.get(..end)?)?;
+        self.at = self.at.checked_add(end)?;
         Some(number)
     }
 
@@ -430,9 +441,9 @@ impl<'a> Cursor<'a> {
             ch @ ('°' | '′' | '″' | '\'' | '"') => ch.len_utf8(),
             _ => return None,
         };
-        let word = &rest[..length];
+        let word = rest.get(..length)?;
         let unit = unit_word(word)?;
-        self.at += length;
+        self.at = self.at.checked_add(length)?;
         Some(unit)
     }
 }

@@ -7,6 +7,7 @@
 //! convert from metres to millimetres; knots and parameter-space poles keep
 //! their stored values. The `sense` of the wrapping `B_SURFACE` stays with
 //! the host.
+#![cfg_attr(not(test), deny(clippy::arithmetic_side_effects))]
 
 use std::collections::BTreeMap;
 
@@ -247,7 +248,11 @@ fn expand(knots: &Knots<'_>, expected: usize) -> Result<Vec<f64>, Refusal> {
     let mut expanded = Vec::new();
     for (value, multiplicity) in values.iter().zip(multiplicities) {
         let multiplicity = usize::from(*multiplicity);
-        if expanded.len() + multiplicity > expected {
+        if expanded
+            .len()
+            .checked_add(multiplicity)
+            .is_none_or(|total| total > expected)
+        {
             return Err(Refusal::Fields);
         }
         expanded.extend(std::iter::repeat_n(*value, multiplicity));
@@ -292,7 +297,9 @@ fn poles<P, const DIMENSION: usize>(
     rational: bool,
     point: impl Fn(&[f64], f64) -> P,
 ) -> Result<Lanes<P>, Refusal> {
-    let dim = DIMENSION + usize::from(rational);
+    let dim = DIMENSION
+        .checked_add(usize::from(rational))
+        .ok_or(Refusal::Fields)?;
     let lane = count.checked_mul(dim).ok_or(Refusal::Fields)?;
     let used = vertices.get(..lane).ok_or(Refusal::Fields)?;
     vertices[lane..]

@@ -11,6 +11,8 @@
 //! A stored-body Base result that the final model no longer holds reads the
 //! same view.
 
+#![cfg_attr(not(test), deny(clippy::arithmetic_side_effects))]
+
 use cadmpeg_asm::brep::transfer::{transfer_inspection, InspectionGeometry};
 use cadmpeg_asm::brep::{inspect, DecodeOptions, SubtypeSource};
 use cadmpeg_asm::history::materialize_record_refs;
@@ -150,7 +152,7 @@ impl<'c, 'a> StateViews<'c, 'a> {
             Ok(Box::new(state))
         })?;
         Ok(match state {
-            Decoded::Scratch(state) => match admit_view(ctx, &state) {
+            Decoded::Scratch(state) => match admit_view(ctx, &state)? {
                 Ok(()) => StateModel::Model(state),
                 Err(limit) => StateModel::Bounded(StateLimit::Resource(limit)),
             },
@@ -211,9 +213,12 @@ fn keep_view_geometry(state: &mut InspectionGeometry) {
     }
 }
 
-fn admit_view(ctx: &DecodeContext<'_>, evidence: &InspectionGeometry) -> Result<(), ResourceLimit> {
+fn admit_view(
+    ctx: &DecodeContext<'_>,
+    evidence: &InspectionGeometry,
+) -> Result<Result<(), ResourceLimit>, CodecError> {
     let geometry = &evidence.geometry;
-    let names = geometry
+    let mut names = geometry
         .bodies
         .iter()
         .filter_map(|body| body.name.as_deref())
@@ -223,23 +228,44 @@ fn admit_view(ctx: &DecodeContext<'_>, evidence: &InspectionGeometry) -> Result<
                 .iter()
                 .filter_map(|face| face.name.as_deref()),
         );
-    let mut bytes: usize = names.map(str::len).sum();
+    let mut bytes = names
+        .try_fold(0_u64, |total, name| {
+            total.checked_add(u64_from_index(name.len()))
+        })
+        .ok_or_else(|| CodecError::malformed("Inventor history state evidence bytes overflow"))?;
     for attribute in &evidence.attributes {
-        bytes += attribute.name.len() + std::mem::size_of_val(attribute.values.as_slice());
+        bytes = bytes
+            .checked_add(u64_from_index(attribute.name.len()))
+            .and_then(|total| {
+                total.checked_add(u64_from_index(std::mem::size_of_val(
+                    attribute.values.as_slice(),
+                )))
+            })
+            .ok_or_else(|| {
+                CodecError::malformed("Inventor history state evidence bytes overflow")
+            })?;
         for value in attribute.values.iter().flatten() {
-            bytes += match value {
-                AttributeValue::String(text) | AttributeValue::Reference(text) => text.len(),
-                AttributeValue::Vector(values) => std::mem::size_of_val(values.as_slice()),
+            let add: u64 = match value {
+                AttributeValue::String(text) | AttributeValue::Reference(text) => {
+                    u64_from_index(text.len())
+                }
+                AttributeValue::Vector(values) => {
+                    u64_from_index(std::mem::size_of_val(values.as_slice()))
+                }
                 _ => 0,
             };
+            bytes = bytes.checked_add(add).ok_or_else(|| {
+                CodecError::malformed("Inventor history state evidence bytes overflow")
+            })?;
         }
     }
-    let entities = geometry.entity_count() + evidence.attributes.len() + evidence.body_keys.len();
-    ctx.admit_optional(
-        u64_from_index(bytes),
-        u64_from_index(entities),
-        "keep Inventor history state evidence",
-    )
+    let entities = u64_from_index(geometry.entity_count())
+        .checked_add(u64_from_index(evidence.attributes.len()))
+        .and_then(|total| total.checked_add(u64_from_index(evidence.body_keys.len())))
+        .ok_or_else(|| {
+            CodecError::malformed("Inventor history state evidence entity count overflows")
+        })?;
+    Ok(ctx.admit_optional(bytes, entities, "keep Inventor history state evidence"))
 }
 
 pub(crate) enum Decoded<T> {

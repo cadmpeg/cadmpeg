@@ -1,6 +1,8 @@
 // SPDX-License-Identifier: Apache-2.0
 //! Bind body-recipe operands to preceding history bodies.
 
+#![cfg_attr(not(test), deny(clippy::arithmetic_side_effects))]
+
 use super::binding_histories::{
     history_state_indexes, scope_index as build_scope_index, visit_histories_with_topology,
 };
@@ -57,19 +59,27 @@ pub(crate) fn bind_body_recipe_operand_history_candidates(
     let workers = cadmpeg_core::parallelism();
     let jobs: Vec<_> = if workers > 1 && operands.len() >= 32 {
         let hist_slice = histories;
-        let chunk_size = (operands.len() / workers).clamp(8, 64);
-        let chunks = operands.chunks(chunk_size).collect::<Vec<_>>();
+        let chunk_size = operands
+            .len()
+            .checked_div(workers)
+            .map_or(8, |size| size.clamp(8, 64));
+        let chunks: Vec<(usize, &[DesignBodyRecipeOperand])> = operands
+            .iter()
+            .enumerate()
+            .step_by(chunk_size)
+            .map(|(start, _)| start)
+            .zip(operands.chunks(chunk_size))
+            .collect();
         Schedule::at_once(workers)
             .map(chunks.len(), |ci| {
-                let base = ci * chunk_size;
-                chunks[ci]
-                    .iter()
-                    .enumerate()
+                let (base, chunk) = chunks[ci];
+                (base..)
+                    .zip(chunk)
                     .filter(|(_, operand)| !is_finalized(&operand.id))
-                    .filter_map(|(offset, operand)| {
+                    .filter_map(|(position, operand)| {
                         let (history, state, previous) =
                             body_recipe_operand_state_indexes(operand, &scopes_by_key, hist_slice)?;
-                        Some((history, previous, (base + offset, state)))
+                        Some((history, previous, (position, state)))
                     })
                     .collect::<Vec<_>>()
             })

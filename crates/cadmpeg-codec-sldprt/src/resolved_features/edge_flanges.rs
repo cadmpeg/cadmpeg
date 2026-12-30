@@ -4,6 +4,8 @@
 //! block, and the pick points of its one edge record
 //! (`docs/formats/sldprt.md` §2, sheet metal).
 
+#![cfg_attr(not(test), deny(clippy::arithmetic_side_effects))]
+
 use crate::sheet_classes::BEND_CLASS;
 use crate::sheet_classes::EDGE_FLANGE_CLASS;
 use std::collections::HashMap;
@@ -213,11 +215,16 @@ fn form(window: &[u8]) -> Option<Form> {
 }
 
 fn form_at(window: &[u8], at: usize) -> Option<Form> {
-    let angle = View::f64_le_at(window, at + BLOCK_ANGLE_AT)?;
-    let constant = View::f64_le_at(window, at + BLOCK_CONSTANT_AT)?;
-    let length = View::f64_le_at(window, at + BLOCK_LENGTH_AT)?;
-    let radius = View::f64_le_at(window, at + BLOCK_RADIUS_AT)?;
-    let word = |index: usize| View::u32_le_at(window, at + BLOCK_WORDS_AT + index * WORD_BYTES);
+    let angle = View::f64_le_at(window, at.checked_add(BLOCK_ANGLE_AT)?)?;
+    let constant = View::f64_le_at(window, at.checked_add(BLOCK_CONSTANT_AT)?)?;
+    let length = View::f64_le_at(window, at.checked_add(BLOCK_LENGTH_AT)?)?;
+    let radius = View::f64_le_at(window, at.checked_add(BLOCK_RADIUS_AT)?)?;
+    let word = |index: usize| {
+        index
+            .checked_mul(WORD_BYTES)
+            .and_then(|offset| at.checked_add(BLOCK_WORDS_AT)?.checked_add(offset))
+            .and_then(|pos| View::u32_le_at(window, pos))
+    };
     let block = angle > 0.0
         && angle < PI
         && constant.to_bits() == BLOCK_CONSTANT.to_bits()
@@ -266,11 +273,13 @@ fn picks(lane: &FeatureInputLane, begin: usize, window: &[u8]) -> Option<Picks> 
         return None;
     }
     let point = |index: usize| {
-        let at = geometry + POINTS_AT + index * POINT_BYTES;
+        let at = geometry
+            .checked_add(POINTS_AT)?
+            .checked_add(index.checked_mul(POINT_BYTES)?)?;
         let value = [
             View::f64_le_at(window, at)?,
-            View::f64_le_at(window, at + F64_BYTES)?,
-            View::f64_le_at(window, at + 2 * F64_BYTES)?,
+            View::f64_le_at(window, at.checked_add(F64_BYTES)?)?,
+            View::f64_le_at(window, at.checked_add(2 * F64_BYTES)?)?,
         ];
         value
             .iter()

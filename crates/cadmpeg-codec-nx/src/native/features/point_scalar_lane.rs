@@ -1,6 +1,8 @@
 // SPDX-License-Identifier: Apache-2.0
 //! Cross-block point scalar lane with derived physical positions.
 
+#![cfg_attr(not(test), deny(clippy::arithmetic_side_effects))]
+
 use cadmpeg_ir::native::bytes::NativeBytes;
 
 use crate::om::scalar::ShiftedBinary64;
@@ -72,8 +74,7 @@ impl<'de> Deserialize<'de> for PointScalarLaneValues {
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub(super) struct PointScalarPositions {
-    first_source_offset: u64,
-    target_source_offset: u64,
+    offsets: [u64; 6],
 }
 
 impl PointScalarPositions {
@@ -84,20 +85,22 @@ impl PointScalarPositions {
         target_source_offset
             .checked_add(64)
             .ok_or("source_offsets: target span overflow")?;
-        Ok(Self {
-            first_source_offset,
-            target_source_offset,
-        })
+        let mut offsets = [first_source_offset; 6];
+        for (slot, offset) in offsets.iter_mut().enumerate().skip(1) {
+            let step = cadmpeg_core::decode::u64_from_index(slot)
+                .checked_sub(1)
+                .and_then(|delta| delta.checked_mul(8))
+                .and_then(|bytes| bytes.checked_add(5))
+                .ok_or("source_offsets: target span overflow")?;
+            *offset = target_source_offset
+                .checked_add(step)
+                .ok_or("source_offsets: target span overflow")?;
+        }
+        Ok(Self { offsets })
     }
 
     fn source_offsets(self) -> [u64; 6] {
-        std::array::from_fn(|slot| {
-            if slot == 0 {
-                self.first_source_offset
-            } else {
-                self.target_source_offset + 5 + (cadmpeg_core::decode::u64_from_index(slot) - 1) * 8
-            }
-        })
+        self.offsets
     }
 }
 

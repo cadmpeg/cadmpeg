@@ -4,6 +4,8 @@
 //! decode/transfer paths: knot expansion and pole counting, degree-5 jet to
 //! B-spline conversion, and circular interval canonicalization.
 
+#![cfg_attr(not(test), deny(clippy::arithmetic_side_effects))]
+
 use cadmpeg_ir::eval;
 use cadmpeg_ir::eval::admission::EvaluationAdmission;
 use cadmpeg_ir::eval::edge_range::{self, within_domain};
@@ -105,6 +107,10 @@ impl LaneRefusals {
         Self::default()
     }
 
+    pub(crate) fn has_given_up_at(&self, kind: &'static str, offset: usize) -> bool {
+        self.charged.contains(&(kind, offset))
+    }
+
     pub(crate) fn take_notes(&mut self) -> Vec<cadmpeg_ir::report::loss::LossNote> {
         self.refused = 0;
         let mut notes = std::mem::take(&mut self.notes);
@@ -144,7 +150,9 @@ impl LaneRefusals {
             .extend_from_slice(&read.unbound_offset_supports);
         self.ambiguous_offset_supports
             .extend_from_slice(&read.ambiguous_offset_supports);
-        self.refused += read.refused;
+        if let Some(next) = self.refused.checked_add(read.refused) {
+            self.refused = next;
+        }
         for frame in &read.given_up {
             if self.charged.insert((frame.kind, frame.offset)) {
                 self.given_up.push(frame.clone());
@@ -153,10 +161,14 @@ impl LaneRefusals {
     }
 
     pub(crate) fn note_count(&self) -> usize {
-        self.notes.len()
-            + self.refused
-            + usize::from(!self.unbound_offset_supports.is_empty())
-            + usize::from(!self.ambiguous_offset_supports.is_empty())
+        [
+            self.notes.len(),
+            self.refused,
+            usize::from(!self.unbound_offset_supports.is_empty()),
+            usize::from(!self.ambiguous_offset_supports.is_empty()),
+        ]
+        .into_iter()
+        .sum()
     }
 
     pub(crate) fn take_given_up(
@@ -197,7 +209,9 @@ impl LaneRefusals {
         cause: cadmpeg_ir::unknown::part::Cause,
         why: cadmpeg_ir::report::loss::LossNote,
     ) {
-        self.refused += 1;
+        if let Some(next) = self.refused.checked_add(1) {
+            self.refused = next;
+        }
         if self.charged.insert((frame.kind, frame.offset)) {
             self.given_up.push(RefusedFrame {
                 kind: frame.kind,
@@ -479,9 +493,11 @@ impl LaneRefusals {
             } else {
                 CatiaLossCode::GeometryNurbsInteriorMultiplicityInferred
             };
+            let interior = degree
+                .checked_sub(2)
+                .map_or_else(|| "unknown".to_owned(), |value| value.to_string());
             self.notes.push(code.note(format!(
-                "NURBS surface at offset {source} expands a degree-{degree} multi-span axis with interior multiplicity {}.",
-                degree - 2
+                "NURBS surface at offset {source} expands a degree-{degree} multi-span axis with interior multiplicity {interior}."
             )));
         }
     }
@@ -1071,7 +1087,11 @@ fn grid_rows<T>(values: Vec<T>, row_len: usize) -> Result<Vec<Vec<T>>, cadmpeg_c
             "CATIA NURBS pole grid is ragged",
         ));
     }
-    let mut rows = Vec::with_capacity(values.len() / row_len);
+    let capacity = values
+        .len()
+        .checked_div(row_len)
+        .ok_or_else(|| cadmpeg_core::CodecError::malformed("CATIA NURBS pole grid is ragged"))?;
+    let mut rows = Vec::with_capacity(capacity);
     let mut iter = values.into_iter();
     while iter.len() > 0 {
         rows.push(iter.by_ref().take(row_len).collect());
@@ -1126,7 +1146,7 @@ pub(crate) fn clamped_uniform_knots(
 ) -> Vec<f64> {
     let mut knots = Vec::new();
     for (index, &at) in breaks.iter().enumerate() {
-        let end = index == 0 || index + 1 == breaks.len();
+        let end = index == 0 || index.checked_add(1) == Some(breaks.len());
         knots.extend(std::iter::repeat_n(
             at,
             if end {
@@ -1248,7 +1268,13 @@ pub(crate) fn reverse_curve_geometry(
             let sweep = range[1] - range[0];
             let tangent = axis.cross(reference);
             let end = range[1];
-            let reference = reference.scale(end.cos()) + tangent.scale(end.sin());
+            let rotated_x = reference.scale(end.cos());
+            let rotated_y = tangent.scale(end.sin());
+            let reference = cadmpeg_ir::math::Vector3::new(
+                rotated_x.x + rotated_y.x,
+                rotated_x.y + rotated_y.y,
+                rotated_x.z + rotated_y.z,
+            );
             let frame = UnitVector3::new(reference).and_then(|reference| {
                 OrthonormalFrame3::from_units(circle_curve.frame().axis().reversed(), reference)
             });
@@ -1450,8 +1476,20 @@ pub(crate) fn reverse_procedural_definition(
         {
             return None;
         }
-        let major_at_end = major.scale(angle_sum.cos()) + minor.scale(angle_sum.sin());
-        let minor_at_end = major.scale(angle_sum.sin()) - minor.scale(angle_sum.cos());
+        let major_cos = major.scale(angle_sum.cos());
+        let minor_sin = minor.scale(angle_sum.sin());
+        let major_sin = major.scale(angle_sum.sin());
+        let minor_cos = minor.scale(angle_sum.cos());
+        let major_at_end = cadmpeg_ir::math::Vector3::new(
+            major_cos.x + minor_sin.x,
+            major_cos.y + minor_sin.y,
+            major_cos.z + minor_sin.z,
+        );
+        let minor_at_end = cadmpeg_ir::math::Vector3::new(
+            major_sin.x - minor_cos.x,
+            major_sin.y - minor_cos.y,
+            major_sin.z - minor_cos.z,
+        );
         let major = major_at_end.scale(radial_scale_at_sum);
         let minor = minor_at_end.scale(radial_scale_at_sum);
         let center = center.translated(pitch.get(), sum_revolutions);
@@ -1527,17 +1565,19 @@ pub(crate) fn quintic_jet_bspline<const N: usize>(
     let mut full_knots = Vec::new();
 
     full_knots.extend([knots[0]; 6]);
-    for index in 0..knots.len() - 1 {
-        let h = knots[index + 1] - knots[index];
+    let last_span = knots.len().checked_sub(1)?;
+    for index in 0..last_span {
+        let next = index.checked_add(1)?;
+        let h = knots[next] - knots[index];
         if !h.is_finite() || h <= 0.0 {
             return None;
         }
         let p0 = points[index];
-        let p1 = points[index + 1];
+        let p1 = points[next];
         let d0 = first[index];
-        let d1 = first[index + 1];
+        let d1 = first[next];
         let dd0 = second[index];
-        let dd1 = second[index + 1];
+        let dd1 = second[next];
         // Scale derivatives before squaring the span. In particular, h*h
         // can overflow while h*h*dd is finite, including when dd is zero.
         let tangent = |derivative: f64| {
@@ -1568,7 +1608,7 @@ pub(crate) fn quintic_jet_bspline<const N: usize>(
             std::array::from_fn(|axis| p1[axis] - tangent(d1[axis])),
             p1,
         ]);
-        full_knots.extend([knots[index + 1]; 6]);
+        full_knots.extend([knots[next]; 6]);
     }
     if !full_knots.iter().copied().all(f64::is_finite) {
         return None;
@@ -1650,13 +1690,15 @@ pub(crate) fn exact_isocurve(
     [uv0, uv1]: [[f64; 2]; 2],
     range: [f64; 2],
 ) -> Option<NurbsCurve> {
-    let constant = |axis: usize| uv0[axis] == uv1[axis] && uv0[1 - axis] != uv1[1 - axis];
-    let (axis, fixed) = match (constant(0), constant(1)) {
-        (true, _) => (SurfaceParameterAxis::U, 0),
-        (_, true) => (SurfaceParameterAxis::V, 1),
+    let (axis, fixed, other) = match (
+        uv0[0] == uv1[0] && uv0[1] != uv1[1],
+        uv0[1] == uv1[1] && uv0[0] != uv1[0],
+    ) {
+        (true, _) => (SurfaceParameterAxis::U, 0_usize, 1_usize),
+        (_, true) => (SurfaceParameterAxis::V, 1_usize, 0_usize),
         _ => return None,
     };
-    let (at, start, end) = (uv0[fixed], uv0[1 - fixed], uv1[1 - fixed]);
+    let (at, start, end) = (uv0[fixed], uv0[other], uv1[other]);
     let (degree, knots, count) = match axis {
         SurfaceParameterAxis::U => (surface.u_degree(), surface.u_knots(), surface.u_count()),
         SurfaceParameterAxis::V => (surface.v_degree(), surface.v_knots(), surface.v_count()),

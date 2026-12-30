@@ -2,6 +2,8 @@
 //! Operands of compact features (§7.3.3): the records that a feature's named
 //! fields select, and the values that those records store.
 
+#![cfg_attr(not(test), deny(clippy::arithmetic_side_effects))]
+
 use std::cell::Cell;
 use std::collections::{BTreeMap, BTreeSet, HashMap};
 
@@ -568,6 +570,15 @@ impl<'r, 'a> Reader<'r, 'a> {
                 self.open.external.insert(target.native_ref.clone());
             } else if let Some(selected) = self.names.pick(target.entity_id, entity_id)? {
                 target.selected = Some(Box::new(selected));
+            }
+        }
+        if let Some(crate::operation::shape::Shape::Transform {
+            motion: crate::operation::shape::Motion::Translate { direction, .. },
+            ..
+        }) = operands.shape.as_ref().and_then(|s| s.shape.as_ref())
+        {
+            if !self.settled_direction(direction) {
+                self.open.senses.push(record.object.id.clone());
             }
         }
         if let Some(sketch) = self.withheld(record, class)? {

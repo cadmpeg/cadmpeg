@@ -1,6 +1,8 @@
 // SPDX-License-Identifier: Apache-2.0
 //! The edges and faces a record stores.
 
+#![cfg_attr(not(test), deny(clippy::arithmetic_side_effects))]
+
 use std::collections::HashMap;
 use std::ops::Range;
 
@@ -261,27 +263,11 @@ impl Read<'_> {
         base: &records::Feature,
     ) -> Option<(&WalkedSelection, Vec<(u32, &str)>)> {
         let exact = self.objects.witnessed.exact_profiles;
-        let own = |marker: &&records::SketchInputEntity| {
-            marker.feature_ref.as_deref() == Some(base.id.as_str())
-        };
         let selection = |lane: &FeatureInputLane| exact.selection(&lane.id, &record.name);
-        let holds =
-            |lane: &FeatureInputLane| lane.sketch_entities.iter().any(|marker| own(&marker));
         let lane = self
-            .lane(|lane| holds(lane) && selection(lane).is_some())
+            .lane(|lane| holds_sketch(lane, &base.id) && selection(lane).is_some())
             .or_else(|| self.lane(|lane| selection(lane).is_some()))?;
-        let curves = lane
-            .sketch_entities
-            .iter()
-            .filter(own)
-            .filter_map(|marker| {
-                let identifier = crate::resolved_features::sketch_lists::chain_identifier(
-                    &lane.native_payload,
-                    marker.offset(),
-                )?;
-                Some((identifier, marker.id()))
-            });
-        Some((selection(lane)?, curves.collect()))
+        Some((selection(lane)?, owned_curves(lane, self.lanes, &base.id)))
     }
 
     /// The guide curves of the loft `record`, each where it is one contour of a
@@ -402,6 +388,14 @@ impl Read<'_> {
         self.exact_in_span(record, |exact, lane, _| {
             exact.mesh_source(lane, record.source_value()?)
         })
+    }
+
+    /// The parts that the object of the structural member `record` holds.
+    pub(in crate::design_v11) fn member_parts(
+        &self,
+        record: &records::Feature,
+    ) -> &[(usize, crate::carchive::reader::MemberPart)] {
+        self.listed(record, ExactProfiles::member_parts)
     }
 
     pub(in crate::design_v11) fn combine_word(&self, record: &records::Feature) -> Option<u32> {
@@ -1031,16 +1025,21 @@ fn post_stop_plane_face_markers(
             continue;
         };
         if h < start
-            || payload.get(h..h + 8) != Some(&[1, 0, 0, 0, 0, 0, 0, 0])
+            || h.checked_add(8).and_then(|end_h| payload.get(h..end_h))
+                != Some(&[1, 0, 0, 0, 0, 0, 0, 0])
             || component_vector_at(payload, marker).is_none()
         {
             continue;
         }
-        let inline_face_ref = h >= start + INLINE_FACE_REF.len()
-            && &payload[h - INLINE_FACE_REF.len()..h] == INLINE_FACE_REF;
-        let tag_before = (h >= start + 2)
-            .then(|| cadmpeg_core::decode::View::u16_le_at(payload, h - 2))
-            .flatten()
+        let inline_face_ref = h
+            .checked_sub(INLINE_FACE_REF.len())
+            .filter(|&from| from >= start)
+            .and_then(|from| payload.get(from..h))
+            == Some(INLINE_FACE_REF);
+        let tag_before = h
+            .checked_sub(2)
+            .filter(|&at| at >= start)
+            .and_then(|at| cadmpeg_core::decode::View::u16_le_at(payload, at))
             .filter(|&tag| is_class_token(tag));
         if !inline_face_ref && tag_before.is_none() {
             continue;
@@ -1077,22 +1076,25 @@ fn post_stop_plane_face_markers(
         } else {
             h.checked_sub(2).unwrap_or(h)
         };
-        let compface_in_refplane = body_before_tag >= start + 24 && {
+        let has_room_24 = start
+            .checked_add(24)
+            .is_some_and(|min| body_before_tag >= min);
+        let compface_in_refplane = has_room_24 && {
             let win_start = body_before_tag
                 .checked_sub(96)
                 .map_or(start, |w| w.max(start));
-            let window = &payload[win_start..body_before_tag];
+            let window = payload.get(win_start..body_before_tag).unwrap_or_default();
             window.ends_with(&[0; 16])
                 && window
                     .windows(REFPLN_TRAILER.len())
                     .any(|w| w == REFPLN_TRAILER)
                 && window.windows(4).any(|w| w == [2, 0, 0, 0])
         };
-        let trailer_in_planetrailer = body_before_tag >= start + 24 && {
+        let trailer_in_planetrailer = has_room_24 && {
             let win_start = body_before_tag
                 .checked_sub(72)
                 .map_or(start, |w| w.max(start));
-            let window = &payload[win_start..body_before_tag];
+            let window = payload.get(win_start..body_before_tag).unwrap_or_default();
             window.ends_with(&[0; 16]) && window.windows(12).any(|w| w == [0xff; 12])
         };
         if has_known_plane_context || compface_in_refplane || trailer_in_planetrailer {
@@ -1154,10 +1156,64 @@ fn chain_curves<'l>(
         .collect()
 }
 
+/// Whether the sketch feature `owner` owns a marker of `lane`.
+fn holds_sketch(lane: &FeatureInputLane, owner: &str) -> bool {
+    let mut markers = lane.sketch_entities.iter();
+    markers.any(|marker| marker.feature_ref.as_deref() == Some(owner))
+}
+
+/// The chain identifier and the record of each curve of the sketch feature `owner`. Where the
+/// stream of `lane` names a sketch object that another one of `lanes` holds, the curves stand
+/// there.
+fn owned_curves<'a>(
+    lane: &'a FeatureInputLane,
+    lanes: &'a [FeatureInputLane],
+    owner: &str,
+) -> Vec<(u32, &'a str)> {
+    let lanes = if holds_sketch(lane, owner) {
+        std::slice::from_ref(lane)
+    } else {
+        lanes
+    };
+    let curves = lanes.iter().flat_map(|lane| {
+        let owned = lane.sketch_entities.iter();
+        let owned = owned.filter(|marker| marker.feature_ref.as_deref() == Some(owner));
+        owned.filter_map(|marker| {
+            let payload = &lane.native_payload;
+            let offset = marker.offset();
+            let identifier =
+                crate::resolved_features::sketch_lists::chain_identifier(payload, offset)?;
+            Some((identifier, marker.id()))
+        })
+    });
+    curves.collect()
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
     use cadmpeg_test_support::bytes::push_fields;
+
+    /// `docs/formats/sldprt.md`, "Sketch objects": a profile feature can name a sketch object that
+    /// stands in the `Config-N` stream.
+    #[test]
+    fn the_curves_of_a_sketch_in_another_stream_keep_their_identifiers() {
+        use crate::records::SketchInputKind;
+        use crate::test_support::records::feature_lane;
+        use crate::test_support::sketch_records::{framed_line_sketch, lane_marker};
+
+        let points = [[0.0, 0.0], [0.01, 0.0], [0.0, 0.01]];
+        let (mut payload, _, lines) = framed_line_sketch(&points, &[(0, 1, 4), (1, 2, 4)]);
+        let line = usize::try_from(lines[1]).unwrap();
+        payload[line - 8..line - 4].copy_from_slice(&24_u32.to_le_bytes());
+        let mut holder = feature_lane("config", payload);
+        let kind = SketchInputKind::LineOrCircle;
+        holder.sketch_entities = vec![lane_marker("line", "sketch", 0, lines[1], kind, None)];
+        let lanes = [feature_lane("resolved", Vec::new()), holder];
+        assert_eq!(owned_curves(&lanes[0], &lanes, "sketch"), [(24, "line")]);
+        assert_eq!(owned_curves(&lanes[1], &lanes, "sketch"), [(24, "line")]);
+        assert_eq!(owned_curves(&lanes[0], &lanes, "other"), []);
+    }
 
     #[test]
     fn a_sketch_plane_face_of_more_than_64_cells_is_marked() {

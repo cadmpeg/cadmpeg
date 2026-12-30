@@ -271,7 +271,7 @@ fn an_object_listed_twice_keeps_the_name_of_its_first_entry() {
 #[test]
 fn an_unknown_collection_form_reads_as_form_three_with_an_assumption() {
     let result = decode(assembly_document_with_names(
-        2,
+        4,
         &[(20, Some(b"a.par:1"))],
         &[OccurrenceSpec::at_identity(20, SITE)],
         &[site()],
@@ -335,6 +335,44 @@ fn structure_list_states_shown_hidden_and_suppressed() {
     assert_eq!(second.suppressed, Some(true));
     assert_eq!(second.visible, None);
     assert_eq!(count(&result, "assembly.visibility-unread"), 0);
+}
+
+#[test]
+fn structure_entries_with_a_word_and_a_placement_read() {
+    let mut node = structure_node(
+        20,
+        Some(7),
+        &[
+            structure_entry(SHOWN | 0x8_0000, 7, Some(7)),
+            structure_entry(SHOWN | 0x8000, 8, Some(7)),
+        ],
+    );
+    node[..4].copy_from_slice(&0x8000_0002_u32.to_le_bytes());
+    let entry = structure_entry(SHOWN | 0x8_8000, 22, Some(7));
+    let result = pair(Some(structure_items(&[node, entry.clone()])));
+    let [first, second] = occurrences(&result) else {
+        panic!("two occurrences")
+    };
+    assert_eq!(
+        (first.suppressed, first.visible),
+        (Some(false), Some(false))
+    );
+    assert_eq!(
+        (second.suppressed, second.visible),
+        (Some(false), Some(true))
+    );
+    assert_eq!(count(&result, "assembly.visibility-unread"), 0);
+
+    let mut other = entry;
+    other[24..28].copy_from_slice(&9_u32.to_le_bytes());
+    let result = pair(Some(structure_items(&[
+        structure_node(20, None, &[]),
+        other,
+    ])));
+    for occurrence in occurrences(&result) {
+        assert_eq!(occurrence.suppressed, None);
+    }
+    assert_eq!(count(&result, "assembly.visibility-unread"), 1);
 }
 
 #[test]

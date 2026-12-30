@@ -818,11 +818,10 @@ pub(in crate::validate) fn check_child_list_reciprocity(
 }
 
 fn reciprocity_error(findings: &mut Vec<Finding>, owner: &str, kind: &str, child: &str) {
-    record_finding(
+    crate::validate::record_error(
         findings,
         Check::ReferentialIntegrity,
-        Severity::Error,
-        Some(owner),
+        owner,
         cadmpeg_ir::rule!(
             "topology.lists-parent-another-record",
             "lists {kind} `{child}`, whose parent is another record"
@@ -831,11 +830,10 @@ fn reciprocity_error(findings: &mut Vec<Finding>, owner: &str, kind: &str, child
 }
 
 fn unlisted_error(findings: &mut Vec<Finding>, child: &str, kind: &str, parent: &str) {
-    record_finding(
+    crate::validate::record_error(
         findings,
         Check::ReferentialIntegrity,
-        Severity::Error,
-        Some(child),
+        child,
         cadmpeg_ir::rule!(
             "topology.not-listed",
             "is not listed by its {kind} `{parent}`"

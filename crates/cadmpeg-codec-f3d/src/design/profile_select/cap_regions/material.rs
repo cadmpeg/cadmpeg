@@ -21,7 +21,10 @@
 //! does not decide each such region, the rings pick the ones around which they
 //! run.
 
+#![cfg_attr(not(test), deny(clippy::arithmetic_side_effects))]
+
 use std::collections::HashMap;
+use std::sync::Arc;
 
 use cadmpeg_core::CodecError;
 use cadmpeg_f3d_native::history_records::fast_map::{FastMap, FastSet};
@@ -43,7 +46,7 @@ use super::{
 };
 use crate::design::extrude_travel::{ExtrudeTravel, TravelEnd, TravelSides};
 use crate::design::geometry::ProfileGeometryWork;
-use crate::design::profile_select::ring_names::{Named, NamedSides, RingNames};
+use crate::design::profile_select::ring_names::{Claim, Named, NamedSides, RingNames};
 use crate::design::profile_select::transition_check::OutlineEdits;
 use crate::design::profile_select::{ResolvedProfileSelection, ScopedExtrudeProfileResolution};
 use crate::design::profiles::PlanarProfileRef;
@@ -51,6 +54,7 @@ use crate::design::sketches::{Sketch, SketchEntity};
 use cadmpeg_f3d_native::history_records::body_index::CompleteBodyIndex;
 
 mod half_cylinder;
+pub(in crate::design::profile_select) mod ring_areas;
 
 use half_cylinder::{Cylinder, Edge, HalfCylinder};
 
@@ -620,7 +624,9 @@ impl Solids {
                     Meets::Beside => {}
                 }
             }
-            if heights.len() % 2 != 0 || heights.iter().any(|height| !height.is_finite()) {
+            if heights.len() & 1_usize != 0_usize
+                || heights.iter().any(|height| !height.is_finite())
+            {
                 return None;
             }
             heights.sort_by(f64::total_cmp);
@@ -636,13 +642,13 @@ fn changed_bodies(
 ) -> Option<FastSet<i64>> {
     let index = CompleteBodyIndex::new(topology);
     let mut bodies = FastSet::default();
-    let mut owned = 0;
+    let mut owned = 0_usize;
     for body in &topology.bodies {
         let faces = index.sole_owner_body_faces(*body)?;
         let count = faces.iter().filter(|face| changed.contains(*face)).count();
-        if count > 0 {
+        if count > 0_usize {
             bodies.insert(*body);
-            owned += count;
+            owned = owned.checked_add(count)?;
         }
     }
     (owned == changed.len()).then_some(bodies)
@@ -760,6 +766,28 @@ struct Change {
 }
 
 impl Change {
+    /// The change between the state `previous` and the state `state` of an
+    /// Extrude, and the topology before it.
+    fn of_step(
+        frame: &PlaneFrame,
+        resolution: ScopedExtrudeProfileResolution<'_>,
+        (state, previous): (i64, i64),
+        travel: &ExtrudeTravel,
+    ) -> Option<(Self, Arc<AsmHistoricalTopology>)> {
+        let adds = match travel.operation {
+            DesignExtrudeOperation::Cut => false,
+            DesignExtrudeOperation::Join | DesignExtrudeOperation::NewBody => true,
+            DesignExtrudeOperation::Intersect => return None,
+        };
+        let histories = resolution.histories;
+        let (before, after) = unique_state_pair_with_envelopes(histories, previous, state)?;
+        let step = Step::of(histories, (state, previous))?;
+        let delta = &step.transition.topology;
+        let tolerance = resolution.linear_tolerance;
+        let change = Self::of(frame, [&before, &after], delta, adds, tolerance)?;
+        Some((change, before))
+    }
+
     fn of(
         frame: &PlaneFrame,
         [before, after]: [&AsmHistoricalTopology; 2],
@@ -811,7 +839,7 @@ impl Change {
                         Reading::Wall(_) => {}
                     }
                 }
-                solids.faces += covers.len();
+                solids.faces = solids.faces.checked_add(covers.len())?;
                 solids.bodies.push(covers);
             }
             Some(solids)
@@ -906,7 +934,7 @@ impl Change {
                 }
             }
         }
-        if ends.len() % 2 != 0 || ends.iter().any(|end| !end.height.is_finite()) {
+        if ends.len() & 1_usize != 0_usize || ends.iter().any(|end| !end.height.is_finite()) {
             return Ok(None);
         }
         ends.sort_by(|a, b| a.height.total_cmp(&b.height));
@@ -1551,7 +1579,10 @@ fn picked(
 ) -> Option<(Vec<Picked>, Vec<usize>)> {
     let sides = outlines.iter().flat_map(|outline| &outline.sides);
     let uses = cadmpeg_core::decode::unique_index(sides.map(|side| (side.key, ())));
-    let points = uses.len().checked_mul(3)?.checked_add(sampled.len())?;
+    let points = uses
+        .len()
+        .checked_mul(3_usize)?
+        .checked_add(sampled.len())?;
     let faces = change.before.faces.checked_add(change.after.faces)?;
     if points.checked_mul(faces)? > MAX_COLUMN_FACES {
         return None;
@@ -1651,6 +1682,9 @@ fn holds_corners(
 enum Idle {
     /// They pick none of them.
     RuledOut,
+    /// They pick none of them, when an edit took each curve that they name on
+    /// these regions alone off its ring.
+    Claimed,
     /// They pick the regions around which they run.
     BySides,
 }
@@ -1663,19 +1697,19 @@ impl Idle {
         selected: &[Picked],
         resolution: ScopedExtrudeProfileResolution<'_>,
     ) -> Self {
-        let claimed = || {
-            let picked = selected.iter().map(|picked| picked.region);
-            names.claim(
-                &curves_around(sampled, idle.iter().copied()),
-                &curves_around(sampled, picked),
-                resolution,
-            )
-        };
-        let tolerance = resolution.linear_tolerance;
-        if rules_out(names, outlines, idle, selected, tolerance) && !claimed() {
-            Self::RuledOut
-        } else {
-            Self::BySides
+        if !rules_out(names, outlines, idle, selected, resolution.linear_tolerance) {
+            return Self::BySides;
+        }
+        let picked = selected.iter().map(|picked| picked.region);
+        let claim = names.claim(
+            &curves_around(sampled, idle.iter().copied()),
+            &curves_around(sampled, picked),
+            resolution,
+        );
+        match claim {
+            Claim::None => Self::RuledOut,
+            Claim::Outline => Self::Claimed,
+            Claim::Inner => Self::BySides,
         }
     }
 }
@@ -1822,6 +1856,9 @@ pub(in crate::design::profile_select) struct ChangedRegions {
     pub(in crate::design::profile_select) ruled_out: usize,
     /// How many regions without work for the step the stored rings run around.
     pub(in crate::design::profile_select) taken: usize,
+    /// Whether a curve of a stored outline lies on a region that is ruled out and
+    /// on no picked one. The profile holds only if an edit took it off its ring.
+    pub(in crate::design::profile_select) is_claimed: bool,
     /// How the outline differs from the stored rings.
     pub(in crate::design::profile_select) edits: OutlineEdits,
 }
@@ -1836,26 +1873,14 @@ impl ChangedRegions {
 pub(in crate::design::profile_select) fn changed_regions(
     sketch: &Sketch,
     resolution: ScopedExtrudeProfileResolution<'_>,
-    (state, previous): (i64, i64),
+    states: (i64, i64),
     travel: &ExtrudeTravel,
     names: Option<&RingNames>,
 ) -> Result<Option<ChangedRegions>, CodecError> {
-    let adds = match travel.operation {
-        DesignExtrudeOperation::Cut => false,
-        DesignExtrudeOperation::Join | DesignExtrudeOperation::NewBody => true,
-        DesignExtrudeOperation::Intersect => return Ok(None),
-    };
     let tolerance = resolution.linear_tolerance;
     let work = resolution.profile_work;
-    let (Some((before, after)), Some(step)) = (
-        unique_state_pair_with_envelopes(resolution.histories, previous, state),
-        Step::of(resolution.histories, (state, previous)),
-    ) else {
-        return Ok(None);
-    };
     let frame = PlaneFrame::of_sketch(sketch);
-    let delta = &step.transition.topology;
-    let Some(change) = Change::of(&frame, [&before, &after], delta, adds, tolerance) else {
+    let Some((change, before)) = Change::of_step(&frame, resolution, states, travel) else {
         return Ok(None);
     };
     let Some(regions) =
@@ -1874,20 +1899,23 @@ pub(in crate::design::profile_select) fn changed_regions(
     };
     let mut selected = shown.iter().map(|picked| picked.region).collect::<Vec<_>>();
     let mut taken = 0;
+    let mut is_claimed = false;
     if !idle.is_empty() {
         let Some(names) = names else {
             return Ok(None);
         };
-        if Idle::of(names, read, &idle, &shown, resolution) == Idle::BySides {
-            let around = names
-                .sides(resolution)
-                .and_then(|sides| {
-                    picked_by_sides((names, &sides), &outlines, &idle, &selected, tolerance)
-                })
-                .filter(|around| !around.is_empty());
+        let decided = Idle::of(names, read, &idle, &shown, resolution);
+        if decided != Idle::RuledOut {
+            let around = names.sides(resolution).and_then(|sides| {
+                picked_by_sides((names, &sides), &outlines, &idle, &selected, tolerance)
+            });
             let Some(around) = around else {
                 return Ok(None);
             };
+            is_claimed = around.is_empty();
+            if is_claimed && decided != Idle::Claimed {
+                return Ok(None);
+            }
             taken = around.len();
             selected.extend(around);
             selected.sort_unstable();
@@ -1911,12 +1939,16 @@ pub(in crate::design::profile_select) fn changed_regions(
     else {
         return Ok(None);
     };
+    let Some(ruled_out) = idle.len().checked_sub(taken) else {
+        return Ok(None);
+    };
     Ok(PlanarProfileRef::sketch_regions(sketch.id.clone(), regions)
         .ok()
         .map(|profile| ChangedRegions {
             profile,
-            ruled_out: idle.len() - taken,
+            ruled_out,
             taken,
+            is_claimed,
             edits: OutlineEdits::default(),
         }))
 }

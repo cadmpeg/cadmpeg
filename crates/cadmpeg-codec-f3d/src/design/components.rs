@@ -1,6 +1,8 @@
 // SPDX-License-Identifier: Apache-2.0
 //! Project exact local component operations into neutral product structure.
 
+#![cfg_attr(not(test), deny(clippy::arithmetic_side_effects))]
+
 pub(crate) mod owners;
 pub(crate) mod paths;
 pub(crate) mod placed;
@@ -452,8 +454,14 @@ const EPS_PATH_POSE_LOCAL_REL: f64 = 1.0e-6;
 const MAX_PATH_ASSIGNMENT_STEPS: usize = 100_000;
 
 enum PathJob<'p> {
-    Single([[f64; 4]; 4], Vec<&'p DesignComponentPath>),
+    Single(usize, [[f64; 4]; 4], Vec<&'p DesignComponentPath>),
     Group(usize),
+}
+
+#[derive(Clone, Copy, PartialEq, Eq, PartialOrd, Ord)]
+enum JobOrder {
+    Single(usize),
+    Group(std::cmp::Reverse<usize>),
 }
 
 type LocalChoice = (usize, cadmpeg_ir::transform::Transform);
@@ -475,7 +483,10 @@ impl AssignmentSearch<'_> {
             return;
         }
         for &(ordinal, pose) in &self.options[self.order[depth]] {
-            self.steps += 1;
+            let Some(steps) = self.steps.checked_add(1_usize) else {
+                return;
+            };
+            self.steps = steps;
             if self.steps > MAX_PATH_ASSIGNMENT_STEPS || self.found.len() > 1 {
                 return;
             }
@@ -646,7 +657,9 @@ impl<'a> Projector<'a> {
         }
         occurrence.transform = Some(pose);
         self.current_poses.insert(&carrier.id);
-        self.operation_current_poses += 1;
+        if let Some(next) = self.operation_current_poses.checked_add(1_usize) {
+            self.operation_current_poses = next;
+        }
     }
 
     fn place(
@@ -1051,17 +1064,22 @@ impl<'a> Projector<'a> {
                         continue;
                     }
                     reached.insert(carrier.id.as_str());
-                    if depth >= self.sources.limits.max_recursion_depth
+                    let next_depth = if depth >= self.sources.limits.max_recursion_depth
                         || cadmpeg_core::decode::u64_from_index(self.occurrences.len())
                             >= self.sources.limits.max_entities
                     {
+                        None
+                    } else {
+                        depth.checked_add(1_u64)
+                    };
+                    let Some(next_depth) = next_depth else {
                         limited.insert(target.root_entity);
                         self.unplaced
                             .entry(Unplaced::ExpansionLimit)
                             .or_default()
                             .push(&carrier.id);
                         continue;
-                    }
+                    };
                     let id = if nested {
                         cadmpeg_f3d_native::ids::nested_occurrence_id(&parent, &native_id)
                     } else {
@@ -1093,7 +1111,7 @@ impl<'a> Projector<'a> {
                             .insert(id.as_str().to_owned(), (occurrence, Some(carrier)));
                     }
                     reached.insert(carrier.id.as_str());
-                    stack.push((id, target.root_entity, depth + 1));
+                    stack.push((id, target.root_entity, next_depth));
                 }
             }
             let mut pending = limited.iter().copied().collect::<Vec<_>>();
@@ -1340,8 +1358,8 @@ impl<'a> Projector<'a> {
             if agree {
                 jobs.push((
                     instances[ordinal].ancestors.len(),
-                    ordinal,
-                    PathJob::Single(first, paths),
+                    JobOrder::Single(ordinal),
+                    PathJob::Single(ordinal, first, paths),
                 ));
             } else {
                 self.path_poses.disagreeing.push(&instances[ordinal].key);
@@ -1368,13 +1386,17 @@ impl<'a> Projector<'a> {
                 .map(|ordinal| instances[*ordinal].ancestors.len())
                 .max()
                 .unwrap_or_default();
-            jobs.push((depth, usize::MAX - index, PathJob::Group(index)));
+            jobs.push((
+                depth,
+                JobOrder::Group(std::cmp::Reverse(index)),
+                PathJob::Group(index),
+            ));
         }
         let groups = groups.into_values().collect::<Vec<_>>();
-        jobs.sort_by_key(|(depth, ordinal, _)| (*depth, *ordinal));
-        for (_, ordinal, job) in jobs {
+        jobs.sort_by_key(|(depth, order, _)| (*depth, *order));
+        for (_, _, job) in jobs {
             match job {
-                PathJob::Single(rows, paths) => {
+                PathJob::Single(ordinal, rows, paths) => {
                     let key = instances[ordinal].key.as_str();
                     if let Some(local) = self.path_local_pose(key, rows) {
                         self.set_path_pose(key, local);
@@ -1417,7 +1439,14 @@ impl<'a> Projector<'a> {
         };
         let stored = occurrence.transform.unwrap_or_default();
         if !local.agrees_with(stored, EPS_PATH_POSE_SHIFT_MM, EPS_PATH_POSE_LINEAR) {
-            let shift = (local.translation().get() - stored.translation().get()).norm();
+            let local_t = local.translation().get();
+            let stored_t = stored.translation().get();
+            let shift = cadmpeg_ir::math::Vector3::new(
+                local_t.x - stored_t.x,
+                local_t.y - stored_t.y,
+                local_t.z - stored_t.z,
+            )
+            .norm();
             self.path_poses.changed.push(key);
             self.path_poses.largest_shift_mm = self.path_poses.largest_shift_mm.max(shift);
         }
@@ -1476,8 +1505,16 @@ impl<'a> Projector<'a> {
                 for (path, _) in carriers {
                     self.path_poses.inferred_carriers.push(&path.id);
                 }
-                self.path_poses.inferred_instances += assignment.len();
-                self.path_poses.inferred_groups += 1;
+                if let Some(next) = self
+                    .path_poses
+                    .inferred_instances
+                    .checked_add(assignment.len())
+                {
+                    self.path_poses.inferred_instances = next;
+                }
+                if let Some(next) = self.path_poses.inferred_groups.checked_add(1_usize) {
+                    self.path_poses.inferred_groups = next;
+                }
             }
             _ => {
                 for (path, candidates) in carriers {
@@ -2295,10 +2332,12 @@ pub(crate) fn state_component_properties(
         .iter()
         .map(|occurrence| occurrence.prototype.clone())
         .collect::<BTreeSet<_>>();
-    let mut unread = 0;
+    let mut unread = 0_usize;
     let (mut unassigned, mut unplaced) = (Vec::new(), Vec::new());
     for (scope, stream) in components {
-        unread += stream.unread_properties;
+        if let Some(next) = unread.checked_add(stream.unread_properties) {
+            unread = next;
+        }
         let root = stream
             .root_component
             .or_else(|| match stream.roots.len() {
@@ -2332,9 +2371,14 @@ pub(crate) fn state_component_properties(
             let file = (root == Some(*record)
                 && own.as_ref().is_none_or(|id| !placed.contains(id)))
             .then(|| crate::tree::file_root(model).id.clone());
-            if let Some(file) = &file {
-                let last = model.product_definitions.len() - 1;
-                definition_at.entry(file.clone()).or_insert(last);
+            if let Some((file, position)) = file.as_ref().and_then(|file| {
+                model
+                    .product_definitions
+                    .iter()
+                    .rposition(|definition| definition.id == *file)
+                    .map(|position| (file, position))
+            }) {
+                definition_at.entry(file.clone()).or_insert(position);
             }
             let mut stated = own.is_some() || file.is_some();
             for at in own

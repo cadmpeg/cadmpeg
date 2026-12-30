@@ -181,6 +181,7 @@ pub(in crate::surface) fn layout(
             terminal_close: Some(close),
             type26_minor_radius: InlineType26MinorRadius::Absent,
             withheld_cone_origin_start: None,
+            ruled: None,
             rotation_frame: true,
             matrix_frame: false,
             carrier: Some(InlineSurfaceCarrier::Cylinder {

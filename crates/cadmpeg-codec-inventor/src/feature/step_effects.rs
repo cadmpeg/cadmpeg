@@ -8,6 +8,7 @@
 //! touched: the bulletin-board entries of the `state_after` state, read
 //! forward from `state_before`. The class is stated on the native feature
 //! as an option; a step the reader cannot read states no option.
+#![cfg_attr(not(test), deny(clippy::arithmetic_side_effects))]
 
 use std::collections::{BTreeMap, HashMap, HashSet, VecDeque};
 
@@ -51,11 +52,8 @@ pub(crate) fn part_solid_keys(
 ) -> HashSet<i64> {
     let mut keys = HashSet::new();
     for link in links {
-        if link.identity.segment_token.as_str() != carrier.segment_token.as_str()
-            || link.header_value != 0
-            || link.state != 0
-            || !link.body.qualified()
-            || link.body.record_ordinal() != Some(carrier.record_ordinal)
+        if link.state != 0
+            || !link.targets_carrier(carrier.segment_token.as_str(), carrier.record_ordinal)
         {
             continue;
         }
@@ -106,7 +104,7 @@ fn decide_record_level(steps: &[StepChange], part_keys: &HashSet<i64>) -> Option
             EntityChange::Update { .. } => continue,
         };
         if let Some(record) = record {
-            if record.head() == "body"
+            if super::naming_attribute::record_head(record) == "body"
                 && body_key(record).is_some_and(|key| part_keys.contains(&key))
             {
                 return Some(StepEffect::MakesOrRemovesPartSolid);
@@ -122,7 +120,8 @@ fn is_part_solid_body(
     part_keys: &HashSet<i64>,
 ) -> bool {
     archive.get(&revision).is_some_and(|record| {
-        record.head() == "body" && body_key(record).is_some_and(|key| part_keys.contains(&key))
+        super::naming_attribute::record_head(record) == "body"
+            && body_key(record).is_some_and(|key| part_keys.contains(&key))
     })
 }
 
@@ -282,7 +281,14 @@ pub(crate) fn classify(
             residual.push((*index, *ordinal, steps));
         }
     }
-    let Some(oldest) = residual.iter().map(|&(_, ordinal, _)| ordinal - 1).min() else {
+    let mut oldest = None::<u32>;
+    for &(_, ordinal, _) in &residual {
+        let before = ordinal
+            .checked_sub(1)
+            .ok_or_else(|| CodecError::malformed("Inventor step-effect state ordinal underflow"))?;
+        oldest = Some(oldest.map_or(before, |current| current.min(before)));
+    }
+    let Some(oldest) = oldest else {
         return Ok(out);
     };
 
@@ -291,8 +297,11 @@ pub(crate) fn classify(
     let mut has_after_candidate = Vec::with_capacity(residual.len());
     let mut has_delete = Vec::with_capacity(residual.len());
     for (pos, &(_, ordinal, ref steps)) in residual.iter().enumerate() {
+        let before = ordinal
+            .checked_sub(1)
+            .ok_or_else(|| CodecError::malformed("Inventor step-effect state ordinal underflow"))?;
         by_after.entry(ordinal).or_default().push(pos);
-        by_before.entry(ordinal - 1).or_default().push(pos);
+        by_before.entry(before).or_default().push(pos);
         has_after_candidate.push(steps.iter().any(|step| match step.change {
             EntityChange::Insert { .. } => true,
             EntityChange::Update { .. } => step.changes_payload(),

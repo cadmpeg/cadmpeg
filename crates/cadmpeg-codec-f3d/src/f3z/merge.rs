@@ -1,6 +1,8 @@
 // SPDX-License-Identifier: Apache-2.0
 //! Shared product definitions and instance trees for decoded F3Z members.
 
+#![cfg_attr(not(test), deny(clippy::arithmetic_side_effects))]
+
 use cadmpeg_core::decode::DecodeContext;
 use cadmpeg_core::parallelism::Schedule;
 use cadmpeg_core::CodecError;
@@ -310,7 +312,7 @@ impl MergeSession<'_, '_> {
             &frame_transforms,
             &posed,
             &mut parent_report.losses,
-        );
+        )?;
         let placed = self::placed_documents(&parent_ir.model);
         parent_ir.model.product_definitions.retain(|definition| {
             !placed_documents.contains(&definition.id) || placed.contains(&definition.id)
@@ -485,8 +487,15 @@ impl MergeSession<'_, '_> {
             self.stack.pop();
             self.component_path_tables
                 .push((placement.parent.clone(), member.table.clone()));
-            merged += descendants + 1;
-            unresolved -= 1;
+            let added = descendants
+                .checked_add(1)
+                .ok_or_else(|| CodecError::malformed("F3Z merged occurrence count overflow"))?;
+            merged = merged
+                .checked_add(added)
+                .ok_or_else(|| CodecError::malformed("F3Z merged occurrence count overflow"))?;
+            unresolved = unresolved
+                .checked_sub(1)
+                .ok_or_else(|| CodecError::malformed("F3Z unresolved placement count underflow"))?;
             parent_report.notes.push(format!(
                 "xref {message_label}: merged {path_name} as occurrence {occurrence} (shared definition; {descendants} nested occurrence(s))"
             ));
@@ -1051,7 +1060,7 @@ fn place_member_boundary_poses_cached(
 ) -> Result<usize, CodecError> {
     let mut left_identity = 0usize;
     for (boundary, table) in tables {
-        left_identity += place_contained_poses_in_members_cached(
+        let placed = place_contained_poses_in_members_cached(
             ctx,
             ir,
             table,
@@ -1063,6 +1072,9 @@ fn place_member_boundary_poses_cached(
             },
             cached,
         )?;
+        left_identity = left_identity
+            .checked_add(placed)
+            .ok_or_else(|| CodecError::malformed("F3Z posed occurrence count overflow"))?;
     }
     Ok(left_identity)
 }
@@ -1624,7 +1636,9 @@ fn place_contained_poses_in_members_cached(
             if occurrence.transform.unwrap_or_default().rows() == Transform::identity().rows()
                 && local.rows() != Transform::identity().rows()
             {
-                left_identity += 1;
+                left_identity = left_identity
+                    .checked_add(1)
+                    .ok_or_else(|| CodecError::malformed("F3Z posed occurrence count overflow"))?;
             }
             occurrence.transform = Some(local);
             posed.push(occurrence.id.clone());
@@ -1902,7 +1916,9 @@ pub(super) fn rewrite_scheme_ids(
         if at < last || quoted.iter().any(|range| range.contains(&at)) {
             continue;
         }
-        let start = at + SCHEME_PREFIX.len();
+        let Some(start) = at.checked_add(SCHEME_PREFIX.len()) else {
+            continue;
+        };
         let rest = &text[start..];
         let end = rest
             .find(|c: char| c == '@' || c == ':' || c.is_whitespace())
@@ -1910,10 +1926,13 @@ pub(super) fn rewrite_scheme_ids(
         let Some((span, replacement)) = rewrite(&text[at..], &rest[..end], &rest[end..]) else {
             continue;
         };
+        let Some(next_last) = start.checked_add(span) else {
+            continue;
+        };
         let buf = out.get_or_insert_with(|| String::with_capacity(text.len()));
         buf.push_str(&text[last..start]);
         buf.push_str(&replacement);
-        last = start + span;
+        last = next_last;
     }
     out.map(|mut buf| {
         buf.push_str(&text[last..]);
@@ -1931,7 +1950,9 @@ fn rescope_text(text: &str, occurrence: &str) -> String {
                     .unwrap_or(&definition)
                     .to_owned();
                 return Some((
-                    ARCHIVE_PRODUCT_DEFINITION_ID.len() - SCHEME_PREFIX.len(),
+                    ARCHIVE_PRODUCT_DEFINITION_ID
+                        .len()
+                        .checked_sub(SCHEME_PREFIX.len())?,
                     tail,
                 ));
             }
@@ -2054,7 +2075,10 @@ pub(super) fn map_arena_chunks<T: Send>(
 ) -> Result<Vec<(usize, T)>, CodecError> {
     let workers = cadmpeg_core::parallelism();
     let total: usize = arenas.iter().map(|(_, records)| records.len()).sum();
-    let size = (total / workers).clamp(16, 128);
+    let size = total
+        .checked_div(workers)
+        .ok_or_else(|| CodecError::malformed("F3Z arena chunk worker count is zero"))?
+        .clamp(16, 128);
     let chunks = arenas
         .iter()
         .enumerate()

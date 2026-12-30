@@ -1,6 +1,8 @@
 // SPDX-License-Identifier: Apache-2.0
 //! Presentation layers of the `Shared Objects` stream (`ironcad.md` §1.7).
 
+#![cfg_attr(not(test), deny(clippy::arithmetic_side_effects))]
+
 use cadmpeg_container::compound::CompoundSnapshot;
 use cadmpeg_core::bytes::find_from;
 use cadmpeg_core::decode::{u64_from_index, DecodeContext, View};
@@ -78,12 +80,18 @@ pub(crate) fn project_for(
         if layers.is_empty() {
             return Ok(Err("it holds no presentation layer that reads".to_owned()));
         }
-        let bytes: usize = layers
-            .iter()
-            .map(|layer| layer.name.len() + layer.description.as_ref().map_or(0, String::len))
-            .sum();
+        let Some(bytes) = layers.iter().try_fold(0_u64, |acc, layer| {
+            acc.checked_add(u64_from_index(layer.name.len()))?
+                .checked_add(u64_from_index(
+                    layer.description.as_ref().map_or(0, String::len),
+                ))
+        }) else {
+            return Ok(Err(
+                "the presentation layer byte length overflows".to_owned()
+            ));
+        };
         if let Err(limit) = ctx.admit_optional(
-            u64_from_index(bytes),
+            bytes,
             u64_from_index(layers.len()),
             "admit IronCAD presentation layers",
         ) {
@@ -106,7 +114,9 @@ pub(crate) fn parse_layers(bytes: &[u8]) -> Vec<LayerRecord> {
     let mut out = Vec::new();
     let mut at = 0usize;
     while let Some(found) = find_from(bytes, &LAYER_CLASS_GUID, at) {
-        let body = found + LAYER_CLASS_GUID.len();
+        let Some(body) = found.checked_add(LAYER_CLASS_GUID.len()) else {
+            break;
+        };
         if let Some((layer, end)) = parse_layer_at(bytes, body) {
             out.push(layer);
             at = end;
@@ -119,17 +129,19 @@ pub(crate) fn parse_layers(bytes: &[u8]) -> Vec<LayerRecord> {
 
 fn parse_layer_at(bytes: &[u8], body: usize) -> Option<(LayerRecord, usize)> {
     // Modern form: 12-byte header (u32 ver, u32 0, u32 0), UTF-16LE marked strings.
-    if bytes.get(body + 12..body + 12 + NAME_MARKER.len()) == Some(NAME_MARKER.as_slice())
-        && View::u32_le_at(bytes, body + 4)? == 0
-        && View::u32_le_at(bytes, body + 8)? == 0
+    let marker_at = body.checked_add(12)?;
+    let marker_end = marker_at.checked_add(NAME_MARKER.len())?;
+    if bytes.get(marker_at..marker_end) == Some(NAME_MARKER.as_slice())
+        && View::u32_le_at(bytes, body.checked_add(4)?)? == 0
+        && View::u32_le_at(bytes, body.checked_add(8)?)? == 0
     {
-        let (name, cur) = marked_text(bytes, body + 12)?;
+        let (name, cur) = marked_text(bytes, marker_at)?;
         let (desc, cur) = marked_text(bytes, cur)?;
         return finish_layer(bytes, cur, name, desc);
     }
     // Legacy form: 8-byte header (u32, 0), length-prefixed ASCII strings.
-    if View::u32_le_at(bytes, body + 4)? == 0 {
-        let mut cur = body + 8;
+    if View::u32_le_at(bytes, body.checked_add(4)?)? == 0 {
+        let mut cur = body.checked_add(8)?;
         let name = ascii_string(bytes, &mut cur)?;
         let desc = ascii_string(bytes, &mut cur)?;
         return finish_layer(bytes, cur, name, desc);
@@ -146,14 +158,15 @@ fn finish_layer(
     if View::u32_le_at(bytes, cur)? != LAYER_HEADER_TAG {
         return None;
     }
-    let visible = View::u32_le_at(bytes, cur + 4)?;
+    let visible = View::u32_le_at(bytes, cur.checked_add(4)?)?;
     if visible > 1 {
         return None;
     }
-    if View::u32_le_at(bytes, cur + 8)? != 0 {
+    if View::u32_le_at(bytes, cur.checked_add(8)?)? != 0 {
         return None;
     }
-    bytes.get(cur + 12..cur + 16)?;
+    let end = cur.checked_add(16)?;
+    bytes.get(cur.checked_add(12)?..end)?;
     let description = (!desc.is_empty()).then_some(desc);
     Some((
         LayerRecord {
@@ -161,7 +174,7 @@ fn finish_layer(
             description,
             visible: visible != 0,
         },
-        cur + 16,
+        end,
     ))
 }
 

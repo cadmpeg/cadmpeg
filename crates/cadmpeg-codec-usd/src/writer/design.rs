@@ -5,23 +5,26 @@
 use std::collections::{BTreeMap, BTreeSet};
 
 use cadmpeg_core::decode::DecodeContext;
+use cadmpeg_core::parallelism::Schedule;
+use cadmpeg_core::serde_erase::json::to_value;
 use cadmpeg_core::CodecError;
-use cadmpeg_ir::codec::write::{record_ids, release_records, state_record_ids};
+use cadmpeg_ir::codec::write::{release_records, ReleasedRecords};
 use cadmpeg_ir::design::container::Container;
 use cadmpeg_ir::design::feature::FeatureOperation;
 use cadmpeg_ir::design::ids::ContainerId;
 use cadmpeg_ir::ids::ProductDefinitionId;
+use cadmpeg_ir::physics::material_data::MaterialData;
 use cadmpeg_ir::report::loss::LossNote;
 use cadmpeg_ir::CadIr;
 use serde_json::{Map, Value};
 
-use super::text::{quoted, real, Names, Reals};
-use super::Writer;
+use super::text::{float, floats, quoted, real, Names, Reals};
+use super::{FastMap, Writer};
 use crate::design::record::{encode, Data, Element, Link, Property, Targets};
 use crate::design::table::{self, Form, Operand};
 use crate::design::{
-    exponents, factor, sketch, ARENAS, DESIGN, FEATURE, HISTORY, OPERANDS, PARAMETER, RECORD,
-    REFERENCES, SKETCH, TOPOLOGY_NAMES,
+    exponents, factor, sketch, view, Arena, ARENAS, DESIGN, FEATURE, HISTORY, MATERIAL_DATA,
+    OPERANDS, PARAMETER, RECORD, REFERENCES, SKETCH, TOPOLOGY_NAMES,
 };
 
 use crate::design::{CONSTRAINT, DEFINITION, ENTITY};
@@ -36,9 +39,9 @@ const PARAMETERS: &str = "Parameters";
 #[derive(Debug, Default)]
 pub(super) struct Scene {
     /// The prim of each record, and its part of the prim.
-    prims: BTreeMap<String, Place>,
+    prims: FastMap<String, Place>,
     /// The first prim that places each shared definition, by its prototype.
-    placements: BTreeMap<String, String>,
+    placements: FastMap<String, String>,
     /// The definition that is the stage and no prim.
     stage: Option<String>,
 }
@@ -156,6 +159,13 @@ pub(super) struct LeftOut {
 
 const LISTED: usize = 8;
 
+/// Width in millimetres of a guide curve whose record states none.
+const GUIDE_WIDTH: f64 = 0.5;
+/// Width of the image of a camera for one unit of its height.
+const IMAGE_ASPECT: f64 = 1.5;
+/// Near and far clipping distances for one unit of the focus distance.
+const CLIPPING: [f64; 2] = [1e-2, 1e3];
+
 fn listed(ids: &BTreeSet<String>) -> String {
     let first: Vec<&str> = ids.iter().take(LISTED).map(String::as_str).collect();
     let more = if ids.len() > LISTED {
@@ -224,12 +234,81 @@ pub(super) fn holds_records(ir: &CadIr) -> bool {
         || !design.spreadsheets.is_empty()
         || !design.sheet_metal_rules.is_empty()
         || !design.programs.is_empty()
+        || !design.configuration_rules.is_empty()
+        || !design.welds.is_empty()
+        || !design.cable_routes.is_empty()
+        || !design.motion_studies.is_empty()
+        || !design.motion_traces.is_empty()
+        || !design.contact_sets.is_empty()
+        || !ir.model.saved_views.is_empty()
         || !ir.model.pmi.is_empty()
         || !ir.model.attributes.is_empty()
         || !ir.model.presentation_layers.is_empty()
         || !ir.model.drawings.is_empty()
         || !ir.model.declared_measures.is_empty()
         || ir.process != cadmpeg_ir::document::Process::default()
+}
+
+fn clone_design_without_evaluations(
+    design: &cadmpeg_ir::document::Design,
+    scene: &Scene,
+) -> cadmpeg_ir::document::Design {
+    let cadmpeg_ir::document::Design {
+        scopes,
+        containers,
+        features,
+        sketches,
+        sketch_entities,
+        sketch_constraints,
+        spatial_sketches,
+        spatial_sketch_entities,
+        spatial_sketch_constraints,
+        parameters,
+        spreadsheets,
+        sheet_metal_rules,
+        programs,
+        configurations,
+        arrangements,
+        publications,
+        evaluations: _,
+        welds,
+        cable_routes,
+        motion_studies,
+        motion_traces,
+        contact_sets,
+        configuration_rules,
+        names,
+    } = design;
+    cadmpeg_ir::document::Design {
+        scopes: scopes.clone(),
+        containers: containers.clone(),
+        features: features
+            .iter()
+            .filter(|feature| !scene.prims.contains_key(feature.id.as_str()))
+            .cloned()
+            .collect(),
+        sketches: sketches.clone(),
+        sketch_entities: sketch_entities.clone(),
+        sketch_constraints: sketch_constraints.clone(),
+        spatial_sketches: spatial_sketches.clone(),
+        spatial_sketch_entities: spatial_sketch_entities.clone(),
+        spatial_sketch_constraints: spatial_sketch_constraints.clone(),
+        parameters: parameters.clone(),
+        spreadsheets: spreadsheets.clone(),
+        sheet_metal_rules: sheet_metal_rules.clone(),
+        programs: programs.clone(),
+        configurations: configurations.clone(),
+        arrangements: arrangements.clone(),
+        publications: publications.clone(),
+        evaluations: Vec::new(),
+        welds: welds.clone(),
+        cable_routes: cable_routes.clone(),
+        motion_studies: motion_studies.clone(),
+        motion_traces: motion_traces.clone(),
+        contact_sets: contact_sets.clone(),
+        configuration_rules: configuration_rules.clone(),
+        names: names.clone(),
+    }
 }
 
 /// The records that the design prims hold: those of `ir` whose references
@@ -241,7 +320,7 @@ fn kept_records(
     left_out: &mut LeftOut,
 ) -> Result<CadIr, CodecError> {
     let mut kept = CadIr::empty();
-    kept.design = ir.design.clone();
+    kept.design = clone_design_without_evaluations(&ir.design, scene);
     kept.process = ir.process.clone();
     kept.model.attributes.clone_from(&ir.model.attributes);
     kept.model.pmi.clone_from(&ir.model.pmi);
@@ -249,51 +328,60 @@ fn kept_records(
         .presentation_layers
         .clone_from(&ir.model.presentation_layers);
     kept.model.drawings.clone_from(&ir.model.drawings);
+    kept.model.saved_views.clone_from(&ir.model.saved_views);
     kept.model
         .declared_measures
         .clone_from(&ir.model.declared_measures);
-    kept.design
-        .features
-        .retain(|feature| !scene.prims.contains_key(feature.id.as_str()));
-    let states = state_record_ids(&kept);
-    left_out.states = !states.is_empty();
-    let held = record_ids(&kept);
-    let gone = states
-        .into_iter()
-        .filter(|id| !(held.contains(id) || scene.prims.contains_key(id)))
-        .chain(
-            kept.design
-                .evaluations
-                .iter()
-                .map(|state| state.id.to_string()),
-        )
-        .collect();
-    release_records(ctx, &mut kept, gone)?;
-    let gone: BTreeSet<String> = record_ids(ir)
-        .into_iter()
-        .filter(|id| !(held.contains(id) || scene.prims.contains_key(id)))
-        .collect();
-    let released = release_records(ctx, &mut kept, gone.clone())?;
-    left_out.dropped = released.dropped.difference(&gone).cloned().collect();
-    left_out.marked = released.marked;
+    let (has_states, gone_states, gone_missing) =
+        ReleasedRecords::partition_absent_ids(ir, &kept, |id| scene.prims.contains_key(id));
+    left_out.states = has_states;
+    if !gone_states.is_empty() {
+        release_records(ctx, &mut kept, gone_states)?;
+    }
+    if !gone_missing.is_empty() {
+        let released = release_records(ctx, &mut kept, gone_missing.clone())?;
+        left_out.dropped = released
+            .dropped
+            .difference(&gone_missing)
+            .cloned()
+            .collect();
+        left_out.marked = released.marked;
+    }
     Ok(kept)
 }
 
 /// The references of one prim.
 struct Links<'s> {
     scene: &'s Scene,
-    drivers: &'s BTreeMap<String, (f64, String)>,
+    drivers: &'s FastMap<String, (f64, String)>,
     paths: Vec<String>,
+    path_index: FastMap<&'s str, usize>,
+}
+
+/// The texts of a record that names no other record.
+struct Unlinked;
+
+impl Targets for Unlinked {
+    fn link(&mut self, _: &str) -> Option<Link> {
+        None
+    }
+
+    fn driver(&mut self, _: &str) -> Option<(f64, String)> {
+        None
+    }
 }
 
 impl Targets for Links<'_> {
     fn link(&mut self, text: &str) -> Option<Link> {
         let place = self.scene.prims.get(text)?;
-        let at = match self.paths.iter().position(|path| *path == place.path) {
+        let path_key = place.path.as_str();
+        let at = match self.path_index.get(path_key).copied() {
             Some(at) => at,
             None => {
+                let at = self.paths.len();
                 self.paths.push(place.path.clone());
-                self.paths.len() - 1
+                self.path_index.insert(path_key, at);
+                at
             }
         };
         Some(Link {
@@ -310,7 +398,7 @@ impl Targets for Links<'_> {
 /// The entities of one sketch and the parameters of its dimensions.
 struct Entities<'s> {
     scene: &'s Scene,
-    drivers: &'s BTreeMap<String, (f64, String)>,
+    drivers: &'s FastMap<String, (f64, String)>,
     path: &'s str,
 }
 
@@ -368,13 +456,17 @@ fn data_lines(property: Property, out: &mut Vec<Line>) {
 
 struct Builder {
     scene: Scene,
-    drivers: BTreeMap<String, (f64, String)>,
+    drivers: FastMap<String, (f64, String)>,
     millimetres: f64,
     prims: Vec<Prim>,
     names: BTreeMap<String, Names>,
     order: Vec<Pending>,
     /// The definitions that have a design prim.
     designed: BTreeSet<String>,
+    /// The definition whose coordinates the parent of the design prims has.
+    framed: Option<String>,
+    /// Whether that parent has the coordinates of the document.
+    unmoved: bool,
 }
 
 /// A record with a prim and no properties yet.
@@ -539,10 +631,12 @@ fn parameter_value(record: &Value, millimetres: f64) -> Option<f64> {
 
 impl Writer<'_, '_> {
     /// Builds the design prims. `root` is the root prim and its definition,
-    /// where the layer has one root prim.
+    /// where the layer has one root prim. `unmoved` tells whether the parent
+    /// of the prims has the coordinates of the document.
     pub(super) fn design_layer(
         &mut self,
         root: Option<(&str, &ProductDefinitionId)>,
+        unmoved: bool,
         taken: &Names,
     ) {
         if !self.tracks {
@@ -558,12 +652,34 @@ impl Writer<'_, '_> {
             }
         };
         let mut document = cadmpeg_core::json!({});
-        let homes = (
-            cadmpeg_core::serde_erase::json::to_value(&kept.design),
-            cadmpeg_core::serde_erase::json::to_value(&kept.model),
-            cadmpeg_core::serde_erase::json::to_value(&kept.process),
-        );
-        let (Ok(design), Ok(model), Ok(process)) = homes else {
+        let workers = cadmpeg_core::parallelism::parallelism();
+        let (design, model, process) = if workers <= 1 {
+            (
+                cadmpeg_core::serde_erase::json::to_value(&kept.design).map_err(|e| e.to_string()),
+                cadmpeg_core::serde_erase::json::to_value(&kept.model).map_err(|e| e.to_string()),
+                cadmpeg_core::serde_erase::json::to_value(&kept.process).map_err(|e| e.to_string()),
+            )
+        } else {
+            let homes = Schedule::at_once(workers).map(3, |idx| match idx {
+                0 => serialize_design_parallel(&kept.design, workers),
+                1 => cadmpeg_core::serde_erase::json::to_value(&kept.model)
+                    .map_err(|e| e.to_string()),
+                _ => cadmpeg_core::serde_erase::json::to_value(&kept.process)
+                    .map_err(|e| e.to_string()),
+            });
+            let mut iter = homes.into_iter();
+            let design = iter
+                .next()
+                .unwrap_or_else(|| Err("missing design home".to_owned()));
+            let model = iter
+                .next()
+                .unwrap_or_else(|| Err("missing model home".to_owned()));
+            let process = iter
+                .next()
+                .unwrap_or_else(|| Err("missing process home".to_owned()));
+            (design, model, process)
+        };
+        let (Ok(design), Ok(model), Ok(process)) = (design, model, process) else {
             self.left_out.failed = Some("a record has no JSON form".to_owned());
             return;
         };
@@ -572,12 +688,14 @@ impl Writer<'_, '_> {
         document["process"] = process;
         let mut builder = Builder {
             scene,
-            drivers: BTreeMap::new(),
+            drivers: FastMap::default(),
             millimetres: self.millimetres_per_unit,
             prims: Vec::new(),
             names: BTreeMap::new(),
             order: Vec::new(),
             designed: BTreeSet::new(),
+            framed: root.map(|(_, id)| id.to_string()),
+            unmoved,
         };
         let inside = root.map(|(name, _)| format!("/{name}")).unwrap_or_default();
         builder.names.insert(inside.clone(), taken.clone());
@@ -620,41 +738,180 @@ impl Writer<'_, '_> {
             }
             self.prim_head(&format!("def {}", prim.type_name), &prim.name, &metadata);
             self.out.open();
-            for line in &prim.lines {
-                match line {
-                    Line::Text(text) => self.out.line(text),
-                    Line::Paths(head, paths) => match paths.as_slice() {
-                        [path] => self.out.line(&format!("{head} = {path}")),
-                        paths => self.out.array(head, paths, ""),
-                    },
-                    Line::Array(head, data) => self.data_array(head, data),
-                }
-            }
+            self.lines(&prim.lines);
             let path = format!("{parent}/{}", prim.name);
             self.design_children(&path, children);
             self.out.close();
+            self.drain_stream();
         }
+    }
+
+    fn lines(&mut self, lines: &[Line]) {
+        for line in lines {
+            match line {
+                Line::Text(text) => self.out.line(text),
+                Line::Paths(head, paths) => match paths.as_slice() {
+                    [path] => self.out.line(&format!("{head} = {path}")),
+                    paths => self.out.array(head, paths, ""),
+                },
+                Line::Array(head, data) => self.data_array(head, data),
+            }
+        }
+    }
+
+    /// Writes the engineering data of a physical material (spec §16.6).
+    pub(super) fn material_data(&mut self, data: &MaterialData) {
+        let Ok(mut record) = to_value(data) else {
+            return;
+        };
+        let mut lines = Vec::new();
+        for (field, ty, name) in MATERIAL_DATA {
+            if let Some(text) = table::take(&mut record, field)
+                .as_ref()
+                .and_then(Value::as_str)
+            {
+                lines.push(Line::Text(format!(
+                    "uniform {ty} {name} = {}",
+                    quoted(text)
+                )));
+            }
+        }
+        for list in ["other_designations", "similar_to", "sources", "properties"] {
+            let empty = |list: &Value| list.as_array().is_some_and(Vec::is_empty);
+            if table::at(&record, list).is_some_and(empty) {
+                table::take(&mut record, list);
+            }
+        }
+        if !record.as_object().is_some_and(Map::is_empty) {
+            let mut properties = Vec::new();
+            encode(&record, OPERANDS, &mut Unlinked, &mut properties);
+            for property in properties {
+                data_lines(property, &mut lines);
+            }
+        }
+        self.lines(&lines);
     }
 
     fn data_array(&mut self, head: &str, data: &Data) {
         let bools = super::text::BoolToken("true", "false");
         match data {
             Data::Bools(values) => self.out.values(head, values, "", &bools),
-            Data::Integers(values) => {
-                let items: Vec<String> = values.iter().map(i64::to_string).collect();
-                self.out.array(head, &items, "");
-            }
+            Data::Integers(values) => self.out.integers(head, values, ""),
             Data::Reals(values) => self.out.values(head, values, "", &Reals),
-            Data::Texts(values) => {
-                let items: Vec<String> = values.iter().map(|value| quoted(value)).collect();
-                self.out.array(head, &items, "");
-            }
+            Data::Texts(values) => self.out.texts(head, values, ""),
             Data::Vectors(2, values) => self.out.values(head, &chunks::<2>(values), "", &Reals),
             Data::Vectors(3, values) => self.out.values(head, &chunks::<3>(values), "", &Reals),
             Data::Vectors(4, values) => self.out.values(head, &chunks::<4>(values), "", &Reals),
             _ => {}
         }
     }
+}
+
+fn serialize_design_parallel(
+    design: &cadmpeg_ir::document::Design,
+    workers: usize,
+) -> Result<Value, String> {
+    let cadmpeg_ir::document::Design {
+        sketch_entities,
+        sketch_constraints,
+        features,
+        parameters,
+        sketches,
+        containers,
+        spatial_sketch_entities,
+        spatial_sketch_constraints,
+        spatial_sketches,
+        names,
+        scopes,
+        spreadsheets,
+        sheet_metal_rules,
+        programs,
+        configurations,
+        arrangements,
+        publications,
+        evaluations,
+        welds,
+        cable_routes,
+        motion_studies,
+        motion_traces,
+        contact_sets,
+        configuration_rules,
+    } = design;
+    let mut map = Map::new();
+    let results: Vec<(&'static str, Result<Value, String>)> =
+        Schedule::at_once(workers).map(10, |idx| match idx {
+            0 => (
+                "sketch_entities",
+                serialize_slice_parallel(sketch_entities, workers),
+            ),
+            1 => (
+                "sketch_constraints",
+                serialize_slice_parallel(sketch_constraints, workers),
+            ),
+            2 => ("features", serialize_slice_parallel(features, workers)),
+            3 => ("parameters", serialize_slice_parallel(parameters, workers)),
+            4 => ("sketches", serialize_slice_parallel(sketches, workers)),
+            5 => ("containers", serialize_slice_parallel(containers, workers)),
+            6 => (
+                "spatial_sketch_entities",
+                serialize_slice_parallel(spatial_sketch_entities, workers),
+            ),
+            7 => (
+                "spatial_sketch_constraints",
+                serialize_slice_parallel(spatial_sketch_constraints, workers),
+            ),
+            8 => (
+                "spatial_sketches",
+                serialize_slice_parallel(spatial_sketches, workers),
+            ),
+            _ => ("names", to_value(names).map_err(|e| e.to_string())),
+        });
+    for (key, value) in results {
+        let value = value?;
+        map.insert(key.to_owned(), value);
+    }
+    for (key, value) in [
+        ("scopes", to_value(scopes)),
+        ("spreadsheets", to_value(spreadsheets)),
+        ("sheet_metal_rules", to_value(sheet_metal_rules)),
+        ("programs", to_value(programs)),
+        ("configurations", to_value(configurations)),
+        ("arrangements", to_value(arrangements)),
+        ("publications", to_value(publications)),
+        ("evaluations", to_value(evaluations)),
+        ("welds", to_value(welds)),
+        ("cable_routes", to_value(cable_routes)),
+        ("motion_studies", to_value(motion_studies)),
+        ("motion_traces", to_value(motion_traces)),
+        ("contact_sets", to_value(contact_sets)),
+        ("configuration_rules", to_value(configuration_rules)),
+    ] {
+        map.insert(key.to_owned(), value.map_err(|e| e.to_string())?);
+    }
+    Ok(Value::Object(map))
+}
+
+fn serialize_slice_parallel<T: serde::Serialize + Sync>(
+    items: &[T],
+    workers: usize,
+) -> Result<Value, String> {
+    if workers <= 1 || items.len() < 128 {
+        return to_value(items).map_err(|e| e.to_string());
+    }
+    let chunk_len = (items.len() / (workers * 4)).clamp(32, 256);
+    let chunks: Vec<&[T]> = items.chunks(chunk_len).collect();
+    let encoded: Vec<Result<Vec<Value>, String>> =
+        Schedule::at_once(workers).map(chunks.len(), |ci| {
+            chunks[ci]
+                .iter()
+                .map(|item| to_value(item).map_err(|e| e.to_string()))
+                .collect()
+        });
+    let mut out = Vec::with_capacity(items.len());
+    for chunk in encoded {
+        out.extend(chunk?);
+    }
+    Ok(Value::Array(out))
 }
 
 fn chunks<const N: usize>(values: &[f64]) -> Vec<[f64; N]> {
@@ -847,7 +1104,8 @@ impl Builder {
                 let parent = home(self, owner.as_deref());
                 table::put(&mut record, "_domain", Value::from(arena.domain));
                 table::put(&mut record, "_type", Value::from(arena.record_type));
-                self.prim(
+                let shown = self.shown(arena, &mut record);
+                let path = self.prim(
                     &parent,
                     RECORD,
                     record,
@@ -855,6 +1113,9 @@ impl Builder {
                     arena.prim_name,
                     owner.as_deref(),
                 );
+                if let Some((type_name, record)) = shown {
+                    self.prim(&path, type_name, record, (None, None), type_name, None);
+                }
             }
         }
         if let Some(names) = table::take(document, "design/names") {
@@ -872,11 +1133,174 @@ impl Builder {
         }
     }
 
-    fn finish(mut self) -> Layer {
-        for pending in std::mem::take(&mut self.order) {
-            let prim = self.properties(pending);
-            self.prims.push(prim);
+    /// The prim that shows `record` in a viewer, where the parent of the design
+    /// prims has the coordinates of the record. The camera of a saved view is
+    /// in its prim only.
+    fn shown(&self, arena: &Arena, record: &mut Value) -> Option<(&'static str, Value)> {
+        let views = arena.field == "saved_views";
+        let definition = text(record, if views { "definition" } else { "scope" });
+        let framed = match definition {
+            None => self.unmoved,
+            Some(id) if self.scene.stage.as_deref() == Some(id) => self.unmoved,
+            Some(id) => self.framed.as_deref() == Some(id),
+        };
+        if !framed {
+            return None;
         }
+        if views {
+            view::Camera::of(record.get("camera")?, self.millimetres)?;
+            return Some((view::CAMERA, table::take(record, "camera")?));
+        }
+        if !matches!(arena.field, "cable_routes" | "motion_traces") {
+            return None;
+        }
+        let lines = view::polylines(record);
+        (!lines.is_empty()).then(|| {
+            let width = view::width(record).unwrap_or(GUIDE_WIDTH);
+            let lines: Vec<Vec<Vec<f64>>> = lines
+                .iter()
+                .map(|line| line.iter().map(|point| point.to_vec()).collect())
+                .collect();
+            (
+                view::CURVES,
+                cadmpeg_core::json!({ "lines": lines, "width": width }),
+            )
+        })
+    }
+
+    fn camera_properties(&self, prim: &mut Prim, record: &mut Value) {
+        let Some(camera) = view::Camera::of(record, self.millimetres) else {
+            return;
+        };
+        let row = |[a, b, c]: [f64; 3], last: f64| {
+            format!("({}, {}, {}, {})", real(a), real(b), real(c), real(last))
+        };
+        let [right, up, back, eye] = camera.rows;
+        prim.lines.extend(
+            [
+                format!(
+                    "matrix4d xformOp:transform = ({}, {}, {}, {})",
+                    row(right, 0.0),
+                    row(up, 0.0),
+                    row(back, 0.0),
+                    row(eye, 1.0)
+                ),
+                "uniform token[] xformOpOrder = [\"xformOp:transform\"]".to_owned(),
+                format!(
+                    "token projection = \"{}\"",
+                    if camera.perspective {
+                        "perspective"
+                    } else {
+                        "orthographic"
+                    }
+                ),
+                format!("float focalLength = {}", float(camera.focal_length)),
+                format!("float focusDistance = {}", float(camera.focus_distance)),
+                format!(
+                    "float horizontalAperture = {}",
+                    float(camera.vertical_aperture * IMAGE_ASPECT)
+                ),
+                format!(
+                    "float verticalAperture = {}",
+                    float(camera.vertical_aperture)
+                ),
+                format!(
+                    "float2 clippingRange = ({}, {})",
+                    float(camera.focus_distance * CLIPPING[0]),
+                    float(camera.focus_distance * CLIPPING[1])
+                ),
+            ]
+            .map(Line::Text),
+        );
+        *record = Value::Object(Map::new());
+    }
+
+    fn curve_properties(&self, prim: &mut Prim, record: &mut Value) {
+        let width = record.get("width").and_then(Value::as_f64);
+        let width = width.unwrap_or(GUIDE_WIDTH) / self.millimetres;
+        let mut counts = Vec::new();
+        let mut points = Vec::new();
+        for line in record
+            .get("lines")
+            .and_then(Value::as_array)
+            .into_iter()
+            .flatten()
+        {
+            let line = line.as_array().map(Vec::as_slice).unwrap_or_default();
+            counts.push(line.iter().fold(0, |count, _| count + 1));
+            let values = line.iter().filter_map(Value::as_array).flatten();
+            points.extend(
+                values
+                    .filter_map(Value::as_f64)
+                    .map(|value| value / self.millimetres),
+            );
+        }
+        let corner = |least: f64, pick: fn(f64, f64) -> f64| {
+            let mut corner = [least; 3];
+            for point in points.as_chunks::<3>().0 {
+                for (held, value) in corner.iter_mut().zip(point) {
+                    *held = pick(*held, *value);
+                }
+            }
+            corner
+        };
+        let low = corner(f64::INFINITY, f64::min).map(|value| value - width / 2.0);
+        let high = corner(f64::NEG_INFINITY, f64::max).map(|value| value + width / 2.0);
+        prim.lines
+            .push(Line::Text("uniform token type = \"linear\"".to_owned()));
+        prim.lines
+            .push(Line::Text("uniform token purpose = \"guide\"".to_owned()));
+        prim.lines.push(Line::Text(format!(
+            "float3[] extent = [{}, {}]",
+            floats(&low),
+            floats(&high)
+        )));
+        prim.lines.push(Line::Text(format!(
+            "float[] widths = [{}] (\n    interpolation = \"constant\"\n)",
+            float(width)
+        )));
+        prim.lines.push(Line::Array(
+            "int[] curveVertexCounts".to_owned(),
+            Data::Integers(counts),
+        ));
+        prim.lines.push(Line::Array(
+            "point3f[] points".to_owned(),
+            Data::Vectors(3, points),
+        ));
+        *record = Value::Object(Map::new());
+    }
+
+    fn finish(mut self) -> Layer {
+        let order = std::mem::take(&mut self.order);
+        let workers = cadmpeg_core::parallelism::parallelism();
+        let prims = if workers <= 1 || order.len() < 16 {
+            order
+                .into_iter()
+                .map(|pending| self.properties(pending))
+                .collect()
+        } else {
+            let chunk_len = (order.len() / (workers * 4)).clamp(4, 64);
+            let mut chunks = Vec::with_capacity(order.len().div_ceil(chunk_len));
+            let mut iter = order.into_iter();
+            loop {
+                let chunk: Vec<Pending> = iter.by_ref().take(chunk_len).collect();
+                if chunk.is_empty() {
+                    break;
+                }
+                chunks.push(chunk);
+            }
+            Schedule::at_once(workers)
+                .map_owned(chunks, |chunk| {
+                    chunk
+                        .into_iter()
+                        .map(|pending| self.properties(pending))
+                        .collect::<Vec<Prim>>()
+                })
+                .into_iter()
+                .flatten()
+                .collect()
+        };
+        self.prims = prims;
         Layer { prims: self.prims }
     }
 
@@ -1089,6 +1513,8 @@ impl Builder {
                         .push(Line::Paths(format!("rel {}", sketch::PARAMETERS), targets));
                 }
             }
+            view::CAMERA => self.camera_properties(&mut prim, &mut record),
+            view::CURVES => self.curve_properties(&mut prim, &mut record),
             RECORD => {
                 for (path, property) in [
                     ("_domain", "cadmpeg:record:domain"),
@@ -1117,6 +1543,7 @@ impl Builder {
             scene: &self.scene,
             drivers: &self.drivers,
             paths: Vec::new(),
+            path_index: FastMap::default(),
         };
         let mut properties = Vec::new();
         encode(record, OPERANDS, &mut links, &mut properties);
@@ -1408,4 +1835,32 @@ fn grouped(items: Vec<Value>) -> BTreeMap<String, Vec<Value>> {
         out.entry(sketch).or_default().push(item);
     }
     out
+}
+
+#[cfg(test)]
+mod design_writer_tests {
+    use super::*;
+
+    #[test]
+    fn links_deduplicates_paths_in_first_seen_order() {
+        let mut scene = Scene::default();
+        scene.hold("id:a", "/Root/A", "face", Some(0));
+        scene.hold("id:b", "/Root/B", "edge", Some(1));
+        scene.hold("id:a2", "/Root/A", "face", Some(2));
+        scene.hold("id:c", "/Root/C", "vertex", None);
+        let drivers = FastMap::default();
+        let mut links = Links {
+            scene: &scene,
+            drivers: &drivers,
+            paths: Vec::new(),
+            path_index: FastMap::default(),
+        };
+        assert_eq!(links.link("id:a").map(|l| l.prim), Some(0));
+        assert_eq!(links.link("id:b").map(|l| l.prim), Some(1));
+        assert_eq!(links.link("id:a2").map(|l| l.prim), Some(0));
+        assert_eq!(links.link("id:a").map(|l| l.prim), Some(0));
+        assert_eq!(links.link("id:c").map(|l| l.prim), Some(2));
+        assert!(links.link("id:missing").is_none());
+        assert_eq!(links.paths, vec!["/Root/A", "/Root/B", "/Root/C"]);
+    }
 }

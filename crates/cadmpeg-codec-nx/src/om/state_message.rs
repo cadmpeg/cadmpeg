@@ -1,6 +1,8 @@
 // SPDX-License-Identifier: Apache-2.0
 //! Operation-state diagnostic bodies and their source frames.
 
+#![cfg_attr(not(test), deny(clippy::arithmetic_side_effects))]
+
 use cadmpeg_ir::native::bytes::NativeBytes;
 
 use super::state_message_text::StateMessageText;
@@ -36,7 +38,13 @@ pub(crate) struct StateMessage<S> {
 
 impl<S: cadmpeg_core::printable::ImmutableText> StateMessage<S> {
     pub(super) fn byte_len(&self) -> usize {
-        usize::from(self.text.declared_length()) + 7 + self.value.raw().len()
+        [
+            usize::from(self.text.declared_length()),
+            7_usize,
+            self.value.raw().len(),
+        ]
+        .into_iter()
+        .sum()
     }
     pub(crate) fn severity(&self) -> Option<StateMessageSeverity> {
         StateMessageSeverity::from_word(self.count_or_severity)
@@ -56,8 +64,8 @@ impl StateMessage<&str> {
 impl<S: cadmpeg_core::printable::ImmutableText> Serialize for StateMessage<S> {
     fn serialize<T: Serializer>(&self, serializer: T) -> Result<T::Ok, T::Error> {
         let severity = self.severity();
-        let mut state =
-            serializer.serialize_struct("StateMessage", 6 + usize::from(severity.is_some()))?;
+        let field_count = [6_usize, usize::from(severity.is_some())].into_iter().sum();
+        let mut state = serializer.serialize_struct("StateMessage", field_count)?;
         state.serialize_field("declared_length", &self.text.declared_length())?;
         state.serialize_field("text", self.text.as_str())?;
         state.serialize_field("value_marker", &self.value.marker())?;
@@ -101,6 +109,7 @@ impl<'de> Deserialize<'de> for StateMessage<String> {
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub(crate) struct OperationStateMessage<'a> {
     offset: usize,
+    end_offset: usize,
     body: StateMessage<&'a str>,
 }
 
@@ -130,14 +139,18 @@ impl<'a> OperationStateMessage<'a> {
         )
     }
     pub(super) fn new(offset: usize, body: StateMessage<&'a str>) -> Option<Self> {
-        offset.checked_add(body.byte_len())?;
-        Some(Self { offset, body })
+        let end_offset = offset.checked_add(body.byte_len())?;
+        Some(Self {
+            offset,
+            end_offset,
+            body,
+        })
     }
     pub(crate) fn offset(self) -> usize {
         self.offset
     }
     pub(super) fn end_offset(self) -> usize {
-        self.offset + self.body.byte_len()
+        self.end_offset
     }
     pub(crate) fn body(self) -> StateMessage<&'a str> {
         self.body

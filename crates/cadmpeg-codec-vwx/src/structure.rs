@@ -3,9 +3,11 @@
 //! textures, product definitions, symbol/group/plug-in/building occurrences,
 //! record formats/attributes, and document metadata.
 
+#![cfg_attr(not(test), deny(clippy::arithmetic_side_effects))]
+
 use std::collections::{BTreeMap, BTreeSet, HashMap};
 
-use cadmpeg_core::decode::{index_from_u32, DecodeContext, View, WorkBudget};
+use cadmpeg_core::decode::{index_from_u32, u64_from_index, DecodeContext, View, WorkBudget};
 use cadmpeg_core::text::NonBlankString;
 use cadmpeg_core::CodecError;
 use cadmpeg_ir::appearance::{
@@ -42,6 +44,7 @@ const REC_BITMAP: u8 = 93;
 const FORMAT_ENTRY_STRIDE: usize = 136;
 const FORMAT_NAME_OFFSET: usize = 8;
 const FORMAT_NAME_ROOM: usize = 128;
+const FORMAT_NAME_END: usize = FORMAT_NAME_OFFSET + FORMAT_NAME_ROOM;
 
 const BY_CLASS_PEN_COLOR: u8 = 0x10;
 const BY_CLASS_FILL_COLOR: u8 = 0x40;
@@ -54,9 +57,18 @@ const UNIT_SCALE_TOL: f64 = 1.0e-9;
 
 use cadmpeg_ir::assets::{JPEG_MAGIC, PNG_MAGIC};
 const IMAGE_TAG_OFFSET_IN_PAYLOAD: usize = 0x48;
+const IMAGE_TAG_END_IN_PAYLOAD: usize = IMAGE_TAG_OFFSET_IN_PAYLOAD + 4;
 const IMAGE_DATA_START_IN_PAYLOAD: usize = 0x9a;
 const IMAGE_META_MARKER_OFFSET: usize = 0x98;
+const IMAGE_META_MARKER_END: usize = IMAGE_META_MARKER_OFFSET + 2;
 const IMAGE_META_CHUNK_LEN: usize = 16;
+
+fn inc_u64(counter: &mut u64, label: &'static str) -> Result<(), CodecError> {
+    *counter = counter
+        .checked_add(1)
+        .ok_or_else(|| CodecError::Malformed(format!("{label} counter overflow")))?;
+    Ok(())
+}
 
 /// Payload-relative offsets for drawn/object records that shift across file versions.
 #[derive(Debug, Clone, Copy)]
@@ -86,13 +98,16 @@ impl VersionOffsets {
     }
 
     /// Payload offset immediately after the common drawn header and 2D plan box.
-    const fn after_bbox(self) -> usize {
-        0x38 + self.extra_after_bbox
+    fn after_bbox(self) -> Option<usize> {
+        0x38_usize.checked_add(self.extra_after_bbox)
     }
 
     /// Converts a record-relative offset from the format-210 layout to a payload offset.
     fn payload_from_v210(self, v210_record_off: usize) -> Option<usize> {
-        let shift = 0x8c_usize.checked_sub(self.header_len + self.after_bbox())?;
+        let shift = self
+            .after_bbox()
+            .and_then(|ab| self.header_len.checked_add(ab))
+            .and_then(|sum| 0x8c_usize.checked_sub(sum))?;
         let abs = v210_record_off.checked_sub(shift)?;
         abs.checked_sub(self.header_len)
     }
@@ -287,7 +302,7 @@ pub(crate) fn decode_structure(
     builder.build_layers_and_classes()?;
     builder.build_folder_paths();
     builder.build_definitions_and_occurrences(inputs.solid_hints)?;
-    builder.report_unattached_leaf_records_48();
+    builder.report_unattached_leaf_records_48()?;
     builder.emit_layer_memberships_and_appearances()?;
     builder.report_deferred_summaries();
     builder.ensure_all_bodies_owned();
@@ -463,22 +478,22 @@ impl<'a, 'ctx> StructureBuilder<'a, 'ctx> {
         }
     }
 
-    fn next_attr_id(&mut self, scope: &str) -> AttributeId {
+    fn next_attr_id(&mut self, scope: &str) -> Result<AttributeId, CodecError> {
         let seq = self.attr_seq;
-        self.attr_seq = self.attr_seq.checked_add(1).unwrap_or(seq);
-        AttributeId::compose(
+        inc_u64(&mut self.attr_seq, "attr_seq")?;
+        Ok(AttributeId::compose(
             &cadmpeg_ir::identity_namespace!("vwx", "model", "attribute"),
             IdentityKey::encode_key_text(&format!("{scope}-{seq}")),
-        )
+        ))
     }
 
-    fn next_binding_id(&mut self, scope: &str) -> AppearanceBindingId {
+    fn next_binding_id(&mut self, scope: &str) -> Result<AppearanceBindingId, CodecError> {
         let seq = self.binding_seq;
-        self.binding_seq = self.binding_seq.checked_add(1).unwrap_or(seq);
-        AppearanceBindingId::compose(
+        inc_u64(&mut self.binding_seq, "binding_seq")?;
+        Ok(AppearanceBindingId::compose(
             &cadmpeg_ir::identity_namespace!("vwx", "model", "appearance-binding"),
             IdentityKey::encode_key_text(&format!("{scope}-{seq}")),
-        )
+        ))
     }
 
     fn push_attr(
@@ -489,7 +504,7 @@ impl<'a, 'ctx> StructureBuilder<'a, 'ctx> {
         values: Vec<Option<AttributeValue>>,
     ) -> Result<(), CodecError> {
         self.ctx.charge_entities(1, "vwx.attribute")?;
-        let id = self.next_attr_id(scope);
+        let id = self.next_attr_id(scope)?;
         self.ir.model.attributes.push(SourceAttribute {
             values,
             ..SourceAttribute::new(id, target.into(), name.into())
@@ -635,10 +650,10 @@ impl<'a, 'ctx> StructureBuilder<'a, 'ctx> {
                                 }
                                 Some(_) => {}
                                 None => {
-                                    self.damaged_level_records = self
-                                        .damaged_level_records
-                                        .checked_add(1)
-                                        .unwrap_or(self.damaged_level_records);
+                                    inc_u64(
+                                        &mut self.damaged_level_records,
+                                        "damaged_level_records",
+                                    )?;
                                 }
                             }
                         }
@@ -661,10 +676,10 @@ impl<'a, 'ctx> StructureBuilder<'a, 'ctx> {
                                 }
                                 Some(_) => {}
                                 None => {
-                                    self.damaged_level_records = self
-                                        .damaged_level_records
-                                        .checked_add(1)
-                                        .unwrap_or(self.damaged_level_records);
+                                    inc_u64(
+                                        &mut self.damaged_level_records,
+                                        "damaged_level_records",
+                                    )?;
                                 }
                             }
                         }
@@ -716,10 +731,7 @@ impl<'a, 'ctx> StructureBuilder<'a, 'ctx> {
             return Ok(None);
         };
         let Some(fmt) = self.formats.get(&format_ref) else {
-            self.missing_format_records = self
-                .missing_format_records
-                .checked_add(1)
-                .unwrap_or(self.missing_format_records);
+            inc_u64(&mut self.missing_format_records, "missing_format_records")?;
             if self.first_missing_format_note.is_none() {
                 self.first_missing_format_note = Some(format!(
                     "record {} references missing format {format_ref}",
@@ -733,16 +745,13 @@ impl<'a, 'ctx> StructureBuilder<'a, 'ctx> {
             return Ok(None);
         };
         if parsed.saw_legacy_non_ascii {
-            self.unverified_legacy_non_ascii = self
-                .unverified_legacy_non_ascii
-                .checked_add(1)
-                .unwrap_or(self.unverified_legacy_non_ascii);
+            inc_u64(
+                &mut self.unverified_legacy_non_ascii,
+                "unverified_legacy_non_ascii",
+            )?;
         }
         if !parsed.tiled_cleanly {
-            self.incomplete_records = self
-                .incomplete_records
-                .checked_add(1)
-                .unwrap_or(self.incomplete_records);
+            inc_u64(&mut self.incomplete_records, "incomplete_records")?;
             if self.first_incomplete_note.is_none() {
                 self.first_incomplete_note = Some(format!(
                     "record {} (format `{}`) did not tile cleanly (parsed end {} vs payload {})",
@@ -805,7 +814,7 @@ impl<'a, 'ctx> StructureBuilder<'a, 'ctx> {
                         let g = find_int(&parsed.values, "Color G");
                         let b = find_int(&parsed.values, "Color B");
                         if let (Some(r), Some(g), Some(b)) = (r, g, b) {
-                            plain_rgb = scale_texture_rgb(r, g, b, &mut wide_color_count);
+                            plain_rgb = scale_texture_rgb(r, g, b, &mut wide_color_count)?;
                         }
                         if let Some(br) = find_float(&parsed.values, "Brightness (%)")
                             .or_else(|| find_float(&parsed.values, "Brightness"))
@@ -816,10 +825,10 @@ impl<'a, 'ctx> StructureBuilder<'a, 'ctx> {
                     "NNAMaxon Plain Transparency" => {
                         if let Some(op) = find_float(&parsed.values, "Opacity") {
                             opacity = Some(op.clamp(0.0, 1.0));
-                            self.unverified_plain_transparency = self
-                                .unverified_plain_transparency
-                                .checked_add(1)
-                                .unwrap_or(self.unverified_plain_transparency);
+                            inc_u64(
+                                &mut self.unverified_plain_transparency,
+                                "unverified_plain_transparency",
+                            )?;
                         }
                     }
                     "NNAMaxon Image Color" => {
@@ -827,7 +836,7 @@ impl<'a, 'ctx> StructureBuilder<'a, 'ctx> {
                         let g = find_int(&parsed.values, "Filter Color G");
                         let b = find_int(&parsed.values, "Filter Color B");
                         if let (Some(r), Some(g), Some(b)) = (r, g, b) {
-                            filter_rgb = scale_texture_rgb(r, g, b, &mut wide_color_count);
+                            filter_rgb = scale_texture_rgb(r, g, b, &mut wide_color_count)?;
                         }
                         if image_asset.is_none() {
                             image_asset = self.extract_shader_image_asset(
@@ -946,7 +955,7 @@ impl<'a, 'ctx> StructureBuilder<'a, 'ctx> {
                 Visibility::Visible => Some(true),
                 Visibility::Invisible => Some(false),
                 Visibility::Greyed => {
-                    greyed_layers = greyed_layers.checked_add(1).unwrap_or(greyed_layers);
+                    inc_u64(&mut greyed_layers, "greyed_layers")?;
                     Some(true)
                 }
                 Visibility::Unknown(_) => None,
@@ -992,22 +1001,13 @@ impl<'a, 'ctx> StructureBuilder<'a, 'ctx> {
                 if layer.elevation_mm.abs() > MIN_ELEVATION_MM {
                     match self.format_version {
                         195 | 199 | 203 => {
-                            self.unverified_elev_195_203 = self
-                                .unverified_elev_195_203
-                                .checked_add(1)
-                                .unwrap_or(self.unverified_elev_195_203);
+                            inc_u64(&mut self.unverified_elev_195_203, "unverified_elev_195_203")?;
                         }
                         210..=220 => {
-                            self.unverified_elev_210_220 = self
-                                .unverified_elev_210_220
-                                .checked_add(1)
-                                .unwrap_or(self.unverified_elev_210_220);
+                            inc_u64(&mut self.unverified_elev_210_220, "unverified_elev_210_220")?;
                         }
                         223..=232 => {
-                            self.unverified_elev_223_232 = self
-                                .unverified_elev_223_232
-                                .checked_add(1)
-                                .unwrap_or(self.unverified_elev_223_232);
+                            inc_u64(&mut self.unverified_elev_223_232, "unverified_elev_223_232")?;
                         }
                         _ => {}
                     }
@@ -1043,7 +1043,7 @@ impl<'a, 'ctx> StructureBuilder<'a, 'ctx> {
                 Visibility::Visible => Some(true),
                 Visibility::Invisible => Some(false),
                 Visibility::Greyed => {
-                    greyed_classes = greyed_classes.checked_add(1).unwrap_or(greyed_classes);
+                    inc_u64(&mut greyed_classes, "greyed_classes")?;
                     Some(true)
                 }
                 Visibility::Unknown(_) => None,
@@ -1453,7 +1453,10 @@ impl<'a, 'ctx> StructureBuilder<'a, 'ctx> {
                 continue;
             }
             let child_idx = frame.children[frame.next];
-            frame.next += 1;
+            frame.next = frame
+                .next
+                .checked_add(1)
+                .ok_or_else(|| CodecError::Malformed("container child index overflow".into()))?;
             let parent_type = frame.parent_type;
             let owner_def_id = frame.owner_def_id.clone();
             let layer_id = frame.layer_id.clone();
@@ -1560,7 +1563,7 @@ impl<'a, 'ctx> StructureBuilder<'a, 'ctx> {
                         kind::PLUG_IN_OBJECT => {
                             let pio_name = self.last_record_48_format_name(child_idx);
                             let fallback = self.tables.names.get(rec.ref_num()).map(str::to_owned);
-                            let xform = self.parse_pio_transform(rec);
+                            let xform = self.parse_pio_transform(rec)?;
                             (
                                 pio_name
                                     .or(fallback)
@@ -1689,9 +1692,12 @@ impl<'a, 'ctx> StructureBuilder<'a, 'ctx> {
             CycleCheck::NoCycle => {}
         }
         if layer_elev_mm.abs() > NONZERO_ELEVATION_TOL_MM {
-            self.elevated_symbol_instances += 1;
+            inc_u64(
+                &mut self.elevated_symbol_instances,
+                "elevated_symbol_instances",
+            )?;
         }
-        let transform = self.parse_symbol_transform(rec);
+        let transform = self.parse_symbol_transform(rec)?;
         let name = self.tables.names.get(rec.ref_num()).map(str::to_owned);
         let key = record_key(rec);
         if let Some(occ_id) =
@@ -1791,55 +1797,37 @@ impl<'a, 'ctx> StructureBuilder<'a, 'ctx> {
         CycleCheck::NoCycle
     }
 
-    fn parse_symbol_transform(&mut self, rec: Record<'_>) -> Option<Transform> {
+    fn parse_symbol_transform(&mut self, rec: Record<'_>) -> Result<Option<Transform>, CodecError> {
         let (Some(mat_off), Some(scl_off)) = (self.offsets.sym_matrix(), self.offsets.sym_scale())
         else {
-            self.invalid_transforms = self
-                .invalid_transforms
-                .checked_add(1)
-                .unwrap_or(self.invalid_transforms);
-            return None;
+            inc_u64(&mut self.invalid_transforms, "invalid_transforms")?;
+            return Ok(None);
         };
         let p = rec.payload();
         let Some(m) = View::finite_f64s_le_at::<12>(p, mat_off) else {
-            self.invalid_transforms = self
-                .invalid_transforms
-                .checked_add(1)
-                .unwrap_or(self.invalid_transforms);
-            return None;
+            inc_u64(&mut self.invalid_transforms, "invalid_transforms")?;
+            return Ok(None);
         };
         let Some(scale) = View::finite_f64s_le_at::<3>(p, scl_off) else {
-            self.invalid_transforms = self
-                .invalid_transforms
-                .checked_add(1)
-                .unwrap_or(self.invalid_transforms);
-            return None;
+            inc_u64(&mut self.invalid_transforms, "invalid_transforms")?;
+            return Ok(None);
         };
         if scale.iter().any(|&s| (s - 1.0).abs() > UNIT_SCALE_TOL) {
-            self.unverified_sym_scale = self
-                .unverified_sym_scale
-                .checked_add(1)
-                .unwrap_or(self.unverified_sym_scale);
+            inc_u64(&mut self.unverified_sym_scale, "unverified_sym_scale")?;
         }
         let xform = build_vwx_transform(&m, scale);
         if xform.is_none() {
-            self.invalid_transforms = self
-                .invalid_transforms
-                .checked_add(1)
-                .unwrap_or(self.invalid_transforms);
+            inc_u64(&mut self.invalid_transforms, "invalid_transforms")?;
         }
-        xform
+        Ok(xform)
     }
 
-    fn parse_pio_transform(&mut self, rec: Record<'_>) -> Option<Transform> {
+    fn parse_pio_transform(&mut self, rec: Record<'_>) -> Result<Option<Transform>, CodecError> {
         let xform = parse_pio_transform_with_offsets(rec, self.offsets);
         if xform.is_none() {
-            self.invalid_transforms = self
-                .invalid_transforms
-                .checked_add(1)
-                .unwrap_or(self.invalid_transforms);
+            inc_u64(&mut self.invalid_transforms, "invalid_transforms")?;
         }
-        xform
+        Ok(xform)
     }
 
     fn is_wall_cut_helper_group(&self, group_idx: u32) -> bool {
@@ -2178,7 +2166,7 @@ impl<'a, 'ctx> StructureBuilder<'a, 'ctx> {
         let occ_apps = std::mem::take(&mut self.pending_occ_appearances);
         for (occ_id, app_id, visible) in occ_apps {
             self.ctx.charge_entities(1, "vwx.appearance-binding")?;
-            let id = self.next_binding_id("occ");
+            let id = self.next_binding_id("occ")?;
             let mut binding =
                 AppearanceBinding::new(id, AppearanceTarget::Occurrence(occ_id), app_id);
             binding.visible = visible;
@@ -2189,7 +2177,7 @@ impl<'a, 'ctx> StructureBuilder<'a, 'ctx> {
         let body_apps = std::mem::take(&mut self.pending_body_appearances);
         for (body_id, app_id, visible) in body_apps {
             self.ctx.charge_entities(1, "vwx.appearance-binding")?;
-            let id = self.next_binding_id("body");
+            let id = self.next_binding_id("body")?;
             let mut binding = AppearanceBinding::new(id, AppearanceTarget::Body(body_id), app_id);
             binding.visible = visible;
             self.ir.model.appearance_bindings.push(binding);
@@ -2198,7 +2186,7 @@ impl<'a, 'ctx> StructureBuilder<'a, 'ctx> {
         let tess_apps = std::mem::take(&mut self.pending_tess_appearances);
         for (tess_id, app_id, visible) in tess_apps {
             self.ctx.charge_entities(1, "vwx.appearance-binding")?;
-            let id = self.next_binding_id("tess");
+            let id = self.next_binding_id("tess")?;
             let mut binding =
                 AppearanceBinding::new(id, AppearanceTarget::Tessellation(tess_id), app_id);
             binding.visible = visible;
@@ -2208,7 +2196,7 @@ impl<'a, 'ctx> StructureBuilder<'a, 'ctx> {
         let cls_apps = std::mem::take(&mut self.pending_class_appearances);
         for (layer_id, app_id, visible) in cls_apps {
             self.ctx.charge_entities(1, "vwx.appearance-binding")?;
-            let id = self.next_binding_id("cls");
+            let id = self.next_binding_id("cls")?;
             let mut binding = AppearanceBinding::new(
                 id,
                 AppearanceTarget::Record {
@@ -2223,7 +2211,7 @@ impl<'a, 'ctx> StructureBuilder<'a, 'ctx> {
         Ok(())
     }
 
-    fn report_unattached_leaf_records_48(&mut self) {
+    fn report_unattached_leaf_records_48(&mut self) -> Result<(), CodecError> {
         for rec in self.tree.iter() {
             if !self.work.charge() {
                 break;
@@ -2248,12 +2236,10 @@ impl<'a, 'ctx> StructureBuilder<'a, 'ctx> {
                     | kind::LOCUS
                     | kind::POLYLINE
             ) {
-                self.leaf_records_48 = self
-                    .leaf_records_48
-                    .checked_add(1)
-                    .unwrap_or(self.leaf_records_48);
+                inc_u64(&mut self.leaf_records_48, "leaf_records_48")?;
             }
         }
+        Ok(())
     }
 
     fn report_deferred_summaries(&mut self) {
@@ -2395,7 +2381,8 @@ fn read_class_texture_refs(rec: Record<'_>) -> Option<[u32; 6]> {
     }
     let mut out = [0_u32; 6];
     for (i, slot) in out.iter_mut().enumerate() {
-        *slot = View::u32_le_at(p, 0x4e + i * 4)?;
+        let off = 0x4e_usize.checked_add(i.checked_mul(4)?)?;
+        *slot = View::u32_le_at(p, off)?;
     }
     Some(out)
 }
@@ -2479,7 +2466,7 @@ pub(crate) fn collect_record_formats(
             break;
         }
         if rec.rec_type() == REC_MATERIAL {
-            unread_materials = unread_materials.checked_add(1).unwrap_or(unread_materials);
+            inc_u64(&mut unread_materials, "unread_materials")?;
             continue;
         }
         if rec.rec_type() != kind::RECORD_FORMAT || rec.ref_num() == 0 {
@@ -2496,12 +2483,10 @@ pub(crate) fn collect_record_formats(
             .and_then(|bytes| 0x10_usize.checked_add(bytes));
         let noncanonical = expected_len != Some(p.len());
         if noncanonical {
-            noncanonical_count = noncanonical_count
-                .checked_add(1)
-                .unwrap_or(noncanonical_count);
+            inc_u64(&mut noncanonical_count, "noncanonical_count")?;
         }
         let max_entries = if p.len() >= 0x10 {
-            (p.len() - 0x10) / FORMAT_ENTRY_STRIDE
+            p.len().abs_diff(0x10) / FORMAT_ENTRY_STRIDE
         } else {
             0
         };
@@ -2526,16 +2511,16 @@ pub(crate) fn collect_record_formats(
             else {
                 break;
             };
-            let Some(name_buf) =
-                entry.get(FORMAT_NAME_OFFSET..FORMAT_NAME_OFFSET + FORMAT_NAME_ROOM)
-            else {
+            let Some(name_buf) = entry.get(FORMAT_NAME_OFFSET..FORMAT_NAME_END) else {
                 break;
             };
             let name =
                 cadmpeg_core::decode::utf16le_lossy_text(name_buf, name_buf.len() / 2, true)?;
             field_name_bytes = field_name_bytes
-                .checked_add(u64::try_from(name.len()).unwrap_or(0))
-                .unwrap_or(field_name_bytes);
+                .checked_add(u64_from_index(name.len()))
+                .ok_or_else(|| {
+                    CodecError::Malformed("record format field name byte count overflow".into())
+                })?;
             fields.push(RecordFormatField {
                 kind: field_kind,
                 offset: usize::from(field_offset),
@@ -2748,8 +2733,12 @@ fn parse_r48_v200(
             continue;
         }
         if is_string_or_choice_kind(field.kind) {
+            let Some(off_pos) = pos.checked_add(4) else {
+                incomplete = true;
+                continue;
+            };
             let (Some(raw_len), Some(raw_off)) =
-                (View::u32_le_at(p, pos), View::u32_le_at(p, pos + 4))
+                (View::u32_le_at(p, pos), View::u32_le_at(p, off_pos))
             else {
                 incomplete = true;
                 continue;
@@ -2833,8 +2822,13 @@ fn parse_r48_v195_legacy(
             break;
         }
         if is_string_or_choice_kind(field.kind) {
+            let Some(off_pos) = cursor.checked_add(2) else {
+                incomplete = true;
+                cursor = end;
+                continue;
+            };
             let (Some(blen), Some(rel_off)) =
-                (View::u16_le_at(p, cursor), View::u16_le_at(p, cursor + 2))
+                (View::u16_le_at(p, cursor), View::u16_le_at(p, off_pos))
             else {
                 incomplete = true;
                 cursor = end;
@@ -2887,43 +2881,54 @@ fn extract_wkt_from_ferg(
 ) -> Result<Option<String>, CodecError> {
     let mut cursor = 0_usize;
     let mut saw_wkt_key = false;
-    while cursor + 6 <= payload.len() {
+    while cursor
+        .checked_add(6)
+        .is_some_and(|end| end <= payload.len())
+    {
         if !work.charge() {
             break;
         }
-        if payload[cursor] == 0xff && payload[cursor + 1] == 0xfe && cursor >= 4 {
-            let blen = index_from_u32(View::u32_le_at(payload, cursor - 4).unwrap_or(0));
-            if (2..=65_536).contains(&blen) && blen.is_multiple_of(2) {
-                if let Some(end) = cursor.checked_add(blen) {
-                    if let Some(slice) = payload.get(cursor + 2..end) {
-                        let text = cadmpeg_core::decode::utf16le_lossy_text(
-                            slice,
-                            slice.len() / 2,
-                            false,
-                        )?;
-                        let trimmed = text.trim_end_matches('\0');
-                        if saw_wkt_key
-                            && (trimmed.starts_with("PROJCS[")
-                                || trimmed.starts_with("GEOGCS[")
-                                || trimmed.starts_with("PROJCRS[")
-                                || trimmed.starts_with("GEOGCRS["))
-                        {
-                            return Ok(Some(trimmed.to_owned()));
+        let next_pos = cursor
+            .checked_add(1)
+            .ok_or_else(|| CodecError::Malformed("georeference cursor overflow".into()))?;
+        let body_start = cursor
+            .checked_add(2)
+            .ok_or_else(|| CodecError::Malformed("georeference cursor overflow".into()))?;
+        if let Some(len_off) = cursor.checked_sub(4) {
+            if payload.get(cursor) == Some(&0xff) && payload.get(next_pos) == Some(&0xfe) {
+                let blen = index_from_u32(View::u32_le_at(payload, len_off).unwrap_or(0));
+                if (2..=65_536).contains(&blen) && blen.is_multiple_of(2) {
+                    if let Some(end) = cursor.checked_add(blen) {
+                        if let Some(slice) = payload.get(body_start..end) {
+                            let text = cadmpeg_core::decode::utf16le_lossy_text(
+                                slice,
+                                slice.len() / 2,
+                                false,
+                            )?;
+                            let trimmed = text.trim_end_matches('\0');
+                            if saw_wkt_key
+                                && (trimmed.starts_with("PROJCS[")
+                                    || trimmed.starts_with("GEOGCS[")
+                                    || trimmed.starts_with("PROJCRS[")
+                                    || trimmed.starts_with("GEOGCRS["))
+                            {
+                                return Ok(Some(trimmed.to_owned()));
+                            }
+                            saw_wkt_key = trimmed == "WKT";
+                            cursor = end;
+                            continue;
                         }
-                        saw_wkt_key = trimmed == "WKT";
-                        cursor = end;
-                        continue;
                     }
                 }
             }
         }
-        cursor += 1;
+        cursor = next_pos;
     }
     Ok(None)
 }
 
 pub(crate) fn extract_image_119_payload(payload: &[u8]) -> Option<(&'static str, &[u8])> {
-    let tag = payload.get(IMAGE_TAG_OFFSET_IN_PAYLOAD..IMAGE_TAG_OFFSET_IN_PAYLOAD + 4)?;
+    let tag = payload.get(IMAGE_TAG_OFFSET_IN_PAYLOAD..IMAGE_TAG_END_IN_PAYLOAD)?;
     let (media_type, magic): (&'static str, &[u8]) = match tag {
         b" gnp" => ("image/png", PNG_MAGIC.as_slice()),
         b"gepj" => ("image/jpeg", JPEG_MAGIC.as_slice()),
@@ -2935,7 +2940,7 @@ pub(crate) fn extract_image_119_payload(payload: &[u8]) -> Option<(&'static str,
         return (!trimmed.is_empty()).then_some((media_type, trimmed));
     }
     // Optional 16-byte metadata header flagged by `0xffff` at payload offset 0x98..0x9a.
-    if payload.get(IMAGE_META_MARKER_OFFSET..IMAGE_META_MARKER_OFFSET + 2) == Some(&[0xff, 0xff]) {
+    if payload.get(IMAGE_META_MARKER_OFFSET..IMAGE_META_MARKER_END) == Some(&[0xff, 0xff]) {
         if let Some(candidate) = tail.get(IMAGE_META_CHUNK_LEN..) {
             if candidate.starts_with(magic) {
                 let trimmed = crate::records::trim_image_tail(candidate, media_type);
@@ -2960,23 +2965,26 @@ fn find_float(values: &[(String, FieldValue)], name: &str) -> Option<f64> {
     })
 }
 
-fn scale_texture_rgb(r: i64, g: i64, b: i64, wide_count: &mut u64) -> Option<[f64; 3]> {
-    let (r, g, b) = (
-        i32::try_from(r).ok()?,
-        i32::try_from(g).ok()?,
-        i32::try_from(b).ok()?,
-    );
+fn scale_texture_rgb(
+    r: i64,
+    g: i64,
+    b: i64,
+    wide_count: &mut u64,
+) -> Result<Option<[f64; 3]>, CodecError> {
+    let (Ok(r), Ok(g), Ok(b)) = (i32::try_from(r), i32::try_from(g), i32::try_from(b)) else {
+        return Ok(None);
+    };
     let scale = if r.max(g).max(b) > 255 {
-        *wide_count = wide_count.checked_add(1).unwrap_or(*wide_count);
+        inc_u64(wide_count, "wide_color_count")?;
         65_535.0
     } else {
         255.0
     };
-    Some([
+    Ok(Some([
         (f64::from(r) / scale).clamp(0.0, 1.0),
         (f64::from(g) / scale).clamp(0.0, 1.0),
         (f64::from(b) / scale).clamp(0.0, 1.0),
-    ])
+    ]))
 }
 
 #[cfg(test)]

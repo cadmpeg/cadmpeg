@@ -1,6 +1,8 @@
 // SPDX-License-Identifier: Apache-2.0
 //! Exact hole constructions and hole face selections.
 
+#![cfg_attr(not(test), deny(clippy::arithmetic_side_effects))]
+
 use super::point_data::{exact_point_data, ExactPointData, PointDataVersion};
 use super::point_direction::{
     point_direction_carrier_at, point_direction_input_loss, FrameTail, PointDirectionBoundary,
@@ -96,7 +98,13 @@ pub(in crate::design::decode) fn exact_hole_construction(
             if !carrier.inputs_complete || carrier.inputs.is_empty() {
                 continue;
             }
-            let local_input_count = carrier.local_inputs().count();
+            let mut local_input_count = 0_usize;
+            for input in carrier.local_inputs() {
+                input?;
+                local_input_count = local_input_count
+                    .checked_add(1)
+                    .ok_or_else(|| CodecError::malformed("Hole carrier input count overflow"))?;
+            }
             let mut input_records = ctx.alloc_filled(
                 local_input_count,
                 cadmpeg_f3d_native::records::identity::Located {
@@ -106,7 +114,7 @@ pub(in crate::design::decode) fn exact_hole_construction(
                 "Hole carrier inputs",
             )?;
             for (slot, input) in input_records.iter_mut().zip(carrier.local_inputs()) {
-                *slot = input;
+                *slot = input?;
             }
             let next = DesignHoleConstruction {
                 point_record_index: *record_index,
@@ -119,7 +127,11 @@ pub(in crate::design::decode) fn exact_hole_construction(
                 point_parameters,
                 point_parameter_offsets: [
                     cadmpeg_core::decode::u64_from_index(carrier.point_parameters_at),
-                    cadmpeg_core::decode::u64_from_index(carrier.point_parameters_at + 8),
+                    cadmpeg_core::decode::u64_from_index(
+                        carrier.point_parameters_at.checked_add(8).ok_or_else(|| {
+                            CodecError::malformed("Hole point parameter offset overflow")
+                        })?,
+                    ),
                 ],
                 reference_type,
                 reference_type_offset: cadmpeg_core::decode::u64_from_index(
@@ -134,7 +146,11 @@ pub(in crate::design::decode) fn exact_hole_construction(
             let input_loss = point_direction_input_loss(
                 scope,
                 *record_index,
-                carrier.inputs.len() - local_input_count,
+                carrier
+                    .inputs
+                    .len()
+                    .checked_sub(local_input_count)
+                    .ok_or_else(|| CodecError::malformed("Hole carrier input count underflow"))?,
             );
             if candidate
                 .replace(ExactHole {
@@ -281,7 +297,7 @@ fn reconstructed_plane_at(
     let payload_at =
         super::parameter_scope::payload_prologue(bytes, name_at.checked_add(4)?, bytes.len())?;
     let frame_at = payload_at.checked_add(17)?;
-    let end = frame_at.checked_add(72 + 16)?;
+    let end = frame_at.checked_add(88)?;
     if end > bytes.len() || *bytes.get(payload_at.checked_add(16)?)? != 0 {
         return None;
     }
@@ -507,7 +523,9 @@ fn exact_hole_face_selection(
             let Ok(class_tag) = crate::design::decode::text::class_tag_from_view(class_tag) else {
                 continue;
             };
-            if after_tag != start + 7 || View::u32_le_at(bytes, after_tag) != Some(*record_index) {
+            if Some(after_tag) != start.checked_add(7)
+                || View::u32_le_at(bytes, after_tag) != Some(*record_index)
+            {
                 continue;
             }
             let Ok(start_offset) = u64::try_from(start) else {

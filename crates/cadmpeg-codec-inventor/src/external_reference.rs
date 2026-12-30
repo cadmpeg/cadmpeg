@@ -1,6 +1,8 @@
 // SPDX-License-Identifier: Apache-2.0
 //! Bounded `UFRxDoc` document and external-reference inventory.
 
+#![cfg_attr(not(test), deny(clippy::arithmetic_side_effects))]
+
 use cadmpeg_container::compound::ledger::StreamLedger;
 use cadmpeg_container::compound::{CompoundSnapshot, CompoundStreamId};
 use cadmpeg_core::decode::{DecodeContext, View};
@@ -342,7 +344,12 @@ fn parse_stream_with_patterns<'a>(
                 .iter()
                 .flat_map(|state| &state.occurrence_patterns)
                 .any(|pattern| !pattern.sources.is_empty());
-            (occurrences, references + usize::from(names_occurrences))
+            let least_references = references
+                .checked_add(usize::from(names_occurrences))
+                .ok_or_else(|| {
+                    CodecError::malformed("UFRxDoc reference comparison count overflows")
+                })?;
+            (occurrences, least_references)
         }
         Err(error) if stops_the_decode(error) => return counted,
         Err(_) => (0, 0),
@@ -624,11 +631,23 @@ fn parse_header<'a>(
     cursor.u32("header state 0")?;
     cursor.u16("header state 1")?;
     let state_extension = section_versions[2] >= 16
-        || (section_versions[2] == 15 && save_year(save_version[2]) >= 2023);
+        || (section_versions[2] == 15 && save_year(save_version[2])? >= 2023);
     if schema == 15 && state_extension {
         cursor.u32("header state 1 extension")?;
     }
     let invariant = cursor.u16("header invariant")?;
+    let invariant = if invariant == 0
+        && schema == 15
+        && section_versions[2] == 15
+        && save_year(save_version[2])? == 2022
+    {
+        // Some schema-15 section-version-15 2022 saves store a zero u16
+        // between header state 1 and the invariant. A four-byte zero extension
+        // still fails because the next u16 is 0 rather than 1.
+        cursor.u16("header invariant")?
+    } else {
+        invariant
+    };
     if invariant != 1 {
         return Err(CodecError::malformed(format_args!(
             "UFRxDoc header invariant is {invariant}, expected 1"
@@ -779,11 +798,15 @@ fn parse_body<'a>(
         source,
         &mut cursor,
         section_versions[3],
-        save_year(save_version[2]),
+        save_year(save_version[2])?,
         schema,
     )?;
+    let tail_start = source
+        .start()
+        .checked_add(cursor.position())
+        .ok_or_else(|| CodecError::Malformed("UFRxDoc tail range overflows".into()))?;
     let unparsed_tail = source
-        .child(source.start() + cursor.position(), source.end())
+        .child(tail_start, source.end())
         .ok_or_else(|| CodecError::Malformed("UFRxDoc tail range is invalid".into()))?;
     Ok(UfrxDocument {
         stream,
@@ -809,11 +832,13 @@ fn parse_body<'a>(
     })
 }
 
-fn save_year(major: u8) -> u16 {
+fn save_year(major: u8) -> Result<u16, CodecError> {
     if major > 11 {
-        u16::from(major) + 1996
-    } else {
         u16::from(major)
+            .checked_add(1996)
+            .ok_or_else(|| CodecError::Malformed("UFRxDoc save year overflows".into()))
+    } else {
+        Ok(u16::from(major))
     }
 }
 
@@ -842,11 +867,18 @@ fn parse_embedded_references<'a>(
         let state = cursor.u16("embedded-reference state")?;
         let display_name = cursor.utf16_max(ctx, "embedded-reference display name", 65_536)?;
         let state_values = cursor.array("embedded-reference state values")?;
-        let record = source
-            .child(source.start() + start, source.start() + cursor.position())
+        let record_start = source.start().checked_add(start).ok_or_else(|| {
+            CodecError::Malformed("UFRxDoc embedded-reference range overflows".into())
+        })?;
+        let record_end = source
+            .start()
+            .checked_add(cursor.position())
             .ok_or_else(|| {
-                CodecError::Malformed("UFRxDoc embedded-reference range is invalid".into())
+                CodecError::Malformed("UFRxDoc embedded-reference range overflows".into())
             })?;
+        let record = source.child(record_start, record_end).ok_or_else(|| {
+            CodecError::Malformed("UFRxDoc embedded-reference range is invalid".into())
+        })?;
         references.push(InventorEmbeddedReference {
             value_0,
             filetime,
@@ -919,7 +951,9 @@ fn parse_extended_header(
             ));
         }
         cursor.u16("occurrence extended-header padding")?;
-        padding_words += 1;
+        padding_words = padding_words.checked_add(1).ok_or_else(|| {
+            CodecError::Malformed("UFRxDoc occurrence extended-header padding overflows".into())
+        })?;
     }
     let marker_offset = cursor.position();
     let marker = cursor.u16("occurrence extended-header marker")?;
@@ -1086,8 +1120,16 @@ fn parse_occurrence_record<'a>(
     let document = stands_for_a_document
         .then(|| parse_occurrence_document(ctx, cursor, reference_id))
         .transpose()?;
+    let record_start = source
+        .start()
+        .checked_add(start)
+        .ok_or_else(|| CodecError::Malformed("UFRxDoc occurrence range overflows".into()))?;
+    let record_end = source
+        .start()
+        .checked_add(cursor.position())
+        .ok_or_else(|| CodecError::Malformed("UFRxDoc occurrence range overflows".into()))?;
     let record = source
-        .child(source.start() + start, source.start() + cursor.position())
+        .child(record_start, record_end)
         .ok_or_else(|| CodecError::Malformed("UFRxDoc occurrence range is invalid".into()))?;
     Ok(UfrxOccurrence {
         reference_id,
@@ -1289,7 +1331,12 @@ fn parse_occurrence_item_value(cursor: &mut Cursor<'_>, tag: u8) -> Result<(), C
     match tag {
         0x05 | 0x1e => {
             let units = cursor.count("occurrence export item string", 65_536)?;
-            cursor.take(units * 2, "occurrence export item string")?;
+            let byte_len = units.checked_mul(2).ok_or_else(|| {
+                CodecError::Malformed(
+                    "UFRxDoc occurrence export item string length overflows".into(),
+                )
+            })?;
+            cursor.take(byte_len, "occurrence export item string")?;
         }
         0x07 => {
             cursor.u8("occurrence export item byte")?;
@@ -1376,30 +1423,56 @@ fn parse_model_states<'a>(
             });
         }
         let suffix_start = cursor.position();
-        cursor.skip(suffix_head::LEN, "model-state suffix")?;
-        let occurrence_patterns = if stores_patterns {
-            if cursor.peek_u32("occurrence pattern count")? != 0 {
-                pattern_tables.nonzero_counts += 1;
-            }
-            match pattern_tables.form {
-                PatternTableForm::Counted => parse_occurrence_patterns(ctx, cursor)?,
-                PatternTableForm::Absent => {
-                    cursor.skip(pattern_table::LEN, "occurrence pattern count")?;
-                    Vec::new()
-                }
-            }
-        } else {
+        let short_legacy_suffix = header_section_version == 15
+            && !assembly
+            && cursor.peek_u32("model-state suffix head")? == 0x80;
+        let occurrence_patterns = if short_legacy_suffix {
+            // Schema-15 section-version-15 part records whose suffix head word
+            // is 0x80 store an 11-byte suffix without the 64-byte
+            // version/FILETIME block and two tail bytes.
+            cursor.skip(
+                crate::native::ufrx::SHORT_LEGACY_SUFFIX_LEN,
+                "model-state suffix",
+            )?;
             Vec::new()
+        } else {
+            cursor.skip(suffix_head::LEN, "model-state suffix")?;
+            let patterns = if stores_patterns {
+                if cursor.peek_u32("occurrence pattern count")? != 0 {
+                    pattern_tables.nonzero_counts = pattern_tables
+                        .nonzero_counts
+                        .checked_add(1)
+                        .ok_or_else(|| {
+                            CodecError::Malformed(
+                                "UFRxDoc occurrence pattern count overflows".into(),
+                            )
+                        })?;
+                }
+                match pattern_tables.form {
+                    PatternTableForm::Counted => parse_occurrence_patterns(ctx, cursor)?,
+                    PatternTableForm::Absent => {
+                        cursor.skip(pattern_table::LEN, "occurrence pattern count")?;
+                        Vec::new()
+                    }
+                }
+            } else {
+                Vec::new()
+            };
+            cursor.skip(suffix_tail::LEN, "model-state suffix")?;
+            patterns
         };
-        cursor.skip(suffix_tail::LEN, "model-state suffix")?;
-        let suffix = source
-            .child(
-                source.start() + suffix_start,
-                source.start() + cursor.position(),
-            )
+        let child_start = source.start().checked_add(suffix_start).ok_or_else(|| {
+            CodecError::Malformed("UFRxDoc model-state suffix range overflows".into())
+        })?;
+        let child_end = source
+            .start()
+            .checked_add(cursor.position())
             .ok_or_else(|| {
-                CodecError::Malformed("UFRxDoc model-state suffix range is invalid".into())
+                CodecError::Malformed("UFRxDoc model-state suffix range overflows".into())
             })?;
+        let suffix = source.child(child_start, child_end).ok_or_else(|| {
+            CodecError::Malformed("UFRxDoc model-state suffix range is invalid".into())
+        })?;
         states.push(UfrxModelState {
             prefix,
             name,
@@ -2357,6 +2430,10 @@ pub(crate) mod tests {
     }
 
     fn push_external_reference(bytes: &mut Vec<u8>, id: u32) {
+        push_external_reference_with(bytes, id, 1, 4);
+    }
+
+    fn push_external_reference_with(bytes: &mut Vec<u8>, id: u32, occurrences: u32, flags: u32) {
         push_utf16(bytes, "relative/component.ipt");
         bytes.extend_from_slice(&(-1_i32).to_le_bytes());
         push_utf16(bytes, "library");
@@ -2364,7 +2441,9 @@ pub(crate) mod tests {
         push_utf16(bytes, "component");
         push_fields(bytes, "u32:0 u16:1 u16:2 31*16 32*16");
         push_u32(bytes, id);
-        push_fields(bytes, "u32:1 u32:12 u32:4");
+        push_u32(bytes, occurrences);
+        push_u32(bytes, 12);
+        push_u32(bytes, flags);
     }
 
     fn fixture_with_header_version(
@@ -2939,6 +3018,48 @@ pub(crate) mod tests {
         }
     }
 
+    #[test]
+    fn a_2022_part_save_with_two_zero_padding_bytes_and_short_0x80_suffix_parses() {
+        let (mut bytes, invariant_offset) = fixture_with_header_version(15, 15, false);
+        bytes[SAVE_MAJOR_OFFSET] = 26;
+        let suffix_start = bytes
+            .windows(77)
+            .position(|window| window == [0x5a; 77])
+            .expect("fixture stores the 77-byte model-state suffix");
+        let mut short_suffix = [0_u8; 11];
+        short_suffix[0] = 0x80;
+        short_suffix[8] = 0x04;
+        bytes.splice(suffix_start..suffix_start + 77, short_suffix);
+        bytes.splice(invariant_offset..invariant_offset, 0_u16.to_le_bytes());
+
+        let arena = DecodeArena::new();
+        let (ctx, root) = DecodeContext::from_root_bytes(&bytes, &arena, &DecodePolicy::default())
+            .expect("synthetic UFRxDoc fits policy");
+        let parsed = parse_stream(&ctx, root, stream_id(), &DocumentKind::Part)
+            .expect("two-byte zero pad and short 0x80 suffix parse in 2022 sec_ver 15 part");
+        assert_eq!(parsed.model_states.len(), 1);
+        assert_eq!(parsed.model_states[0].suffix.window(), short_suffix);
+        assert_eq!(parsed.references.len(), 1);
+        assert_eq!(parsed.references[0].path, "relative/component.ipt");
+
+        // Negative: an assembly does not admit the short 0x80 part suffix.
+        let (mut asm, asm_invariant) = fixture_with_header_version(15, 15, true);
+        asm[SAVE_MAJOR_OFFSET] = 26;
+        let asm_suffix = asm
+            .windows(77)
+            .position(|window| window == [0x5a; 77])
+            .expect("assembly fixture stores the 77-byte model-state suffix");
+        asm.splice(asm_suffix..asm_suffix + 77, short_suffix);
+        asm.splice(asm_invariant..asm_invariant, 0_u16.to_le_bytes());
+        let arena = DecodeArena::new();
+        let (ctx, root) = DecodeContext::from_root_bytes(&asm, &arena, &DecodePolicy::default())
+            .expect("synthetic assembly UFRxDoc fits policy");
+        assert!(matches!(
+            parse_stream(&ctx, root, stream_id(), &DocumentKind::Assembly),
+            Err(CodecError::Malformed(_) | CodecError::Truncated { .. })
+        ));
+    }
+
     /// The extended header: zero padding, marker `0x2080`, and the state words.
     fn push_extended_header(bytes: &mut Vec<u8>, padding_words: usize, state: [u32; 3]) {
         for _ in 0..padding_words {
@@ -3288,15 +3409,62 @@ pub(crate) mod tests {
     }
 
     /// An assembly stream at section-version entries 28 and 17, saved with
-    /// 2024: the pattern table `patterns`, the occurrences 11 and 13, and the
-    /// record 12 for the factory of the family.
-    pub(crate) fn stream_of_a_family_member(patterns: &[u8]) -> Vec<u8> {
+    /// 2024, up to the pattern table `patterns`.
+    fn head_saved_with_2024(patterns: &[u8]) -> Vec<u8> {
         const OCCURRENCE_VERSION_OFFSET: usize = 4 + 3 * 2;
         const SAVE_MAJOR_OFFSET: usize = 4 + 27 * 2 + 2;
         let suffix = [&[0x5a; 10], patterns, &[0x5a; 67]].concat();
         let mut bytes = model_state_head(17, 0, &suffix);
         bytes[OCCURRENCE_VERSION_OFFSET] = 28;
         bytes[SAVE_MAJOR_OFFSET] = 28;
+        bytes
+    }
+
+    /// An external reference of [`stream_with_a_placed_family_member`].
+    #[derive(Debug, Clone, Copy)]
+    pub(crate) struct StoredReference {
+        pub(crate) id: u32,
+        pub(crate) occurrences: u32,
+        pub(crate) flags: u32,
+        /// The value after the family-table row, which flag `0x20` calls for.
+        pub(crate) member_value: Option<u32>,
+    }
+
+    /// An assembly stream with `references` and the occurrence 11 of the
+    /// reference 1 and 13 of the reference 5.
+    pub(crate) fn stream_with_a_placed_family_member(references: &[StoredReference]) -> Vec<u8> {
+        let mut bytes = head_saved_with_2024(&[0; 4]);
+        push_u32(
+            &mut bytes,
+            u32::try_from(references.len()).expect("a reference count"),
+        );
+        push_utf16(&mut bytes, "References");
+        push_u32(&mut bytes, 0);
+        for reference in references {
+            push_external_reference_with(
+                &mut bytes,
+                reference.id,
+                reference.occurrences,
+                reference.flags,
+            );
+            if let Some(value) = reference.member_value {
+                push_utf16(&mut bytes, "bracket-02");
+                push_u32(&mut bytes, value);
+            }
+        }
+        push_fields(&mut bytes, "u32:0 u32:2");
+        for record in [[0, 1, 11, 31], [0, 5, 13, 33]] {
+            push_record(&mut bytes, 28, 2024, record, "title", true);
+        }
+        bytes.extend_from_slice(b"tail");
+        bytes
+    }
+
+    /// An assembly stream at section-version entries 28 and 17, saved with
+    /// 2024: the pattern table `patterns`, the occurrences 11 and 13, and the
+    /// record 12 for the factory of the family.
+    pub(crate) fn stream_of_a_family_member(patterns: &[u8]) -> Vec<u8> {
+        let mut bytes = head_saved_with_2024(patterns);
         push_u32(&mut bytes, 2);
         push_utf16(&mut bytes, "References");
         push_u32(&mut bytes, 0);

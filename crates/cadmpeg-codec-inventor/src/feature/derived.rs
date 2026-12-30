@@ -1,5 +1,6 @@
 // SPDX-License-Identifier: Apache-2.0
 //! Stored derived-body source operands.
+#![cfg_attr(not(test), deny(clippy::arithmetic_side_effects))]
 
 use cadmpeg_core::decode::{DecodeContext, View};
 use cadmpeg_core::CodecError;
@@ -34,6 +35,29 @@ const SOURCE_TYPE: [u8; 16] = [
 const COMPONENT_TYPE: [u8; 16] = [
     0xa0, 0x34, 0x36, 0x3f, 0xd3, 0x11, 0x91, 0xb5, 0xc0, 0x00, 0x03, 0x85, 0xe8, 0x9c, 0x6b, 0x4f,
 ];
+const COMPONENT_TYPES: [[u8; 16]; 5] = [
+    [
+        0x9f, 0x34, 0x36, 0x3f, 0xd3, 0x11, 0x91, 0xb5, 0xc0, 0x00, 0x03, 0x85, 0xe8, 0x9c, 0x6b,
+        0x4f,
+    ],
+    [
+        0x60, 0x4d, 0x87, 0x90, 0xd0, 0x11, 0xf8, 0xd1, 0x00, 0x08, 0xca, 0xbc, 0x06, 0x63, 0xdc,
+        0x09,
+    ],
+    [
+        0x18, 0x4d, 0x87, 0x90, 0xd0, 0x11, 0xf8, 0xd1, 0x00, 0x08, 0xca, 0xbc, 0x06, 0x63, 0xdc,
+        0x09,
+    ],
+    [
+        0xd7, 0x7e, 0x5d, 0x25, 0xd3, 0x11, 0xf2, 0xb5, 0xc0, 0x00, 0x03, 0x85, 0xe8, 0x9c, 0x6b,
+        0x4f,
+    ],
+    [
+        0xa7, 0xfb, 0xcb, 0x1d, 0xb6, 0x4f, 0x16, 0xcf, 0xe9, 0x79, 0x01, 0x9e, 0xae, 0x94, 0xa4,
+        0xdf,
+    ],
+];
+const NULL_REFERENCE: PmDcReference = PmDcReference::from_packed(0);
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, cadmpeg_derive::DeserializeTagged)]
 #[serde(tag = "kind", rename_all = "snake_case", deny_unknown_fields)]
 pub(crate) enum Property {
@@ -60,10 +84,14 @@ impl Property {
     }
 }
 
-pub(super) fn parser(type_id: [u8; 16], version: u8) -> Option<super::PropertyParser> {
+pub(super) fn parser(type_id: [u8; 16], version: u8) -> Option<super::PropertyDispatch> {
     match type_id {
-        SOURCE_TYPE if version == 16 || Shape::of(version).is_some() => Some(parse_source),
-        COMPONENT_TYPE if Shape::of(version).is_some() => Some(parse_component),
+        SOURCE_TYPE if version == 16 || Shape::of(version).is_some() => {
+            Some(super::PropertyDispatch::Full(parse_source))
+        }
+        COMPONENT_TYPE if Shape::of(version).is_some() => {
+            Some(super::PropertyDispatch::Full(parse_component))
+        }
         _ => None,
     }
 }
@@ -103,12 +131,16 @@ impl Shape {
         }
     }
 
-    fn source_len(self) -> usize {
-        self.header_len() + self.source_stamps * stamp::LEN + source_field::LEN
+    fn source_len(self) -> Option<usize> {
+        self.header_len()
+            .checked_add(self.source_stamps.checked_mul(stamp::LEN)?)?
+            .checked_add(source_field::LEN)
     }
 
-    fn component_len(self) -> usize {
-        self.header_len() + fields::LEN + if self.suffix { suffix::LEN } else { 0 }
+    fn component_len(self) -> Option<usize> {
+        self.header_len()
+            .checked_add(fields::LEN)?
+            .checked_add(if self.suffix { suffix::LEN } else { 0 })
     }
 }
 
@@ -128,7 +160,8 @@ fn parse_source(
     }
     parse_property(source, version, "derived source", |cursor| {
         let component = cursor.reference("derived component")?;
-        if !local_reference(component) {
+        let null = version != 16 && component == NULL_REFERENCE;
+        if !null && !local_reference(component) {
             return Err(CodecError::malformed(
                 "Inventor derived source component reference is invalid",
             ));
@@ -162,7 +195,11 @@ fn parse_component(
             cursor.reference("derived transform")?,
             cursor.reference("derived component reference 3")?,
         ];
-        if !references.into_iter().all(local_reference) {
+        let [first, second, transform, fourth] = references;
+        let null = second == NULL_REFERENCE;
+        if ![first, transform, fourth].into_iter().all(local_reference)
+            || (!null && !local_reference(second))
+        {
             return Err(CodecError::malformed(
                 "Inventor derived component reference is invalid",
             ));
@@ -175,7 +212,7 @@ fn parse_component(
             ));
         }
         let terminal = cursor.reference("derived component terminal")?;
-        if !local_reference(terminal) {
+        if (null && terminal != NULL_REFERENCE) || (!null && !local_reference(terminal)) {
             return Err(CodecError::malformed(
                 "Inventor derived component terminal reference is invalid",
             ));
@@ -234,7 +271,7 @@ pub(crate) fn operands<'a>(
     transforms: &'a [PmDcTransform],
 ) -> Option<(&'a PmDcFeatureProperty, &'a PmDcTransform)> {
     let shape = Shape::of(feature.save_version_major)?;
-    let (source_len, component_len) = (shape.source_len(), shape.component_len());
+    let (source_len, component_len) = (shape.source_len()?, shape.component_len()?);
     let slots = feature.properties.references();
     if feature.properties.marker() != 2
         || slots.len() != 3
@@ -288,15 +325,14 @@ pub(crate) fn operands<'a>(
     if state != fields::STATE_VALUE {
         return None;
     }
-    let types = [
-        "9f34363fd31191b5c0000385e89c6b4f",
-        "604d8790d011f8d10008cabc0663dc09",
-        "184d8790d011f8d10008cabc0663dc09",
-        "d77e5d25d311f2b5c0000385e89c6b4f",
-        "a7fbcb1db64f16cfe979019eae94a4df",
-    ];
-    for (reference, expected) in references.into_iter().chain([terminal]).zip(types) {
-        if !local_reference(reference) || record(reference.record_ordinal()?)?.0 != expected {
+    for (reference, expected) in references
+        .into_iter()
+        .chain([terminal])
+        .zip(COMPONENT_TYPES)
+    {
+        if !local_reference(reference)
+            || !crate::pmdc::type_id_eq(&record(reference.record_ordinal()?)?.0, expected)
+        {
             return None;
         }
     }

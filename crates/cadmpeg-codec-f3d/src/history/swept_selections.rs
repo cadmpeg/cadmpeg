@@ -1,6 +1,8 @@
 // SPDX-License-Identifier: Apache-2.0
 //! What extrusions and revolutions select as their profiles, axes and limits.
 
+#![cfg_attr(not(test), deny(clippy::arithmetic_side_effects))]
+
 use crate::design::geometry::{profile_nesting, ProfileGeometryWork};
 use crate::design::sketches::{Sketch, SketchEntity, SketchGeometry, SpatialSketch};
 use cadmpeg_core::parallelism::Schedule;
@@ -84,8 +86,10 @@ pub(crate) fn read<'a>(
         sketches.entry(&sketch.id).or_insert(sketch);
     }
     let mut pending = Vec::<PendingRegion<'a>>::new();
-    let total = extrusions.len() + revolutions.len();
-    let mut staged = Vec::with_capacity(total);
+    let mut staged = extrusions
+        .len()
+        .checked_add(revolutions.len())
+        .map_or_else(Vec::new, Vec::with_capacity);
     let mut stage = |profile: &'a ProfileRef| match profile.planar() {
         Some(planar) => profile_staged(planar, sources, &sketches, &mut pending),
         None => spatial_profile_curves(profile, sources.spatial_sketches).map(StagedProfile::Ready),
@@ -548,10 +552,9 @@ fn separate_profile_losses(
             "Feature {feature} is read to extrude the regions of {read} of its {listed} Sketch-profile operands together; the operands name several Sketches (DR-165)."
         )));
     }
-    if read < listed {
+    if let Some(unread) = listed.checked_sub(read).filter(|&unread| unread > 0) {
         losses.push(F3dLossCode::FeatureExtrudeProfileGroupNative.note(format!(
-            "Feature {feature} keeps {} of its {listed} Sketch-profile operands as native picks, because their regions are not read (DR-165).",
-            listed - read
+            "Feature {feature} keeps {unread} of its {listed} Sketch-profile operands as native picks, because their regions are not read (DR-165)."
         )));
     }
     if others > 0 {

@@ -1,5 +1,6 @@
 //! Axis tails (the record around an axis's seven f64) and reference points placed by two
 //! references.
+#![cfg_attr(not(test), deny(clippy::arithmetic_side_effects))]
 
 use super::dimension::DISPLAY;
 use super::{
@@ -28,46 +29,63 @@ const AXIS_TWO_HANDLE_REST: usize = 4;
 const AXIS_TWO_HANDLE_BACK: usize = 28;
 
 pub(crate) fn axistail(r: &mut Reader<'_>) -> Res<V> {
-    if (r.p >= tail_prefix::LEN
-        && r.pu32(r.p - tail_prefix::LEN + tail_prefix::VERSION)
-            .is_ok_and(|version| version == tail_prefix::VERSION_VALUE)
-        && r.eq(
-            r.p - tail_prefix::LEN + tail_prefix::ZEROS,
-            &tail_prefix::ZEROS_VALUE,
-        )
-        && unit_direction(r.slice(r.p, record_tail::LEN), record_tail::DIRECTION).is_some()
-        && r.eq(r.p + record_tail::ZERO, &record_tail::ZERO_VALUE))
-        || framed_axis_tail(r)
-    {
+    const AXIS_HANDLE_START_OFF: usize = 12 + AXIS_HANDLE_TAIL;
+    const AXIS_TWO_HANDLE_WIDE: usize = AXIS_TWO_HANDLE_ZEROS + 4;
+
+    let version_prefix = r.p.checked_sub(tail_prefix::LEN).is_some_and(|base| {
+        base.checked_add(tail_prefix::VERSION).is_some_and(|at| {
+            r.pu32(at)
+                .is_ok_and(|version| version == tail_prefix::VERSION_VALUE)
+        }) && base
+            .checked_add(tail_prefix::ZEROS)
+            .is_some_and(|at| r.eq(at, &tail_prefix::ZEROS_VALUE))
+            && unit_direction(r.slice(r.p, record_tail::LEN), record_tail::DIRECTION).is_some()
+            && r.p
+                .checked_add(record_tail::ZERO)
+                .is_some_and(|at| r.eq(at, &record_tail::ZERO_VALUE))
+    });
+    if version_prefix || framed_axis_tail(r) {
         return axis_values(r);
     }
-    if r.p >= 8 && r.ffs(r.p - 8, 4) && r.zeros(r.p - 4, 8) && !r.zeros(r.p + 4, 8) {
-        r.skip(4);
-        return axis_values(r);
+    if let (Some(back8), Some(back4), Some(fwd4)) =
+        (r.p.checked_sub(8), r.p.checked_sub(4), r.p.checked_add(4))
+    {
+        if r.ffs(back8, 4) && r.zeros(back4, 8) && !r.zeros(fwd4, 8) {
+            r.skip(4);
+            return axis_values(r);
+        }
     }
     let z = r.zero_run(r.p, usize::MAX);
-    if !r.eq(r.p + z, &[1, 0, 0, 0, 0, 0, 0, 0]) {
-        // The reference held its handle block: zero bytes, then the axis.
-        let from = r.p.max(AXIS_HANDLE_BACK) - AXIS_HANDLE_BACK;
-        let start = r
-            .find(&M12345[..12], from, r.p + z)
-            .map(|at| at + 12 + AXIS_HANDLE_TAIL)
-            .filter(|&start| start >= r.p && r.zeros(r.p, start - r.p));
-        if let Some(k) = start
-            .map(|start| start - r.p)
-            .filter(|&k| r.byte(r.p + k + AXIS_VALUES).is_ok_and(|b| b == 0))
-        {
-            r.skip(k);
-            let ax = f64s(r, 7)?;
-            r.skip(1);
-            return Ok(list(ax));
+    if let Some(z_at) = r.p.checked_add(z) {
+        if !r.eq(z_at, &[1, 0, 0, 0, 0, 0, 0, 0]) {
+            // The reference held its handle block: zero bytes, then the axis.
+            let found = match r.p.checked_sub(AXIS_HANDLE_BACK) {
+                Some(from) => r.find(&M12345[..12], from, z_at),
+                None => r.find(&M12345[..12], 0, z_at),
+            };
+            let start = found
+                .and_then(|at| at.checked_add(AXIS_HANDLE_START_OFF))
+                .and_then(|start| start.checked_sub(r.p))
+                .filter(|&k| r.zeros(r.p, k));
+            if let Some(k) = start.filter(|&k| {
+                r.p.checked_add(k)
+                    .and_then(|at| at.checked_add(AXIS_VALUES))
+                    .is_some_and(|at| r.byte(at).is_ok_and(|b| b == 0))
+            }) {
+                r.skip(k);
+                let ax = f64s(r, 7)?;
+                r.skip(1);
+                return Ok(list(ax));
+            }
         }
     }
     if r.zeros(r.p, AXIS_TWO_HANDLE_REST)
         && r.p
             .checked_sub(AXIS_TWO_HANDLE_BACK)
             .is_some_and(|run| two_handle_at(r, run))
-        && tail_at(r, r.p + AXIS_TWO_HANDLE_REST)
+        && r.p
+            .checked_add(AXIS_TWO_HANDLE_REST)
+            .is_some_and(|at| tail_at(r, at))
     {
         // The reference held its handle block with two i32 -12345 up to its last four zero bytes.
         r.skip(AXIS_TWO_HANDLE_REST);
@@ -76,7 +94,7 @@ pub(crate) fn axistail(r: &mut Reader<'_>) -> Res<V> {
     r.skip(z);
     r.expect_bytes(&[1, 0, 0, 0, 0, 0, 0, 0], "axis 1 0")?;
     r.u32()?;
-    if !r.zeros(r.p, 12) && r.zeros(r.p, 4) && r.zeros(r.p + 8, 4) {
+    if !r.zeros(r.p, 12) && r.zeros(r.p, 4) && r.p.checked_add(8).is_some_and(|at| r.zeros(at, 4)) {
         // A u32 between two zero words.
         r.skip(4);
         r.u32()?;
@@ -87,15 +105,20 @@ pub(crate) fn axistail(r: &mut Reader<'_>) -> Res<V> {
     if two_handle_at(r, r.p) {
         r.skip(TWO_HANDLE_RUN);
         r.u32()?;
-        let wide = AXIS_TWO_HANDLE_ZEROS + 4;
-        if r.zeros(r.p, wide)
-            && !r.zeros(r.p + wide, 8)
-            && r.byte(r.p + wide + AXIS_VALUES).is_ok_and(|b| b == 0)
+        if r.zeros(r.p, AXIS_TWO_HANDLE_WIDE)
+            && r.p.checked_add(AXIS_TWO_HANDLE_WIDE).is_some_and(|at| {
+                !r.zeros(at, 8)
+                    && at
+                        .checked_add(AXIS_VALUES)
+                        .is_some_and(|b_at| r.byte(b_at).is_ok_and(|b| b == 0))
+            })
         {
             // Sixteen zero bytes after the version.
             r.skip(4);
         } else if r.zeros(r.p, AXIS_TWO_HANDLE_NARROW_ZEROS)
-            && tail_at(r, r.p + AXIS_TWO_HANDLE_NARROW_ZEROS)
+            && r.p
+                .checked_add(AXIS_TWO_HANDLE_NARROW_ZEROS)
+                .is_some_and(|at| tail_at(r, at))
         {
             // Eight zero bytes after the version.
             r.skip(AXIS_TWO_HANDLE_NARROW_ZEROS);
@@ -115,22 +138,30 @@ pub(crate) fn axistail(r: &mut Reader<'_>) -> Res<V> {
 /// and its display objects.
 pub(super) fn framed_axis_tail(r: &Reader<'_>) -> bool {
     let zeros = tail_prefix::ZEROS_VALUE.len();
+    let Some(after) = r.p.checked_add(record_tail::LEN) else {
+        return false;
+    };
+    let Some(after_flag) = after.checked_add(1) else {
+        return false;
+    };
     r.p.checked_sub(zeros).is_some_and(|at| r.zeros(at, zeros))
         && tail_at(r, r.p)
-        && (objat(r, r.p + record_tail::LEN)
+        && (objat(r, after)
             || (r
                 .open
                 .last()
                 .is_some_and(|(class, _)| &**class == "moCirPattern_c")
-                && r.byte(r.p + record_tail::LEN).is_ok_and(|flag| flag <= 1)
-                && isclass(r, r.p + record_tail::LEN + 1, DISPLAY).unwrap_or(false)))
+                && r.byte(after).is_ok_and(|flag| flag <= 1)
+                && isclass(r, after_flag, DISPLAY).unwrap_or(false)))
 }
 
 /// Whether the seven f64 at `at` are a positive length, a finite point and a
 /// unit direction, followed by a zero byte.
 pub(super) fn tail_at(r: &Reader<'_>, at: usize) -> bool {
     AxisTail::at(r.slice(at, record_tail::LEN), 0).is_some()
-        && r.eq(at + record_tail::ZERO, &record_tail::ZERO_VALUE)
+        && at
+            .checked_add(record_tail::ZERO)
+            .is_some_and(|z_at| r.eq(z_at, &record_tail::ZERO_VALUE))
 }
 
 /// The seven f64 of an axis and the zero byte after them.
@@ -156,13 +187,19 @@ pub(crate) fn tworefpoint(r: &mut Reader<'_>) -> Res<V> {
             r.p
         )));
     };
-    let first_values = r.slice(r.p, second_at - r.p).to_vec();
+    let first_len = second_at
+        .checked_sub(r.p)
+        .ok_or_else(|| bad(format!("two-reference point second reference at +{}", r.p)))?;
+    let first_values = r.slice(r.p, first_len).to_vec();
     r.jump(second_at)?;
     let second = r.ptr(None)?;
     let Some(next) = next_named_object(r, r.p, TWO_REFERENCE_REACH)? else {
         return Err(bad(format!("two-reference point end at +{}", r.p)));
     };
-    let second_values = r.slice(r.p, next - r.p).to_vec();
+    let second_len = next
+        .checked_sub(r.p)
+        .ok_or_else(|| bad(format!("two-reference point end at +{}", r.p)))?;
+    let second_values = r.slice(r.p, second_len).to_vec();
     r.jump(next)?;
     Ok(V::map([
         ("first", V::from(first)),

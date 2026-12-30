@@ -272,29 +272,27 @@ pub(in crate::design_v11) fn path_read(
     }
 }
 
-pub(in crate::design_v11) fn profile_selection(
-    record: &PmDcFeatureProperty,
-    selection_reads: &BTreeMap<String, ResolvedSelection>,
-    sketches: SketchData<'_>,
-) -> Option<(OrderedSelection, bool)> {
-    if let Some(ResolvedSelection::Profile(read)) = selection_reads.get(record.id().as_str()) {
-        if let Ok(selection) = state_profile(Some(read), sketches) {
-            return Some((selection, true));
-        }
-    }
-    unread_feature(record).map(|selection| (selection, false))
+pub(in crate::design_v11) enum SelectionKind<'a> {
+    Profile(SketchData<'a>),
+    Path,
 }
 
-pub(in crate::design_v11) fn path_selection(
+pub(in crate::design_v11) fn resolved_selection(
     record: &PmDcFeatureProperty,
     selection_reads: &BTreeMap<String, ResolvedSelection>,
+    kind: SelectionKind<'_>,
 ) -> Option<(OrderedSelection, bool)> {
-    if let Some(ResolvedSelection::Path(read)) = selection_reads.get(record.id().as_str()) {
-        if let Ok(selection) = path_read(read) {
-            return Some((selection, true));
+    let resolved = match (kind, selection_reads.get(record.id().as_str())) {
+        (SelectionKind::Profile(sketches), Some(ResolvedSelection::Profile(read))) => {
+            state_profile(Some(read), sketches).ok()
         }
+        (SelectionKind::Path, Some(ResolvedSelection::Path(read))) => path_read(read).ok(),
+        _ => None,
+    };
+    match resolved {
+        Some(selection) => Some((selection, true)),
+        None => unread_feature(record).map(|selection| (selection, false)),
     }
-    unread_feature(record).map(|selection| (selection, false))
 }
 
 fn boundary_of(ids: &[SketchEntityId]) -> Vec<BoundaryUse> {

@@ -275,6 +275,7 @@ fn command_reports() -> [(Value, &'static [&'static str]); 4] {
         decode_report: Some(&classified),
         read_report: Some(&unclassified),
         sidecar_stale: Some(&stale),
+        simulation: None,
     };
     let check = check_report();
     let native = export_report(&cadmpeg_core::json!({"kind": "native", "target": "step:ap214"}));

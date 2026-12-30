@@ -384,15 +384,12 @@ pub fn unstated_edge_ranges(
                 Some(SolvedCurveGeometry::Circle(_) | SolvedCurveGeometry::Ellipse(_))
             );
             let single_point = matches!(solved, Some(SolvedCurveGeometry::Degenerate(_)));
-            let analytic = conic
-                || matches!(
-                    solved,
-                    Some(
-                        SolvedCurveGeometry::Line(_)
-                            | SolvedCurveGeometry::Parabola(_)
-                            | SolvedCurveGeometry::Hyperbola(_)
-                    )
-                );
+            let analytic = cadmpeg_ir::eval::edge_range::is_analytic_curve(
+                carrier
+                    .geometry
+                    .solved()
+                    .unwrap_or(&SolvedCurveGeometry::Unknown { record: None }),
+            );
             let near = |point: Point3, parameter| -> Result<bool, CodecError> {
                 Ok(gap(point, parameter)?.is_some_and(|distance| distance <= allowance))
             };

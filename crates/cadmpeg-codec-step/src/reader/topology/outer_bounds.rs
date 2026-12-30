@@ -1,5 +1,6 @@
 // SPDX-License-Identifier: Apache-2.0
 //! The outer loop of a face that declares several `FACE_OUTER_BOUND`.
+#![cfg_attr(not(test), deny(clippy::arithmetic_side_effects))]
 
 use std::collections::{BTreeMap, BTreeSet};
 
@@ -105,13 +106,18 @@ fn note(face_step: u64, record: &RawRecord, declared: usize, unsettled: bool) ->
     )
 }
 
-/// The one loop of a planar face that encloses each other loop.
+/// The one loop of a planar face that encloses each other loop with no hole
+/// nested inside another hole.
 fn enclosing_loop(
     index: &ModelIndex<'_>,
     face: &Face,
     tolerance: f64,
     work: &WorkBudget,
 ) -> Option<LoopId> {
+    use cadmpeg_ir::numeric::planar::{
+        holes_nest_once, polygon_area_twice, polygon_boundaries_intersect,
+    };
+
     let FaceLoops::Unspecified { loops } = &face.loops else {
         return None;
     };
@@ -122,96 +128,48 @@ fn enclosing_loop(
         return None;
     };
     let mut polygons = Vec::new();
+    let mut areas = Vec::new();
     for id in loops {
-        let polygon = polygon(index, id, plane, tolerance)?;
-        if !polygon.is_simple(work) {
+        let points = polygon(index, id, plane, tolerance)?;
+        let area = polygon_area_twice(&points)?.get().abs();
+        let len = points.len();
+        let has_repeated = (0..len).any(|i| {
+            let Some(next) = i.checked_add(1).and_then(|n| n.checked_rem(len)) else {
+                return true;
+            };
+            points.get(i) == points.get(next)
+        });
+        if !area.is_finite()
+            || area <= 0.0
+            || has_repeated
+            || !work.charge_by(len.checked_mul(len)?)
+        {
             return None;
         }
-        polygons.push((id, polygon));
+        if polygon_boundaries_intersect(&points, &points, 0.0, true) {
+            return None;
+        }
+        areas.push(area);
+        polygons.push(points);
     }
-    let encloses = |outer: &Polygon, inner: &Polygon| {
-        outer.area > inner.area
-            && inner
-                .points
-                .iter()
-                .all(|point| outer.contains(*point, work))
-            && !sides(&outer.points).any(|(a, b)| {
-                sides(&inner.points).any(|(c, d)| !work.charge() || intersect(a, b, c, d))
-            })
-    };
-    let outer = polygons.iter().enumerate().find(|(position, (_, outer))| {
-        let mut others = polygons.iter().enumerate();
-        others.all(|(other, (_, inner))| other == *position || encloses(outer, inner))
-    });
-    outer.map(|(_, (id, _))| (*id).clone())
-}
-
-struct Polygon {
-    points: Vec<[f64; 2]>,
-    /// Twice the enclosed area.
-    area: f64,
-}
-
-impl Polygon {
-    fn new(points: Vec<[f64; 2]>) -> Self {
-        let signed = sides(&points)
-            .map(|([ax, ay], [bx, by])| ax * by - bx * ay)
-            .sum::<f64>();
-        Self {
-            points,
-            area: signed.abs(),
+    let outer = areas
+        .iter()
+        .enumerate()
+        .max_by(|(_, left), (_, right)| left.total_cmp(right))
+        .map(|(position, _)| position)?;
+    let mut pair_work = 0_usize;
+    for (i, p) in polygons.iter().enumerate() {
+        let Some(rest) = i.checked_add(1).and_then(|start| polygons.get(start..)) else {
+            break;
+        };
+        for q in rest {
+            pair_work = pair_work.checked_add(p.len().checked_mul(q.len())?)?;
         }
     }
-
-    fn is_simple(&self, work: &WorkBudget) -> bool {
-        if !self.area.is_finite() || self.area <= 0.0 {
-            return false;
-        }
-        let count = self.points.len();
-        for (i, (a, b)) in sides(&self.points).enumerate() {
-            if a == b {
-                return false;
-            }
-            for (j, (c, d)) in sides(&self.points).enumerate().skip(i + 1) {
-                if !work.charge() {
-                    return false;
-                }
-                if j != i + 1 && (i != 0 || j != count - 1) && intersect(a, b, c, d) {
-                    return false;
-                }
-            }
-        }
-        true
+    if !work.charge_by(pair_work) {
+        return None;
     }
-
-    fn contains(&self, [x, y]: [f64; 2], work: &WorkBudget) -> bool {
-        if !work.charge_by(self.points.len()) {
-            return false;
-        }
-        let crossed = sides(&self.points).filter(|([ax, ay], [bx, by])| {
-            (*ay > y) != (*by > y) && x < ax + (y - ay) / (by - ay) * (bx - ax)
-        });
-        crossed.count() % 2 == 1
-    }
-}
-
-fn sides(points: &[[f64; 2]]) -> impl Iterator<Item = ([f64; 2], [f64; 2])> + '_ {
-    let next = points.iter().cycle().skip(1);
-    points.iter().copied().zip(next.copied())
-}
-
-fn intersect(a: [f64; 2], b: [f64; 2], c: [f64; 2], d: [f64; 2]) -> bool {
-    let turn = |a: [f64; 2], b: [f64; 2], c: [f64; 2]| {
-        (b[0] - a[0]) * (c[1] - a[1]) - (b[1] - a[1]) * (c[0] - a[0])
-    };
-    let opposite = |first: f64, second: f64| {
-        !first.is_finite()
-            || !second.is_finite()
-            || first == 0.0
-            || second == 0.0
-            || first.is_sign_positive() != second.is_sign_positive()
-    };
-    opposite(turn(a, b, c), turn(a, b, d)) && opposite(turn(c, d, a), turn(c, d, b))
+    holes_nest_once(&polygons, outer, 0.0).then(|| loops[outer].clone())
 }
 
 fn polygon(
@@ -219,7 +177,7 @@ fn polygon(
     id: &LoopId,
     plane: &PlaneSurface,
     tolerance: f64,
-) -> Option<Polygon> {
+) -> Option<Vec<cadmpeg_ir::math::Point2>> {
     let boundary = index.loops(id.as_str(), StandardIndex)?;
     let mut points = Vec::new();
     for coedge in boundary.coedges() {
@@ -242,7 +200,7 @@ fn polygon(
         if !height.is_finite() || height.abs() > tolerance {
             return None;
         }
-        points.push([uv.u, uv.v]);
+        points.push(uv);
     }
-    (points.len() > 2).then(|| Polygon::new(points))
+    (points.len() > 2).then_some(points)
 }

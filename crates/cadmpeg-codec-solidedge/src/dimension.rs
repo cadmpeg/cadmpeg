@@ -1,6 +1,8 @@
 // SPDX-License-Identifier: Apache-2.0
 //! The value of a `CLSID_JDim` object (`docs/formats/solidedge.md` §7.1).
 
+#![cfg_attr(not(test), deny(clippy::arithmetic_side_effects))]
+
 use cadmpeg_core::decode::{DecodeContext, View};
 
 use crate::counted_span;
@@ -178,9 +180,13 @@ pub(crate) fn parse_jdim_tail(
     // A mark without strings, and the value before it.
     let plain = |end: usize| {
         let mark = end.checked_sub(4)?;
-        let bare = bytes[mark..mark + 2] == JDIM_MARKER
-            && matches!(bytes[mark + 2], JDIM_TAIL_KIND_PLAIN | JDIM_TAIL_KIND_ALT)
-            && bytes[mark + 3] == 0;
+        let mark_mid = mark.checked_add(2)?;
+        let bare = bytes.get(mark..mark_mid)? == JDIM_MARKER
+            && matches!(
+                *bytes.get(mark_mid)?,
+                JDIM_TAIL_KIND_PLAIN | JDIM_TAIL_KIND_ALT
+            )
+            && *bytes.get(mark.checked_add(3)?)? == 0;
         let value = View::f64_le_at(bytes, mark.checked_sub(8)?)?;
         (bare && value.is_finite()).then_some((value, None))
     };
@@ -194,42 +200,61 @@ pub(crate) fn parse_jdim_tail(
         if end < 20 {
             break;
         }
-        if bytes[end] > 3
-            || bytes[end + 1..end + 4] != [0, 0, 0]
-            || bytes[end + 4..].iter().any(|byte| *byte != 0)
+        let (Some(end_1), Some(end_4)) = (end.checked_add(1), end.checked_add(4)) else {
+            continue;
+        };
+        if bytes.get(end).is_none_or(|&b| b > 3)
+            || bytes.get(end_1..end_4) != Some([0, 0, 0].as_slice())
+            || bytes
+                .get(end_4..)
+                .is_some_and(|rest| rest.iter().any(|byte| *byte != 0))
         {
             continue;
         }
         if let Some(tail) = plain(end) {
             return Some(tail);
         }
-        let floor = end
-            .checked_sub(JDIM_TAIL_MAX_BACKSCAN)
-            .unwrap_or(16)
-            .max(16);
+        let floor = if end >= JDIM_TAIL_MAX_BACKSCAN {
+            end.abs_diff(JDIM_TAIL_MAX_BACKSCAN)
+        } else {
+            16
+        }
+        .max(16);
         let Some(mut scan) = end.checked_sub(6) else {
             continue;
         };
         while scan >= floor {
-            if bytes[scan..scan + 2] == JDIM_MARKER
-                && matches!(bytes[scan + 2], JDIM_TAIL_KIND_PLAIN | JDIM_TAIL_KIND_ALT)
-            {
-                let flags = bytes[scan + 3];
-                if flags != 0 && (flags & !JDIM_TAIL_KNOWN_BITS) == 0 {
-                    let mut comment = None;
-                    if parse_jdim_tail_strings(ctx, bytes, scan + 4, end, flags, &mut comment) {
-                        if let Some(value) =
-                            View::f64_le_at(bytes, scan - 8).filter(|v| v.is_finite())
-                        {
-                            return Some((value, comment));
+            if let (Some(scan_2), Some(scan_3), Some(scan_4), Some(val_at)) = (
+                scan.checked_add(2),
+                scan.checked_add(3),
+                scan.checked_add(4),
+                scan.checked_sub(8),
+            ) {
+                if bytes.get(scan..scan_2) == Some(JDIM_MARKER.as_slice())
+                    && matches!(
+                        bytes.get(scan_2),
+                        Some(&(JDIM_TAIL_KIND_PLAIN | JDIM_TAIL_KIND_ALT))
+                    )
+                {
+                    if let Some(&flags) = bytes.get(scan_3) {
+                        if flags != 0 && (flags & !JDIM_TAIL_KNOWN_BITS) == 0 {
+                            let mut comment = None;
+                            if parse_jdim_tail_strings(ctx, bytes, scan_4, end, flags, &mut comment)
+                            {
+                                if let Some(value) =
+                                    View::f64_le_at(bytes, val_at).filter(|v| v.is_finite())
+                                {
+                                    return Some((value, comment));
+                                }
+                            }
                         }
                     }
                 }
             }
-            if scan == 0 {
+            let Some(prev) = scan.checked_sub(1) else {
                 break;
-            }
-            scan -= 1;
+            };
+            scan = prev;
         }
     }
     None

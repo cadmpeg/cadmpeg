@@ -1,4 +1,5 @@
 // SPDX-License-Identifier: Apache-2.0
+#![cfg_attr(not(test), deny(clippy::arithmetic_side_effects))]
 
 use super::shared_frames::marked_record_reference;
 use crate::layout::{split_body_extension as extension, split_body_scope_prefix as prefix};
@@ -35,12 +36,13 @@ fn read_extension(bytes: &[u8], start: u64, end: u64) -> Option<Located<bool>> {
     let frame = bytes.get(usize::try_from(start).ok()?..usize::try_from(end).ok()?)?;
     let mut view = View::over_retained(frame);
     view.seek(prefix::ZERO_RUN)?;
-    if view.take(prefix::LEADING_BLOCK_PRESENCE - prefix::ZERO_RUN)? != [0; 8]
+    if view.take(const { prefix::LEADING_BLOCK_PRESENCE - prefix::ZERO_RUN })? != [0; 8]
         || view.u8()? != prefix::LEADING_BLOCK_PRESENCE_VALUE
     {
         return None;
     }
-    let after_properties = PropertyBlock::read(frame, prefix::LEADING_BLOCK_PRESENCE + 1)?.end();
+    let after_properties =
+        PropertyBlock::read(frame, const { prefix::LEADING_BLOCK_PRESENCE + 1 })?.end();
     let at = after_properties.checked_add(extension::EXTEND_TOOL)?;
     view.seek(at)?;
     let value = match view.u8()? {

@@ -1,4 +1,5 @@
 // SPDX-License-Identifier: Apache-2.0
+#![cfg_attr(not(test), deny(clippy::arithmetic_side_effects))]
 
 use cadmpeg_core::serde_erase::json;
 use cadmpeg_core::text::NonBlankString;
@@ -59,10 +60,11 @@ impl Inputs<'_> {
                     if !ir.design.features[index].is_stateless() {
                         break;
                     }
-                    pos = if index == 0 {
-                        start.clone()
-                    } else {
-                        Position::After(Member::Feature(ir.design.features[index - 1].id.clone()))
+                    pos = match index.checked_sub(1) {
+                        None => start.clone(),
+                        Some(prev) => {
+                            Position::After(Member::Feature(ir.design.features[prev].id.clone()))
+                        }
                     };
                 }
                 pos
@@ -115,10 +117,13 @@ impl Inputs<'_> {
                     });
                 match result {
                     Ok((state, state_owners)) => {
-                        ctx.charge_entities(
-                            cadmpeg_core::decode::u64_from_index(state.records.entity_count()) + 1,
-                            "Onshape rollback evaluation",
-                        )?;
+                        let charge =
+                            cadmpeg_core::decode::u64_from_index(state.records.entity_count())
+                                .checked_add(1)
+                                .ok_or_else(|| {
+                                    CodecError::malformed("rollback evaluation entity overflow")
+                                })?;
+                        ctx.charge_entities(charge, "Onshape rollback evaluation")?;
                         let evaluation_id = EvaluationId::mint(id(
                             "evaluation",
                             &format!("{}:{ordinal}", self.prefix),
@@ -167,9 +172,11 @@ impl Inputs<'_> {
             );
         }
         let mut stated = BTreeSet::new();
-        let mut position = 0;
+        let mut position = 0_usize;
         self.sampling_report.borrow_mut().notes.retain(|note| {
-            position += 1;
+            if let Some(next) = position.checked_add(1) {
+                position = next;
+            }
             position <= earlier_notes
                 || stated.insert((note.code.to_string(), note.message.clone()))
         });

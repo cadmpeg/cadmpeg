@@ -1,6 +1,8 @@
 // SPDX-License-Identifier: Apache-2.0
 //! Name intervals of reconstructed payloads and the named points in them.
 
+#![cfg_attr(not(test), deny(clippy::arithmetic_side_effects))]
+
 use std::collections::BTreeMap;
 
 use super::payload_name::FeaturePayloadName;
@@ -44,8 +46,9 @@ pub(super) fn name_intervals<'a>(
     let end = payload.content.byte_len();
     (0..names.len()).map(move |ordinal| NameInterval {
         name: names[ordinal],
-        end: names
-            .get(ordinal + 1)
+        end: ordinal
+            .checked_add(1)
+            .and_then(|next| names.get(next))
             .map_or(end, |next| next.frame.offset()),
     })
 }

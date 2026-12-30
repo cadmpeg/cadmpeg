@@ -1,5 +1,6 @@
 // SPDX-License-Identifier: Apache-2.0
 //! Decode exact carrier-owned assembly operand paths.
+#![cfg_attr(not(test), deny(clippy::arithmetic_side_effects))]
 
 use cadmpeg_core::decode::index_from_u32;
 
@@ -128,12 +129,12 @@ fn exact_class_363_operand_path(
     {
         return None;
     }
-    for ordinal in 0..4 {
+    for ordinal in 0_usize..4 {
         let owner_record_index = marked_record_reference(
             bytes,
             carrier_at.checked_add(
                 class_363_carrier::PLACEMENT_OWNER_REFERENCES
-                    .checked_add(ordinal * ASSEMBLY_MARKED_REFERENCE_LEN)?,
+                    .checked_add(ordinal.checked_mul(ASSEMBLY_MARKED_REFERENCE_LEN)?)?,
             )?,
         )?;
         if !scope.names_record(owner_record_index) {
