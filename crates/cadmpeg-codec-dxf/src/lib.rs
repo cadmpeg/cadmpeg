@@ -15,10 +15,17 @@
 //! <!-- /generated: capability dxf -->
 
 mod acis;
+mod codepage;
 mod decode;
 mod dialect;
+mod entity_parse;
 mod loss;
+mod lower;
+mod model;
+mod palette;
 mod sections;
+mod space;
+mod spline;
 mod stream;
 
 use cadmpeg_core::decode::{DecodeContext, View};
@@ -63,5 +70,7 @@ impl CodecBackend for DxfCodec {
 
 #[cfg(test)]
 mod integration_tests;
+#[cfg(test)]
+mod lower_tests;
 #[cfg(test)]
 mod test_support;

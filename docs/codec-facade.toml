@@ -111,6 +111,7 @@ names = [
     "KinematicsExportPolicy",
     "HarnessExportPolicy",
     "AdditiveManufacturingExportPolicy",
+    "LaminateExportPolicy",
     "Ap242XmlSchemaVersion",
     "StepSchema",
     "RegionShells",
