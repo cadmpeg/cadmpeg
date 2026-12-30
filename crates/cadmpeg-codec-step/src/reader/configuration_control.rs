@@ -633,8 +633,7 @@ fn collect_config_and_effectivity(
         let (effectivity_kind, start_serial, end_serial, raw_interval, config_item_id, direct_cfg) =
             if has_partial(raw, "SERIAL_NUMBERED_EFFECTIVITY") {
                 let is_complex = raw.partials.len() > 1;
-                let s_idx = usize::from(!is_complex);
-                let e_idx = s_idx + 1;
+                let (s_idx, e_idx) = if is_complex { (0, 1) } else { (1, 2) };
                 let start_s = partial_str(exchange, raw, "SERIAL_NUMBERED_EFFECTIVITY", s_idx);
                 let end_s = partial_str(exchange, raw, "SERIAL_NUMBERED_EFFECTIVITY", e_idx);
                 let start = start_s.as_deref().and_then(parse_serial);
