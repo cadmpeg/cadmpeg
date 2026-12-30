@@ -19,9 +19,12 @@ const EPS_APEX: f64 = 2.0 * f64::EPSILON;
 /// rounding of the coordinates, so that the point is on the axis.
 const EPS_ON_AXIS: f64 = 8.0 * f64::EPSILON;
 
+/// Which nappe of a cone holds a foot.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Nappe {
+    /// The nappe where the section radius is nonnegative.
     Positive,
+    /// The nappe where the section radius is negative.
     Negative,
 }
 
@@ -74,6 +77,7 @@ impl SolvedSurfaceGeometry {
         self.foot(point, None)
     }
 
+    /// The nappe of a cone containing `point`, or `None` for other surfaces.
     #[must_use]
     pub fn nappe_at(&self, point: Point3) -> Option<Nappe> {
         match self {
