@@ -1,5 +1,6 @@
 // SPDX-License-Identifier: Apache-2.0
 //! Join live Body-container membership to component definitions.
+#![cfg_attr(not(test), deny(clippy::arithmetic_side_effects))]
 
 use std::collections::{BTreeMap, BTreeSet};
 
@@ -420,11 +421,17 @@ fn owners_with_frames(
             complete = false;
             continue;
         };
-        admitted_containers += 1;
+        admitted_containers = admitted_containers
+            .checked_add(1)
+            .ok_or_else(|| CodecError::malformed("F3D container count overflow"))?;
         for (ordinal, body) in join.bodies().enumerate() {
+            let Some(offset) = frame.start.checked_add(start) else {
+                complete = false;
+                continue;
+            };
             let Some(owner) = join.proof(
                 frame.entity_id,
-                cadmpeg_core::decode::u64_from_index(frame.start + start),
+                cadmpeg_core::decode::u64_from_index(offset),
                 ordinal,
             ) else {
                 complete = false;

@@ -184,7 +184,7 @@ fn content(stored: &Record, scope: &Scope<'_>) -> Result<TextContent, String> {
                     format!("names the height owner {index}, which owns no single parameter")
                 })?;
             let value = scope.records.stored_value(parameter, Quantity::LENGTH);
-            if !value.is_some_and(|v| scalar_close(v.get(), stored.height.get()))
+            if value.is_none_or(|v| !scalar_close(v.get(), stored.height.get()))
                 || !scope.parameters.iter().any(|p| {
                     p.id == *parameter && p.kind == Some(ValueKind::Quantity(Quantity::LENGTH))
                 })

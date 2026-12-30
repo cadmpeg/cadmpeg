@@ -1,5 +1,6 @@
 // SPDX-License-Identifier: Apache-2.0
 //! Validation of edge identity, body recipe, and operand group carriers.
+#![cfg_attr(not(test), deny(clippy::arithmetic_side_effects))]
 
 use super::assembly::body_recipe_reference_table_is_admitted;
 use super::{design_stream, push_constant_finding, push_unread_operand_finding, Ctx};
@@ -434,10 +435,13 @@ pub(super) fn validate_operand_group_carriers<'a>(
             });
         let has_exact_trailing_carrier = group.frame.trailing_records().is_empty()
             || operand_identity_groups.contains(&(native_stream, group.record_index))
-            || (group.frame.trailing_transforms().len()
-                + group.frame.trailing_dual_transforms().len()
-                + group.frame.trailing_flags().len()
-                == group.frame.trailing_records().len()
+            || (group
+                .frame
+                .trailing_transforms()
+                .len()
+                .checked_add(group.frame.trailing_dual_transforms().len())
+                .and_then(|count| count.checked_add(group.frame.trailing_flags().len()))
+                == Some(group.frame.trailing_records().len())
                 && group
                     .frame
                     .trailing_records()

@@ -1,6 +1,8 @@
 // SPDX-License-Identifier: Apache-2.0
 //! Bind solved placement geometry to construction-plane scopes.
 
+#![cfg_attr(not(test), deny(clippy::arithmetic_side_effects))]
+
 use std::collections::HashMap;
 
 use crate::loss::named_records::NamedRecords;
@@ -303,10 +305,11 @@ fn parse_constructed_plane_display_name(framed_bytes: &[u8], entity_id: u64) -> 
         _ => return None,
     }
     let scope_ref = take_scope_reference(framed_bytes, &mut cursor)?;
-    if framed_bytes.get(cursor..cursor + 2) != Some(&[0x00, 0x01]) {
+    let marker_end = cursor.checked_add(2)?;
+    if framed_bytes.get(cursor..marker_end) != Some(&[0x00, 0x01]) {
         return None;
     }
-    cursor += 2;
+    cursor = marker_end;
     let (raw_name, _) = cadmpeg_f3d_native::bytes::lp_utf16_bounded(framed_bytes, cursor, 0..=256)?;
     let display_name = (!raw_name.trim().is_empty() && !raw_name.chars().any(char::is_control))
         .then_some(raw_name);

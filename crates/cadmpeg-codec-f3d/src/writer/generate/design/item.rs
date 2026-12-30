@@ -6,6 +6,8 @@
 //! otherwise. The rows every sketch-driven item shares are here; each family
 //! adds its own.
 
+#![cfg_attr(not(test), deny(clippy::arithmetic_side_effects))]
+
 use std::cell::OnceCell;
 
 use cadmpeg_ir::design::container::{Container, Rollback, UnorderedKind};
@@ -486,19 +488,26 @@ impl<'a, 'p> Rows<'a, 'p> {
         if planned.mirrored {
             return Err("its sketch is written mirrored on its origin plane");
         }
+        let planes_before = self
+            .sketches
+            .planes
+            .iter()
+            .filter(|plane| plane.first < after)
+            .count();
+        let items_weight = self
+            .items_before
+            .checked_mul(2)
+            .ok_or("its preceding timeline item count overflows")?;
+        let preceding = after
+            .checked_add(planes_before)
+            .and_then(|count| count.checked_add(items_weight))
+            .ok_or("its preceding timeline item count overflows")?;
         Ok(Profiled {
             body,
             sketch,
             planned,
             after,
-            preceding: after
-                + self
-                    .sketches
-                    .planes
-                    .iter()
-                    .filter(|plane| plane.first < after)
-                    .count()
-                + 2 * self.items_before,
+            preceding,
             region,
             linear,
         })

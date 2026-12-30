@@ -1,3 +1,5 @@
+#![cfg_attr(not(test), deny(clippy::arithmetic_side_effects))]
+
 use super::{Cursor, MeshOperationFraming, MeshOperationRecords};
 use crate::layout::mesh_convert_input_prefix as input;
 use crate::layout::mesh_convert_output_prefix as output;

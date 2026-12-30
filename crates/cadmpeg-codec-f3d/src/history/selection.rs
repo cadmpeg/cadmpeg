@@ -1,6 +1,8 @@
 // SPDX-License-Identifier: Apache-2.0
 //! Historical feature selection and persistent identity resolution.
 
+#![cfg_attr(not(test), deny(clippy::arithmetic_side_effects))]
+
 use super::body_closures::stable_ref;
 use super::brep_source::is_history_of_blob;
 use super::cache::SnapshotCache;
@@ -157,8 +159,10 @@ pub(super) struct EdgeContextIndex<'a> {
 impl<'a> EdgeContextIndex<'a> {
     pub(super) fn new(topology: &'a AsmHistoricalTopology) -> Self {
         let count = topology.coedge_topology.len();
-        let mut incident_head =
-            FastMap::with_capacity_and_hasher(count / 2, std::hash::BuildHasherDefault::default());
+        let mut incident_head = FastMap::with_capacity_and_hasher(
+            count.div_ceil(2),
+            std::hash::BuildHasherDefault::default(),
+        );
         let mut incident_next = Vec::with_capacity(count);
         let mut incident_coedges = Vec::with_capacity(count);
         for coedge in &topology.coedge_topology {
@@ -217,11 +221,21 @@ impl<'a> EdgeContextIndex<'a> {
             let Ok(coedge_ordinal) = u32::try_from(ordinal) else {
                 continue;
             };
-            let Some(&previous_coedge) = members.get((ordinal + members.len() - 1) % members.len())
+            let Some(&previous_coedge) = ordinal
+                .checked_sub(1)
+                .or_else(|| members.len().checked_sub(1))
+                .and_then(|idx| members.get(idx))
             else {
                 continue;
             };
-            let Some(&next_coedge) = members.get((ordinal + 1) % members.len()) else {
+            let Some(next_index) =
+                ordinal
+                    .checked_add(1)
+                    .map(|next| if next < members.len() { next } else { 0 })
+            else {
+                continue;
+            };
+            let Some(&next_coedge) = members.get(next_index) else {
                 continue;
             };
             let Some(face_slot) = faces.get(&coedge.owner_loop).copied().flatten() else {
@@ -987,7 +1001,10 @@ pub(crate) fn bind_selection_history(
             |ordinal, _, index, identity| faces.face(ordinal, index, identity),
         )
     };
-    let chunk = (operands.len() / workers).clamp(4, 32);
+    let chunk = operands
+        .len()
+        .checked_div(workers)
+        .map_or(4, |size| size.clamp(4, 32));
     let face_results = Schedule::at_once(workers)
         .when(operands.len() >= 16)
         .map_chunks(&operand_targets, chunk, resolve_faces);
@@ -2610,7 +2627,13 @@ pub(super) fn prepare_edge_identity_history<'a>(
         compact_group_counts
             .entry(key)
             .and_modify(|count| {
-                *count = count.and_then(|count| operand.layout().is_compact().then_some(count + 1));
+                *count = count.and_then(|count| {
+                    if operand.layout().is_compact() {
+                        count.checked_add(1)
+                    } else {
+                        None
+                    }
+                });
             })
             .or_insert(operand.layout().is_compact().then_some(1));
     }

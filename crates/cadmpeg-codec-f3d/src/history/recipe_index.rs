@@ -1,6 +1,8 @@
 // SPDX-License-Identifier: Apache-2.0
 //! Index persistent recipe selectors once per immutable history snapshot.
 
+#![cfg_attr(not(test), deny(clippy::arithmetic_side_effects))]
+
 use cadmpeg_f3d_native::history_records::fast_map::{FastMap, FastSet};
 use cadmpeg_f3d_native::history_records::{AsmHistoricalTopology, FamilySlots};
 use cadmpeg_f3d_native::records::topology::body_recipe::AsmHistoricalEntityKind;
@@ -119,11 +121,14 @@ fn discriminated_groups(
     let mut groups = FastSet::default();
     let mut start = 0;
     for end in 1..=tags.len() {
-        let continues = tags.get(end).is_some_and(|tag| {
-            tag.ordinal != 0
-                && tag.entity_kind == tags[end - 1].entity_kind
-                && tag.entity_ref == tags[end - 1].entity_ref
-        });
+        let continues = tags
+            .get(end)
+            .zip(end.checked_sub(1).and_then(|prev| tags.get(prev)))
+            .is_some_and(|(tag, prev)| {
+                tag.ordinal != 0
+                    && tag.entity_kind == prev.entity_kind
+                    && tag.entity_ref == prev.entity_ref
+            });
         if continues {
             continue;
         }

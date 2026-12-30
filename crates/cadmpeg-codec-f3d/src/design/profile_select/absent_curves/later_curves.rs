@@ -8,6 +8,8 @@
 //! the area again when each lost curve has one such curve in its place and
 //! every entry still names its piece of the same number of pieces.
 
+#![cfg_attr(not(test), deny(clippy::arithmetic_side_effects))]
+
 use super::super::cap_regions::distance;
 use super::super::own_rings::{self, Coincident};
 use super::super::stored_rings::{rings, Entry, Loop, StoredRegion};
@@ -223,7 +225,9 @@ fn area_with(
     };
     let mut found: Option<(SketchProfileRegion, Places)> = None;
     for number in 0..count {
-        let chosen = combination(&choices, number);
+        let Some(chosen) = combination(&choices, number) else {
+            return Ok(None);
+        };
         let curves = chosen
             .values()
             .map(|choice| choice.curve)
@@ -326,13 +330,14 @@ fn choices(
 fn combination(
     choices: &[(Identity, Vec<Choice>)],
     mut number: usize,
-) -> BTreeMap<Identity, Choice> {
+) -> Option<BTreeMap<Identity, Choice>> {
     let mut chosen = BTreeMap::new();
     for (lost, choices) in choices {
-        chosen.insert(*lost, choices[number % choices.len()]);
-        number /= choices.len();
+        let choice = number.checked_rem(choices.len())?;
+        chosen.insert(*lost, *choices.get(choice)?);
+        number = number.checked_div(choices.len())?;
     }
-    chosen
+    Some(chosen)
 }
 
 fn with_choices(stored: &Loop, chosen: &BTreeMap<Identity, Choice>) -> Loop {
