@@ -15,6 +15,8 @@
 //! body; one that starts with `SCMESH01` is a mesh body, written as a body
 //! with its triangles as a tessellation.
 
+#![cfg_attr(not(test), deny(clippy::arithmetic_side_effects))]
+
 mod brep;
 mod carrier;
 mod emit;
@@ -89,8 +91,8 @@ impl CachedHistory<'_> {
     ) {
         losses.extend(self.tally.notes());
         unread.insert(ArenaClass::Design);
-        let earlier = if self.total_states > 0 {
-            self.total_states - 1
+        let earlier = if self.total_states >= 1 {
+            self.total_states.abs_diff(1)
         } else {
             0
         };
@@ -237,14 +239,15 @@ pub(crate) fn decode<'a>(
             steps,
         }) => {
             if states > 1 && ctx.depth() < DecodeDepth::Design {
-                outcome.unread.insert(ArenaClass::Design);
-                outcome
-                    .losses
-                    .push(SolidcraftLossCode::ModelCacheUndecoded.note(format!(
-                    "{} of the {states} cached model states, those before the final state, are \
-                     retained without decoding",
-                    states - 1
-                )));
+                if let Some(earlier) = states.checked_sub(1) {
+                    outcome.unread.insert(ArenaClass::Design);
+                    outcome
+                        .losses
+                        .push(SolidcraftLossCode::ModelCacheUndecoded.note(format!(
+                            "{earlier} of the {states} cached model states, those before the final \
+                             state, are retained without decoding"
+                        )));
+                }
             }
             (bodies, states, steps)
         }
@@ -303,7 +306,10 @@ pub(crate) fn decode<'a>(
                         },
                     );
                     ir.geometry.bodies.push(record);
-                    outcome.bodies += 1;
+                    outcome.bodies = outcome
+                        .bodies
+                        .checked_add(1)
+                        .ok_or_else(|| malformed("body count overflow"))?;
                 }
                 Err(error @ CodecError::ResourceLimit(_)) => return Err(error),
                 Err(error) => undecoded.push(format!(
@@ -373,7 +379,10 @@ pub(crate) fn decode<'a>(
                 ir.geometry.append(geometry);
                 annotations.append(body_builder.build())?;
                 tally.merge(body_tally);
-                outcome.bodies += 1;
+                outcome.bodies = outcome
+                    .bodies
+                    .checked_add(1)
+                    .ok_or_else(|| malformed("body count overflow"))?;
             }
             Ok(None) => undecoded.push(format!(
                 "{} (no shells)",
@@ -556,7 +565,9 @@ pub(crate) fn decode_evaluations(
             continue;
         }
         if bases.room() == 0 {
-            undecoded_states += 1;
+            undecoded_states = undecoded_states
+                .checked_add(1)
+                .ok_or_else(|| malformed("undecoded state count overflow"))?;
             continue;
         }
         let mut target_keys = BTreeSet::new();
@@ -577,7 +588,9 @@ pub(crate) fn decode_evaluations(
             }
         }
         if duplicate_key || has_new_mesh {
-            undecoded_states += 1;
+            undecoded_states = undecoded_states
+                .checked_add(1)
+                .ok_or_else(|| malformed("undecoded state count overflow"))?;
             continue;
         }
 
@@ -658,7 +671,9 @@ pub(crate) fn decode_evaluations(
             }
         }
         if step_failed {
-            undecoded_states += 1;
+            undecoded_states = undecoded_states
+                .checked_add(1)
+                .ok_or_else(|| malformed("undecoded state count overflow"))?;
             continue;
         }
 
@@ -739,7 +754,9 @@ pub(crate) fn decode_evaluations(
                                     ..NameEntry::new()
                                 },
                             );
-                            *index += 1;
+                            *index = index
+                                .checked_add(1)
+                                .ok_or_else(|| malformed("body index overflow"))?;
                         }
                     }
                 }

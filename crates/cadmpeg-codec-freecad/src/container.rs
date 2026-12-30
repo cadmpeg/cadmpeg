@@ -1,5 +1,6 @@
 // SPDX-License-Identifier: Apache-2.0
 //! Bounded `FCStd` archive scanning and physical byte accounting.
+#![cfg_attr(not(test), deny(clippy::arithmetic_side_effects))]
 
 use crate::native::unique_child_element;
 use cadmpeg_core::container::ContainerRole;
@@ -564,7 +565,7 @@ pub(crate) fn canonical_attribute(
 }
 
 pub(crate) fn xml_envelope_counts(bytes: &[u8]) -> Option<(u64, u64)> {
-    let mut offset = 0;
+    let mut offset: usize = 0;
     let mut depth = 0_usize;
     let mut nodes = 1_u64;
     let mut objects = 0_u64;
@@ -574,7 +575,7 @@ pub(crate) fn xml_envelope_counts(bytes: &[u8]) -> Option<(u64, u64)> {
             let next = bytes[offset..]
                 .iter()
                 .position(|byte| *byte == b'<')
-                .map_or(bytes.len(), |delta| offset + delta);
+                .map_or(Some(bytes.len()), |delta| offset.checked_add(delta))?;
             nodes = nodes.checked_add(1)?;
             offset = next;
             continue;
@@ -593,22 +594,25 @@ pub(crate) fn xml_envelope_counts(bytes: &[u8]) -> Option<(u64, u64)> {
             let end = tail
                 .windows(suffix.len())
                 .position(|window| window == suffix)?;
-            offset += prefix.len() + end + suffix.len();
+            offset = offset
+                .checked_add(prefix.len())?
+                .checked_add(end)?
+                .checked_add(suffix.len())?;
             continue;
         }
         if rest.starts_with(b"<!") {
             nodes = nodes.checked_add(1)?;
-            offset = scan_tag_end(bytes, offset + 2)? + 1;
+            offset = scan_tag_end(bytes, offset.checked_add(2)?)?.checked_add(1)?;
             continue;
         }
         let closing = rest.get(1) == Some(&b'/');
-        let name_start = offset + if closing { 2 } else { 1 };
+        let name_start = offset.checked_add(if closing { 2 } else { 1 })?;
         let mut name_end = name_start;
         while let Some(byte) = bytes.get(name_end) {
             if byte.is_ascii_whitespace() || *byte == b'/' || *byte == b'>' {
                 break;
             }
-            name_end += 1;
+            name_end = name_end.checked_add(1)?;
         }
         if name_end == name_start {
             return None;
@@ -645,7 +649,7 @@ pub(crate) fn xml_envelope_counts(bytes: &[u8]) -> Option<(u64, u64)> {
                 envelope = None;
             }
         }
-        offset = end + 1;
+        offset = end.checked_add(1)?;
     }
     (depth == 0).then_some((nodes, objects))
 }
@@ -723,14 +727,16 @@ pub(crate) fn parse_document(
         declaration_tag,
         format_args!("Document.xml has duplicate {declaration_tag} sections"),
     )?;
-    let mut object_count = 0;
+    let mut object_count: usize = 0;
     let mut domain_set = BTreeSet::new();
     for node in declarations
         .into_iter()
         .flat_map(|section| section.children())
         .filter(|node| node.has_tag_name(record_tag))
     {
-        object_count += 1;
+        object_count = object_count
+            .checked_add(1)
+            .ok_or_else(|| CodecError::Malformed("Document object count overflow".into()))?;
         if let Some((domain, _)) = node
             .attribute("type")
             .and_then(|name| name.split_once("::"))
@@ -813,15 +819,24 @@ pub(crate) fn byte_coverage<E: EntryFacts>(
     logical: &[LogicalSpan],
     physical_byte_len: u64,
 ) -> ByteCoverageRecord {
-    let mut classification_bytes = BTreeMap::new();
+    let mut classification_bytes: BTreeMap<String, u64> = BTreeMap::new();
     let mut named_opaque_entries = BTreeSet::new();
+    let mut coverage_valid = true;
     for span in logical {
         let classification = span.classification.as_str();
         if !classification_bytes.contains_key(classification) {
-            classification_bytes.insert(classification.to_owned(), 0);
+            classification_bytes.insert(classification.to_owned(), 0_u64);
         }
         if let Some(bytes) = classification_bytes.get_mut(classification) {
-            *bytes += span.span.end() - span.span.start();
+            match span
+                .span
+                .end()
+                .checked_sub(span.span.start())
+                .and_then(|span_len| bytes.checked_add(span_len))
+            {
+                Some(total) => *bytes = total,
+                None => coverage_valid = false,
+            }
         }
         if matches!(
             span.classification,
@@ -865,7 +880,7 @@ pub(crate) fn byte_coverage<E: EntryFacts>(
         logical_span_count: logical.len(),
         classification_bytes,
         named_opaque_entries: opaque_entries,
-        exact: physical_exact && logical_exact,
+        exact: coverage_valid && physical_exact && logical_exact,
     }
 }
 

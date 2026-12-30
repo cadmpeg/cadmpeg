@@ -2,6 +2,8 @@
 //! Bounded W3C SVG detection, XML parsing, `<defs>`/`<use>` expansion, and
 //! primitive extraction.
 
+#![cfg_attr(not(test), deny(clippy::arithmetic_side_effects))]
+
 use std::collections::BTreeMap;
 use std::f64::consts::{FRAC_PI_2, PI};
 
@@ -632,7 +634,10 @@ impl<'a, 'doc> DomWalker<'a, 'doc> {
             }
             "symbol" => {
                 if from_use {
-                    self.walk_children(node, elem_matrix, viewport, depth + 1, group)?;
+                    let next_depth = depth.checked_add(1).ok_or_else(|| {
+                        CodecError::Malformed("SVG nesting depth overflow".into())
+                    })?;
+                    self.walk_children(node, elem_matrix, viewport, next_depth, group)?;
                 } else {
                     self.inventory_defs_losses(node);
                 }
@@ -642,13 +647,19 @@ impl<'a, 'doc> DomWalker<'a, 'doc> {
                     name: element_label(node),
                     ..SvgGroup::default()
                 };
-                self.walk_children(node, elem_matrix, viewport, depth + 1, &mut child_group)?;
+                let next_depth = depth
+                    .checked_add(1)
+                    .ok_or_else(|| CodecError::Malformed("SVG nesting depth overflow".into()))?;
+                self.walk_children(node, elem_matrix, viewport, next_depth, &mut child_group)?;
                 if !child_group.is_empty_recursive() {
                     group.children.push(child_group);
                 }
             }
             "a" | "switch" => {
-                self.walk_children(node, elem_matrix, viewport, depth + 1, group)?;
+                let next_depth = depth
+                    .checked_add(1)
+                    .ok_or_else(|| CodecError::Malformed("SVG nesting depth overflow".into()))?;
+                self.walk_children(node, elem_matrix, viewport, next_depth, group)?;
             }
             "svg" => {
                 let (nested_matrix, nested_viewport) =
@@ -657,11 +668,14 @@ impl<'a, 'doc> DomWalker<'a, 'doc> {
                     name: element_label(node),
                     ..SvgGroup::default()
                 };
+                let next_depth = depth
+                    .checked_add(1)
+                    .ok_or_else(|| CodecError::Malformed("SVG nesting depth overflow".into()))?;
                 self.walk_children(
                     node,
                     nested_matrix,
                     nested_viewport,
-                    depth + 1,
+                    next_depth,
                     &mut child_group,
                 )?;
                 if !child_group.is_empty_recursive() {
@@ -985,11 +999,14 @@ impl<'a, 'doc> DomWalker<'a, 'doc> {
         }
 
         self.active_use_ids.push(target_id);
+        let next_depth = depth
+            .checked_add(1)
+            .ok_or_else(|| CodecError::Malformed("SVG nesting depth overflow".into()))?;
         let result = self.walk_element(
             target_node,
             use_matrix,
             use_viewport,
-            depth + 1,
+            next_depth,
             group,
             true,
         );
@@ -1179,9 +1196,13 @@ impl<'a, 'doc> DomWalker<'a, 'doc> {
         let mut loop_edges = Vec::new();
         if rx <= MIN_CURVE_EXTENT || ry <= MIN_CURVE_EXTENT {
             let corners = [[x, y], [x + w, y], [x + w, y + h], [x, y + h]];
-            for i in 0..4 {
-                if let Some(edge) = self.emit_line(matrix, corners[i], corners[(i + 1) % 4], group)
-                {
+            for (start, end) in [
+                (corners[0], corners[1]),
+                (corners[1], corners[2]),
+                (corners[2], corners[3]),
+                (corners[3], corners[0]),
+            ] {
+                if let Some(edge) = self.emit_line(matrix, start, end, group) {
                     loop_edges.push(edge);
                 }
             }
@@ -1754,7 +1775,7 @@ fn skip_doctype(bytes: &[u8]) -> Option<(&[u8], &[u8])> {
             match b {
                 b'"' | b'\'' => quote = Some(b),
                 b'[' => bracket_depth = bracket_depth.checked_add(1)?,
-                b']' if bracket_depth > 0 => bracket_depth -= 1,
+                b']' if bracket_depth > 0 => bracket_depth = bracket_depth.checked_sub(1)?,
                 b'>' if bracket_depth == 0 => {
                     let body = bytes.get(..=i)?;
                     let rest = bytes.get(i.checked_add(1)?..)?;

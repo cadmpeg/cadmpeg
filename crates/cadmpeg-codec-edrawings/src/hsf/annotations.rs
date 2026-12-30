@@ -18,6 +18,8 @@
 //!   animations, unmapped texts, and remaining side geometry/image records as
 //!   explicit per-kind loss notes.
 
+#![cfg_attr(not(test), deny(clippy::arithmetic_side_effects))]
+
 mod attachments;
 mod views;
 
@@ -243,7 +245,7 @@ pub(super) fn apply<'a>(
     projector.visit(tree, structure, ir, claimed, tree.root(), VisitScope::Other)?;
     projector.emit_body_perimeter_curves(tree, structure, ir, claimed)?;
     views::link_annot_view_pmi(ir, &projector.pending_annot_views);
-    projector.emit_losses(tree, claimed, losses);
+    projector.emit_losses(tree, claimed, losses)?;
     projector.ctx.admit_entities(
         u64_from_index(ir.entity_count()),
         &mut projector.admitted,
@@ -269,9 +271,20 @@ impl VisitScope {
     }
 }
 
+fn bump_by(count: &mut usize, delta: usize, what: &'static str) -> Result<(), CodecError> {
+    *count = count
+        .checked_add(delta)
+        .ok_or_else(|| CodecError::malformed(what))?;
+    Ok(())
+}
+
+fn bump(count: &mut usize, what: &'static str) -> Result<(), CodecError> {
+    bump_by(count, 1, what)
+}
+
 impl Projector<'_, '_> {
     fn maybe_admit(&mut self, ir: &CadIr) -> Result<(), CodecError> {
-        self.pending_entities += 1;
+        bump(&mut self.pending_entities, "pending entity count overflow")?;
         if self.pending_entities >= ADMIT_BATCH {
             self.pending_entities = 0;
             self.ctx.admit_entities(
@@ -291,36 +304,36 @@ impl Projector<'_, '_> {
             .collect()
     }
 
-    fn next_pmi_id(&mut self, prefix: &str) -> PmiId {
-        PmiId::compose(
+    fn next_pmi_id(&mut self, prefix: &str) -> Result<PmiId, CodecError> {
+        Ok(PmiId::compose(
             &cadmpeg_ir::identity_namespace!("edrawings", "model", "pmi"),
-            next_key(&mut self.next_pmi, prefix),
-        )
+            next_key(&mut self.next_pmi, prefix)?,
+        ))
     }
 
-    fn next_attr_id(&mut self, prefix: &str) -> AttributeId {
-        AttributeId::compose(
+    fn next_attr_id(&mut self, prefix: &str) -> Result<AttributeId, CodecError> {
+        Ok(AttributeId::compose(
             &cadmpeg_ir::identity_namespace!("edrawings", "model", "attribute"),
-            next_key(&mut self.next_attr, prefix),
-        )
+            next_key(&mut self.next_attr, prefix)?,
+        ))
     }
 
-    fn next_curve_id(&mut self) -> CurveId {
+    fn next_curve_id(&mut self) -> Result<CurveId, CodecError> {
         let key = format!("annot-curve-{}", self.next_curve);
-        self.next_curve += 1;
-        CurveId::compose(
+        bump(&mut self.next_curve, "annotation curve index overflow")?;
+        Ok(CurveId::compose(
             &cadmpeg_ir::identity_namespace!("edrawings", "model", "curve"),
             IdentityKey::encode_segment(&key),
-        )
+        ))
     }
 
-    fn next_point_id(&mut self) -> PointId {
+    fn next_point_id(&mut self) -> Result<PointId, CodecError> {
         let key = format!("annot-point-{}", self.next_point);
-        self.next_point += 1;
-        PointId::compose(
+        bump(&mut self.next_point, "annotation point index overflow")?;
+        Ok(PointId::compose(
             &cadmpeg_ir::identity_namespace!("edrawings", "model", "point"),
             IdentityKey::encode_segment(&key),
-        )
+        ))
     }
 
     fn visit(
@@ -368,14 +381,18 @@ impl Projector<'_, '_> {
                                 views::project_camera(&cam, self.unit_scale, self.next_camera)
                             })
                         {
-                            self.next_camera += 1;
-                            self.counters.assumed_encoding += projected.assumed_encoding;
+                            bump(&mut self.next_camera, "camera index overflow")?;
+                            bump_by(
+                                &mut self.counters.assumed_encoding,
+                                projected.assumed_encoding,
+                                "assumed encoding count overflow",
+                            )?;
                             ir.model.drawings.push(projected.drawing);
                             self.maybe_admit(ir)?;
                             continue;
                         }
                     }
-                    self.counters.cameras += 1;
+                    bump(&mut self.counters.cameras, "camera count overflow")?;
                 }
                 RecordKind::Slot {
                     id,
@@ -388,19 +405,28 @@ impl Projector<'_, '_> {
                     match closed_name {
                         Some("path") => {
                             if claimed.texts.insert(id) {
-                                self.counters.privacy_path_texts += 1;
+                                bump(
+                                    &mut self.counters.privacy_path_texts,
+                                    "privacy path text count overflow",
+                                )?;
                             }
                         }
                         Some("config name") => {
                             if claimed.texts.insert(id) {
-                                self.counters.config_name_texts += 1;
+                                bump(
+                                    &mut self.counters.config_name_texts,
+                                    "config name text count overflow",
+                                )?;
                             }
                         }
                         _ if (parent_name == Some("animations")
                             || name.starts_with("animation"))
                             && claimed.texts.insert(id) =>
                         {
-                            self.counters.animation_texts += 1;
+                            bump(
+                                &mut self.counters.animation_texts,
+                                "animation text count overflow",
+                            )?;
                         }
                         _ => {}
                     }
@@ -410,7 +436,7 @@ impl Projector<'_, '_> {
         }
 
         if parent_name == Some("namedviews") && name.starts_with("nmvw_") {
-            self.counters.named_views += 1;
+            bump(&mut self.counters.named_views, "named view count overflow")?;
         } else if parent_name == Some("annotviews") && name.starts_with("anvw_") {
             let root_annot_views = segment
                 .parent
@@ -420,9 +446,17 @@ impl Projector<'_, '_> {
                 if let Some(projected) =
                     views::project_annot_view(tree, segment, self.unit_scale, self.next_annot_view)
                 {
-                    self.next_annot_view += 1;
-                    self.counters.assumed_encoding += projected.assumed_encoding;
-                    self.counters.extra_matrices += projected.extra_matrices;
+                    bump(&mut self.next_annot_view, "annotation view index overflow")?;
+                    bump_by(
+                        &mut self.counters.assumed_encoding,
+                        projected.assumed_encoding,
+                        "assumed encoding count overflow",
+                    )?;
+                    bump_by(
+                        &mut self.counters.extra_matrices,
+                        projected.extra_matrices,
+                        "extra matrix count overflow",
+                    )?;
                     if let Some(pz) = projected.absorbed_pz {
                         self.absorbed_pz.insert(pz);
                     }
@@ -433,36 +467,56 @@ impl Projector<'_, '_> {
                     }
                     self.maybe_admit(ir)?;
                 } else {
-                    self.counters.annot_views += 1;
+                    bump(
+                        &mut self.counters.annot_views,
+                        "annotation view count overflow",
+                    )?;
                 }
             } else {
-                self.counters.annot_views += 1;
+                bump(
+                    &mut self.counters.annot_views,
+                    "annotation view count overflow",
+                )?;
             }
         } else if name == "pzmatrix" {
             if !self.absorbed_pz.contains(&seg_id) {
-                self.counters.pz_matrices += 1;
+                bump(&mut self.counters.pz_matrices, "pzmatrix count overflow")?;
             }
         } else if name == "sectionplanedata" {
-            self.counters.section_planes += 1;
+            bump(
+                &mut self.counters.section_planes,
+                "section plane count overflow",
+            )?;
         } else if name == "reviews" {
             if segment_has_markup_content(segment) {
-                self.counters.reviews += 1;
+                bump(&mut self.counters.reviews, "review count overflow")?;
             }
         } else if name == "sheetreviews" {
             if segment_has_markup_content(segment) {
-                self.counters.sheet_reviews += 1;
+                bump(
+                    &mut self.counters.sheet_reviews,
+                    "sheet review count overflow",
+                )?;
             }
         } else if name.starts_with("comment")
             && matches!(parent_name, Some("sheetreviews" | "reviews"))
         {
-            self.counters.comments += 1;
+            bump(&mut self.counters.comments, "comment count overflow")?;
         } else if parent_name == Some("animations") && name.starts_with("animation") {
-            self.counters.animations += 1;
+            bump(&mut self.counters.animations, "animation count overflow")?;
             if animation_has_explode(tree, seg_id) {
-                self.counters.exploded_states += 1;
+                bump(
+                    &mut self.counters.exploded_states,
+                    "exploded state count overflow",
+                )?;
             }
-            self.counters.animation_texts +=
-                claim_subtree_slots(tree, &mut claimed.texts, seg_id, Some(SlotKind::Text));
+            let claimed_texts =
+                claim_subtree_slots(tree, &mut claimed.texts, seg_id, Some(SlotKind::Text))?;
+            bump_by(
+                &mut self.counters.animation_texts,
+                claimed_texts,
+                "animation text count overflow",
+            )?;
         }
 
         if let Some(&node_idx) = self.node_ids.get(&seg_id) {
@@ -470,9 +524,17 @@ impl Projector<'_, '_> {
         }
 
         if matches!(name, "includes" | "displaystates") && !here_primary {
-            let (paths, texts) = claim_inactive_includes_texts(tree, claimed, seg_id);
-            self.counters.privacy_path_texts += paths;
-            self.counters.other_config_node_texts += texts;
+            let (paths, texts) = claim_inactive_includes_texts(tree, claimed, seg_id)?;
+            bump_by(
+                &mut self.counters.privacy_path_texts,
+                paths,
+                "privacy path text count overflow",
+            )?;
+            bump_by(
+                &mut self.counters.other_config_node_texts,
+                texts,
+                "inactive config node text count overflow",
+            )?;
             return Ok(());
         }
 
@@ -483,13 +545,19 @@ impl Projector<'_, '_> {
         if name == "massprops" {
             if here_primary {
                 if self.emitted_massprops {
-                    self.counters.duplicate_massprops += 1;
+                    bump(
+                        &mut self.counters.duplicate_massprops,
+                        "duplicate massprops count overflow",
+                    )?;
                 } else {
                     self.emitted_massprops = true;
                     self.emit_mass_properties(tree, ir, seg_id)?;
                 }
             } else {
-                self.counters.extra_mass_configs += 1;
+                bump(
+                    &mut self.counters.extra_mass_configs,
+                    "extra mass config count overflow",
+                )?;
             }
             return Ok(());
         }
@@ -500,8 +568,13 @@ impl Projector<'_, '_> {
                     self.emit_dim_annotation(tree, ir, claimed, child)?;
                 }
             } else {
-                self.counters.other_config_dim_texts +=
-                    claim_subtree_slots(tree, &mut claimed.texts, seg_id, Some(SlotKind::Text));
+                let claimed_texts =
+                    claim_subtree_slots(tree, &mut claimed.texts, seg_id, Some(SlotKind::Text))?;
+                bump_by(
+                    &mut self.counters.other_config_dim_texts,
+                    claimed_texts,
+                    "inactive config dim text count overflow",
+                )?;
             }
             return Ok(());
         }
@@ -529,10 +602,13 @@ impl Projector<'_, '_> {
                         .segment(child)
                         .is_some_and(|s| s.name.starts_with("axis"))
                     {
-                        self.counters.inactive_hole_markers += 1;
+                        bump(
+                            &mut self.counters.inactive_hole_markers,
+                            "inactive hole marker count overflow",
+                        )?;
                     }
                 }
-                claim_hole_marker_objects(tree, claimed, seg_id);
+                claim_hole_marker_objects(tree, claimed, seg_id)?;
             }
             return Ok(());
         }
@@ -543,7 +619,11 @@ impl Projector<'_, '_> {
                     self.emit_sketch_bitmap(tree, ir, claimed, child)?;
                 }
             } else {
-                self.counters.inactive_sketch_bitmaps += segment.children.len();
+                bump_by(
+                    &mut self.counters.inactive_sketch_bitmaps,
+                    segment.children.len(),
+                    "inactive sketch bitmap count overflow",
+                )?;
             }
             return Ok(());
         }
@@ -559,8 +639,13 @@ impl Projector<'_, '_> {
                 })
                 .collect();
             if !layer_children.is_empty() {
-                let (root_matrix, extra_mats) = first_segment_matrix(tree, segment);
-                self.counters.extra_matrices += extra_mats;
+                let (root_matrix, extra_mats) = first_segment_matrix(tree, segment)
+                    .ok_or_else(|| CodecError::malformed("extra matrix count overflow"))?;
+                bump_by(
+                    &mut self.counters.extra_matrices,
+                    extra_mats,
+                    "extra matrix count overflow",
+                )?;
                 for child in layer_children {
                     self.emit_view_layer_curves(tree, ir, claimed, child, root_matrix)?;
                 }
@@ -593,13 +678,16 @@ impl Projector<'_, '_> {
                 }
             });
             if record_assumed {
-                self.counters.assumed_encoding += 1;
+                bump(
+                    &mut self.counters.assumed_encoding,
+                    "assumed encoding count overflow",
+                )?;
             }
             for (key, value) in pairs {
                 ir.model.attributes.push(SourceAttribute {
                     values: vec![Some(AttributeValue::String(value))],
                     ..SourceAttribute::new(
-                        self.next_attr_id("doc"),
+                        self.next_attr_id("doc")?,
                         AttributeTarget::Document.into(),
                         key,
                     )
@@ -647,16 +735,23 @@ impl Projector<'_, '_> {
                 }
             });
             let Some(ref target) = target else {
-                self.counters.unattached_node_properties += pairs.len();
+                bump_by(
+                    &mut self.counters.unattached_node_properties,
+                    pairs.len(),
+                    "unattached node property count overflow",
+                )?;
                 continue;
             };
             if record_assumed {
-                self.counters.assumed_encoding += 1;
+                bump(
+                    &mut self.counters.assumed_encoding,
+                    "assumed encoding count overflow",
+                )?;
             }
             for (key, value) in pairs {
                 ir.model.attributes.push(SourceAttribute {
                     values: vec![Some(AttributeValue::String(value))],
-                    ..SourceAttribute::new(self.next_attr_id("node"), target.clone().into(), key)
+                    ..SourceAttribute::new(self.next_attr_id("node")?, target.clone().into(), key)
                 });
                 self.maybe_admit(ir)?;
             }
@@ -680,7 +775,7 @@ impl Projector<'_, '_> {
                         ir.model.attributes.push(SourceAttribute {
                             values: vec![Some(AttributeValue::String(value.to_owned()))],
                             ..SourceAttribute::new(
-                                self.next_attr_id("node"),
+                                self.next_attr_id("node")?,
                                 target.clone().into(),
                                 attr_name.to_owned(),
                             )
@@ -689,7 +784,10 @@ impl Projector<'_, '_> {
                     }
                 } else {
                     claimed.texts.insert(slot_id);
-                    self.counters.unattached_node_properties += 1;
+                    bump(
+                        &mut self.counters.unattached_node_properties,
+                        "unattached node property count overflow",
+                    )?;
                 }
             }
             if let Some(name_slot) = node.name_slot {
@@ -714,7 +812,7 @@ impl Projector<'_, '_> {
                                         name_text.to_owned(),
                                     ))],
                                     ..SourceAttribute::new(
-                                        self.next_attr_id("node"),
+                                        self.next_attr_id("node")?,
                                         target.clone().into(),
                                         "display name".to_owned(),
                                     )
@@ -774,7 +872,10 @@ impl Projector<'_, '_> {
                 }
             });
             if record_assumed {
-                self.counters.assumed_encoding += 1;
+                bump(
+                    &mut self.counters.assumed_encoding,
+                    "assumed encoding count overflow",
+                )?;
             }
         }
 
@@ -795,9 +896,21 @@ impl Projector<'_, '_> {
             self.unit_scale,
             &mut collected,
         )?;
-        self.counters.undecoded_texts += collected.undecoded_texts;
-        self.counters.non_rigid_text_matrices += collected.non_rigid_matrices;
-        self.counters.extra_matrices += collected.extra_matrices;
+        bump_by(
+            &mut self.counters.undecoded_texts,
+            collected.undecoded_texts,
+            "undecoded text count overflow",
+        )?;
+        bump_by(
+            &mut self.counters.non_rigid_text_matrices,
+            collected.non_rigid_matrices,
+            "non-rigid text matrix count overflow",
+        )?;
+        bump_by(
+            &mut self.counters.extra_matrices,
+            collected.extra_matrices,
+            "extra matrix count overflow",
+        )?;
         let plane_normal = collected.r_normal.or(normal_opt);
         let text_lines: Vec<String> = collected
             .texts
@@ -827,7 +940,10 @@ impl Projector<'_, '_> {
             && collected.curves.is_empty()
             && collected.points.is_empty()
         {
-            self.counters.empty_annotations += 1;
+            bump(
+                &mut self.counters.empty_annotations,
+                "empty annotation count overflow",
+            )?;
             return Ok(());
         }
 
@@ -850,7 +966,7 @@ impl Projector<'_, '_> {
         let mut semantics = Vec::new();
 
         if let Some((kind, value)) = classified {
-            let dim_id = self.next_pmi_id("dim");
+            let dim_id = self.next_pmi_id("dim")?;
             let mut dim = PmiDimension::new(kind);
             dim.nominal = Some(Dimension::Literal(value));
             dim.measured = Some(MeasuredIn::Model);
@@ -867,7 +983,7 @@ impl Projector<'_, '_> {
             self.maybe_admit(ir)?;
         }
 
-        let pres_id = self.next_pmi_id("pres");
+        let pres_id = self.next_pmi_id("pres")?;
         let form = if semantics.is_empty() {
             Some(PresentationForm::Note)
         } else {
@@ -893,7 +1009,7 @@ impl Projector<'_, '_> {
                     "#{r:02x}{g:02x}{b:02x}"
                 )))],
                 ..SourceAttribute::new(
-                    self.next_attr_id("pmi-colour"),
+                    self.next_attr_id("pmi-colour")?,
                     AttributeTarget::Pmi(pres_id).into(),
                     ATTR_TEXT_COLOUR.to_owned(),
                 )
@@ -912,7 +1028,10 @@ impl Projector<'_, '_> {
         root_matrix: Option<[f32; 12]>,
     ) -> Result<(), CodecError> {
         let mut collected = DimCollect::default();
-        let root_matrix = root_matrix.and_then(|m| collected.composed(m, None));
+        let root_matrix = match root_matrix {
+            Some(m) => collected.composed(m, None)?,
+            None => None,
+        };
         collect_dim_subtree(
             self.ctx,
             tree,
@@ -929,7 +1048,11 @@ impl Projector<'_, '_> {
             self.unit_scale,
             &mut collected,
         )?;
-        self.counters.extra_matrices += collected.extra_matrices;
+        bump_by(
+            &mut self.counters.extra_matrices,
+            collected.extra_matrices,
+            "extra matrix count overflow",
+        )?;
         if !collected.curves.is_empty() {
             // discarded-value: standalone active-view layer strokes belong to PresentationLayer with no owning PMI presentation.
             let _ = self.push_layer_curves(ir, claimed, collected.curves)?;
@@ -1087,7 +1210,7 @@ impl Projector<'_, '_> {
                 }
                 .ok_or_else(|| CodecError::malformed("annotation curve size overflow"))?;
                 self.ctx.retain_bytes(bytes, RETAIN_ANNOT_CURVE)?;
-                let curve_id = self.next_curve_id();
+                let curve_id = self.next_curve_id()?;
                 ir.geometry
                     .curves
                     .push(Curve::new(curve_id.clone(), CurveGeometry::Solved(geom)));
@@ -1120,7 +1243,7 @@ impl Projector<'_, '_> {
             let layer_pos = self.ensure_layer(ir, &layer_name)?;
             for pos in positions {
                 self.ctx.retain_bytes(point_bytes, RETAIN_ANNOT_CURVE)?;
-                let point_id = self.next_point_id();
+                let point_id = self.next_point_id()?;
                 ir.geometry
                     .points
                     .push(IrPoint::new(point_id.clone(), pos, None));
@@ -1207,7 +1330,10 @@ impl Projector<'_, '_> {
             .map(|d| d * self.unit_scale)
             .filter(|d| d.is_finite() && *d > 0.0);
         if diameter_mm.is_none() && pos_mm.is_none() {
-            self.counters.empty_annotations += 1;
+            bump(
+                &mut self.counters.empty_annotations,
+                "empty annotation count overflow",
+            )?;
             return Ok(());
         }
 
@@ -1221,7 +1347,10 @@ impl Projector<'_, '_> {
                 }
             }
             Some(None) => {
-                self.counters.ambiguous_axis_links += 1;
+                bump(
+                    &mut self.counters.ambiguous_axis_links,
+                    "ambiguous axis link count overflow",
+                )?;
                 self.root_targets()
             }
             None => self.root_targets(),
@@ -1230,7 +1359,7 @@ impl Projector<'_, '_> {
         let mut semantics = Vec::new();
         if let Some(d_mm) = diameter_mm {
             if let Some(value) = PmiValue::new(d_mm, PmiQuantity::Length) {
-                let dim_id = self.next_pmi_id("hole");
+                let dim_id = self.next_pmi_id("hole")?;
                 let mut dim = PmiDimension::new(PmiDimensionKind::Diameter);
                 dim.nominal = Some(Dimension::Literal(value));
                 dim.measured = Some(MeasuredIn::Model);
@@ -1249,7 +1378,7 @@ impl Projector<'_, '_> {
 
         let placement = pos_mm.map(Placement::Point);
         let radius = diameter_mm.and_then(|d| NonNegativeLength::new(d * 0.5));
-        let pres_id = self.next_pmi_id("hole-mark");
+        let pres_id = self.next_pmi_id("hole-mark")?;
         let mut presentation = Presentation::new(None, placement, semantics);
         presentation.form = Some(PresentationForm::CenterMark { radius });
         let mut ann =
@@ -1330,13 +1459,17 @@ impl Projector<'_, '_> {
             _ => None,
         };
 
-        let material = fields
+        let material = match fields
             .get("material")
             .map(|raw| raw.trim_matches('"').trim().to_owned())
             .filter(|name| !name.is_empty())
-            .map(|name| {
+        {
+            Some(name) => {
                 if material_assumed {
-                    self.counters.assumed_encoding += 1;
+                    bump(
+                        &mut self.counters.assumed_encoding,
+                        "assumed encoding count overflow",
+                    )?;
                 }
                 let id = PhysicalMaterialId::compose(
                     &cadmpeg_ir::identity_namespace!("edrawings", "model", "physical_material"),
@@ -1346,8 +1479,10 @@ impl Projector<'_, '_> {
                     name: Some(name),
                     ..PhysicalMaterial::new(id.clone())
                 });
-                id
-            });
+                Some(id)
+            }
+            None => None,
+        };
 
         if mass.is_some() || center_of_mass.is_some() || inertia.is_some() || material.is_some() {
             let id = MassPropertiesId::compose(
@@ -1428,24 +1563,39 @@ impl Projector<'_, '_> {
         let Some(segment) = tree.segment(seg_id) else {
             return Ok(());
         };
-        let (matrix, extra_mats) = first_segment_matrix(tree, segment);
-        self.counters.extra_matrices += extra_mats;
+        let (matrix, extra_mats) = first_segment_matrix(tree, segment)
+            .ok_or_else(|| CodecError::malformed("extra matrix count overflow"))?;
+        bump_by(
+            &mut self.counters.extra_matrices,
+            extra_mats,
+            "extra matrix count overflow",
+        )?;
         let image_name = find_texture_image_name(tree, seg_id);
         let Some(found) = image_name
             .as_deref()
             .and_then(|name| self.images.in_stream(name))
         else {
-            self.counters.dropped_sketch_bitmaps += 1;
+            bump(
+                &mut self.counters.dropped_sketch_bitmaps,
+                "dropped sketch bitmap count overflow",
+            )?;
             return Ok(());
         };
         let image = found.value.image;
         let Some(media_type) = cadmpeg_ir::assets::image_media_type_from_bytes(image.data)
             .filter(|mime| matches!(*mime, "image/jpeg" | "image/png"))
         else {
-            self.counters.dropped_sketch_bitmaps += 1;
+            bump(
+                &mut self.counters.dropped_sketch_bitmaps,
+                "dropped sketch bitmap count overflow",
+            )?;
             return Ok(());
         };
-        self.counters.duplicate_images += usize::from(found.contested);
+        bump_by(
+            &mut self.counters.duplicate_images,
+            usize::from(found.contested),
+            "duplicate image count overflow",
+        )?;
         claimed.objects.extend(found.value.reopened_id);
         let asset_id = AssetId::compose(
             &cadmpeg_ir::identity_namespace!("edrawings", "model", "asset"),
@@ -1461,7 +1611,7 @@ impl Projector<'_, '_> {
             image.data,
         )?;
         if let Some(asset) = asset {
-            self.next_asset += 1;
+            bump(&mut self.next_asset, "sketch asset index overflow")?;
             ir.model.assets.push(asset);
             let placement = matrix.and_then(|matrix| {
                 let [.., x, y, z] = matrix.map(|value| f64::from(value) * self.unit_scale);
@@ -1470,9 +1620,12 @@ impl Projector<'_, '_> {
                 Some(build_placement(origin, None, None, matrix))
             });
             if matrix.is_some() && !matches!(placement, Some(Placement::Plane { .. })) {
-                self.counters.non_rigid_picture_matrices += 1;
+                bump(
+                    &mut self.counters.non_rigid_picture_matrices,
+                    "non-rigid picture matrix count overflow",
+                )?;
             }
-            let pres_id = self.next_pmi_id("sketch-image");
+            let pres_id = self.next_pmi_id("sketch-image")?;
             let mut presentation = Presentation::new(None, placement, Vec::new());
             presentation.form = Some(PresentationForm::Image);
             presentation.assets.push(asset_id);
@@ -1485,7 +1638,10 @@ impl Projector<'_, '_> {
             ir.model.pmi.push(ann);
             self.maybe_admit(ir)?;
         } else {
-            self.counters.dropped_sketch_bitmaps += 1;
+            bump(
+                &mut self.counters.dropped_sketch_bitmaps,
+                "dropped sketch bitmap count overflow",
+            )?;
         }
         Ok(())
     }
@@ -1495,7 +1651,7 @@ impl Projector<'_, '_> {
         tree: &SegmentTree<'_>,
         claimed: &ClaimedSide,
         losses: &mut Vec<LossNote>,
-    ) {
+    ) -> Result<(), CodecError> {
         let c = &self.counters;
         if c.assumed_encoding > 0 {
             losses.push(EdrawingsLossCode::PropertyEncodingAssumed.note(format!(
@@ -1674,14 +1830,19 @@ impl Projector<'_, '_> {
                 _ => false,
             })
             .count();
-        let undecoded_texts = c.undecoded_texts + unclaimed_undecoded;
-        let total_dropped_texts = c.privacy_path_texts
-            + c.config_name_texts
-            + c.animation_texts
-            + c.other_config_dim_texts
-            + c.other_config_node_texts
-            + undecoded_texts
-            + unmapped_texts;
+        let undecoded_texts = c
+            .undecoded_texts
+            .checked_add(unclaimed_undecoded)
+            .ok_or_else(|| CodecError::malformed("undecoded text count overflow"))?;
+        let total_dropped_texts = c
+            .privacy_path_texts
+            .checked_add(c.config_name_texts)
+            .and_then(|n| n.checked_add(c.animation_texts))
+            .and_then(|n| n.checked_add(c.other_config_dim_texts))
+            .and_then(|n| n.checked_add(c.other_config_node_texts))
+            .and_then(|n| n.checked_add(undecoded_texts))
+            .and_then(|n| n.checked_add(unmapped_texts))
+            .ok_or_else(|| CodecError::malformed("dropped text count overflow"))?;
         if total_dropped_texts > 0 {
             let other_cfg_nodes_clause = if c.other_config_node_texts > 0 {
                 format!(
@@ -1705,13 +1866,14 @@ impl Projector<'_, '_> {
                 unmapped_texts
             )));
         }
+        Ok(())
     }
 }
 
-fn next_key(next: &mut usize, prefix: &str) -> IdentityKey {
+fn next_key(next: &mut usize, prefix: &str) -> Result<IdentityKey, CodecError> {
     let key = IdentityKey::encode_segment(&format!("{prefix}-{next}"));
-    *next += 1;
-    key
+    bump(next, "annotation identity index overflow")?;
+    Ok(key)
 }
 
 fn segment_has_markup_content(segment: &Segment<'_>) -> bool {
@@ -1741,9 +1903,13 @@ fn segment_has_markup_content(segment: &Segment<'_>) -> bool {
         })
 }
 
-fn claim_hole_marker_objects(tree: &SegmentTree<'_>, claimed: &mut ClaimedSide, seg_id: SegmentId) {
+fn claim_hole_marker_objects(
+    tree: &SegmentTree<'_>,
+    claimed: &mut ClaimedSide,
+    seg_id: SegmentId,
+) -> Result<(), CodecError> {
     let Some(segment) = tree.segment(seg_id) else {
-        return;
+        return Ok(());
     };
     for record in &segment.records {
         if let RecordKind::Slot {
@@ -1765,8 +1931,9 @@ fn claim_hole_marker_objects(tree: &SegmentTree<'_>, claimed: &mut ClaimedSide, 
         if !child_seg.name.starts_with("axis") {
             continue;
         }
-        claim_subtree_slots(tree, &mut claimed.objects, child, None);
+        claim_subtree_slots(tree, &mut claimed.objects, child, None)?;
     }
+    Ok(())
 }
 
 /// Claims the slots of a segment subtree, all or those of one kind, and
@@ -1776,34 +1943,39 @@ fn claim_subtree_slots(
     claimed: &mut BTreeSet<u32>,
     seg_id: SegmentId,
     only: Option<SlotKind>,
-) -> usize {
+) -> Result<usize, CodecError> {
     let Some(segment) = tree.segment(seg_id) else {
-        return 0;
+        return Ok(0);
     };
-    let mut count = 0;
+    let mut count = 0_usize;
     for record in &segment.records {
         if let RecordKind::Slot { id, kind, .. } = record.kind {
             if only.is_none_or(|only| only == kind) {
-                count += usize::from(claimed.insert(id));
+                bump_by(
+                    &mut count,
+                    usize::from(claimed.insert(id)),
+                    "claimed slot count overflow",
+                )?;
             }
         }
     }
     for &child in &segment.children {
-        count += claim_subtree_slots(tree, claimed, child, only);
+        let child_count = claim_subtree_slots(tree, claimed, child, only)?;
+        bump_by(&mut count, child_count, "claimed slot count overflow")?;
     }
-    count
+    Ok(count)
 }
 
 fn claim_inactive_includes_texts(
     tree: &SegmentTree<'_>,
     claimed: &mut ClaimedSide,
     seg_id: SegmentId,
-) -> (usize, usize) {
+) -> Result<(usize, usize), CodecError> {
     let Some(segment) = tree.segment(seg_id) else {
-        return (0, 0);
+        return Ok((0, 0));
     };
-    let mut paths = 0;
-    let mut others = 0;
+    let mut paths = 0_usize;
+    let mut others = 0_usize;
     for record in &segment.records {
         if let RecordKind::Slot {
             id,
@@ -1816,19 +1988,19 @@ fn claim_inactive_includes_texts(
                 .map(|s| s.name.as_str());
             if tree.texts.contains_key(&id) && claimed.texts.insert(id) {
                 if closed_name == Some("path") {
-                    paths += 1;
+                    bump(&mut paths, "privacy path text count overflow")?;
                 } else {
-                    others += 1;
+                    bump(&mut others, "inactive config node text count overflow")?;
                 }
             }
         }
     }
     for &child in &segment.children {
-        let (p, o) = claim_inactive_includes_texts(tree, claimed, child);
-        paths += p;
-        others += o;
+        let (p, o) = claim_inactive_includes_texts(tree, claimed, child)?;
+        bump_by(&mut paths, p, "privacy path text count overflow")?;
+        bump_by(&mut others, o, "inactive config node text count overflow")?;
     }
-    (paths, others)
+    Ok((paths, others))
 }
 
 fn animation_has_explode(tree: &SegmentTree<'_>, seg_id: SegmentId) -> bool {
@@ -1985,12 +2157,12 @@ fn collect_dim_subtree<'t>(
                 if let Some(Record::ModellingMatrix(m)) = tree.parse_record(span) {
                     if saw_local_matrix {
                         if !is_identity_matrix(&m) {
-                            out.extra_matrices += 1;
+                            bump(&mut out.extra_matrices, "extra matrix count overflow")?;
                         }
                         continue;
                     }
                     saw_local_matrix = true;
-                    state.matrix = out.composed(m, parent_matrix);
+                    state.matrix = out.composed(m, parent_matrix)?;
                     if name.starts_with("textseg") && out.fallback_matrix.is_none() {
                         out.fallback_matrix = state.matrix;
                     }
@@ -2004,18 +2176,39 @@ fn collect_dim_subtree<'t>(
                 if state.collect_texts
                     && (closed_is_text || name.starts_with("textseg") || name.starts_with("text"))
                 {
-                    let child_matrix =
-                        closed_seg.and_then(|child_seg| first_segment_matrix(tree, child_seg).0);
+                    let child_matrix = match closed_seg {
+                        Some(child_seg) => {
+                            first_segment_matrix(tree, child_seg)
+                                .ok_or_else(|| {
+                                    CodecError::malformed("extra matrix count overflow")
+                                })?
+                                .0
+                        }
+                        None => None,
+                    };
                     let mat = match child_matrix {
-                        Some(inner) => out.composed(inner, state.matrix),
+                        Some(inner) => out.composed(inner, state.matrix)?,
                         None => state.matrix,
                     };
                     if mat.is_some_and(|m| rigid_matrix(m).is_none()) {
-                        out.non_rigid_matrices += 1;
+                        bump(
+                            &mut out.non_rigid_matrices,
+                            "non-rigid text matrix count overflow",
+                        )?;
                     }
-                    let (entry, undecoded) =
-                        read_text_slot(tree, id, mat, state.text_align, state.text_rgb, unit_scale);
-                    out.undecoded_texts += undecoded;
+                    let (entry, undecoded) = read_text_slot(
+                        tree,
+                        id,
+                        mat,
+                        state.text_align,
+                        state.text_rgb,
+                        unit_scale,
+                    )?;
+                    bump_by(
+                        &mut out.undecoded_texts,
+                        undecoded,
+                        "undecoded text count overflow",
+                    )?;
                     if let Some(entry) = entry {
                         claimed.texts.insert(id);
                         out.texts.push(entry);
@@ -2031,10 +2224,18 @@ fn collect_dim_subtree<'t>(
                     });
                     if let Some(layer_name) = slot_layer {
                         if out.seen_curve_slots.insert(id) {
-                            let child_matrix = closed_seg
-                                .and_then(|child_seg| first_segment_matrix(tree, child_seg).0);
+                            let child_matrix = match closed_seg {
+                                Some(child_seg) => {
+                                    first_segment_matrix(tree, child_seg)
+                                        .ok_or_else(|| {
+                                            CodecError::malformed("extra matrix count overflow")
+                                        })?
+                                        .0
+                                }
+                                None => None,
+                            };
                             let mat = match child_matrix {
-                                Some(inner) => out.composed(inner, state.matrix),
+                                Some(inner) => out.composed(inner, state.matrix)?,
                                 None => state.matrix,
                             };
                             if let Some(geom) = read_dim_geometry(
@@ -2072,7 +2273,7 @@ fn read_text_slot(
     anchor: Option<TextAnchor>,
     rgb: Option<[u8; 3]>,
     unit_scale: f64,
-) -> (Option<DimText>, usize) {
+) -> Result<(Option<DimText>, usize), CodecError> {
     let mut undecoded = 0_usize;
     if let Some(reopened) = tree.reopened_object(id) {
         for record in &reopened.records {
@@ -2087,7 +2288,7 @@ fn read_text_slot(
                     continue;
                 };
                 let Some(decoded) = decode_text(encoding, text) else {
-                    undecoded += 1;
+                    bump(&mut undecoded, "undecoded text count overflow")?;
                     continue;
                 };
                 let anchor_mm = transform_point_mm(
@@ -2095,7 +2296,7 @@ fn read_text_slot(
                     matrix.unwrap_or_else(Transform::identity),
                     unit_scale,
                 );
-                return (
+                return Ok((
                     Some(DimText {
                         text: decoded,
                         anchor_mm,
@@ -2104,7 +2305,7 @@ fn read_text_slot(
                         rgb,
                     }),
                     undecoded,
-                );
+                ));
             }
         }
     }
@@ -2115,7 +2316,7 @@ fn read_text_slot(
         anchor,
         rgb,
     });
-    (fallback, undecoded)
+    Ok((fallback, undecoded))
 }
 
 /// The start of a line object, in millimetres, and its direction, which a
@@ -2446,19 +2647,23 @@ struct DimCollect {
 impl DimCollect {
     /// `inner` placed in `outer`. An `inner` whose product overflows is not
     /// applied.
-    fn composed(&mut self, inner: [f32; 12], outer: Option<Transform>) -> Option<Transform> {
+    fn composed(
+        &mut self,
+        inner: [f32; 12],
+        outer: Option<Transform>,
+    ) -> Result<Option<Transform>, CodecError> {
         let Some(inner) = column_transform(&inner, 1.0) else {
-            self.extra_matrices += 1;
-            return outer;
+            bump(&mut self.extra_matrices, "extra matrix count overflow")?;
+            return Ok(outer);
         };
         let Some(outer) = outer else {
-            return Some(inner);
+            return Ok(Some(inner));
         };
         match outer.compose(inner) {
-            Ok(composed) => Some(composed),
+            Ok(composed) => Ok(Some(composed)),
             Err(_) => {
-                self.extra_matrices += 1;
-                Some(outer)
+                bump(&mut self.extra_matrices, "extra matrix count overflow")?;
+                Ok(Some(outer))
             }
         }
     }
@@ -2553,13 +2758,13 @@ fn parse_strict_decimal(text: &str) -> Option<f64> {
     if text.is_empty() {
         return None;
     }
-    let mut digits = 0usize;
-    let mut dots = 0usize;
+    let mut digits = 0_usize;
+    let mut dots = 0_usize;
     for b in text.bytes() {
         if b.is_ascii_digit() {
-            digits += 1;
+            digits = digits.checked_add(1)?;
         } else if b == b'.' {
-            dots += 1;
+            dots = dots.checked_add(1)?;
             if dots > 1 {
                 return None;
             }
