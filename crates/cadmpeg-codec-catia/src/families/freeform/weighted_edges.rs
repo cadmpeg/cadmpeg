@@ -1,5 +1,6 @@
 // SPDX-License-Identifier: Apache-2.0
 //! Standard edge curves selected by consolidated allocation identities.
+#![cfg_attr(not(test), deny(clippy::arithmetic_side_effects))]
 
 use cadmpeg_ir::index::records::TopologyRecords;
 use std::collections::HashMap;
@@ -182,7 +183,7 @@ fn parse_four_ref_edge_node(payload: &[u8]) -> Option<CompactEdgeEndpoints> {
     let terminal_at = at;
     let terminal = allocation_reference(payload, &mut at)?;
     let terminal_ok = at == payload.len()
-        && at == terminal_at + 1
+        && terminal_at.checked_add(1) == Some(at)
         && matches!(
             (terminal.encoding, terminal.value),
             (
@@ -752,7 +753,7 @@ fn build_general_lifted_plan(
             let Ok(curve_range) = ParameterInterval::new(canonical) else {
                 continue;
             };
-            let mut matched_ends = 0;
+            let mut matched_ends: usize = 0;
             for ((parameter, stored), allowance) in [
                 (curve_range.endpoints()[0], start_pos),
                 (curve_range.endpoints()[1], end_pos),
@@ -768,7 +769,9 @@ fn build_general_lifted_plan(
                 if !endpoint_matches(point.get(), stored, allowance) {
                     break;
                 }
-                matched_ends += 1;
+                matched_ends = matched_ends
+                    .checked_add(1)
+                    .ok_or_else(|| CodecError::malformed("matched endpoint count overflow"))?;
             }
             if matched_ends != 2 {
                 continue;
@@ -1202,15 +1205,17 @@ pub(in crate::families) fn attach_with_journal(
                 if !((a == start_tag && b == end_tag) || (a == end_tag && b == start_tag)) {
                     continue;
                 }
-                let next_map = journal
-                    .record(node_index + 1)
-                    .filter(|r| {
-                        matches!(
-                            (r.family(), r.class()),
-                            (ConsolidatedFamily::A | ConsolidatedFamily::B, 0x23 | 0x25)
-                        )
-                    })
-                    .map(|next_rec| (next_rec, node_index + 1));
+                let next_map = node_index.checked_add(1).and_then(|next_index| {
+                    journal
+                        .record(next_index)
+                        .filter(|r| {
+                            matches!(
+                                (r.family(), r.class()),
+                                (ConsolidatedFamily::A | ConsolidatedFamily::B, 0x23 | 0x25)
+                            )
+                        })
+                        .map(|next_rec| (next_rec, next_index))
+                });
                 let candidates = collect_uncompressed_candidates(
                     data,
                     sources,
@@ -1641,7 +1646,7 @@ pub(in crate::families) fn attach_with_journal(
                     }
                     break;
                 }
-                let mut matched_ends = 0;
+                let mut matched_ends: usize = 0;
                 for (parameter, vertex_id, stored) in [
                     (
                         curve_range.endpoints()[0],
@@ -1672,7 +1677,9 @@ pub(in crate::families) fn attach_with_journal(
                     if !endpoint_matches(point, stored, existing) {
                         break;
                     }
-                    matched_ends += 1;
+                    matched_ends = matched_ends
+                        .checked_add(1)
+                        .ok_or_else(|| CodecError::malformed("matched endpoint count overflow"))?;
                 }
                 if matched_ends != 2 {
                     continue;
@@ -1730,10 +1737,12 @@ fn emit_plans(
     admission: &mut crate::admission::FamilyEntityAdmission<'_, '_>,
 ) -> Result<AttachResult, CodecError> {
     let count = plans.len();
-    let pcurve_count = plans
-        .iter()
-        .map(|plan| plan.face_pcurves.len() + usize::from(plan.plane_pcurve.is_some()))
-        .sum();
+    let pcurve_count = plans.iter().try_fold(0_usize, |total, plan| {
+        total
+            .checked_add(plan.face_pcurves.len())
+            .and_then(|n| n.checked_add(usize::from(plan.plane_pcurve.is_some())))
+            .ok_or_else(|| CodecError::malformed("weighted pcurve count overflow"))
+    })?;
     for plan in plans {
         let curve = &mut ir.geometry.curves[plan.curve];
         let CurveGeometry::Procedural { cache, .. } = &mut curve.geometry else {

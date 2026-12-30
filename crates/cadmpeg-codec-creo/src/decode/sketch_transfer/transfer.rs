@@ -1,5 +1,6 @@
 // SPDX-License-Identifier: Apache-2.0
 //! Sketch arena transfer from feature section tables.
+#![cfg_attr(not(test), deny(clippy::arithmetic_side_effects))]
 
 use super::super::coverage::SketchSegmentTransferCoverage;
 use super::super::feature_history::dimensions::planned_feature_dimension_parameter_ids;
@@ -396,7 +397,10 @@ pub(in super::super) fn transfer_sketches(
                 )
             })?;
         if unresolved > unresolved_rows {
-            unresolved_sketches.push(format!("{sketch_id} ({})", unresolved - unresolved_rows));
+            let delta = unresolved.checked_sub(unresolved_rows).ok_or_else(|| {
+                cadmpeg_core::CodecError::malformed("unresolved sketch count underflowed")
+            })?;
+            unresolved_sketches.push(format!("{sketch_id} ({delta})"));
         }
         unresolved_rows = unresolved;
         let mut profiles = resolved_profile_chains(definition, &sketch_id, &emitted);

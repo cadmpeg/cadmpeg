@@ -1,6 +1,8 @@
 // SPDX-License-Identifier: Apache-2.0
 //! Positional spheres, tori, extrusion planes, and tabulated cylinders.
 
+#![cfg_attr(not(test), deny(clippy::arithmetic_side_effects))]
+
 use crate::feature::schema::SchemaClass;
 use crate::uniqueness::{exactly_one, UniqueById};
 use std::collections::BTreeSet;
@@ -29,6 +31,13 @@ use crate::decode::source_carriers::{CarrierRecord, SourceUnitCarriers};
 
 use super::prototypes::{prototype_scalar, unique_surface_prototype_associations};
 
+fn add_transferred(total: &mut usize, delta: usize) -> Result<(), cadmpeg_core::CodecError> {
+    *total = total.checked_add(delta).ok_or_else(|| {
+        cadmpeg_core::CodecError::malformed("Creo surface transfer count overflows")
+    })?;
+    Ok(())
+}
+
 pub(in super::super) fn transfer_paired_envelope_spheres(
     ctx: &cadmpeg_core::decode::DecodeContext<'_>,
     scan: &ContainerScan,
@@ -39,7 +48,7 @@ pub(in super::super) fn transfer_paired_envelope_spheres(
     if scan.framing.layout != crate::container::Layout::Nd {
         return Ok(0);
     }
-    let mut transferred = 0;
+    let mut transferred = 0_usize;
     let associations = unique_surface_prototype_associations(scan)?
         .into_iter()
         .map(|(prototype, row, section, frame)| (prototype.record(), row, section, frame))
@@ -103,19 +112,22 @@ pub(in super::super) fn transfer_paired_envelope_spheres(
             ) else {
                 continue;
             };
-            transferred += usize::from(source_carriers.admit_row_surface(
-                ctx,
-                ir,
-                annotations,
-                id,
-                SurfaceGeometry::Solved(SolvedSurfaceGeometry::Sphere(sphere_surface)),
-                CarrierRecord {
-                    section: section.name(),
-                    offset: row.offset,
-                    tag: "paired_type26_sphere_envelope",
-                    object: format_args!("{}:{}", section.name(), row.id),
-                },
-            )?);
+            add_transferred(
+                &mut transferred,
+                usize::from(source_carriers.admit_row_surface(
+                    ctx,
+                    ir,
+                    annotations,
+                    id,
+                    SurfaceGeometry::Solved(SolvedSurfaceGeometry::Sphere(sphere_surface)),
+                    CarrierRecord {
+                        section: section.name(),
+                        offset: row.offset,
+                        tag: "paired_type26_sphere_envelope",
+                        object: format_args!("{}:{}", section.name(), row.id),
+                    },
+                )?),
+            )?;
         }
     }
     Ok(transferred)
@@ -148,7 +160,7 @@ pub(in super::super) fn transfer_positional_tori(
             constant_round_feature_ids.insert(feature_id);
         }
     }
-    let mut transferred = 0;
+    let mut transferred = 0_usize;
     for record in &scan.surfaces.parameters {
         let Some(row) = rows.get(record.surface_id) else {
             continue;
@@ -204,19 +216,22 @@ pub(in super::super) fn transfer_positional_tori(
                 cadmpeg_ir::geometry::analytic::SphereSurface::new(center, placement, minor_radius),
             ))
         };
-        transferred += usize::from(source_carriers.admit_row_surface(
-            ctx,
-            ir,
-            annotations,
-            id,
-            geometry,
-            CarrierRecord {
-                section: section.name(),
-                offset: row.offset,
-                tag: "positional_torus_frame",
-                object: format_args!("{}:{}", section.name(), row.id),
-            },
-        )?);
+        add_transferred(
+            &mut transferred,
+            usize::from(source_carriers.admit_row_surface(
+                ctx,
+                ir,
+                annotations,
+                id,
+                geometry,
+                CarrierRecord {
+                    section: section.name(),
+                    offset: row.offset,
+                    tag: "positional_torus_frame",
+                    object: format_args!("{}:{}", section.name(), row.id),
+                },
+            )?),
+        )?;
     }
     Ok(transferred)
 }
@@ -234,7 +249,7 @@ pub(in super::super) fn transfer_positional_line_extrusion_planes(
     for replay in &scan.curves.tabulated_cylinder_replays {
         replay_bound_surfaces.insert(replay.surface_id);
     }
-    let mut transferred = 0;
+    let mut transferred = 0_usize;
     for record in &scan.surfaces.parameters {
         if replay_bound_surfaces.contains(&record.surface_id) {
             continue;
@@ -334,7 +349,7 @@ pub(in super::super) fn transfer_positional_line_extrusion_planes(
             })
             .map_err(cadmpeg_core::CodecError::malformed)?,
         )?;
-        transferred += 1;
+        add_transferred(&mut transferred, 1)?;
     }
     Ok(transferred)
 }
@@ -393,7 +408,7 @@ pub(in super::super) fn transfer_tabulated_cylinder_spline_extrusions(
             .iter()
             .map(|replay| replay.surface_id),
     );
-    let mut transferred = 0;
+    let mut transferred = 0_usize;
     for replay in &scan.curves.tabulated_cylinder_replays {
         if !unique_replays.contains(&replay.surface_id) {
             continue;
@@ -516,7 +531,7 @@ pub(in super::super) fn transfer_tabulated_cylinder_spline_extrusions(
             })
             .map_err(cadmpeg_core::CodecError::malformed)?,
         )?;
-        transferred += 1;
+        add_transferred(&mut transferred, 1)?;
     }
     Ok(transferred)
 }
@@ -632,7 +647,7 @@ pub(in super::super) fn transfer_tabulated_cylinder_dum_array_prototypes(
     }
     let unique_rows =
         cadmpeg_core::decode::unique_keys(candidates.iter().map(|(_, row, _, _)| row.id));
-    let mut transferred = 0;
+    let mut transferred = 0_usize;
     for (record, row, section, directrix_data) in candidates {
         if !unique_rows.contains(&row.id) {
             continue;
@@ -762,7 +777,7 @@ pub(in super::super) fn transfer_tabulated_cylinder_dum_array_prototypes(
             })
             .map_err(cadmpeg_core::CodecError::malformed)?,
         )?;
-        transferred += 1;
+        add_transferred(&mut transferred, 1_usize)?;
     }
     Ok(transferred)
 }
@@ -858,7 +873,7 @@ pub(in super::super) fn transfer_positional_ruled_arc_z_surfaces(
 ) -> Result<usize, cadmpeg_core::CodecError> {
     let parameters = UniqueById::new(&scan.surfaces.parameters, |record| record.surface_id);
     let rows = UniqueById::new(&scan.surfaces.rows, |row| row.id);
-    let mut transferred = 0;
+    let mut transferred = 0_usize;
     for record in &scan.surfaces.parameters {
         if parameters
             .get(record.surface_id)
@@ -944,7 +959,7 @@ pub(in super::super) fn transfer_positional_ruled_arc_z_surfaces(
                 None,
             ),
         )?;
-        transferred += 1;
+        add_transferred(&mut transferred, 1)?;
     }
     Ok(transferred)
 }

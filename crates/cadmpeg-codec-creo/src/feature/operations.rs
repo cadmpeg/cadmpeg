@@ -1,6 +1,8 @@
 // SPDX-License-Identifier: Apache-2.0
 //! Feature-state recipes, operation names, and model reference names.
 
+#![cfg_attr(not(test), deny(clippy::arithmetic_side_effects))]
+
 use std::collections::{BTreeMap, BTreeSet};
 
 use super::schema::SchemaClass;
@@ -304,7 +306,10 @@ fn reference_name(payload: &[u8], offset: usize) -> Option<FeatureReferenceName>
     let name = after_class.get(name_start..)?;
     let name = &name[..name.iter().take(256).position(|byte| *byte == 0)?];
     (!name.is_empty() && !name.iter().any(u8::is_ascii_control)).then_some(())?;
-    let (first_close, next) = psb::compact_int(after_class, name_start + name.len() + 1)?;
+    let (first_close, next) = psb::compact_int(
+        after_class,
+        name_start.checked_add(name.len())?.checked_add(1)?,
+    )?;
     let (second_close, _) = psb::compact_int(after_class, next)?;
     ([first_close, second_close] == [own_reference_id; 2]).then(|| FeatureReferenceName {
         feature_id,
@@ -334,7 +339,7 @@ fn recipe_binding(payload: &[u8], marker: usize) -> Option<(u32, FeatureRecipeBi
     let (feature_id, next) = psb::compact_int(payload, after_marker)?;
     let (schema_class, next) = psb::compact_int(payload, next)?;
     (matches!(schema_class, 916 | 917) && payload.get(next) == Some(&0xf6)).then_some(())?;
-    let (parent_feature_id, display_start) = psb::compact_int(payload, next + 1)?;
+    let (parent_feature_id, display_start) = psb::compact_int(payload, next.checked_add(1)?)?;
     let display = payload.get(display_start..)?;
     let length = display.iter().take(96).position(|byte| *byte == 0)?;
     (length > 0).then_some(())?;
@@ -369,7 +374,11 @@ fn inline_recipe_resolution(record: &[u8]) -> RecipeState {
         let Some(first) = cadmpeg_core::bytes::find(record, name) else {
             continue;
         };
-        if found.is_some() || cadmpeg_core::bytes::find_from(record, name, first + 1).is_some() {
+        if found.is_some()
+            || first
+                .checked_add(1)
+                .is_some_and(|from| cadmpeg_core::bytes::find_from(record, name, from).is_some())
+        {
             return RecipeState::Conflicting { candidate: None };
         }
         found = Some(*recipe);
@@ -405,15 +414,18 @@ const TIMESTAMP_FIELD_RANGES: [std::ops::RangeInclusive<u32>; 5] =
 const TIMESTAMP_YEAR_MAX_BYTES: usize = 2;
 
 fn timestamp_ends_at(payload: &[u8], end: usize) -> bool {
-    let shortest = 1 + TIMESTAMP_FIELD_RANGES.len() + 1;
-    (shortest..shortest + TIMESTAMP_YEAR_MAX_BYTES).any(|length| {
+    const SHORTEST: usize = 1 + TIMESTAMP_FIELD_RANGES.len() + 1;
+    const LONGEST: usize = SHORTEST + TIMESTAMP_YEAR_MAX_BYTES;
+    (SHORTEST..LONGEST).any(|length| {
         let Some(start) = end.checked_sub(length) else {
             return false;
         };
         if payload.get(start) != Some(&0xe2) {
             return false;
         }
-        let mut cursor = start + 1;
+        let Some(mut cursor) = start.checked_add(1) else {
+            return false;
+        };
         for range in &TIMESTAMP_FIELD_RANGES {
             match psb::compact_int(payload, cursor) {
                 Some((value, next)) if range.contains(&value) => cursor = next,
@@ -429,8 +441,9 @@ fn item_name_after_timestamp(
     family_start: usize,
     separator: usize,
 ) -> Option<usize> {
+    const TIMESTAMP_END_CANDIDATES: usize = TIMESTAMP_YEAR_MAX_BYTES + 1;
     let mut ends = (family_start..=separator)
-        .take(TIMESTAMP_YEAR_MAX_BYTES + 1)
+        .take(TIMESTAMP_END_CANDIDATES)
         .filter(|end| timestamp_ends_at(payload, *end));
     let end = ends.next()?;
     ends.next().is_none().then_some(end)
@@ -459,25 +472,38 @@ pub(crate) fn operation_states(payload: &[u8]) -> Vec<FeatureOperationState> {
     };
     for separator in 0..last {
         let Some(separator_bytes) = SEPARATORS.iter().find(|candidate| {
-            payload.get(separator..separator + candidate.len()) == Some(**candidate)
+            separator
+                .checked_add(candidate.len())
+                .is_some_and(|end| payload.get(separator..end) == Some(**candidate))
         }) else {
             continue;
         };
         let mut offset = separator;
-        while offset > 0 && family_byte(payload[offset - 1]) {
-            offset -= 1;
+        while let Some(prev) = offset.checked_sub(1) {
+            if !payload.get(prev).copied().is_some_and(family_byte) {
+                break;
+            }
+            offset = prev;
         }
         if let Some(name_start) = item_name_after_timestamp(payload, offset, separator) {
             offset = name_start;
         }
         while offset < separator && std::str::from_utf8(&payload[offset..separator]).is_err() {
-            offset += 1;
+            let Some(next) = offset.checked_add(1) else {
+                break;
+            };
+            offset = next;
         }
         let family = &payload[offset..separator];
         if family.is_empty() || family.first() == Some(&b' ') || family.last() == Some(&b' ') {
             continue;
         }
-        let digits = &payload[separator + separator_bytes.len()..];
+        let Some(digits_start) = separator.checked_add(separator_bytes.len()) else {
+            continue;
+        };
+        let Some(digits) = payload.get(digits_start..) else {
+            continue;
+        };
         let Some(end) = digits.iter().position(|byte| *byte == 0) else {
             continue;
         };
@@ -490,10 +516,13 @@ pub(crate) fn operation_states(payload: &[u8]) -> Vec<FeatureOperationState> {
         else {
             continue;
         };
-        let record_start = payload[..offset]
-            .iter()
-            .rposition(|byte| *byte == 0xe3)
-            .map_or(0, |position| position + 1);
+        let record_start = match payload[..offset].iter().rposition(|byte| *byte == 0xe3) {
+            Some(position) => match position.checked_add(1) {
+                Some(next) => next,
+                None => continue,
+            },
+            None => 0,
+        };
         let record = &payload[record_start..offset];
         let first_binding = first_bindings.get(&feature_id).copied();
         let bound_recipe = first_binding.filter(|_| !conflicting_features.contains(&feature_id));
@@ -506,13 +535,21 @@ pub(crate) fn operation_states(payload: &[u8]) -> Vec<FeatureOperationState> {
             })
         };
         let kind = String::from_utf8_lossy(family).into_owned();
-        let name_bytes = payload[offset..separator + separator_bytes.len() + end].to_vec();
+        let Some(name_end) = digits_start.checked_add(end) else {
+            continue;
+        };
+        let Some(name_bytes) = payload.get(offset..name_end).map(<[u8]>::to_vec) else {
+            continue;
+        };
         result.push(FeatureOperation {
             feature_id,
             kind: OperationKind::Stored(kind),
             name: OperationName::Stored {
                 bytes: name_bytes,
-                keyword: IdKeyword::from_bytes(&separator_bytes[1..separator_bytes.len() - 1])
+                keyword: separator_bytes
+                    .strip_prefix(b" ")
+                    .and_then(|s| s.strip_suffix(b" "))
+                    .and_then(IdKeyword::from_bytes)
                     .unwrap_or(IdKeyword::Id),
             },
             recipe,

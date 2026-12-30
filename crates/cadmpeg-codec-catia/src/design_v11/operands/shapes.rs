@@ -1,6 +1,8 @@
 // SPDX-License-Identifier: Apache-2.0
 //! The operands of the surface, wireframe, and transform features (§7.3.3).
 
+#![cfg_attr(not(test), deny(clippy::arithmetic_side_effects))]
+
 use std::collections::{BTreeMap, BTreeSet};
 
 use cadmpeg_core::decode::u64_from_index;
@@ -305,8 +307,11 @@ impl<'r, 'a> Reader<'r, 'a> {
             } else if OPERAND_CLASSES.contains(&child.class()) {
                 let first = open.len();
                 open.extend(child.fields().all());
+                let added = open.len().checked_sub(first).ok_or_else(|| {
+                    CodecError::malformed("CATIA operand sketch search stack shrunk unexpectedly")
+                })?;
                 self.ctx.charge_entities(
-                    u64_from_index(open.len() - first),
+                    u64_from_index(added),
                     "find the sketches of a CATIA operand record",
                 )?;
                 open[first..].reverse();
@@ -670,7 +675,7 @@ impl<'r, 'a> Reader<'r, 'a> {
         }
         let senses = record.properties().integers("SectionOrientations");
         if let Some(senses) = senses.filter(|senses| {
-            senses.len() == sections.len() && senses.iter().all(|sense| sense.abs() == 1)
+            senses.len() == sections.len() && senses.iter().all(|&sense| matches!(sense, -1 | 1))
         }) {
             for (section, sense) in sections.iter_mut().zip(&senses) {
                 section.reversed = Some(*sense < 0);
@@ -1287,7 +1292,9 @@ impl<'r, 'a> Reader<'r, 'a> {
             } else {
                 Vec::new()
             };
-            listed += 1;
+            listed = listed
+                .checked_add(1)
+                .ok_or_else(|| CodecError::malformed("CATIA trim element count overflows usize"))?;
             if stated.is_empty() {
                 stated.extend(self.itself(trimmed)?);
             }

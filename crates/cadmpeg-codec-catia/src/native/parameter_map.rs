@@ -1,5 +1,6 @@
 // SPDX-License-Identifier: Apache-2.0
 //! Exact A8 sampled-map frames and their checked native projection.
+#![cfg_attr(not(test), deny(clippy::arithmetic_side_effects))]
 
 use cadmpeg_core::decode::{u64_from_index, DecodeContext};
 use cadmpeg_core::CodecError;
@@ -83,7 +84,10 @@ pub(super) fn derive(
             })?;
             let budget = cadmpeg_core::decode::WorkBudget::new(work);
             let mut position = if spanning_end > logical_start {
-                (spanning_end - logical_start).min(data.len())
+                spanning_end
+                    .checked_sub(logical_start)
+                    .ok_or_else(|| CodecError::malformed("spanning frame offset underflows"))?
+                    .min(data.len())
             } else {
                 0
             };
@@ -95,23 +99,37 @@ pub(super) fn derive(
                 }
                 let lead = data[position];
                 if !object_frame_lead(lead) && !consolidated_frame_lead(lead, false) {
-                    position += 1;
+                    position = position.checked_add(1).ok_or_else(|| {
+                        CodecError::malformed("A8 parameter-map scan offset overflows")
+                    })?;
                     continue;
                 }
-                let source_offset = logical_start + position;
+                let source_offset = logical_start.checked_add(position).ok_or_else(|| {
+                    CodecError::malformed("A8 parameter-map source offset overflows")
+                })?;
                 if let Some(frame) = ObjectFrame::at(data, position) {
-                    if frame.family == 0xa8 && frame.class == 0x25 && data[position + 1] == 0x03 {
+                    let second_offset = position.checked_add(1).ok_or_else(|| {
+                        CodecError::malformed("A8 parameter-map frame offset overflows")
+                    })?;
+                    if frame.family == 0xa8
+                        && frame.class == 0x25
+                        && data.get(second_offset) == Some(&0x03)
+                    {
                         let payload = &data[frame.payload_start()..frame.end];
                         if let Some(map) = parameter_map::parse(payload) {
                             ctx.retain_bytes(
                                 u64_from_index(payload.len()),
                                 "catia_a8_map_payload",
                             )?;
+                            let byte_offset =
+                                range.start.checked_add(position).ok_or_else(|| {
+                                    CodecError::malformed("A8 parameter-map byte offset overflows")
+                                })?;
                             let record = CatiaSampledParameterMap {
                                 id: format!("catia:a8:sampled-parameter-map#{:00}", output.len()),
                                 source_index: u64_from_index(source_index),
                                 source_offset: u64_from_index(source_offset),
-                                byte_offset: u64_from_index(range.start + position),
+                                byte_offset: u64_from_index(byte_offset),
                                 object_id: frame.object_id,
                                 payload: (payload).to_vec().into(),
                                 data: map,
@@ -148,7 +166,9 @@ pub(super) fn derive(
                         continue;
                     }
                 }
-                position += 1;
+                position = position.checked_add(1).ok_or_else(|| {
+                    CodecError::malformed("A8 parameter-map scan offset overflows")
+                })?;
             }
             logical_start = logical_end;
         }
