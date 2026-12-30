@@ -128,14 +128,12 @@ fn set_active_configuration_exchanges_occurrence_membership() {
         .model
         .occurrences
         .push(Occurrence::new(occurrence.clone(), child.clone(), None));
-    let mut stored = with_bodies(&[1]);
-    stored.delta.members = BTreeMap::from([(occurrence.clone(), Some(child.clone()))]);
-    document.design.evaluations.push(evaluation(
-        8,
-        Evaluated::State(after(3)),
-        Some(configuration(2)),
-        Some(stored),
-    ));
+    document.design.evaluations[0]
+        .content
+        .as_mut()
+        .unwrap()
+        .delta
+        .members = BTreeMap::from([(occurrence.clone(), Some(child.clone()))]);
 
     document
         .set_active_configuration(&definition(), &configuration(2))

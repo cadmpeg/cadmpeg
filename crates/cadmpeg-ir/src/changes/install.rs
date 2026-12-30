@@ -95,9 +95,9 @@ impl CadIr {
     /// records replace the held records of the same ids, its names join
     /// [`Design::names`](crate::document::Design::names), each instance-body
     /// entry joins the definition that owns the first occurrence of its path,
-    /// else the scope, and each other body is listed by its owner alone. The
-    /// current states of the scope, the occurrence membership, and the poses
-    /// stay as they are.
+    /// else the scope, each occurrence in `state.members` moves to its stated
+    /// owner, and each other body is listed by its owner alone. The current
+    /// states of the scope and the poses stay as they are.
     pub fn install_state(&mut self, scope: &ProductDefinitionId, state: ResolvedState) {
         let members = state.members;
         let incoming = state.state;
