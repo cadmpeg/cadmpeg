@@ -48,6 +48,12 @@ pub(crate) struct LoopIntegral {
     pub(crate) base: f64,
 }
 
+/// The diagonal of the bounds of `points`.
+pub(crate) fn polyline_size(points: &[[f64; 2]]) -> f64 {
+    let [low, high] = cadmpeg_ir::numeric::planar::bounds(points);
+    (high[0] - low[0]).hypot(high[1] - low[1])
+}
+
 pub(crate) fn winding_number(polyline: &[[f64; 2]], point: [f64; 2]) -> i64 {
     let p = Point2::new(point[0], point[1]);
     let segments =

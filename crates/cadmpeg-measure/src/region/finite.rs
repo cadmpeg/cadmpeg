@@ -19,7 +19,8 @@
 use cadmpeg_ir::topology::{Face, FaceLoops};
 
 use super::{
-    degenerate, invalid, planar, ring_loops, winding_number, LoopRegion, LoopShape, Region,
+    degenerate, invalid, planar, polyline_size, ring_loops, winding_number, LoopRegion, LoopShape,
+    Region,
 };
 use crate::boundary::ResolvedFace;
 use crate::canonical::surface::Chart;
@@ -202,9 +203,4 @@ fn exterior_constant(members: &[(usize, &LoopShape)], sign: f64) -> Measure<f64>
     } else {
         Err(invalid("the loops' declared sides contradict each other"))
     }
-}
-
-fn polyline_size(points: &[[f64; 2]]) -> f64 {
-    let [low, high] = cadmpeg_ir::numeric::planar::bounds(points);
-    (high[0] - low[0]).hypot(high[1] - low[1])
 }

@@ -13,7 +13,6 @@
 use crate::flux::{crease_shift, settled, Bridge, LoopCut};
 use crate::geom::Aabb;
 use crate::tolerance::NESTING_SAMPLE_RELATIVE_DEVIATION;
-use cadmpeg_ir::numeric::planar::bounds;
 
 use crate::ahead::integrate_piece;
 use crate::boundary::piece::Sample;
@@ -26,7 +25,7 @@ use crate::quadrature::{
     gauss_kronrod_nodes, integrate_panels, integrate_point, nodes_gk7, RuleSpec, Target, GK15, GK7,
 };
 use crate::reason::UnavailableReason;
-use crate::region::{LoopIntegral, LoopShape, Region, RegionPart};
+use crate::region::{polyline_size, LoopIntegral, LoopShape, Region, RegionPart};
 use crate::tolerance::{LOOP_DEGENERATE_RELATIVE_AREA, QUADRATURE_ACCEPTANCE_RELATIVE};
 
 #[derive(Debug, Clone, Copy, PartialEq)]
@@ -656,8 +655,7 @@ pub(crate) fn loop_shape_with_bases(
     for piece in &resolved.pieces {
         coarse.extend(piece.polyline(eval, chart, f64::INFINITY)?);
     }
-    let [low, high] = bounds(&coarse);
-    let size = (high[0] - low[0]).hypot(high[1] - low[1]);
+    let size = polyline_size(&coarse);
     let deviation = NESTING_SAMPLE_RELATIVE_DEVIATION * size;
     let mut points: Vec<[f64; 2]> = Vec::new();
     for piece in &resolved.pieces {

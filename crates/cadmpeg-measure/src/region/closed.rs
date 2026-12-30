@@ -29,8 +29,8 @@ use cadmpeg_ir::topology::Face;
 use super::lifts;
 use super::membership::{Indicator, Oriented};
 use super::{
-    degenerate, invalid, ring_loops, ClosedRegion, LoopRegion, LoopShape, Membership, Region,
-    RegionInput, Wrap,
+    degenerate, invalid, polyline_size, ring_loops, ClosedRegion, LoopRegion, LoopShape,
+    Membership, Region, RegionInput, Wrap,
 };
 use crate::boundary::{ResolvedFace, ResolvedLoop};
 use crate::canonical::surface::Chart;
@@ -181,11 +181,6 @@ pub(super) fn classify(
     })
 }
 
-fn size(points: &[[f64; 2]]) -> f64 {
-    let [low, high] = cadmpeg_ir::numeric::planar::bounds(points);
-    (high[0] - low[0]).hypot(high[1] - low[1])
-}
-
 fn indicator_loops(
     input: &RegionInput<'_, '_>,
     chart: &Chart<'_>,
@@ -209,7 +204,7 @@ fn indicator_loops(
         let pieces = &ring.resolved.pieces;
         let count = pieces.len();
         let start = seams.iter().position(|&seam| seam).unwrap_or(0);
-        let deviation = NESTING_SAMPLE_RELATIVE_DEVIATION * size(&ring.shape.points);
+        let deviation = NESTING_SAMPLE_RELATIVE_DEVIATION * polyline_size(&ring.shape.points);
         let mut chain: Vec<[f64; 2]> = Vec::new();
         let flush = |chain: &mut Vec<[f64; 2]>, out: &mut Vec<Oriented>| {
             if chain.len() >= 2 {
@@ -253,7 +248,7 @@ fn reference(
     let mut segments = Vec::new();
     let mut offsets = Vec::new();
     for polyline in oriented {
-        let offset = MEMBER_OFFSET_RELATIVE * size(&polyline.points);
+        let offset = MEMBER_OFFSET_RELATIVE * polyline_size(&polyline.points);
         for segment in polyline.segments() {
             segments.push(segment);
             offsets.push(offset);
@@ -329,7 +324,7 @@ fn cut_crossings(
     let mut breaks: Vec<Vec<Vec<f64>>> = (0..loops).map(|_| Vec::new()).collect();
     let mut crossings = Vec::new();
     for ring in active {
-        let deviation = NESTING_SAMPLE_RELATIVE_DEVIATION * size(&ring.shape.points);
+        let deviation = NESTING_SAMPLE_RELATIVE_DEVIATION * polyline_size(&ring.shape.points);
         let mut loop_breaks = Vec::with_capacity(ring.resolved.pieces.len());
         for (position, piece) in ring.resolved.pieces.iter().enumerate() {
             let seam = input

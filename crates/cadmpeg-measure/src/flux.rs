@@ -746,6 +746,22 @@ fn revolution_orientation(
         .then_some((value, error))
 }
 
+/// The values at the nodes `xs` of a column that gives no span sample: the
+/// middle node first, then from the ends inward.
+fn sample_each_node<const K: usize>(
+    eval: &Eval<'_, '_>,
+    column: &Column<'_, '_>,
+    xs: &[f64; NODES],
+    density: impl Fn(&Partials) -> [f64; K],
+) -> Measure<[[f64; K]; NODES]> {
+    const ORDER: [usize; NODES] = [7, 0, 14, 1, 13, 2, 12, 3, 11, 4, 10, 5, 9, 6, 8];
+    let mut out = [[0.0; K]; NODES];
+    for node in ORDER {
+        out[node] = density(&column.partials(eval, xs[node])?);
+    }
+    Ok(out)
+}
+
 fn eval_gk15_flux_panel<const K: usize>(
     eval: &Eval<'_, '_>,
     column: &Column<'_, '_>,
@@ -753,24 +769,18 @@ fn eval_gk15_flux_panel<const K: usize>(
     b: f64,
     eval_density: impl Fn(&Partials) -> [f64; K],
 ) -> Measure<[[f64; K]; NODES]> {
-    const FALLBACK_ORDER: [usize; NODES] = [7, 0, 14, 1, 13, 2, 12, 3, 11, 4, 10, 5, 9, 6, 8];
     let xs = gauss_kronrod_nodes(a, b);
     let mut partials_buf = [Partials {
         point: Point3::new(0.0, 0.0, 0.0),
         du: Vector3::new(0.0, 0.0, 0.0),
         dv: Vector3::new(0.0, 0.0, 0.0),
     }; NODES];
-    let mut out = [[0.0; K]; NODES];
     if column.sample_span_partials_into(eval, &xs, &mut partials_buf)? {
-        for (slot, partials) in out.iter_mut().zip(&partials_buf) {
-            *slot = eval_density(partials);
-        }
-        return Ok(out);
+        return Ok(std::array::from_fn(|node| {
+            eval_density(&partials_buf[node])
+        }));
     }
-    for idx in FALLBACK_ORDER {
-        out[idx] = eval_density(&column.partials(eval, xs[idx])?);
-    }
-    Ok(out)
+    sample_each_node(eval, column, &xs, eval_density)
 }
 
 fn eval_gk15_orientation_panel(
@@ -780,16 +790,13 @@ fn eval_gk15_orientation_panel(
     b: f64,
     origin: Point3,
 ) -> Measure<[[f64; ORIENTATION_FLUX]; NODES]> {
-    const FALLBACK_ORDER: [usize; NODES] = [7, 0, 14, 1, 13, 2, 12, 3, 11, 4, 10, 5, 9, 6, 8];
     let xs = gauss_kronrod_nodes(a, b);
     if let Some(fluxes) = column.sample_span_orientation_flux::<NODES>(eval, &xs, origin)? {
         return Ok(fluxes);
     }
-    let mut out = [[0.0; ORIENTATION_FLUX]; NODES];
-    for idx in FALLBACK_ORDER {
-        out[idx] = orientation_density(&column.partials(eval, xs[idx])?, origin);
-    }
-    Ok(out)
+    sample_each_node(eval, column, &xs, |partials| {
+        orientation_density(partials, origin)
+    })
 }
 
 fn accumulate_orientation_batch<const K: usize>(
