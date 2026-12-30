@@ -28,6 +28,9 @@ mod dialect;
 mod encodings;
 mod export;
 mod geometry;
+mod harness;
+#[cfg(test)]
+mod harness_xml;
 mod ids;
 mod kinematics;
 mod locally_refined;
@@ -51,8 +54,8 @@ pub use codec::StepCodec;
 pub use dialect::StepSchema;
 pub use options::{
     Ap242XmlSchemaVersion, ConfigurationControlExportPolicy, DesignRecipeExportPolicy,
-    KinematicsExportPolicy, ManufacturingLinksExportPolicy, RegionShells, ShellRoles,
-    StepWriteOptions, StepXmlWriteOptions,
+    HarnessExportPolicy, KinematicsExportPolicy, ManufacturingLinksExportPolicy, RegionShells,
+    ShellRoles, StepWriteOptions, StepXmlWriteOptions,
 };
 
 #[cfg(test)]

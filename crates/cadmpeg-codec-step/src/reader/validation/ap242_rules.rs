@@ -535,6 +535,33 @@ pub(crate) const RULE_CATALOG: &[RuleDescriptor] = &[
         editions: &Ap242Edition::ALL,
         note: "Validates assembly mating constraints, kinematic joint endpoints, attachment frames, explicit units, couplings, closed loops, poses, and time-indexed motion without a source sidecar.",
     },
+    RuleDescriptor {
+        id: "electrical_wire_harness",
+        layer: RuleLayer::MimLocal,
+        mim_entities: &[
+            "HARNESS_SEGMENT",
+            "CABLE_SEGMENT",
+            "HARNESS_ASSEMBLY",
+            "ELECTRICAL_CONTEXT",
+            "CONNECTOR_OCCURRENCE",
+            "CONNECTOR_TERMINAL",
+            "TERMINAL_OCCURRENCE",
+            "ROUTING_CURVE",
+            "WIRE",
+            "SLEEVE",
+            "PROTECTIVE_COVERING",
+            "GROUP",
+        ],
+        dependencies: &[
+            "AXIS2_PLACEMENT_3D",
+            "CARTESIAN_POINT",
+            "POLYLINE",
+            "DESCRIPTIVE_REPRESENTATION_ITEM",
+            "REPRESENTATION",
+        ],
+        editions: &Ap242Edition::ALL,
+        note: "Validates electrical wire harness connector occurrences, contact/pin resolution and duplicate local IDs, physical route segment references, cut-length bounds, and groupings without a source sidecar.",
+    },
 ];
 
 pub(crate) fn catalog_info_for(edition: Ap242Edition) -> EditionCatalogInfo {
@@ -819,6 +846,7 @@ fn validate_exchange(
         edition,
         &mut emitter,
     );
+    edition_checks::check_electrical_wire_harness(input, exchange, edition, &mut emitter);
 
     // Seven grouped application-level relationship checks on MIM populations.
     relationship_checks::check_id_uniqueness_and_effectivity(exchange, &mut emitter);

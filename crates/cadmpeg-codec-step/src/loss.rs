@@ -389,6 +389,22 @@ pub(crate) enum StepLossCode {
     KinematicsSchemaUnavailable,
     /// Kinematic or assembly constraint entities appear under a declared schema that lacks them.
     KinematicsSchemaMismatch,
+    /// A wire endpoint references a missing connector occurrence or contact/pin.
+    HarnessUnresolvedPin,
+    /// A connector occurrence declares a duplicate contact local ID.
+    HarnessDuplicatePinId,
+    /// A wire's supplied cut length is invalid or shorter than its computed route length.
+    HarnessRouteCutLengthDiverged,
+    /// A wire or route references a missing physical route segment or node.
+    HarnessSegmentMissing,
+    /// A bundle, sleeve, protection, clamp, or clip grouping references missing members.
+    HarnessGroupingUnrepresentable,
+    /// A wire or route segment has no lossless mapping on the target schema.
+    HarnessMappingUnsupported,
+    /// A target schema cannot carry AP242 electrical wire harness exchange records.
+    HarnessSchemaUnavailable,
+    /// Electrical wire harness records or XML schema declarations mismatch the declared schema.
+    HarnessSchemaMismatch,
 }
 }
 
@@ -725,6 +741,14 @@ impl StepLossCode {
             Self::KinematicsConstraintIncomplete => "kinematics.constraint-incomplete",
             Self::KinematicsSchemaUnavailable => "kinematics.schema-unavailable",
             Self::KinematicsSchemaMismatch => "kinematics.schema-mismatch",
+            Self::HarnessUnresolvedPin => "harness.unresolved-pin",
+            Self::HarnessDuplicatePinId => "harness.duplicate-pin-id",
+            Self::HarnessRouteCutLengthDiverged => "harness.route-cut-length-diverged",
+            Self::HarnessSegmentMissing => "harness.segment-missing",
+            Self::HarnessGroupingUnrepresentable => "harness.grouping-unrepresentable",
+            Self::HarnessMappingUnsupported => "harness.mapping-unsupported",
+            Self::HarnessSchemaUnavailable => "harness.schema-unavailable",
+            Self::HarnessSchemaMismatch => "harness.schema-mismatch",
         }
     }
 
@@ -1095,6 +1119,15 @@ impl StepLossCode {
             | Self::KinematicsConstraintIncomplete
             | Self::KinematicsSchemaMismatch => LossTaxonomy::DecodeDiagnostic,
             Self::KinematicsSchemaUnavailable => LossTaxonomy::SourceAssociationOmitted,
+            Self::HarnessUnresolvedPin
+            | Self::HarnessDuplicatePinId
+            | Self::HarnessRouteCutLengthDiverged
+            | Self::HarnessSegmentMissing
+            | Self::HarnessGroupingUnrepresentable
+            | Self::HarnessSchemaMismatch => LossTaxonomy::DecodeDiagnostic,
+            Self::HarnessMappingUnsupported | Self::HarnessSchemaUnavailable => {
+                LossTaxonomy::SourceAssociationOmitted
+            }
         }
     }
 
@@ -1465,6 +1498,14 @@ mod tests {
                 "kinematics.constraint-incomplete",
                 "kinematics.schema-unavailable",
                 "kinematics.schema-mismatch",
+                "harness.unresolved-pin",
+                "harness.duplicate-pin-id",
+                "harness.route-cut-length-diverged",
+                "harness.segment-missing",
+                "harness.grouping-unrepresentable",
+                "harness.mapping-unsupported",
+                "harness.schema-unavailable",
+                "harness.schema-mismatch",
             ]
         );
     }

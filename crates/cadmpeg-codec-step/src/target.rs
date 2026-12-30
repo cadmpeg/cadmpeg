@@ -89,6 +89,12 @@ pub(crate) fn plan(
         schema,
         codec.options.kinematics_policy.refuse_lossy(),
     )?;
+    let harness = crate::export::harness::load_records(input.ir.native.own(token));
+    let harness_losses = crate::export::harness::plan_losses(
+        &harness,
+        schema,
+        codec.options.harness_policy.refuse_lossy(),
+    )?;
     let (placed, placement_losses) = placed_bodies(context, input.ir, schema)?;
     let placed = uses_on_pieces(context, placed, schema.supports_operator_3d())?;
     let recovered = recover_tolerant_edges_overlay(&placed, context)?;
@@ -99,6 +105,7 @@ pub(crate) fn plan(
         design_recipes: &design_recipes,
         configuration_control: &configuration_control,
         kinematics: &kinematics,
+        harness: &harness,
     };
     let (outcome, spooled_digest) = if let Some(spool) = input.spool {
         let mut sink = cadmpeg_ir::codec::write::SpoolSink::new(spool);
@@ -131,6 +138,7 @@ pub(crate) fn plan(
     losses.extend(design_recipe_losses);
     losses.extend(configuration_control_losses);
     losses.extend(kinematics_losses);
+    losses.extend(harness_losses);
     losses.extend(sampled.losses(
         |text| StepLossCode::EdgePcurveAgreementSampled.note(text),
         |text| StepLossCode::EdgePcurveSampledToBspline.note(text),
@@ -175,6 +183,13 @@ pub(crate) fn plan(
             native_dispositions.arena(
                 "step",
                 crate::native::KINEMATICS_ARENA,
+                NativeDisposition::Regenerated,
+            );
+        }
+        if !harness.is_empty() && schema.supports_harness() {
+            native_dispositions.arena(
+                "step",
+                crate::native::HARNESS_ARENA,
                 NativeDisposition::Regenerated,
             );
         }

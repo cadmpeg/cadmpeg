@@ -1404,3 +1404,56 @@ pub(super) fn check_kinematic_and_assembly_constraints(
         }
     }
 }
+
+/// Edition-scoped standalone validation for AP242 electrical wire harness
+/// definitions, connector occurrences, contact/pin resolution, route segments,
+/// supplied cut lengths, and groupings (`#5573`).
+pub(super) fn check_electrical_wire_harness(
+    input: &[u8],
+    exchange: &Exchange,
+    edition: Ap242Edition,
+    out: &mut FindingEmitter<'_>,
+) {
+    let rule = "electrical_wire_harness";
+    let decoded = crate::reader::harness::decode(input, exchange, 1.0);
+    if decoded.records.is_empty() {
+        out.emit(
+            rule,
+            "ELECTRICAL_WIRE_HARNESS",
+            RuleOutcome::EmptyPopulation,
+            format!(
+                "no electrical wire harness instances in exchange ({})",
+                edition.label()
+            ),
+        );
+        return;
+    }
+    for record in &decoded.records {
+        if record.diagnostics.is_empty() {
+            out.emit(
+                rule,
+                format!("HARNESS({})", record.scope),
+                RuleOutcome::Pass,
+                format!(
+                    "{} connector def(s), {} occurrence(s), {} node(s), {} segment(s), {} wire(s), {} grouping(s) pass {}",
+                    record.connector_definitions.len(),
+                    record.connector_occurrences.len(),
+                    record.route_nodes.len(),
+                    record.route_segments.len(),
+                    record.wires.len(),
+                    record.groupings.len(),
+                    edition.label()
+                ),
+            );
+        } else {
+            for diag in &record.diagnostics {
+                out.emit(
+                    rule,
+                    format!("{}[{}]", diag.code, diag.affected_path),
+                    RuleOutcome::Fail,
+                    diag.message.clone(),
+                );
+            }
+        }
+    }
+}
