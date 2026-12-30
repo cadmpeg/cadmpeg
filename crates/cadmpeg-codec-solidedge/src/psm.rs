@@ -6,6 +6,7 @@
 //! grammar the specification states; the caller turns that into a loss. A
 //! count read from the stream is checked against the bytes that remain before
 //! any loop runs, and no collection is sized from a parsed count.
+#![cfg_attr(not(test), deny(clippy::arithmetic_side_effects))]
 
 use std::collections::{BTreeMap, BTreeSet};
 use std::rc::Rc;
@@ -37,6 +38,7 @@ const FORM_SHIFT: u32 = 6;
 
 /// Low bits of an object identifier that hold its serial (§3.1).
 const SERIAL_BITS: u32 = 13;
+const SERIAL_MASK: u32 = (1_u32 << SERIAL_BITS) - 1;
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub(crate) struct SpaceItem {
@@ -61,7 +63,12 @@ impl SpaceMap {
         let free = usize::from(View::u16_le_at(bytes, space_map_header::FREE_COUNT)?);
         let first_free = space_map_header::LEN;
         let mut at = first_free.checked_add(free.checked_mul(2)?)?;
-        if count > bytes.len().checked_sub(at)? / space_map_item::LEN {
+        if count
+            > bytes
+                .len()
+                .checked_sub(at)?
+                .checked_div(space_map_item::LEN)?
+        {
             return None;
         }
         let free = (first_free..at)
@@ -248,8 +255,12 @@ pub(crate) fn open_cluster_maps<'a, 's>(
 
 /// The space-map stream path of cluster `cluster_id` (§3.1).
 fn space_map_stream(cluster_id: u32) -> Option<String> {
-    (cluster_id >> (u32::BITS - SERIAL_BITS) == 0)
-        .then(|| format!("PSMspacemap/{:#010x}", cluster_id << SERIAL_BITS))
+    let shift: u32 = u32::BITS.checked_sub(SERIAL_BITS)?;
+    if cluster_id.checked_shr(shift)? != 0 {
+        return None;
+    }
+    let shifted: u32 = cluster_id.checked_shl(SERIAL_BITS)?;
+    Some(format!("PSMspacemap/{shifted:#010x}"))
 }
 
 /// Parse `PSMclustertable` and return the cluster identifiers assigned to
@@ -263,7 +274,12 @@ fn cluster_zero_ids(bytes: &[u8]) -> Option<Vec<u32>> {
         return None;
     }
     let mut at = cluster_table_header::LEN;
-    if count > bytes.len().checked_sub(at)? / cluster_table_entry::LEN {
+    if count
+        > bytes
+            .len()
+            .checked_sub(at)?
+            .checked_div(cluster_table_entry::LEN)?
+    {
         return None;
     }
     let mut found = None;
@@ -293,10 +309,12 @@ fn cluster_zero_ids(bytes: &[u8]) -> Option<Vec<u32>> {
             1,
         )?;
         let name_len = name_raw.len();
-        if name_len % 2 != 0 || name_raw.get(name_len.checked_sub(2)?..) != Some(&[0, 0]) {
+        let prefix_len: usize = name_len.checked_sub(2)?;
+        let (name_body, terminator) = name_raw.split_at_checked(prefix_len)?;
+        if name_len % 2 != 0 || terminator != [0, 0] {
             return None;
         }
-        let name = cadmpeg_core::decode::utf16le(&name_raw[..name_len - 2])?;
+        let name = cadmpeg_core::decode::utf16le(name_body)?;
         if name.contains('\0') {
             return None;
         }
@@ -399,7 +417,7 @@ impl<'a> Cluster<'a> {
         if bytes.len() < object_frame::LEN {
             return None;
         }
-        let form = item.form_word >> FORM_SHIFT;
+        let form = item.form_word.checked_shr(FORM_SHIFT)?;
         let framed = View::u16_le_at(bytes, object_frame::TAG)? == object_frame::TAG_VALUE
             && View::u16_le_at(bytes, object_frame::FORM)? == form
             && View::u32_le_at(bytes, object_frame::OBJECT_ID)? == item.id;
@@ -412,8 +430,10 @@ impl<'a> Cluster<'a> {
     }
 
     pub(crate) fn is_freed(&self, id: u32) -> bool {
-        let serial = id & ((1 << SERIAL_BITS) - 1);
-        let cluster = id >> SERIAL_BITS;
+        let serial: u32 = id & SERIAL_MASK;
+        let Some(cluster) = id.checked_shr(SERIAL_BITS) else {
+            return false;
+        };
         !self.by_id.contains_key(&id)
             && self.free_lists.get(&cluster).is_some_and(|free| {
                 u16::try_from(serial).is_ok_and(|serial| free.contains(&serial))
@@ -492,7 +512,12 @@ impl TypeTable {
     pub(crate) fn parse(bytes: &[u8]) -> Option<Self> {
         let declared = section_count(bytes, 0)?;
         let mut at = section_header::LEN;
-        if declared > bytes.len().checked_sub(at)? / type_declaration::LEN {
+        if declared
+            > bytes
+                .len()
+                .checked_sub(at)?
+                .checked_div(type_declaration::LEN)?
+        {
             return None;
         }
         let mut names = Vec::new();

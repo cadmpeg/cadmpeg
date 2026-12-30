@@ -4,6 +4,7 @@
 use cadmpeg_test_support::bytes::{push_fields, set_fields};
 
 mod appearance;
+mod blend_edges;
 mod construction_planes;
 mod cylinder_rows;
 mod general_tolerance;
@@ -92,6 +93,7 @@ fn nist_ctc_01_brep_agrees_with_its_step_twin() {
     assert!(fidelity.is_ok(), "{fidelity:#?}");
     assert!(result.ir().native.namespace_any("creo").is_some());
     sketch_arc_sense::nist_ctc_01_saved_arc_keeps_its_left_half(&result);
+    metadata::nist_ctc_01_states_the_parameters_of_its_author(&result);
     nist_ctc_01_surface_frames_and_boundary_vertex_match_source(&result);
     nist_ctc_01_rounded_hexagon_has_oblique_cylinder_intersection(&result);
     nist_ctc_01_cylinder_intersections_have_surface_curves(&result);

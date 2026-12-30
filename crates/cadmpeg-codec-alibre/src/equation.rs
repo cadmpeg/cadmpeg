@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: Apache-2.0
 //! Parameter equations: the text of attribute 1 of a parameter record as an
 //! expression over the parameters of the part (`alibre.md` §4.4.1).
+#![cfg_attr(not(test), deny(clippy::arithmetic_side_effects))]
 
 use std::collections::{BTreeMap, BTreeSet};
 
@@ -50,31 +51,36 @@ struct Lexeme<'a> {
     end: usize,
 }
 
-fn run(text: &str, from: usize, member: impl Fn(char) -> bool) -> usize {
-    text.get(from..).map_or(from, |rest| {
-        from + rest
-            .find(|character| !member(character))
-            .unwrap_or(rest.len())
-    })
+fn run(text: &str, from: usize, member: impl Fn(char) -> bool) -> Option<usize> {
+    let rest = text.get(from..)?;
+    from.checked_add(
+        rest.find(|character| !member(character))
+            .unwrap_or(rest.len()),
+    )
 }
 
-fn lexemes(text: &str) -> Vec<Lexeme<'_>> {
+fn lexemes(text: &str) -> Option<Vec<Lexeme<'_>>> {
     let mut found = Vec::new();
-    let mut at = 0;
+    let mut at: usize = 0;
     while let Some(character) = text.get(at..).and_then(|rest| rest.chars().next()) {
         if character.is_whitespace() {
-            at += character.len_utf8();
+            at = at.checked_add(character.len_utf8())?;
             continue;
         }
         let (token, end) = if character.is_alphabetic() || character == '_' {
-            let end = run(text, at, |c| c.is_alphanumeric() || c == '_');
-            (Token::Name(&text[at..end]), end)
+            let end = run(text, at, |c| c.is_alphanumeric() || c == '_')?;
+            (Token::Name(text.get(at..end)?), end)
         } else {
-            let number = number_length(&text.as_bytes()[at..])
-                .and_then(|length| Some((text[at..at + length].parse().ok()?, at + length)));
+            let number = number_length(text.as_bytes().get(at..)?).and_then(|length| {
+                let end = at.checked_add(length)?;
+                Some((text.get(at..end)?.parse().ok()?, end))
+            });
             match number {
                 Some((number, end)) => (Token::Number(number), end),
-                None => (Token::Mark(character), at + character.len_utf8()),
+                None => (
+                    Token::Mark(character),
+                    at.checked_add(character.len_utf8())?,
+                ),
             }
         };
         found.push(Lexeme {
@@ -84,7 +90,7 @@ fn lexemes(text: &str) -> Vec<Lexeme<'_>> {
         });
         at = end;
     }
-    found
+    Some(found)
 }
 
 fn operand_name<'a>(lexemes: &[Lexeme<'a>], at: usize) -> Option<&'a str> {
@@ -97,7 +103,7 @@ fn operand_name<'a>(lexemes: &[Lexeme<'a>], at: usize) -> Option<&'a str> {
         Token::Mark(mark) => !"+-*/^(),;=<>".contains(mark),
     };
     let before = at.checked_sub(1).and_then(|before| lexemes.get(before));
-    let after = lexemes.get(at + 1);
+    let after = at.checked_add(1).and_then(|after| lexemes.get(after));
     let called = after.is_some_and(|after| after.token == Token::Mark('('));
     let joined = before.is_some_and(|before| before.end == lexeme.start && joins(before))
         || after.is_some_and(|after| after.start == lexeme.end && joins(after));
@@ -272,7 +278,7 @@ pub(crate) fn read(
         .iter()
         .map(|parameter| {
             let text = parameter.equation.as_deref()?;
-            Some((text, lexemes(text)))
+            Some((text, lexemes(text)?))
         })
         .collect();
     let targets: Vec<Vec<usize>> = texts

@@ -3,6 +3,7 @@
 
 use super::extrude_selections::utf16_decimal_u64;
 use super::face_sources::{indexed_operand_headers, OperandHeaderIndex};
+use super::lost_references::{lost_references, PROFILE_REFERENCE_LOST};
 use super::operand_candidates::{sketch_profile_other_selection, sketch_profile_text_picks};
 use super::tail_marker::{
     nested_record_delta, sketch_profile_selection_delta, NESTED_WITHOUT_MARKER,
@@ -21,9 +22,7 @@ use crate::layout::{
     sketch_profile_region_selection_prefix as region_selection,
     typed_reference_profile_chain_record as typed_chain,
     typed_reference_profile_identity_record as typed_identity,
-    typed_reference_profile_lost_record as lost_record,
     typed_reference_profile_selection_prefix as typed_selection,
-    typed_reference_profile_status_record as typed_status,
 };
 use crate::metastream::{
     indexed_record_header_at, next_indexed_record_offset, IndexedRecordOffsets,
@@ -924,7 +923,13 @@ pub(super) fn parse_profile_curve_selection_prefix(
         record_index
             .checked_add(2)
             .and_then(|status_index| records.offsets(status_index).first().copied())
-            .map(|status_at| lost_profile_references(bytes, records, status_at))
+            .map(|status_at| {
+                lost_references(bytes, records, status_at)
+                    .into_iter()
+                    .filter(|(_, marker)| *marker == PROFILE_REFERENCE_LOST)
+                    .map(|(record, _)| record)
+                    .collect()
+            })
             .unwrap_or_default()
     } else {
         Vec::new()
@@ -957,64 +962,6 @@ pub(super) fn parse_profile_curve_selection_prefix(
             COMPACT_ENTRY_KINDS
         },
     ))
-}
-
-const PROFILE_STATUS_REFERENCE_TYPE_GUID: &str = "1ABFB679-C79B-4F24-AD6C-215A7DCE1AC4";
-const PROFILE_REFERENCE_LOST: &[u8] = b"PROFILE_REFERENCE_LOST";
-
-fn lost_profile_references(
-    bytes: &[u8],
-    records: &IndexedRecordOffsets,
-    status_at: usize,
-) -> Vec<u32> {
-    use cadmpeg_f3d_native::bytes::{typed_local_reference, TYPED_LOCAL_REFERENCE_LEN};
-    let mut lost = Vec::new();
-    if bytes.get(status_at + typed_status::ZERO_RUN_9..status_at + typed_status::CONSTANT_ONE)
-        != Some(&[0; 9][..])
-        || View::u32_le_at(bytes, status_at + typed_status::CONSTANT_ONE) != Some(1)
-        || bytes.get(status_at + typed_status::ZERO_BYTE) != Some(&0)
-    {
-        return lost;
-    }
-    let Some(count) = View::u32_le_at(bytes, status_at + typed_status::LOST_REFERENCE_COUNT) else {
-        return lost;
-    };
-    let first = status_at + typed_status::LEN;
-    let Some(available) = bytes.len().checked_sub(first) else {
-        return lost;
-    };
-    let available = available / TYPED_LOCAL_REFERENCE_LEN;
-    let Ok(count) = usize::try_from(count) else {
-        return lost;
-    };
-    if count > available {
-        return lost;
-    }
-    for at in (0..count).map(|ordinal| first + ordinal * TYPED_LOCAL_REFERENCE_LEN) {
-        let Some((target, guid)) = typed_local_reference(bytes, at) else {
-            return Vec::new();
-        };
-        if guid.eq_ignore_ascii_case(PROFILE_STATUS_REFERENCE_TYPE_GUID)
-            && records
-                .offsets(target)
-                .first()
-                .is_some_and(|&record_at| lost_profile_reference_record(bytes, record_at))
-            && !lost.contains(&target)
-        {
-            lost.push(target);
-        }
-    }
-    lost
-}
-
-fn lost_profile_reference_record(bytes: &[u8], record_at: usize) -> bool {
-    let zero_at = record_at + lost_record::ZERO_RUN_14;
-    let length_at = record_at + lost_record::MARKER_LENGTH;
-    let marker_at = record_at + lost_record::MARKER;
-    bytes.get(zero_at..length_at) == Some(&[0; 14][..])
-        && View::u32_le_at(bytes, length_at).and_then(|length| usize::try_from(length).ok())
-            == Some(PROFILE_REFERENCE_LOST.len())
-        && bytes.get(marker_at..record_at + lost_record::LEN) == Some(PROFILE_REFERENCE_LOST)
 }
 
 pub(super) fn typed_sketch_container_references(bytes: &[u8], record_at: usize) -> Vec<u32> {

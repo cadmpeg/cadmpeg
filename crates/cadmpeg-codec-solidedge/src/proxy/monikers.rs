@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: Apache-2.0
 //! Sequential moniker header framing for `CLSID_JMTopologyProxy`
 //! objects (`docs/formats/solidedge.md` §7.6).
+#![cfg_attr(not(test), deny(clippy::arithmetic_side_effects))]
 
 use cadmpeg_core::decode::{bounded_len, View};
 use cadmpeg_core::text::{guid_bytes, swap_guid_fields};
@@ -10,6 +11,8 @@ use crate::layout::{object_frame, topology_proxy};
 const FRAME_EXTENDED_FLAG: u32 = 0x8000_0000;
 const FRAME_FLAGS_OFFSET: usize = 8;
 const WORD: usize = 4;
+const TWO_WORDS: usize = 2 * WORD;
+const OTHER_GUID_COUNT_OFFSET: usize = TWO_WORDS + 1;
 pub(crate) const GUID_BYTES: usize = 16;
 const PAIR_BYTES: usize = 8;
 /// Bytes of the fixed footer between the moniker payload and the first
@@ -108,7 +111,7 @@ fn header_start(bytes: &[u8]) -> Option<usize> {
     }
     let flags = View::u32_le_at(bytes, FRAME_FLAGS_OFFSET)?;
     let len_at = if flags & FRAME_EXTENDED_FLAG != 0 {
-        FRAME_FLAGS_OFFSET.checked_add(2 * WORD)?
+        FRAME_FLAGS_OFFSET.checked_add(TWO_WORDS)?
     } else {
         FRAME_FLAGS_OFFSET.checked_add(WORD)?
     };
@@ -137,7 +140,7 @@ fn read_pair_list(
     if require_nonempty && rows.is_empty() {
         return None;
     }
-    let mut pairs = Vec::with_capacity(rows.len() / PAIR_BYTES);
+    let mut pairs = Vec::with_capacity(rows.len().checked_div(PAIR_BYTES)?);
     for pair in rows.chunks_exact(PAIR_BYTES) {
         let guid_index = View::u32_le_at(pair, 0)?;
         let face_index = View::u32_le_at(pair, WORD)?;
@@ -203,7 +206,7 @@ fn walk_node<'a>(
             let avail = limit.checked_sub(cursor)?;
             let count = bounded_len(u64::try_from(count).ok()?, 4, avail)?;
             for _ in 0..count {
-                cursor = walk_node(bytes, cursor, limit, step + 1, leaves)?;
+                cursor = walk_node(bytes, cursor, limit, step.checked_add(1)?, leaves)?;
             }
             return Some(cursor);
         }
@@ -223,7 +226,7 @@ fn walk_node<'a>(
                 None
             };
             pos = next;
-            step += 1;
+            step = step.checked_add(1)?;
             continue;
         }
         if kind == 0x08 && sub == 0x20 && sub2 == 0x00 {
@@ -232,8 +235,8 @@ fn walk_node<'a>(
             while limit.checked_sub(cursor).is_some_and(|rem| rem >= 4)
                 && starts_list(bytes, cursor)
             {
-                cursor = walk_node(bytes, cursor, limit, step + 1, leaves)?;
-                blocks += 1;
+                cursor = walk_node(bytes, cursor, limit, step.checked_add(1)?, leaves)?;
+                blocks = blocks.checked_add(1)?;
             }
             return (blocks > 0).then_some(cursor);
         }
@@ -248,14 +251,14 @@ fn walk_node<'a>(
             }
             selector = None;
             pos = next;
-            step += 1;
+            step = step.checked_add(1)?;
             continue;
         }
         if matches!(kind, 0x01 | 0x02) && sub2 == MONIKER_VERSION {
             let sentinel =
-                bytes.get(after_tag.checked_add(WORD)?..after_tag.checked_add(2 * WORD)?)?;
+                bytes.get(after_tag.checked_add(WORD)?..after_tag.checked_add(TWO_WORDS)?)?;
             if sentinel != MONIKER_SENTINEL
-                || bytes.get(after_tag.checked_add(2 * WORD)?) != Some(&MONIKER_GUID_FLAG)
+                || bytes.get(after_tag.checked_add(TWO_WORDS)?) != Some(&MONIKER_GUID_FLAG)
             {
                 return None;
             }
@@ -276,7 +279,7 @@ fn walk_node<'a>(
                         read_pair_list(bytes, after_guids, limit, guid_count, false)?;
                     let extra = usize::try_from(View::u32_le_at(bytes, after_first)?).ok()?;
                     let lists_start = after_first.checked_add(WORD)?;
-                    if extra > limit.checked_sub(lists_start)? / WORD {
+                    if extra > limit.checked_sub(lists_start)?.checked_div(WORD)? {
                         return None;
                     }
                     let end = skip_pair_lists(bytes, lists_start, limit, guid_count, extra)?;
@@ -310,9 +313,9 @@ fn walk_node<'a>(
                     let second_extra =
                         usize::try_from(View::u32_le_at(bytes, after_head.checked_add(WORD)?)?)
                             .ok()?;
-                    let lists_start = after_head.checked_add(2 * WORD)?;
+                    let lists_start = after_head.checked_add(TWO_WORDS)?;
                     let extra_lists = first_extra.checked_add(second_extra)?;
-                    if extra_lists > limit.checked_sub(lists_start)? / WORD {
+                    if extra_lists > limit.checked_sub(lists_start)?.checked_div(WORD)? {
                         return None;
                     }
                     let end = skip_pair_lists(bytes, lists_start, limit, guid_count, extra_lists)?;
@@ -326,11 +329,14 @@ fn walk_node<'a>(
             }
         }
         if kind == 0x04 && matches!((sub, sub2), (0x49, 0x02) | (0x41, 0x06)) {
-            if bytes.get(after_tag.checked_add(2 * WORD)?) != Some(&MONIKER_GUID_FLAG) {
+            if bytes.get(after_tag.checked_add(TWO_WORDS)?) != Some(&MONIKER_GUID_FLAG) {
                 return None;
             }
-            let (guids, after_guids) =
-                read_guids(bytes, after_tag.checked_add(2 * WORD + 1)?, limit)?;
+            let (guids, after_guids) = read_guids(
+                bytes,
+                after_tag.checked_add(OTHER_GUID_COUNT_OFFSET)?,
+                limit,
+            )?;
             let (_, end) = read_pair_list(bytes, after_guids, limit, guids.len(), false)?;
             leaves.push(FramedLeaf {
                 leaf: Leaf::Other,

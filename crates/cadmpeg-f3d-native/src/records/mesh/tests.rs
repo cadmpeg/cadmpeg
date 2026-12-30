@@ -158,3 +158,30 @@ fn compact_mesh_matrix_accepts_negative_zero_identity() {
         "compact matrix must use the identity reading"
     );
 }
+
+#[test]
+fn flagged_mesh_collection_rejects_overflowing_entry_offset() {
+    let prefix = cadmpeg_core::decode::u64_from_index(
+        crate::layout::paramesh_flagged_mesh_collection_prefix::LEN,
+    );
+    let base_offset = u64::MAX - 11;
+    let record_offset = base_offset - prefix;
+    let tag = crate::records::references::DesignClassTag::try_from("256".to_owned()).unwrap();
+    let record = crate::records::mesh::DesignMeshRecordIdentity::new(
+        tag.clone(),
+        1,
+        record_offset,
+        prefix + 11,
+    )
+    .unwrap();
+    let base =
+        crate::records::mesh::DesignMeshRecordIdentity::new(tag, 1, base_offset, 11).unwrap();
+    let flagged = crate::records::mesh::DesignMeshFlaggedCollection {
+        word: 0,
+        word_offset: 0,
+        entries: Vec::new(),
+    };
+    let error = crate::records::mesh::DesignMeshCollection::new(record, base, 1, Some(flagged))
+        .unwrap_err();
+    assert!(error.contains("overflow"), "unexpected error: {error}");
+}

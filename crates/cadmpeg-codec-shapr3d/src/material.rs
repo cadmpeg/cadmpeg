@@ -1,5 +1,6 @@
 // SPDX-License-Identifier: Apache-2.0
 //! `Shapr3D` material instance and definition decoding.
+#![cfg_attr(not(test), deny(clippy::arithmetic_side_effects))]
 
 use std::collections::BTreeMap;
 

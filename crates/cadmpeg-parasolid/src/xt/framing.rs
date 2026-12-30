@@ -10,6 +10,7 @@
 //! [`FixedLayout`] as `&dyn FixedLayout`, so one shared grammar serves every
 //! fixed-record profile. The XMT readers below carry no layout input.
 #![deny(clippy::disallowed_methods)]
+#![cfg_attr(not(test), deny(clippy::arithmetic_side_effects))]
 
 use cadmpeg_core::decode::View;
 
@@ -95,7 +96,9 @@ fn fixed_record_frame(
 ) -> Option<FixedRecordFrame> {
     let (xmt, width) = read_xmt_width(stream, identity_at)?;
     let xmt = NonNullXmt::try_from(xmt).ok()?;
-    let shift = identity_at.checked_add(width)?.checked_sub(pos + 4)?;
+    let shift = identity_at
+        .checked_add(width)?
+        .checked_sub(pos.checked_add(4)?)?;
     let payload_shift = layout.payload_shift(stream, pos, kind, shift)?;
     let end = pos
         .checked_add(len)?
@@ -172,7 +175,9 @@ pub(crate) fn fixed_record_boundary(layout: &dyn FixedLayout, stream: &[u8], end
         FEATURE => feature_frame(stream, end),
         CHART => chart_header(stream, end),
         RING_LINK => {
-            let mut at = end + 2;
+            let Some(mut at) = end.checked_add(2) else {
+                return false;
+            };
             read_sequence_at::<5>(stream, &mut at)
                 .is_some_and(|references| references.iter().all(|reference| *reference > 1))
         }
@@ -218,7 +223,7 @@ pub(crate) fn owned_frame<const N: usize>(
     let frame = |identity_at: usize| -> Option<()> {
         let (xmt, extra) = read_xmt(stream, identity_at)?;
         NonNullXmt::try_from(xmt).ok()?;
-        let mut at = identity_at.checked_add(2 + extra + 4)?;
+        let mut at = identity_at.checked_add(6)?.checked_add(extra)?;
         let references = read_sequence_at::<N>(stream, &mut at)?;
         NonNullXmt::try_from(references[1]).ok()?;
         tail(&mut at)?;

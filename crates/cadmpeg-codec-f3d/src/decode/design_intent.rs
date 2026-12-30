@@ -649,7 +649,6 @@ fn decode_histories(
         }
         let wave: Vec<&container::BrepFacts> = batch.iter().map(|&idx| breps[idx]).collect();
         let active_heavy = heavy_concurrent.min(wave_heavy_count).max(1);
-        let heavy_inner_workers = (workers / active_heavy).clamp(1, 8);
         let work_pool = Arc::new(AtomicWorkPool::new(budget.work, workers.min(wave.len())));
         let retained_pool = AtomicU64::new(budget.retained);
         let active_outer = AtomicUsize::new(0);
@@ -673,7 +672,12 @@ fn decode_histories(
                 let mut retained = budget.retained;
                 let mut run = Histories::default();
                 let item_workers = if brep.uncompressed_len >= HEAVY_HISTORY_BYTES {
-                    heavy_inner_workers
+                    let effective_active = if remaining == 0 {
+                        active
+                    } else {
+                        active.max(active_heavy)
+                    };
+                    (workers / effective_active).clamp(1, workers)
                 } else if active < workers && remaining < workers {
                     (workers / active).clamp(1, 4)
                 } else {
@@ -722,6 +726,7 @@ fn decode_histories(
             committed += 1;
         }
         if !batch_complete {
+            held.clear();
             break;
         }
     }
@@ -2218,9 +2223,19 @@ pub(super) fn decode(inputs: DesignInputs<'_>) -> Result<DesignOutputs, CodecErr
         &other_components,
         &mut losses,
     )?;
+    let limit_places = crate::history::extrude_target::other_component::confirm(
+        &extrusions,
+        &mut design.design_face_operands,
+        &other_components,
+        &mut losses,
+    )?;
+    let other_components = crate::history::extrude_target::other_component::Inputs {
+        places: &limit_places,
+        ..other_components
+    };
     let mut limits = crate::history::extrude_target::Inputs {
         groups: &design.design_construction_operand_groups,
-        places: &group_places.limits,
+        places: &limit_places,
         operands: &mut design.design_face_operands,
         own_names: &mut own_names,
         histories: &design.asm_histories,
@@ -2273,7 +2288,7 @@ pub(super) fn decode(inputs: DesignInputs<'_>) -> Result<DesignOutputs, CodecErr
         &sketches.planar,
         &mut crate::history::former_start::Inputs {
             groups: &design.design_construction_operand_groups,
-            places: &group_places.limits,
+            places: &limit_places,
             operands: &mut design.design_face_operands,
             histories: &design.asm_histories,
             scope_histories: &scope_histories,
@@ -2327,7 +2342,7 @@ pub(super) fn decode(inputs: DesignInputs<'_>) -> Result<DesignOutputs, CodecErr
         },
     );
     selected.drop_faces(|group| {
-        crate::history::extrude_target::other_component::is_elsewhere(group, &group_places.limits)
+        crate::history::extrude_target::other_component::is_elsewhere(group, &limit_places)
     });
     losses.extend(
         crate::design::decode::operands::sketch_profiles::sketchless_profile_selection_losses(

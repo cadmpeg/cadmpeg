@@ -7,6 +7,7 @@ fn attribute(text: &[u8]) -> Attribute<'_> {
         name: NOTE_TEXT,
         value: Value::Text(text),
         owner: Some(7),
+        negative_owner: false,
         owner_type: Some(219),
         unit: b"",
         offset: 17,

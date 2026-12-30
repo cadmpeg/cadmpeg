@@ -1,5 +1,6 @@
 // SPDX-License-Identifier: Apache-2.0
 //! Stored-body composites: paired stored source and current result body sets.
+#![cfg_attr(not(test), deny(clippy::arithmetic_side_effects))]
 
 use std::collections::{BTreeMap, HashMap, HashSet};
 
@@ -102,7 +103,7 @@ pub(crate) fn operands<'a>(
         }
     }
     let mut typed = |reference: PmDcReference, type_id: [u8; 16]| {
-        let ordinal = reference.index() - 1;
+        let ordinal = reference.index().checked_sub(1)?;
         property(ordinal).filter(|record| {
             record.identity.segment_token == feature.identity.segment_token
                 && record.identity.record_ordinal == ordinal
@@ -455,9 +456,12 @@ pub(crate) fn project(
             .and_then(Option::as_ref)
             .copied()
         else {
-            *counts
+            let count = counts
                 .entry("label owner requires one typed feature record")
-                .or_insert(0_usize) += 1;
+                .or_insert(0_usize);
+            *count = count
+                .checked_add(1)
+                .ok_or_else(|| CodecError::malformed("Inventor composite loss count overflow"))?;
             continue;
         };
         let resolved = if unique_owner(&inventory.labels, feature) {
@@ -486,7 +490,10 @@ pub(crate) fn project(
         let (operands, bodies) = match resolved {
             Ok(resolved) => resolved,
             Err(reason) => {
-                *counts.entry(reason).or_insert(0_usize) += 1;
+                let count = counts.entry(reason).or_insert(0_usize);
+                *count = count.checked_add(1).ok_or_else(|| {
+                    CodecError::malformed("Inventor composite loss count overflow")
+                })?;
                 continue;
             }
         };

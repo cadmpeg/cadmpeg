@@ -6,6 +6,8 @@
 //! Floating-point components are rounded to the precision of the declared
 //! type, so a `float` component holds the binary32 value the text names.
 
+#![cfg_attr(not(test), deny(clippy::arithmetic_side_effects))]
+
 use super::half;
 use super::syntax::{Number, Numbers, Packed, Value};
 
@@ -53,12 +55,37 @@ impl Component {
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(crate) enum MatrixOrder {
+    Two,
+    Three,
+    Four,
+}
+
+impl MatrixOrder {
+    pub(crate) const fn rows(self) -> usize {
+        match self {
+            Self::Two => 2,
+            Self::Three => 3,
+            Self::Four => 4,
+        }
+    }
+
+    pub(crate) const fn components(self) -> usize {
+        match self {
+            Self::Two => 4,
+            Self::Three => 9,
+            Self::Four => 16,
+        }
+    }
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub(crate) enum Shape {
     Scalar,
     Vector(usize),
     /// A quaternion `(real, i, j, k)`.
     Quaternion,
-    Matrix(usize),
+    Matrix(MatrixOrder),
 }
 
 impl Shape {
@@ -67,7 +94,7 @@ impl Shape {
             Self::Scalar => 1,
             Self::Vector(count) => count,
             Self::Quaternion => 4,
-            Self::Matrix(rows) => rows * rows,
+            Self::Matrix(order) => order.components(),
         }
     }
 }
@@ -111,9 +138,9 @@ const VALUE_TYPES: [ValueType; 32] = {
         ValueType::STRING,
         ValueType::TOKEN,
         value_type(12, "asset", C::Asset, Scalar),
-        value_type(13, "matrix2d", C::F64, Matrix(2)),
-        value_type(14, "matrix3d", C::F64, Matrix(3)),
-        value_type(15, "matrix4d", C::F64, Matrix(4)),
+        value_type(13, "matrix2d", C::F64, Matrix(MatrixOrder::Two)),
+        value_type(14, "matrix3d", C::F64, Matrix(MatrixOrder::Three)),
+        value_type(15, "matrix4d", C::F64, Matrix(MatrixOrder::Four)),
         value_type(16, "quatd", C::F64, Quaternion),
         value_type(17, "quatf", C::F32, Quaternion),
         value_type(18, "quath", C::F16, Quaternion),
@@ -354,7 +381,8 @@ fn element_components(value: &Value, ty: ValueType, out: &mut Builder) -> Result
         Shape::Scalar => out.push(value),
         Shape::Vector(count) => tuple_components(value, count, out),
         Shape::Quaternion => tuple_components(value, 4, out),
-        Shape::Matrix(rows) => {
+        Shape::Matrix(order) => {
+            let rows = order.rows();
             let Value::Tuple(row_values) = value else {
                 return Err(TypeError::Shape("a tuple of matrix rows"));
             };

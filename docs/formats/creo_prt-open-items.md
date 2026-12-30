@@ -723,13 +723,16 @@ grouped lattice (`0x19..=0x4a`, `0x4b..=0xdf`, `0xa4`, `0x0f`/`0x10`/`0x18`,
 and `0xe4..=0xe6` repeat runs) are now decoded when they consume the declared
 slots (and, for `local_sys`, form a strictly right-handed orthonormal upper
 3×3 matrix). That covers `0x19`, `0x1b`, `0x32`, `0x3b`, `0x4a`, and `0x4f`,
-`0x53`, `0x58` when un-truncated; `splsrf` `u_params`/`v_params` now also
-accept `0x18` before a positive DICT opener (`0x5b..=0xa3`),
-`0x00 <constant_tag> <low_byte>` constant overrides (including `0x12` = π/2),
-and trailing `f1 f7 <nonzero_ref>` block closes. Remaining open cases include
-`envlp` fields carrying undefined lead bytes (such as `0x0d` and `0xd7`, or
-`0xe3` mantissa bytes inside unbounded `envlp` payloads) and `end_tangts`
-payloads truncated before the sixth complete scalar slot. Lead byte `0x52` in
+`0x53`, `0x58` when un-truncated; `splsrf` `i_points`, `end_u_tangts`,
+`end_v_tangts`, `end_uv_deriv`, `u_params`, and `v_params` (and positional
+`splsrf` prototype replays) now use the §9.1 `frame_scalar` lane with
+`0xe4..=0xe6` repeats and `0x00 <constant_tag> <low_byte>` constant overrides
+(including `0x0b` = `0.06` and `0x12` = π/2), and `u_params`/`v_params` accept
+trailing `f1 f7 <nonzero_ref>` block closes. Named `envlp` fields now accept
+`0x0d` (`0.25`) and bound their declared slot count so `0xe3` mantissa bytes
+inside a complete scalar token (for example `0xd7`) do not truncate the field.
+Remaining open cases include `end_tangts` payloads truncated before the sixth
+complete scalar slot. Lead byte `0x52` in
 named `local_sys` bodies is the seven-byte positive dictionary form with high
 bytes `0x3fc4`, matching `positive_dict_head(0x52)`, and `[0x18, 0xe5, 0x0f]`
 at slot five fills the remaining four matrix slots with `[0, 0, 0, 1]`.
@@ -1272,7 +1275,15 @@ selecting a section or a history state by order.
 
 **Known.** Class-911 `feat_type_ptr.form` distinguishes straight/extruded construction from sketched/revolved construction. It does not declare the detailed entry treatment. `draft_choice` and `misc_choice` are separate fields; a bit position without the complete enclosing production does not identify an entry treatment. Generated conical bottom geometry alone does not identify a countersink. A positively owned entry profile can distinguish a planar shoulder from a conical entry transition. When both cylinders of a counterbore each carry two type-0 circular boundaries on axis-normal planes, `creo_prt.md` §6 selects the unique shared plane as the shoulder plane.
 
-**Need.** Bind the complete current feature parameter production and its source profile before interpreting packed choices. Preserve counterbore and countersink evidence independently. Bound each outer keyed definition before the next owner; a named sketch prototype boundary does not define the owner interval. Unresolved operands or ambiguous entry transitions must remain unresolved.
+A positional hole section's dimension-slot list can bind its linear
+rows to one feature's `dim_array` elements. A complete four-row linear table
+and two distance relations with one shared point support the assumed length
+reading in §6. No field in that production assigns a hole-length role to row 3.
+
+**Need.** Save one counterbore with its shoulder depth held constant and its
+hole termination changed between blind, through all, and up to a face. Compare
+the row-3 dimension and its complete choice production to identify the stored
+length role. Bind the complete current feature parameter production and its source profile before interpreting packed choices. Preserve counterbore and countersink evidence independently. Bound each outer keyed definition before the next owner; a named sketch prototype boundary does not define the owner interval. Unresolved operands or ambiguous entry transitions must remain unresolved.
 
 ### SP-43. Structural `e3` separator
 
@@ -1360,13 +1371,13 @@ conflict with an independently established model-feature definition.
 
 **Known.** The decoder reads the resolved frame of a datum plane or coordinate system, the resolved point of a directed hole placement, and the resolved axis of a revolve. In v11 design projection, each construction carries one unread input (`Picks::Unread`) beside its resolved value so the element is never stated as a fixed element without constraints.
 
-**Need.** Feature records whose datum constraints, hole-placement dimensions, and revolve-axis references resolve to prior entities, so the v11 constructions state their real inputs in place of the unread input. Controlled hole saves must vary the placement reference and reverse the drilling sense separately, on a blind hole and on a through hole. The compact simple-hole table names no placement face. The keyed definition frame supplies the stored drilling sense when its axis agrees with the geometry; otherwise the compact-cylinder path still records `feature.hole-direction-assumed`. The resolved frame does not state the position dimensions or their reference bindings. Compare the defining references with the resolved position and direction; these references are required to complete both constructions.
+**Need.** Feature records whose datum constraints, hole-placement dimensions, and revolve-axis references resolve to prior entities, so the v11 constructions state their real inputs in place of the unread input. Controlled hole saves must vary the placement reference and reverse the drilling sense separately, on a blind hole and on a through hole. The straight class-911 `00 d0 10 00 00` parameter-choice production states through all. Other depth-choice productions require complete ownership and start/termination semantics before projection. The compact simple-hole table names no placement face. The keyed definition frame supplies the stored drilling sense when its axis agrees with the geometry; otherwise the compact-cylinder path still records `feature.hole-direction-assumed`. The resolved frame does not state the position dimensions or their reference bindings. Compare the defining references with the resolved position and direction; these references are required to complete both constructions.
 
 ### DE-40. Chamfer dimension forms other than one distance
 
 **Question.** Which field selects a chamfer's dimension scheme, and which `dim_array` elements state the setbacks of a chamfer with two distances, with a distance and an angle, or with an offset distance (O x O)?
 
-**Known.** `creo_prt.md` §6 defines `dim_type` 9 as a chamfer distance. A chamfer with exactly one such element transfers as an equal setback on both faces. The D x D scheme stores one distance that is the setback on both faces. The 45 x D scheme stores one distance and a 45 degree angle; its setback on the second face equals that distance only when the faces are perpendicular. The O x O scheme also stores one distance, measured as an offset of the adjacent faces; its setback equals that distance only when the faces are perpendicular. The decoder does not read the scheme selector, so a one-distance O x O chamfer transfers as an equal setback and `feature.chamfer-distance-assumed` names that assumption. The decoder does not read a chamfer with several elements or with another `dim_type`.
+**Known.** `creo_prt.md` §6 defines `dim_type` 9 as a chamfer distance. A chamfer with exactly one such element transfers as an equal setback on both faces. The D x D scheme stores one distance that is the setback on both faces. The 45 x D scheme stores one distance and a 45 degree angle; its setback on the second face equals that distance only when the faces are perpendicular. The O x O scheme also stores one distance, measured as an offset of the adjacent faces; its setback equals that distance only when the faces are perpendicular. The decoder does not read the scheme selector, so a one-distance O x O chamfer transfers as an equal setback and `feature.chamfer-distance-assumed` names that assumption. The decoder reads several bit-identical positive distance elements with the same setback assumption. Unequal distances and another `dim_type` leave the constant size unread.
 
 **Need.** Save chamfers of each scheme (D x D, 45 x D, O x O, D1 x D2, Angle x D) on perpendicular and non-perpendicular faces. Compare the feature records to find the scheme selector, the element order, the `dim_type` of the angle, and the face of each distance, so an O x O chamfer can be refused or converted.
 
@@ -2265,6 +2276,23 @@ it again without a calculation. Compare `revnum`, `vrevnum`, and each `attr` wit
 the stored geometry revision, and compare the units of each measure with
 `unit_arr`.
 
+### PP-4072. Origin, unit identifier, and name of a `LargeText` symbol
+
+**Question.** Which bits of `attr` state that the program made a symbol? Which
+unit does each `unit_id` name? Where is the name of a symbol whose `name` is
+empty?
+
+**Known.** `creo_prt.md` §8.12 separates the parameters of the part by table,
+`sym_class` 39, and the bits `0x00088000` of `attr`. It reads `unit_id` 0 as inch and
+8 as millimetre: these are the readings that agree with the thread text of a hole
+table, where the pitch and the diameter occur as numbers and in the thread name. A
+symbol with an empty name can hold text, and the decoder leaves it out.
+
+**Need.** Save one part before and after each of these changes, and compare the
+symbol rows: add a parameter, designate it, set its unit to each available unit,
+and add a parameter through a hole table. A table in the file that names the unit
+identifiers or the empty names also answers its part of the question.
+
 ### PP-4065. Other `#UGC:2` intervening tokens and model-kind suffixes
 
 **Question.** What do `#UGC:2` intervening decimal tokens outside `800` and
@@ -2461,11 +2489,11 @@ the placement instructions, `moved_comp`, and `bom_count`.
 
 ### DE-53. Edges that a round or chamfer replaces
 
-**Question.** Which stored field names the edges that a class-913 round or a class-914 chamfer replaces, given that the `edgs_affected` roster can omit them?
+**Question.** Which fields distinguish chain seed references from expanded replaced-edge sets, assign edges to dimension sets, and name an input edge without a unique earlier topology row? Does the boundary-comparison assumption hold for closed edges and seams?
 
-**Known.** `creo_prt.md` §6 reads an agreed `edgs_affected` roster as the edge selection of the feature. The roster lists edges of the faces named in `geoms_affected`. The generated blend face and its `crv_array` rows state the faces that the blend meets. The edge that joins two of those faces in the feature's input body is the edge that the blend replaces, and a feature-local topology row can state that edge although the roster does not list its identifier. A round blend's tangent edges can carry type byte `8`; a chamfer face has no such marker. The decoder keeps the roster as the selection and does not choose an edge by face adjacency or by order.
+**Known.** `SpecTopolRefs.edge_refs` stores the input edge identifiers and establishes the positional array class in its `AllFeatur` stream. `contours` stores each changed face's removed and inserted boundaries, with counts repeated across boundary bodies and feature rows. The decoder assumes that a replaced edge occurs on two distinct removed faces, on no inserted face, and has no newly inserted edge shared by the same pair. The comparison can return a strict superset of the stored input references. Stored references take precedence; a missing stored member charges a conflict. Null inserted boundaries retain removed-face incidence. Closed boundaries and seam uses have synthetic coverage; their selection semantics still need controlled saves. A unique earlier topology row supplies the input join; historical rows can retain native picks. The affected-edge roster remains native data and supplies no round or chamfer selection.
 
-**Need.** Save a box with one edge rounded, then with a different single edge rounded, then with two edges, and again for a chamfer of one edge. Compare the stored arrays of each save. The save in which the roster changes with the edge, or a second array that changes with it, names the selection field. A roster that is the same for different edges states that the field is elsewhere.
+**Need.** Save a round and a chamfer with tangent propagation disabled and enabled. Add a second edge set with another size, then edit only that size. Compare input references, dimensions, and contour changes. Repeat with a closed circular edge, a seam used twice by one face, and a blend that consumes a support face. Add a later feature that consumes one selected edge to identify its persistent reference.
 
 ### DE-55. Placement of a positional section without a section placement record
 

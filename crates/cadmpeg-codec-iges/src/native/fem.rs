@@ -1,9 +1,11 @@
 // SPDX-License-Identifier: Apache-2.0
 //! Typed native records for the IGES finite-element entity family.
 
+#![cfg_attr(not(test), deny(clippy::arithmetic_side_effects))]
+
 use cadmpeg_ir::native::bytes::NativeBytes;
 
-use super::{directory_entity, OverdeclaredCounts};
+use super::{directory_entity, field_at, stride_at, OverdeclaredCounts};
 
 use crate::directory::DirectoryEntry;
 use crate::graph::expectation::{ExpectationLabel, ReferenceExpectation};
@@ -118,9 +120,9 @@ pub(super) fn build(
         let native = match entry.entity_type {
             134 => node(entry, record, resolver),
             136 => finite_element(entry, record, resolver, overdeclared),
-            138 => nodal_displacement_rotation(entry, record, resolver, overdeclared),
+            138 => nodal_displacement_rotation(entry, record, resolver, overdeclared)?,
             146 => nodal_results(entry, record, resolver, overdeclared)?,
-            148 => element_results(entry, record, resolver, overdeclared),
+            148 => element_results(entry, record, resolver, overdeclared)?,
             418 => nodal_load_constraint(entry, record, resolver, overdeclared)?,
             _ => continue,
         };
@@ -263,8 +265,11 @@ fn finite_element(
         .and_then(|record| {
             let parameter_end = record.parameter_end();
             let available = parameter_end.checked_sub(3)?;
-            let has_element_type = available > 0 && record.string(parameter_end - 1).is_some();
-            let present = available - usize::from(has_element_type);
+            let has_element_type = available > 0
+                && parameter_end
+                    .checked_sub(1)
+                    .is_some_and(|index| record.string(index).is_some());
+            let present = available.checked_sub(usize::from(has_element_type))?;
             let declared = usize::try_from(record.integer(2)?).ok();
             overdeclared.within(sequence, declared, present)
         })
@@ -276,21 +281,24 @@ fn finite_element(
     let nodes = if let Some(count) = count {
         (0..count)
             .map(|offset| {
-                let index = 3 + offset;
-                resolve_type(
-                    resolver,
-                    sequence,
-                    index,
-                    record_integer(record, index),
-                    134,
-                    &[0],
-                )
+                field_at(3_usize, offset).and_then(|index| {
+                    resolve_type(
+                        resolver,
+                        sequence,
+                        index,
+                        record_integer(record, index),
+                        134,
+                        &[0],
+                    )
+                })
             })
             .collect::<Vec<_>>()
     } else {
         Vec::new()
     };
-    let element_type = count.and_then(|count| record_string(record, 3 + count));
+    let element_type = count
+        .and_then(|count| field_at(3_usize, count))
+        .and_then(|index| record_string(record, index));
     NativeFemEntity::FiniteElement {
         id: entity_id("element", sequence),
         source_entity: directory_entity(sequence),
@@ -335,19 +343,21 @@ fn nodal_displacement_rotation(
     record: Option<&ParameterRecord>,
     resolver: &ParameterResolver<'_>,
     overdeclared: &mut OverdeclaredCounts,
-) -> NativeFemEntity {
+) -> Result<NativeFemEntity, CodecError> {
     let sequence = entry.sequence;
     let declared_case_count = record_integer(record, 1);
     let declared_node_count = record.and_then(|record| {
         let case_count = usize::try_from(record.integer(1)?).ok()?;
-        record.integer(2 + case_count)
+        let index = field_at(2_usize, case_count)?;
+        record.integer(index)
     });
     let layout = nodal_displacement_layout(sequence, record, overdeclared);
     let case_descriptions = if let Some((case_count, _, _, _)) = layout {
         (0..case_count)
             .map(|offset| {
-                let index = 2 + offset;
-                resolve_note(resolver, sequence, index, record_integer(record, index))
+                field_at(2_usize, offset).and_then(|index| {
+                    resolve_note(resolver, sequence, index, record_integer(record, index))
+                })
             })
             .collect::<Vec<_>>()
     } else {
@@ -355,45 +365,49 @@ fn nodal_displacement_rotation(
     };
     let nodes = if let Some((case_count, node_count, start, stride)) = layout {
         (0..node_count)
-            .map(|node_offset| -> NativeFemNodeSample {
-                let base = start + node_offset * stride;
+            .map(|node_offset| -> Result<NativeFemNodeSample, CodecError> {
+                let base = stride_at(start, node_offset, stride).ok_or_else(|| {
+                    CodecError::malformed("IGES nodal displacement node index overflow")
+                })?;
+                let node_index = field_at(base, 1).ok_or_else(|| {
+                    CodecError::malformed("IGES nodal displacement node index overflow")
+                })?;
+                let values_base = field_at(base, 2).ok_or_else(|| {
+                    CodecError::malformed("IGES nodal displacement values index overflow")
+                })?;
                 let identifier = record_integer(record, base);
                 let node = resolve_type(
                     resolver,
                     sequence,
-                    base + 1,
-                    record_integer(record, base + 1),
+                    node_index,
+                    record_integer(record, node_index),
                     134,
                     &[0],
                 );
                 let mut translations = Vec::new();
                 let mut rotations = Vec::new();
                 for case in 0..case_count {
-                    let values = base + 2 + case * 6;
-                    translations.push([
-                        record_number(record, values),
-                        record_number(record, values + 1),
-                        record_number(record, values + 2),
-                    ]);
-                    rotations.push([
-                        record_number(record, values + 3),
-                        record_number(record, values + 4),
-                        record_number(record, values + 5),
-                    ]);
+                    let values = stride_at(values_base, case, 6_usize).ok_or_else(|| {
+                        CodecError::malformed("IGES nodal displacement case index overflow")
+                    })?;
+                    let number =
+                        |offset| field_at(values, offset).and_then(|i| record_number(record, i));
+                    translations.push([record_number(record, values), number(1), number(2)]);
+                    rotations.push([number(3), number(4), number(5)]);
                 }
-                NativeFemNodeSample {
+                Ok(NativeFemNodeSample {
                     identifier,
                     node,
                     translations,
                     rotations,
                     values: Vec::new(),
-                }
+                })
             })
-            .collect::<Vec<_>>()
+            .collect::<Result<Vec<_>, CodecError>>()?
     } else {
         Vec::new()
     };
-    NativeFemEntity::NodalDisplacementRotation {
+    Ok(NativeFemEntity::NodalDisplacementRotation {
         id: entity_id("nodal-displacement-rotation", sequence),
         source_entity: directory_entity(sequence),
         form: entry.form,
@@ -401,7 +415,7 @@ fn nodal_displacement_rotation(
         case_descriptions,
         declared_node_count,
         nodes,
-    }
+    })
 }
 
 fn result_value_count(form: i64) -> Option<i64> {
@@ -436,21 +450,29 @@ fn nodal_results(
     let nodes = if let Some((value_count, node_count, start, stride)) = layout {
         (0..node_count)
             .map(|offset| -> Result<NativeFemNodeSample, CodecError> {
-                let base = start + offset * stride;
+                let base = stride_at(start, offset, stride)
+                    .ok_or_else(|| CodecError::malformed("IGES nodal results index overflow"))?;
+                let node_index = field_at(base, 1)
+                    .ok_or_else(|| CodecError::malformed("IGES nodal results index overflow"))?;
+                let values_base = field_at(base, 2)
+                    .ok_or_else(|| CodecError::malformed("IGES nodal results index overflow"))?;
                 Ok(NativeFemNodeSample {
                     identifier: record_integer(record, base),
                     node: resolve_type(
                         resolver,
                         sequence,
-                        base + 1,
-                        record_integer(record, base + 1),
+                        node_index,
+                        record_integer(record, node_index),
                         134,
                         &[0],
                     ),
                     translations: Vec::new(),
                     rotations: Vec::new(),
                     values: (0..value_count)
-                        .map(|value| record_number(record, base + 2 + value))
+                        .map(|value| {
+                            field_at(values_base, value)
+                                .and_then(|index| record_number(record, index))
+                        })
                         .collect(),
                 })
             })
@@ -546,7 +568,7 @@ fn element_results(
     record: Option<&ParameterRecord>,
     resolver: &ParameterResolver<'_>,
     overdeclared: &mut OverdeclaredCounts,
-) -> NativeFemEntity {
+) -> Result<NativeFemEntity, CodecError> {
     let sequence = entry.sequence;
     let declared_value_count = record_integer(record, 4);
     let declared_element_count = record_integer(record, 6);
@@ -559,25 +581,35 @@ fn element_results(
             else {
                 break;
             };
+            let values_start = field_at(value_count_index, 1)
+                .ok_or_else(|| CodecError::malformed("IGES element results index overflow"))?;
+            let element_index = field_at(cursor, 1)
+                .ok_or_else(|| CodecError::malformed("IGES element results index overflow"))?;
             let report_locations = (0..report_location_count)
-                .map(|offset| record_integer(record, report_start + offset))
+                .map(|offset| {
+                    field_at(report_start, offset).and_then(|index| record_integer(record, index))
+                })
                 .collect();
             let values = (0..result_count)
-                .map(|offset| record_number(record, value_count_index + 1 + offset))
+                .map(|offset| {
+                    field_at(values_start, offset).and_then(|index| record_number(record, index))
+                })
                 .collect();
+            let integer =
+                |offset| field_at(cursor, offset).and_then(|index| record_integer(record, index));
             elements.push(NativeFemElementSample {
                 identifier: record_integer(record, cursor),
                 element: resolve_type(
                     resolver,
                     sequence,
-                    cursor + 1,
-                    record_integer(record, cursor + 1),
+                    element_index,
+                    record_integer(record, element_index),
                     136,
                     &[0],
                 ),
-                topology_type: record_integer(record, cursor + 2),
-                layers: record_integer(record, cursor + 3),
-                data_layer_flag: record_integer(record, cursor + 4),
+                topology_type: integer(2),
+                layers: integer(3),
+                data_layer_flag: integer(4),
                 report_locations,
                 declared_value_count: record_integer(record, value_count_index),
                 values,
@@ -588,7 +620,7 @@ fn element_results(
     } else {
         Vec::new()
     };
-    NativeFemEntity::ElementResults {
+    Ok(NativeFemEntity::ElementResults {
         id: entity_id("element-results", sequence),
         source_entity: directory_entity(sequence),
         form: entry.form,
@@ -601,7 +633,7 @@ fn element_results(
         result_report_flag: record_integer(record, 5),
         declared_element_count,
         elements,
-    }
+    })
 }
 
 fn nodal_load_constraint(
@@ -621,7 +653,9 @@ fn nodal_load_constraint(
     ) {
         (0..count)
             .map(|offset| -> Result<Option<String>, CodecError> {
-                let index = 4 + offset;
+                let index = field_at(4_usize, offset).ok_or_else(|| {
+                    CodecError::malformed("IGES nodal load constraint index overflow")
+                })?;
                 Ok(resolve_named(
                     resolver,
                     sequence,

@@ -1,6 +1,8 @@
 // SPDX-License-Identifier: Apache-2.0
 //! Bounded ISO 10303-21 Part 21 header and entity inventory parser for IFC.
 
+#![cfg_attr(not(test), deny(clippy::arithmetic_side_effects))]
+
 use std::collections::{BTreeMap, BTreeSet};
 
 use cadmpeg_core::decode::{DecodeContext, WorkBudget};
@@ -283,6 +285,22 @@ fn parse_file_schema(args: &[Arg], header: &mut HeaderMetadata) {
     }
 }
 
+fn inc_counter(counter: &mut usize) -> bool {
+    let Some(next) = (*counter).checked_add(1) else {
+        return false;
+    };
+    *counter = next;
+    true
+}
+
+fn cap_inventory(inventory: &mut DataInventory, losses: &mut Vec<LossNote>) {
+    inventory.scan_capped = true;
+    losses.push(IfcLossCode::DataScanCapped.note(format!(
+        "DATA section scan stopped after {} entities due to work or counter cap",
+        inventory.total_entities
+    )));
+}
+
 fn scan_data_sections(
     lexer: &mut Lexer<'_, '_, '_>,
     direct: DirectText,
@@ -304,7 +322,10 @@ fn scan_data_sections(
             skip_until_semicolon_soft(lexer);
             continue;
         }
-        inventory.section_count += 1;
+        if !inc_counter(&mut inventory.section_count) {
+            cap_inventory(&mut inventory, losses);
+            return inventory;
+        }
         // Skip optional DATA(...) section parameter list and trailing semicolon.
         skip_until_semicolon_soft(lexer);
 
@@ -318,7 +339,10 @@ fn scan_data_sections(
                 return inventory;
             }
             let Some(tok) = next_token_soft(lexer) else {
-                inventory.syntax_errors += 1;
+                if !inc_counter(&mut inventory.syntax_errors) {
+                    cap_inventory(&mut inventory, losses);
+                    return inventory;
+                }
                 break;
             };
             match tok.kind {
@@ -327,39 +351,62 @@ fn scan_data_sections(
                     break;
                 }
                 TokenKind::Instance(id) => {
-                    if !seen_ids.insert(id) {
-                        inventory.duplicate_entity_ids += 1;
+                    if !seen_ids.insert(id) && !inc_counter(&mut inventory.duplicate_entity_ids) {
+                        cap_inventory(&mut inventory, losses);
+                        return inventory;
                     }
                     let Some(eq_tok) = next_token_soft(lexer) else {
-                        inventory.syntax_errors += 1;
+                        if !inc_counter(&mut inventory.syntax_errors) {
+                            cap_inventory(&mut inventory, losses);
+                            return inventory;
+                        }
                         break;
                     };
                     if !matches!(eq_tok.kind, TokenKind::Equals) {
-                        inventory.syntax_errors += 1;
+                        if !inc_counter(&mut inventory.syntax_errors) {
+                            cap_inventory(&mut inventory, losses);
+                            return inventory;
+                        }
                         skip_until_semicolon_soft(lexer);
                         continue;
                     }
                     let Some(type_tok) = next_token_soft(lexer) else {
-                        inventory.syntax_errors += 1;
+                        if !inc_counter(&mut inventory.syntax_errors) {
+                            cap_inventory(&mut inventory, losses);
+                            return inventory;
+                        }
                         break;
                     };
                     let TokenKind::Name(entity_name) = type_tok.kind else {
-                        inventory.syntax_errors += 1;
+                        if !inc_counter(&mut inventory.syntax_errors) {
+                            cap_inventory(&mut inventory, losses);
+                            return inventory;
+                        }
                         skip_until_semicolon_soft(lexer);
                         continue;
                     };
                     let upper = entity_name.to_ascii_uppercase();
-                    inventory.total_entities += 1;
-                    *inventory.entity_counts.entry(upper.clone()).or_insert(0) += 1;
+                    if !inc_counter(&mut inventory.total_entities) {
+                        cap_inventory(&mut inventory, losses);
+                        return inventory;
+                    }
+                    let entry = inventory.entity_counts.entry(upper.clone()).or_insert(0);
+                    if !inc_counter(entry) {
+                        cap_inventory(&mut inventory, losses);
+                        return inventory;
+                    }
 
-                    if is_product_entity(&upper) {
-                        inventory.product_count += 1;
+                    if is_product_entity(&upper) && !inc_counter(&mut inventory.product_count) {
+                        cap_inventory(&mut inventory, losses);
+                        return inventory;
                     }
-                    if is_geometry_entity(&upper) {
-                        inventory.geometry_count += 1;
+                    if is_geometry_entity(&upper) && !inc_counter(&mut inventory.geometry_count) {
+                        cap_inventory(&mut inventory, losses);
+                        return inventory;
                     }
-                    if is_property_entity(&upper) {
-                        inventory.property_count += 1;
+                    if is_property_entity(&upper) && !inc_counter(&mut inventory.property_count) {
+                        cap_inventory(&mut inventory, losses);
+                        return inventory;
                     }
 
                     match upper.as_str() {
@@ -380,50 +427,75 @@ fn scan_data_sections(
                                         ),
                                     });
                                 }
-                            } else {
-                                inventory.syntax_errors += 1;
+                            } else if !inc_counter(&mut inventory.syntax_errors) {
+                                cap_inventory(&mut inventory, losses);
+                                return inventory;
                             }
                         }
                         "IFCSITE" => {
-                            inventory.site_count += 1;
-                            capture_named_entity(
+                            if !inc_counter(&mut inventory.site_count) {
+                                cap_inventory(&mut inventory, losses);
+                                return inventory;
+                            }
+                            if !capture_named_entity(
                                 lexer,
                                 2,
                                 direct,
                                 &mut inventory.site_names,
                                 &mut inventory.syntax_errors,
                                 &mut scratch_losses,
-                            );
+                            ) {
+                                cap_inventory(&mut inventory, losses);
+                                return inventory;
+                            }
                         }
                         "IFCBUILDING" => {
-                            inventory.building_count += 1;
-                            capture_named_entity(
+                            if !inc_counter(&mut inventory.building_count) {
+                                cap_inventory(&mut inventory, losses);
+                                return inventory;
+                            }
+                            if !capture_named_entity(
                                 lexer,
                                 2,
                                 direct,
                                 &mut inventory.building_names,
                                 &mut inventory.syntax_errors,
                                 &mut scratch_losses,
-                            );
+                            ) {
+                                cap_inventory(&mut inventory, losses);
+                                return inventory;
+                            }
                         }
                         "IFCBUILDINGSTOREY" => {
-                            inventory.storey_count += 1;
-                            capture_named_entity(
+                            if !inc_counter(&mut inventory.storey_count) {
+                                cap_inventory(&mut inventory, losses);
+                                return inventory;
+                            }
+                            if !capture_named_entity(
                                 lexer,
                                 2,
                                 direct,
                                 &mut inventory.storey_names,
                                 &mut inventory.syntax_errors,
                                 &mut scratch_losses,
-                            );
+                            ) {
+                                cap_inventory(&mut inventory, losses);
+                                return inventory;
+                            }
                         }
                         "IFCSPACE" => {
-                            inventory.space_count += 1;
+                            if !inc_counter(&mut inventory.space_count) {
+                                cap_inventory(&mut inventory, losses);
+                                return inventory;
+                            }
                             skip_until_semicolon_soft(lexer);
                         }
                         "IFCFACILITY" | "IFCFACILITYPART" | "IFCBRIDGE" | "IFCROAD"
                         | "IFCRAILWAY" | "IFCMARINEFACILITY" => {
-                            inventory.facility_count += 1;
+                            if !inc_counter(&mut inventory.facility_count) {
+                                cap_inventory(&mut inventory, losses);
+                                return inventory;
+                            }
                             skip_until_semicolon_soft(lexer);
                         }
                         "IFCSIUNIT" => {
@@ -433,8 +505,9 @@ fn scan_data_sections(
                                         inventory.si_units.push(unit);
                                     }
                                 }
-                            } else {
-                                inventory.syntax_errors += 1;
+                            } else if !inc_counter(&mut inventory.syntax_errors) {
+                                cap_inventory(&mut inventory, losses);
+                                return inventory;
                             }
                         }
                         "IFCCONVERSIONBASEDUNIT" => {
@@ -448,8 +521,9 @@ fn scan_data_sections(
                                         }
                                     }
                                 }
-                            } else {
-                                inventory.syntax_errors += 1;
+                            } else if !inc_counter(&mut inventory.syntax_errors) {
+                                cap_inventory(&mut inventory, losses);
+                                return inventory;
                             }
                         }
                         "IFCAPPLICATION" => {
@@ -465,8 +539,9 @@ fn scan_data_sections(
                                             .push(ApplicationSummary { version, full_name });
                                     }
                                 }
-                            } else {
-                                inventory.syntax_errors += 1;
+                            } else if !inc_counter(&mut inventory.syntax_errors) {
+                                cap_inventory(&mut inventory, losses);
+                                return inventory;
                             }
                         }
                         _ => {
@@ -475,7 +550,10 @@ fn scan_data_sections(
                     }
                 }
                 _ => {
-                    inventory.syntax_errors += 1;
+                    if !inc_counter(&mut inventory.syntax_errors) {
+                        cap_inventory(&mut inventory, losses);
+                        return inventory;
+                    }
                     skip_until_semicolon_soft(lexer);
                 }
             }
@@ -498,15 +576,16 @@ fn capture_named_entity(
     out: &mut Vec<String>,
     syntax_errors: &mut usize,
     scratch_losses: &mut Vec<LossNote>,
-) {
+) -> bool {
     if let Some(args) = read_entity_args_soft(lexer) {
         if out.len() < MAX_COLLECTED_LABELS {
             if let Some(name) = arg_string(args.get(name_index), direct, scratch_losses) {
                 out.push(name);
             }
         }
+        true
     } else {
-        *syntax_errors += 1;
+        inc_counter(syntax_errors)
     }
 }
 
@@ -752,7 +831,12 @@ fn read_arg_list(lexer: &mut Lexer<'_, '_, '_>, depth: usize) -> Result<Vec<Arg>
             TokenKind::Comma => {}
             TokenKind::String(bytes) => items.push(Arg::String(bytes)),
             TokenKind::Enumeration(name) => items.push(Arg::Enum(name)),
-            TokenKind::LParen => items.push(Arg::List(read_arg_list(lexer, depth + 1)?)),
+            TokenKind::LParen => {
+                let next_depth = depth
+                    .checked_add(1)
+                    .ok_or_else(|| CodecError::malformed("IFC header nesting exceeds limit"))?;
+                items.push(Arg::List(read_arg_list(lexer, next_depth)?));
+            }
             TokenKind::Semicolon => return Ok(items),
             _ => items.push(Arg::Other),
         }
@@ -772,7 +856,9 @@ fn read_arg_list_soft(lexer: &mut Lexer<'_, '_, '_>, depth: usize) -> Option<Vec
             TokenKind::Comma => {}
             TokenKind::String(bytes) => items.push(Arg::String(bytes)),
             TokenKind::Enumeration(name) => items.push(Arg::Enum(name)),
-            TokenKind::LParen => items.push(Arg::List(read_arg_list_soft(lexer, depth + 1)?)),
+            TokenKind::LParen => {
+                items.push(Arg::List(read_arg_list_soft(lexer, depth.checked_add(1)?)?));
+            }
             TokenKind::Semicolon => return Some(items),
             _ => items.push(Arg::Other),
         }

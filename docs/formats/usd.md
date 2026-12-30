@@ -1157,7 +1157,7 @@ The layer metadata `kilogramsPerUnit` (double, unauthored value `1`, a positive 
 
 ### 16.2 Rigid bodies and articulations
 
-`PhysicsRigidBodyAPI` makes a xformable prim and its descendants one rigid body.
+`PhysicsRigidBodyAPI` makes a xformable prim and its descendants one rigid body. A descendant with the schema of its own is a separate body, and its `xformOpOrder` starts with `!resetXformStack!`. The writer gives such a prim its transform to the stage.
 
 | Attribute | Type | Unauthored value | Meaning |
 | --- | --- | --- | --- |
@@ -1167,7 +1167,9 @@ The layer metadata `kilogramsPerUnit` (double, unauthored value `1`, a positive 
 | `physics:simulationOwner` | rel | no target | the `PhysicsScene` prims that simulate the body |
 | `physics:startsAsleep` | uniform bool | `false` | the body starts at rest |
 
-`PhysicsArticulationRootAPI` marks the root of an articulation: the tree of rigid bodies that the joints under the prim connect, which the simulation solves as one system. The prim is a rigid body of the tree or an ancestor of its bodies.
+`PhysicsArticulationRootAPI` marks the root of an articulation: the tree of rigid bodies that the joints under the prim connect, which the simulation solves as one system. The prim is a rigid body of the tree, an ancestor of its bodies, or the joint that connects the root body to the world. On a joint, the joint is part of the tree and the root does not move freely.
+
+CADIR decision: an articulation whose root API is on a joint has that joint as `Articulation.joint` and the body that the joint connects to the world as its root. The API on a joint that connects two bodies is reported as a joint property that is not read.
 
 ### 16.3 Mass and collision
 
@@ -1214,6 +1216,10 @@ A joint prim relates two bodies through `rel physics:body0` and `rel physics:bod
 | `PhysxPhysicsRackAndPinionJoint` | couples the revolute joint `physics:hinge` to the prismatic joint `physics:prismatic`: ω = `physics:ratio` · v, with ω the angular velocity of the revolute joint about its axis in degrees per second and v the linear velocity of the prismatic joint along its axis |
 
 CADIR decision: a joint is written with two frames that coincide where its free coordinates are zero. The first frame is the frame of the first connector, moved by the x, y and z offset that the motion locks. The second frame is the frame of the second connector, turned back by the offset angle that the motion locks, and by a half turn about x where the z axes of the connectors oppose. A joint that states no sense takes it from the placed frames, and a joint that leaves no rotation and states no angle also takes the half turn about z from them. A side is written on the component that its connector names, with the frame that the connector states in that component: the frame of its steps for a whole component, and the resolved frame for an element of it. A joint is not written where a side states no such frame, or where a parameter holds an offset that the motion locks. An offset on a free coordinate is not written.
+
+CADIR decision: in a document with an articulation, `physics:body0` of a joint is the body nearer to the root and `physics:body1` is the body that the joint holds, as Newton requires. Where the source names the bodies in the other order, both frames also take a half turn about x, and the coordinate, the limits, and the drives of the joint keep their values. A joint with a motion of its first frame, or with a limit or a drive on an axis other than its free axis, keeps the order of the source. It is in the tree only where its first body is the one nearer to the root. A joint that the source excludes is not in the tree. A coupling, a distance joint, and each joint that closes a loop of the tree states `physics:excludeFromArticulation = 1`. Each other joint states the value of the source.
+
+CADIR decision: the prims stand where the document places them, and the limits of a joint count from the place where its frames coincide. A joint that is not at zero in the document states its coordinate there: `PhysicsJointStateAPI:<instance>` with `state:<instance>:physics:position`, with the instance `angular` for a revolute joint, `linear` for a prismatic joint, and the name of the axis for another joint (§16.8). A joint that leaves more than one rotation states no angle. A joint whose source states a position keeps that one. Newton reads the position through its PhysX resolver only (`schema_resolvers=[SchemaResolverNewton(), SchemaResolverPhysx()]`); without it, each joint starts at zero.
 
 The frames of a coupling joint do not change the coupling. Each relationship of a coupling joint targets exactly one joint of its type. `physics:axis` is `X` (unauthored value), `Y`, or `Z`. `physics:lowerLimit` and `physics:upperLimit` (float, unauthored values `-inf` and `inf`) bound the motion: degrees for a revolute joint and lengths for a prismatic joint.
 

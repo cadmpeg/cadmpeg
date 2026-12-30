@@ -1,5 +1,6 @@
 // SPDX-License-Identifier: Apache-2.0
 //! Prefix-anchored FSET compact-index lanes, without a target namespace.
+#![cfg_attr(not(test), deny(clippy::arithmetic_side_effects))]
 
 use super::compact::{CountedIndexMembers, LocatedCompactIndex};
 use super::core_reader::Reader;
@@ -8,7 +9,9 @@ use crate::layout::fset_parameter_prefix as prefix;
 use cadmpeg_core::CodecError;
 use std::num::NonZeroU8;
 
+const COUNT_OFFSET: usize = prefix::LEN + 1;
 const INDEX_START: usize = prefix::LEN + 2;
+const EMPTY_LANE_LEN: usize = prefix::LEN + 4;
 const SUFFIX: [u8; 3] = [0, 3, 0];
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -38,7 +41,7 @@ impl FsetIndexLane {
         match &values {
             FsetIndexValues::Empty => {
                 source_offset
-                    .checked_add(cadmpeg_core::decode::u64_from_index(prefix::LEN + 4))
+                    .checked_add(cadmpeg_core::decode::u64_from_index(EMPTY_LANE_LEN))
                     .ok_or("source_offset: empty FSET lane overflows")?;
             }
             FsetIndexValues::Counted(members) => {
@@ -98,16 +101,17 @@ impl FsetIndexLane {
         )) else {
             return Ok(None);
         };
-        if bytes.get(prefix::LEN..prefix::LEN + 4) == Some(&[0, 0, 3, 0]) {
+        if bytes.get(prefix::LEN..EMPTY_LANE_LEN) == Some(&[0, 0, 3, 0]) {
             return Ok(Self::new(class, source_offset, FsetIndexValues::Empty).ok());
         }
         if bytes.get(prefix::LEN) != Some(&1) {
             return Ok(None);
         }
-        let Some(count) = bytes
-            .get(prefix::LEN + 1)
+        let Some(member_count) = bytes
+            .get(COUNT_OFFSET)
             .copied()
-            .filter(|count| *count >= 2)
+            .and_then(|count| count.checked_sub(1))
+            .filter(|member_count| *member_count >= 1)
         else {
             return Ok(None);
         };
@@ -115,8 +119,8 @@ impl FsetIndexLane {
             bytes,
             at: INDEX_START,
         };
-        let mut members = Vec::with_capacity(usize::from(count - 1));
-        for _ in 1..count {
+        let mut members = Vec::with_capacity(usize::from(member_count));
+        for _ in 0..member_count {
             let at = r.at;
             let Some(atom) = r.compact() else {
                 return Ok(None);

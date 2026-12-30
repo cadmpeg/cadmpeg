@@ -1,5 +1,6 @@
 // SPDX-License-Identifier: Apache-2.0
 //! Compression helpers shared by container codecs.
+#![cfg_attr(not(test), deny(clippy::arithmetic_side_effects))]
 
 use std::io::Read;
 
@@ -130,7 +131,11 @@ fn inflate_stream_counted(
                 );
             }
         };
-        let Ok(consumed) = usize::try_from(decoder.total_in() - before_in) else {
+        let Some(consumed) = decoder
+            .total_in()
+            .checked_sub(before_in)
+            .and_then(|delta| usize::try_from(delta).ok())
+        else {
             return (
                 Err(CodecError::Malformed("zlib input overflow".into())),
                 source_offset,
@@ -143,7 +148,11 @@ fn inflate_stream_counted(
             );
         };
         source_offset = next_offset;
-        let Ok(produced) = usize::try_from(decoder.total_out() - before_out) else {
+        let Some(produced) = decoder
+            .total_out()
+            .checked_sub(before_out)
+            .and_then(|delta| usize::try_from(delta).ok())
+        else {
             return (
                 Err(CodecError::Malformed("zlib output overflow".into())),
                 source_offset,
@@ -204,9 +213,13 @@ pub fn explode_dcl_owned(ctx: &DecodeContext<'_>, source: View<'_>) -> Result<Ve
             "DCL implode header names dictionary code {dictionary}"
         )));
     }
-    let literals = (literal_mode == 1).then(|| DclCode::new(&DCL_LITERAL_RUNS));
-    let lengths = DclCode::new(&DCL_LENGTH_RUNS);
-    let distances = DclCode::new(&DCL_DISTANCE_RUNS);
+    let literals = if literal_mode == 1 {
+        Some(DclCode::new(&DCL_LITERAL_RUNS)?)
+    } else {
+        None
+    };
+    let lengths = DclCode::new(&DCL_LENGTH_RUNS)?;
+    let distances = DclCode::new(&DCL_DISTANCE_RUNS)?;
     let mut output = DclOutput::new(ctx.begin_expand(ExpandSpec::Unknown)?);
     loop {
         if bits.take(1)? == 0 {
@@ -218,14 +231,20 @@ pub fn explode_dcl_owned(ctx: &DecodeContext<'_>, source: View<'_>) -> Result<Ve
             continue;
         }
         let symbol = usize::from(lengths.decode(&mut bits)?);
-        let length = DCL_LENGTH_BASE[symbol] + u16::from(bits.take(DCL_LENGTH_EXTRA[symbol])?);
+        let length = DCL_LENGTH_BASE[symbol]
+            .checked_add(u16::from(bits.take(DCL_LENGTH_EXTRA[symbol])?))
+            .ok_or_else(|| CodecError::Malformed("DCL copy length overflow".into()))?;
         if length == DCL_END_LENGTH {
             break;
         }
         let low_bits = if length == 2 { 2 } else { dictionary };
-        let distance = (usize::from(distances.decode(&mut bits)?) << low_bits)
-            + usize::from(bits.take(low_bits)?)
-            + 1;
+        let high = usize::from(distances.decode(&mut bits)?)
+            .checked_shl(u32::from(low_bits))
+            .ok_or_else(|| CodecError::Malformed("DCL copy distance overflow".into()))?;
+        let distance = high
+            .checked_add(usize::from(bits.take(low_bits)?))
+            .and_then(|value| value.checked_add(1))
+            .ok_or_else(|| CodecError::Malformed("DCL copy distance overflow".into()))?;
         output.copy(distance, usize::from(length))?;
     }
     output.finish()
@@ -233,23 +252,46 @@ pub fn explode_dcl_owned(ctx: &DecodeContext<'_>, source: View<'_>) -> Result<Ve
 
 struct DclBits<'a> {
     input: &'a [u8],
-    position: usize,
+    byte_pos: usize,
+    bit_pos: u8,
 }
 
 impl<'a> DclBits<'a> {
     fn new(input: &'a [u8]) -> Self {
-        Self { input, position: 0 }
+        Self {
+            input,
+            byte_pos: 0,
+            bit_pos: 0,
+        }
     }
 
     fn take(&mut self, need: u8) -> Result<u8, CodecError> {
-        let mut value = 0;
+        let mut value = 0_u8;
         for shift in 0..need {
             let byte = self
                 .input
-                .get(self.position / 8)
+                .get(self.byte_pos)
                 .ok_or_else(|| CodecError::Malformed("truncated DCL implode member".into()))?;
-            value |= ((byte >> (self.position % 8)) & 1) << shift;
-            self.position += 1;
+            let bit = byte
+                .checked_shr(u32::from(self.bit_pos))
+                .ok_or_else(|| CodecError::Malformed("DCL bit position overflow".into()))?
+                & 1;
+            let shifted = bit
+                .checked_shl(u32::from(shift))
+                .ok_or_else(|| CodecError::Malformed("DCL bit read width overflow".into()))?;
+            value |= shifted;
+            if self.bit_pos == 7 {
+                self.bit_pos = 0;
+                self.byte_pos = self
+                    .byte_pos
+                    .checked_add(1)
+                    .ok_or_else(|| CodecError::Malformed("DCL byte position overflow".into()))?;
+            } else {
+                self.bit_pos = self
+                    .bit_pos
+                    .checked_add(1)
+                    .ok_or_else(|| CodecError::Malformed("DCL bit position overflow".into()))?;
+            }
         }
         Ok(value)
     }
@@ -261,33 +303,37 @@ struct DclCode {
 }
 
 impl DclCode {
-    fn new(runs: &[u8]) -> Self {
+    fn new(runs: &[u8]) -> Result<Self, CodecError> {
+        let overflow = || CodecError::Malformed("DCL code table overflow".into());
         let mut lengths = [0_u8; 256];
-        let mut symbol_count = 0;
+        let mut symbol_count = 0_usize;
         for &run in runs {
             for _ in 0..=run >> 4 {
-                lengths[symbol_count] = run & 15;
-                symbol_count += 1;
+                let slot = lengths.get_mut(symbol_count).ok_or_else(overflow)?;
+                *slot = run & 15;
+                symbol_count = symbol_count.checked_add(1).ok_or_else(overflow)?;
             }
         }
-        let lengths = &lengths[..symbol_count];
+        let lengths = lengths.get(..symbol_count).ok_or_else(overflow)?;
         let mut counts = [0_u16; DCL_MAX_CODE_BITS + 1];
         for &length in lengths {
-            counts[usize::from(length)] += 1;
+            let slot = counts.get_mut(usize::from(length)).ok_or_else(overflow)?;
+            *slot = slot.checked_add(1).ok_or_else(overflow)?;
         }
         let mut offsets = [0_u16; DCL_MAX_CODE_BITS + 1];
-        let mut next = 0;
+        let mut next = 0_u16;
         for (offset, &count) in offsets.iter_mut().zip(&counts).skip(1) {
             *offset = next;
-            next += count;
+            next = next.checked_add(count).ok_or_else(overflow)?;
         }
         let mut symbols = [0_u8; 256];
         for (symbol, &length) in (0..=u8::MAX).zip(lengths) {
-            let slot = &mut offsets[usize::from(length)];
-            symbols[usize::from(*slot)] = symbol;
-            *slot += 1;
+            let slot = offsets.get_mut(usize::from(length)).ok_or_else(overflow)?;
+            let target = symbols.get_mut(usize::from(*slot)).ok_or_else(overflow)?;
+            *target = symbol;
+            *slot = slot.checked_add(1).ok_or_else(overflow)?;
         }
-        Self { counts, symbols }
+        Ok(Self { counts, symbols })
     }
 
     fn decode(&self, bits: &mut DclBits<'_>) -> Result<u8, CodecError> {
@@ -296,12 +342,29 @@ impl DclCode {
         let mut index = 0_u16;
         for &count in &self.counts[1..] {
             code |= u16::from(bits.take(1)? ^ 1);
-            if code < first + count {
-                return Ok(self.symbols[usize::from(index + code - first)]);
+            let end = first
+                .checked_add(count)
+                .ok_or_else(|| CodecError::Malformed("DCL code table overflow".into()))?;
+            if code < end {
+                let slot = code
+                    .checked_sub(first)
+                    .and_then(|delta| index.checked_add(delta))
+                    .ok_or_else(|| CodecError::Malformed("DCL code index overflow".into()))?;
+                return self
+                    .symbols
+                    .get(usize::from(slot))
+                    .copied()
+                    .ok_or_else(|| CodecError::Malformed("DCL code names no symbol".into()));
             }
-            index += count;
-            first = (first + count) << 1;
-            code <<= 1;
+            index = index
+                .checked_add(count)
+                .ok_or_else(|| CodecError::Malformed("DCL code index overflow".into()))?;
+            first = end
+                .checked_shl(1)
+                .ok_or_else(|| CodecError::Malformed("DCL code table overflow".into()))?;
+            code = code
+                .checked_shl(1)
+                .ok_or_else(|| CodecError::Malformed("DCL code value overflow".into()))?;
         }
         Err(CodecError::Malformed(
             "DCL code names no symbol of its table".into(),
@@ -330,9 +393,15 @@ impl<'ctx, 'a> DclOutput<'ctx, 'a> {
 
     fn push(&mut self, byte: u8) -> Result<(), CodecError> {
         self.window[self.produced % DCL_WINDOW] = byte;
-        self.produced += 1;
+        self.produced = self
+            .produced
+            .checked_add(1)
+            .ok_or_else(|| CodecError::Malformed("DCL output length overflow".into()))?;
         self.pending[self.pending_len] = byte;
-        self.pending_len += 1;
+        self.pending_len = self
+            .pending_len
+            .checked_add(1)
+            .ok_or_else(|| CodecError::Malformed("DCL chunk buffer overflow".into()))?;
         if self.pending_len == INFLATE_CHUNK {
             self.writer.write(&self.pending)?;
             self.pending_len = 0;
@@ -348,7 +417,11 @@ impl<'ctx, 'a> DclOutput<'ctx, 'a> {
             )));
         }
         for _ in 0..length {
-            self.push(self.window[(self.produced - distance) % DCL_WINDOW])?;
+            let source_pos = self
+                .produced
+                .checked_sub(distance)
+                .ok_or_else(|| CodecError::Malformed("DCL copy distance overflow".into()))?;
+            self.push(self.window[source_pos % DCL_WINDOW])?;
         }
         Ok(())
     }
@@ -551,9 +624,12 @@ pub fn is_gzip(source: &[u8]) -> bool {
 pub fn gzip_start(source: &[u8]) -> Vec<u8> {
     let mut decoder = MultiGzDecoder::new(source);
     let mut start = [0_u8; PROBE_BYTES];
-    let mut filled = 0;
+    let mut filled = 0_usize;
     while let Ok(read @ 1..) = decoder.read(&mut start[filled..]) {
-        filled += read;
+        let Some(next) = filled.checked_add(read) else {
+            break;
+        };
+        filled = next;
     }
     start[..filled].to_vec()
 }

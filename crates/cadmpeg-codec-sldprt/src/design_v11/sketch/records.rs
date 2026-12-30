@@ -97,11 +97,10 @@ impl<'a> Records<'a> {
         self.read.row_relations.rows.get(id)
     }
 
-    /// Whether `relation` is a dimension that its sketch does not apply.
-    pub(super) fn unapplied(&self, relation: &SketchConstraint) -> bool {
+    /// Whether the native record `native_ref` is a dimension that its sketch does not apply.
+    pub(super) fn unapplied(&self, native_ref: Option<&str>) -> bool {
         let unapplied = &self.read.row_relations.unapplied;
-        let native = relation.native_ref.as_deref();
-        native.is_some_and(|native| unapplied.contains(native))
+        native_ref.is_some_and(|native| unapplied.contains(native))
     }
 
     /// The dimensions that the object of the sketch `id` stores.

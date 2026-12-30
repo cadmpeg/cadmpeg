@@ -5,6 +5,8 @@
 //! `leftHanded` mesh reverses each triangle, so every triangle runs
 //! counterclockwise about its front side.
 
+#![cfg_attr(not(test), deny(clippy::arithmetic_side_effects))]
+
 use std::collections::BTreeSet;
 
 use cadmpeg_ir::math::Point3;
@@ -208,8 +210,8 @@ pub(crate) fn read(
     };
     let mut triangles = Vec::new();
     let mut corners = Vec::new();
-    let mut rejected_faces = 0;
-    let mut approximated_faces = 0;
+    let mut rejected_faces = 0_usize;
+    let mut approximated_faces = 0_usize;
     let mut ring = Vec::new();
     let mut cuts = Vec::new();
     let mut start = 0_usize;
@@ -217,11 +219,19 @@ pub(crate) fn read(
     for (face, count) in counts.iter().enumerate() {
         face_triangles.push(Vec::new());
         let Some(count) = index(*count) else {
-            rejected_faces += 1;
+            if let Some(next) = rejected_faces.checked_add(1) {
+                rejected_faces = next;
+            }
             continue;
         };
         let Some(end) = start.checked_add(count).filter(|end| *end <= indices.len()) else {
-            rejected_faces += counts.len() - face;
+            if let Some(next) = counts
+                .len()
+                .checked_sub(face)
+                .and_then(|skipped| rejected_faces.checked_add(skipped))
+            {
+                rejected_faces = next;
+            }
             break;
         };
         let vertices: Option<Vec<(usize, u32)>> = indices
@@ -240,7 +250,9 @@ pub(crate) fn read(
             continue;
         }
         let Some(vertices) = vertices.filter(|vertices| vertices.len() >= 3) else {
-            rejected_faces += 1;
+            if let Some(next) = rejected_faces.checked_add(1) {
+                rejected_faces = next;
+            }
             continue;
         };
         ring.clear();
@@ -252,7 +264,9 @@ pub(crate) fn read(
                 .map(|[x, y, z]| Point3::new(*x, *y, *z)),
         );
         if !cadmpeg_tessellate::polygon(&ring, MAX_CLIPPED_FACE, &mut cuts) {
-            approximated_faces += 1;
+            if let Some(next) = approximated_faces.checked_add(1) {
+                approximated_faces = next;
+            }
         }
         for [first, second, third] in cuts.iter().copied() {
             let (second, third) = if left_handed {
@@ -261,7 +275,9 @@ pub(crate) fn read(
                 (second, third)
             };
             let Ok(ordinal) = u32::try_from(triangles.len()) else {
-                rejected_faces += 1;
+                if let Some(next) = rejected_faces.checked_add(1) {
+                    rejected_faces = next;
+                }
                 continue;
             };
             if let Some(list) = face_triangles.last_mut() {
@@ -269,11 +285,24 @@ pub(crate) fn read(
             }
             let triangle = [first, second, third];
             triangles.push(triangle.map(|at| vertices[at].1));
-            corners.push(triangle.map(|at| Corner {
-                point: vertices[at].0,
-                face,
-                face_vertex: face_start + at,
-            }));
+            let Some(face_corners) = triangle
+                .iter()
+                .map(|at| {
+                    Some(Corner {
+                        point: vertices[*at].0,
+                        face,
+                        face_vertex: face_start.checked_add(*at)?,
+                    })
+                })
+                .collect::<Option<Vec<_>>>()
+                .and_then(|list| <[Corner; 3]>::try_from(list).ok())
+            else {
+                if let Some(next) = rejected_faces.checked_add(1) {
+                    rejected_faces = next;
+                }
+                continue;
+            };
+            corners.push(face_corners);
         }
     }
     // A face that the mesh states is a face of a subset, also when the end of

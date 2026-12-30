@@ -1,5 +1,6 @@
 // SPDX-License-Identifier: Apache-2.0
 //! Files that a decoded input names by path.
+#![cfg_attr(not(test), deny(clippy::arithmetic_side_effects))]
 
 use std::fmt::{self, Debug, Display};
 use std::io;

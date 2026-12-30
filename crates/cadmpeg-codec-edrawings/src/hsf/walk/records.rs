@@ -1,6 +1,8 @@
 // SPDX-License-Identifier: Apache-2.0
 //! Record operand parsers for [`Walker`].
 
+#![cfg_attr(not(test), deny(clippy::arithmetic_side_effects))]
+
 use cadmpeg_core::decode::View;
 use cadmpeg_ir::unknown::part::Cause;
 
@@ -44,12 +46,15 @@ const RENDER_HIGH_ALLOWED: u32 = 2
     | 0x8000_0000;
 const RENDER_MORE_ALLOWED: u32 = 2 | 4 | 0x100 | 0x200;
 
-fn packed_length(count: u32, width: u8, bits: u8) -> u64 {
-    let values = u64::from(count) * u64::from(width);
+pub(super) fn packed_length(count: u32, width: u8, bits: u8) -> Option<u64> {
+    let values = u64::from(count).checked_mul(u64::from(width))?;
     if crate::hsf::mesh_decode::is_byte_packed(width, bits) {
-        values
+        Some(values)
     } else {
-        (values * u64::from(bits)).div_ceil(32) * 4
+        values
+            .checked_mul(u64::from(bits))?
+            .div_ceil(32)
+            .checked_mul(4)
     }
 }
 
@@ -134,8 +139,9 @@ impl<'a> Walker<'a> {
         }
         let zeros = TRAILER_ZERO_BYTES;
         let rest = self.view.unread();
-        if rest.len() >= zeros + 2
-            && rest.get(zeros..zeros + 2) == Some(b"]z".as_slice())
+        if zeros
+            .checked_add(2)
+            .is_some_and(|end| rest.len() >= end && rest.get(zeros..end) == Some(b"]z".as_slice()))
             && rest.get(..zeros).is_some_and(|t| t.iter().all(|&b| b == 0))
         {
             self.skip(zeros)?;
@@ -243,7 +249,10 @@ impl<'a> Walker<'a> {
         let extra_count = usize::try_from((projection & 0x1c).count_ones()).unwrap_or(0);
         let vals = self.f32s::<11>()?;
         if extra_count > 0 {
-            self.take(extra_count * F32_BYTES)?;
+            let extra_bytes = extra_count
+                .checked_mul(F32_BYTES)
+                .ok_or_else(|| self.fail_msg("camera operand length overflows"))?;
+            self.take(extra_bytes)?;
         }
         let name = if named { Some(self.pstr()?) } else { None };
         Ok(Record::ViewCamera(super::Camera {
@@ -298,9 +307,12 @@ impl<'a> Walker<'a> {
 
     pub(super) fn color_mask(&mut self, opaque: bool) -> Result<u32, WalkError> {
         let mut mask = u32::from(self.u8()?);
-        for (flag, shift) in [(0x80_u32, 8), (0x8000, 16), (0x0080_0000, 24)] {
+        for (flag, shift) in [(0x80_u32, 8_u32), (0x8000, 16), (0x0080_0000, 24)] {
             if mask & flag != 0 {
-                mask |= u32::from(self.u8()?) << shift;
+                let shifted = u32::from(self.u8()?)
+                    .checked_shl(shift)
+                    .ok_or_else(|| self.fail_msg("colour mask shift overflows"))?;
+                mask |= shifted;
             }
         }
         let extra = match (opaque, self.version() >= (19, 10)) {
@@ -465,7 +477,11 @@ impl<'a> Walker<'a> {
             if weights & !0x3f != 0 {
                 return self.undecoded_flag(u32::from(weights), "unsupported ordered weight bits");
             }
-            self.skip(usize::try_from(weights.count_ones()).unwrap_or(0) * F32_BYTES)?;
+            let skip_bytes = usize::try_from(weights.count_ones())
+                .ok()
+                .and_then(|count| count.checked_mul(F32_BYTES))
+                .ok_or_else(|| self.fail_msg("ordered weight length overflows"))?;
+            self.skip(skip_bytes)?;
         }
         if enabled & 0x40_0000 != 0 {
             self.skip(4)?;
@@ -684,7 +700,10 @@ impl<'a> Walker<'a> {
         }
         if on & 0x1_0000 != 0 {
             let count = usize::from(self.u8()?);
-            self.skip(count * F32_BYTES)?;
+            let skip_bytes = count
+                .checked_mul(F32_BYTES)
+                .ok_or_else(|| self.fail_msg("LOD operand length overflows"))?;
+            self.skip(skip_bytes)?;
         }
         if on & 0x800 != 0 {
             self.skip(1)?;
@@ -703,11 +722,17 @@ impl<'a> Walker<'a> {
         }
         if mask & 0x100 != 0 {
             let count = usize::from(self.u8()?);
-            self.skip(count * F32_BYTES)?;
+            let skip_bytes = count
+                .checked_mul(F32_BYTES)
+                .ok_or_else(|| self.fail_msg("LOD operand length overflows"))?;
+            self.skip(skip_bytes)?;
         }
         if mask & 0x200 != 0 {
             let count = usize::from(self.u8()?);
-            self.skip(count * F32_BYTES)?;
+            let skip_bytes = count
+                .checked_mul(F32_BYTES)
+                .ok_or_else(|| self.fail_msg("LOD operand length overflows"))?;
+            self.skip(skip_bytes)?;
             if version >= (9, 8) {
                 self.skip(1)?;
             }
@@ -974,7 +999,9 @@ impl<'a> Walker<'a> {
         if width == 0 || height == 0 {
             return self.fail("image dimensions must be positive");
         }
-        let pixels = u64::from(width) * u64::from(height);
+        let pixels = u64::from(width)
+            .checked_mul(u64::from(height))
+            .ok_or_else(|| self.fail_msg("image pixel count overflows"))?;
         if pixels > MAX_IMAGE_PIXELS {
             return self.undecoded("image pixel count exceeds cap");
         }
@@ -1030,7 +1057,7 @@ impl<'a> Walker<'a> {
         }))
     }
 
-    fn fail_msg(&self, reason: &'static str) -> WalkError {
+    pub(super) fn fail_msg(&self, reason: &'static str) -> WalkError {
         WalkError {
             offset: self.mark,
             opcode: self.opcode,
@@ -1070,7 +1097,11 @@ impl<'a> Walker<'a> {
                 .ok_or_else(|| self.fail_msg("NURBS knot count overflows"))?;
             self.take_array(knot_count, F32_BYTES)?;
         }
-        self.skip(usize::try_from((options & 0x0c).count_ones()).unwrap_or(0) * F32_BYTES)?;
+        let skip_bytes = usize::try_from((options & 0x0c).count_ones())
+            .ok()
+            .and_then(|count| count.checked_mul(F32_BYTES))
+            .ok_or_else(|| self.fail_msg("NURBS operand length overflows"))?;
+        self.skip(skip_bytes)?;
         Ok(Record::NurbsCurve {
             options,
             degree,
@@ -1150,7 +1181,10 @@ impl<'a> Walker<'a> {
                                 "unsupported text region point count",
                             );
                         }
-                        let points = self.take(usize::from(point_count) * POINT_BYTES)?;
+                        let point_bytes = usize::from(point_count)
+                            .checked_mul(POINT_BYTES)
+                            .ok_or_else(|| self.fail_msg("text region length overflows"))?;
+                        let points = self.take(point_bytes)?;
                         Some(TextRegion {
                             point_count,
                             points,
@@ -1193,7 +1227,7 @@ impl<'a> Walker<'a> {
         if flags & !0x3f03 != 0 {
             return self.undecoded_flag(u32::from(flags), "unsupported poly-polyline flags");
         }
-        let axes: [u16; 3] = std::array::from_fn(|a| (flags >> (8 + 2 * a)) & 3);
+        let axes: [u16; 3] = [(flags >> 8) & 3, (flags >> 10) & 3, (flags >> 12) & 3];
         let dimensions = u8::try_from(axes.iter().filter(|&&mode| mode == 0).count()).unwrap_or(0);
         if dimensions == 0 && flags & 1 != 0 {
             return self.undecoded_flag(
@@ -1222,11 +1256,20 @@ impl<'a> Walker<'a> {
         let mut primitive_count = 0_u32;
         while explicit.map_or(total < point_count, |n| primitive_count < n) {
             let count = self.nonneg_u32()?;
-            if count < 2 || count > point_count - total {
+            let Some(remaining) = point_count.checked_sub(total) else {
+                return self.fail_flag(count, "poly-polyline lengths overflow");
+            };
+            if count < 2 || count > remaining {
                 return self.fail_flag(count, "poly-polyline lengths do not sum to point count");
             }
-            total += count;
-            primitive_count += 1;
+            let Some(next_total) = total.checked_add(count) else {
+                return self.fail_flag(count, "poly-polyline lengths overflow");
+            };
+            total = next_total;
+            let Some(next_primitive_count) = primitive_count.checked_add(1) else {
+                return self.fail_flag(primitive_count, "poly-polyline primitive count overflows");
+            };
+            primitive_count = next_primitive_count;
             if primitive_count > MAX_RECORD_ITEMS {
                 return self
                     .undecoded_flag(primitive_count, "poly-polyline primitive count exceeds cap");
@@ -1245,7 +1288,10 @@ impl<'a> Walker<'a> {
             })
             .sum();
         if flags & 1 == 0 {
-            let points = self.take_array(point_count, usize::from(dimensions) * F32_BYTES)?;
+            let stride = usize::from(dimensions)
+                .checked_mul(F32_BYTES)
+                .ok_or_else(|| self.fail_msg("poly-polyline point stride overflows"))?;
+            let points = self.take_array(point_count, stride)?;
             let leftovers = self.take_array(leftover_count, F32_BYTES)?;
             return Ok(Record::PolyPolyline(PolyPolyline {
                 flags,
@@ -1273,16 +1319,21 @@ impl<'a> Walker<'a> {
                 "quantized poly-polyline with multiple restricted axes is unsupported",
             );
         }
-        let bounds = self.take(usize::from(dimensions) * 8)?;
+        let bounds_len = usize::from(dimensions)
+            .checked_mul(8)
+            .ok_or_else(|| self.fail_msg("poly-polyline bounds length overflows"))?;
+        let bounds = self.take(bounds_len)?;
         let bits = self.u32()?;
         if !(2..=31).contains(&bits) || (dimensions == 3 && bits == 8) {
             return self.undecoded_flag(bits, "unsupported poly-polyline quantization width");
         }
         let bits_u8 = u8::try_from(bits).unwrap_or(0);
         let packed_len = self.nonneg_u32()?;
-        if u64::from(packed_len) != packed_length(point_count, dimensions, bits_u8) {
-            return self.fail_flag(packed_len, "poly-polyline packed point length mismatch");
-        }
+        self.check_packed_len(
+            packed_len,
+            packed_length(point_count, dimensions, bits_u8),
+            "poly-polyline packed point length mismatch",
+        )?;
         let points = self.take_array(packed_len, 1)?;
         let (leftovers, leftover_quantization) = if leftover_count == 0 {
             (&[][..], None)
@@ -1296,9 +1347,11 @@ impl<'a> Walker<'a> {
             }
             let range = self.take(8)?;
             let len = self.nonneg_u32()?;
-            if u64::from(len) != packed_length(leftover_count, 1, bits_u8) {
-                return self.fail_flag(len, "poly-polyline packed value length mismatch");
-            }
+            self.check_packed_len(
+                len,
+                packed_length(leftover_count, 1, bits_u8),
+                "poly-polyline packed value length mismatch",
+            )?;
             (
                 self.take_array(len, 1)?,
                 Some(AxisQuantization {
@@ -1333,7 +1386,7 @@ impl<'a> Walker<'a> {
             return self.undecoded_flag(vertex_count, "vertex count exceeds the cap");
         }
         let bounds = self.f32s::<6>()?;
-        if (0..3).any(|i| bounds[i] > bounds[i + 3]) {
+        if bounds[0] > bounds[3] || bounds[1] > bounds[4] || bounds[2] > bounds[5] {
             return self.fail("quantized point minimum exceeds maximum");
         }
         let bits = self.u8()?;
@@ -1341,9 +1394,11 @@ impl<'a> Walker<'a> {
             return self.undecoded_flag(u32::from(bits), "unsupported quantized point bit width");
         }
         let length = self.nonneg_u32()?;
-        if u64::from(length) != packed_length(vertex_count, 3, bits) {
-            return self.fail_flag(length, "quantized point byte length mismatch");
-        }
+        self.check_packed_len(
+            length,
+            packed_length(vertex_count, 3, bits),
+            "quantized point byte length mismatch",
+        )?;
         self.take_array(length, 1)?;
         Ok((vertex_count, Points::Quantized))
     }
@@ -1419,7 +1474,10 @@ impl<'a> Walker<'a> {
                     .undecoded_flag(u32::from(width), "unsupported grid mesh parameter width");
             }
             if opcode == 3 {
-                self.skip(usize::from(width) * 8)?;
+                let bounds_len = usize::from(width)
+                    .checked_mul(8)
+                    .ok_or_else(|| self.fail_msg("grid mesh bounds length overflows"))?;
+                self.skip(bounds_len)?;
                 let bits = self.u8()?;
                 if bits != 8 {
                     return self.undecoded_flag(
@@ -1428,12 +1486,17 @@ impl<'a> Walker<'a> {
                     );
                 }
                 let length = self.nonneg_u32()?;
-                if u64::from(length) != packed_length(vertex_count, width, bits) {
-                    return self.fail_flag(length, "grid mesh packed parameter length mismatch");
-                }
+                self.check_packed_len(
+                    length,
+                    packed_length(vertex_count, width, bits),
+                    "grid mesh packed parameter length mismatch",
+                )?;
                 self.take_array(length, 1)?;
             } else {
-                self.take_array(vertex_count, usize::from(width) * F32_BYTES)?;
+                let stride = usize::from(width)
+                    .checked_mul(F32_BYTES)
+                    .ok_or_else(|| self.fail_msg("grid mesh attribute stride overflows"))?;
+                self.take_array(vertex_count, stride)?;
             }
         }
     }
@@ -1488,7 +1551,7 @@ impl<'a> Walker<'a> {
             return self.undecoded_flag(u32::from(width), "unsupported shell face index width");
         }
         let byte_width = usize::from(width / 8);
-        if values.len() % byte_width != 0 {
+        if values.len().checked_rem(byte_width) != Some(0) {
             return self.fail_flag(
                 u32::from(width),
                 "shell face list length is not aligned to index width",
@@ -1661,13 +1724,13 @@ impl<'a> Walker<'a> {
                     }
                     let length = self.nonneg_u32()?;
                     let expected = if table_codes {
-                        (u64::from(vertex_count) * u64::from(bits)).div_ceil(8)
+                        u64::from(vertex_count)
+                            .checked_mul(u64::from(bits))
+                            .map(|total_bits| total_bits.div_ceil(8))
                     } else {
                         packed_length(vertex_count, width, bits)
                     };
-                    if u64::from(length) != expected {
-                        return self.fail_flag(length, "shell normal packed length mismatch");
-                    }
+                    self.check_packed_len(length, expected, "shell normal packed length mismatch")?;
                     let values = self.take_array(length, 1)?;
                     normals = Some(Normals {
                         scheme,
@@ -1692,7 +1755,10 @@ impl<'a> Walker<'a> {
                         return self
                             .undecoded_flag(u32::from(width), "unsupported shell parameter width");
                     }
-                    self.skip(usize::from(width) * 8)?;
+                    let bounds_len = usize::from(width)
+                        .checked_mul(8)
+                        .ok_or_else(|| self.fail_msg("shell parameter bounds length overflows"))?;
+                    self.skip(bounds_len)?;
                     let bits = self.u8()?;
                     if !(2..=31).contains(&bits) {
                         return self.undecoded_flag(
@@ -1701,9 +1767,11 @@ impl<'a> Walker<'a> {
                         );
                     }
                     let length = self.nonneg_u32()?;
-                    if u64::from(length) != packed_length(vertex_count, width, bits) {
-                        return self.fail_flag(length, "shell parameter packed length mismatch");
-                    }
+                    self.check_packed_len(
+                        length,
+                        packed_length(vertex_count, width, bits),
+                        "shell parameter packed length mismatch",
+                    )?;
                     self.take_array(length, 1)?;
                 }
                 27 | 28 => {
@@ -1712,7 +1780,10 @@ impl<'a> Walker<'a> {
                         return self
                             .undecoded_flag(u32::from(width), "unsupported shell parameter width");
                     }
-                    self.take_array(vertex_count, usize::from(width) * F32_BYTES)?;
+                    let stride = usize::from(width)
+                        .checked_mul(F32_BYTES)
+                        .ok_or_else(|| self.fail_msg("shell parameter stride overflows"))?;
+                    self.take_array(vertex_count, stride)?;
                 }
                 _ => {
                     return self
@@ -1757,10 +1828,25 @@ impl<'a> Walker<'a> {
                 .undecoded_flag(u32::from(bits), "unsupported shell vertex colour bit width");
         }
         let length = self.nonneg_u32()?;
-        if u64::from(length) != packed_length(vertex_count, 3, 8) {
-            return self.fail_flag(length, "shell vertex colour packed length mismatch");
-        }
+        self.check_packed_len(
+            length,
+            packed_length(vertex_count, 3, 8),
+            "shell vertex colour packed length mismatch",
+        )?;
         self.take_array(length, 1)?;
         Ok(())
+    }
+
+    fn check_packed_len(
+        &self,
+        len: u32,
+        expected: Option<u64>,
+        mismatch: &'static str,
+    ) -> Result<(), WalkError> {
+        match expected {
+            Some(expected) if u64::from(len) == expected => Ok(()),
+            Some(_) => self.fail_flag(len, mismatch),
+            None => self.fail_flag(len, "packed length overflows"),
+        }
     }
 }

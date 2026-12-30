@@ -23,6 +23,16 @@ pub(crate) enum QifLossCode {
     PmiDecodePending,
     MetrologyDecodePending,
     InventoryCapped,
+    PlanReferenceUnresolved,
+    FixtureReferenceUnresolved,
+    DeviceReferenceUnresolved,
+    StatisticExclusionInvalid,
+    ActualComponentInvalid,
+    RevisionMismatch,
+    ExternalItemMismatch,
+    SchemaDependencyUnresolved,
+    SignatureNotVerified,
+    SharedQpidConflict,
 }
 }
 
@@ -70,6 +80,43 @@ impl QifLossCode {
                 LossTaxonomy::ProcessRecordOmitted,
             ),
             Self::InventoryCapped => ("document.inventory-capped", LossTaxonomy::DecodeDiagnostic),
+            Self::PlanReferenceUnresolved => (
+                "plan.reference-unresolved",
+                LossTaxonomy::ReferenceGraphNotClosed,
+            ),
+            Self::FixtureReferenceUnresolved => (
+                "resource.fixture-unresolved",
+                LossTaxonomy::ReferenceGraphNotClosed,
+            ),
+            Self::DeviceReferenceUnresolved => (
+                "resource.device-unresolved",
+                LossTaxonomy::ReferenceGraphNotClosed,
+            ),
+            Self::StatisticExclusionInvalid => (
+                "statistics.exclusion-invalid",
+                LossTaxonomy::DecodeDiagnostic,
+            ),
+            Self::ActualComponentInvalid => (
+                "results.actual-component-invalid",
+                LossTaxonomy::ReferenceGraphNotClosed,
+            ),
+            Self::RevisionMismatch => ("results.revision-mismatch", LossTaxonomy::DecodeDiagnostic),
+            Self::ExternalItemMismatch => (
+                "results.external-item-mismatch",
+                LossTaxonomy::ReferenceGraphNotClosed,
+            ),
+            Self::SchemaDependencyUnresolved => (
+                "validation.schema-dependency-unresolved",
+                LossTaxonomy::DecodeDiagnostic,
+            ),
+            Self::SignatureNotVerified => (
+                "document.signature-not-verified",
+                LossTaxonomy::DecodeDiagnostic,
+            ),
+            Self::SharedQpidConflict => (
+                "document.shared-qpid-conflict",
+                LossTaxonomy::DecodeDiagnostic,
+            ),
         }
     }
 
@@ -123,6 +170,43 @@ mod tests {
                 "metrology.decode-pending",
             ),
             (QifLossCode::InventoryCapped, "document.inventory-capped"),
+            (
+                QifLossCode::PlanReferenceUnresolved,
+                "plan.reference-unresolved",
+            ),
+            (
+                QifLossCode::FixtureReferenceUnresolved,
+                "resource.fixture-unresolved",
+            ),
+            (
+                QifLossCode::DeviceReferenceUnresolved,
+                "resource.device-unresolved",
+            ),
+            (
+                QifLossCode::StatisticExclusionInvalid,
+                "statistics.exclusion-invalid",
+            ),
+            (
+                QifLossCode::ActualComponentInvalid,
+                "results.actual-component-invalid",
+            ),
+            (QifLossCode::RevisionMismatch, "results.revision-mismatch"),
+            (
+                QifLossCode::ExternalItemMismatch,
+                "results.external-item-mismatch",
+            ),
+            (
+                QifLossCode::SchemaDependencyUnresolved,
+                "validation.schema-dependency-unresolved",
+            ),
+            (
+                QifLossCode::SignatureNotVerified,
+                "document.signature-not-verified",
+            ),
+            (
+                QifLossCode::SharedQpidConflict,
+                "document.shared-qpid-conflict",
+            ),
         ];
         assert_eq!(QifLossCode::ALL.len(), expected.len());
         let mut seen = BTreeSet::new();

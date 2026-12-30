@@ -521,6 +521,252 @@ pub(in super::super) fn transfer_tabulated_cylinder_spline_extrusions(
     Ok(transferred)
 }
 
+fn tabulated_cylinder_dum_array_sweep(
+    scan: &ContainerScan<'_>,
+    surface_id: u32,
+    frame: Option<crate::surface::TabulatedCylinderFrame>,
+    axis: [f64; 3],
+) -> Option<[f64; 3]> {
+    const EPS_AXIS_SPAN: f64 = 1.0e-12;
+    const EPS_BOUND_ZERO: f64 = 1.0e-9;
+
+    let frame_span = frame.and_then(|frame| {
+        let [x0, y0, z0, x1, y1, z1] = frame.values().get();
+        let delta = crate::vecmath::sub([x1, y1, z1], [x0, y0, z0]);
+        let along = crate::vecmath::dot(delta, axis);
+        (along.is_finite() && along.abs() > EPS_AXIS_SPAN).then_some(along.abs())
+    });
+    let mut pcurve_v_min = f64::INFINITY;
+    let mut pcurve_v_max = f64::NEG_INFINITY;
+    for pcurve in &scan.curves.pcurves {
+        for (face, endpoints) in pcurve
+            .faces
+            .into_iter()
+            .zip([pcurve.face_0_endpoints, pcurve.face_1_endpoints])
+        {
+            if face.map(std::num::NonZeroU32::get) != Some(surface_id) {
+                continue;
+            }
+            for [_, v] in endpoints {
+                if v.is_finite() {
+                    pcurve_v_min = pcurve_v_min.min(v);
+                    pcurve_v_max = pcurve_v_max.max(v);
+                }
+            }
+        }
+    }
+    let pcurve_span = (pcurve_v_min.is_finite()
+        && pcurve_v_max.is_finite()
+        && pcurve_v_min.abs() <= EPS_BOUND_ZERO
+        && pcurve_v_max > EPS_AXIS_SPAN)
+        .then_some(pcurve_v_max);
+    let length = match (frame_span, pcurve_span) {
+        (Some(frame_len), Some(pcurve_len)) => {
+            let scale = frame_len.max(pcurve_len).max(1.0);
+            ((frame_len - pcurve_len).abs() <= EPS_BOUND_ZERO * scale).then_some(frame_len)?
+        }
+        (Some(frame_len), None) => frame_len,
+        (None, Some(pcurve_len)) => pcurve_len,
+        (None, None) => return None,
+    };
+    Some(crate::vecmath::scale(axis, length))
+}
+
+/// Transfer direct `srf_prim_ptr(tab_cyl)` cubic-Bezier prototypes whose
+/// local-space control points are stored in `dum_array`.
+pub(in super::super) fn transfer_tabulated_cylinder_dum_array_prototypes(
+    ctx: &cadmpeg_core::decode::DecodeContext<'_>,
+    scan: &ContainerScan,
+    ir: &mut CadIr,
+    annotations: &mut AnnotationBuilder,
+    losses: &mut Vec<cadmpeg_ir::report::loss::LossNote>,
+    source_carriers: &mut SourceUnitCarriers,
+) -> Result<usize, cadmpeg_core::CodecError> {
+    let parameters = UniqueById::new(&scan.surfaces.parameters, |record| record.surface_id);
+    let mut section_arrays =
+        std::collections::BTreeMap::<usize, Option<Vec<std::ops::Range<usize>>>>::new();
+    let mut candidates = Vec::new();
+    for record in &scan.surfaces.prototype_records {
+        let Some(directrix_data) = record.tabulated_cylinder_dum_array_directrix() else {
+            continue;
+        };
+        let Some((section_index, section)) = scan
+            .framing
+            .sections
+            .iter()
+            .enumerate()
+            .find(|(_, section)| section.contains(record.offset))
+        else {
+            continue;
+        };
+        let complete_bounds = match section_arrays.entry(section_index) {
+            std::collections::btree_map::Entry::Occupied(entry) => entry.into_mut(),
+            std::collections::btree_map::Entry::Vacant(entry) => entry.insert(
+                super::prototypes::section_complete_surface_arrays(scan, section)?,
+            ),
+        };
+        let Some(frame) = super::prototypes::surface_prototype_frame_bounds(
+            section,
+            complete_bounds.as_deref(),
+            record.offset,
+        )?
+        else {
+            continue;
+        };
+        let Some(row) = crate::surface::first_instance_row(
+            &scan.surfaces.rows,
+            &frame,
+            record.offset,
+            crate::surface::SurfaceKind::Extrusion(
+                crate::surface::ExtrusionVariant::TabulatedCylinder,
+            ),
+        ) else {
+            continue;
+        };
+        if crate::surface::unique_surface_row(&scan.surfaces.rows, row.id)
+            .is_none_or(|unique| unique.offset != row.offset)
+        {
+            continue;
+        }
+        candidates.push((record, row, section, directrix_data));
+    }
+    let unique_rows =
+        cadmpeg_core::decode::unique_keys(candidates.iter().map(|(_, row, _, _)| row.id));
+    let mut transferred = 0;
+    for (record, row, section, directrix_data) in candidates {
+        if !unique_rows.contains(&row.id) {
+            continue;
+        }
+        let param_frame = parameters
+            .get(row.id)
+            .and_then(crate::surface::SurfaceParameterRecord::tabulated_cylinder_frame);
+        let Some(sweep) = tabulated_cylinder_dum_array_sweep(
+            scan,
+            row.id,
+            param_frame,
+            directrix_data.sweep_axis,
+        ) else {
+            continue;
+        };
+        let controls = directrix_data
+            .world_controls
+            .into_iter()
+            .map(Point3::from)
+            .collect::<Vec<_>>();
+        let directrix = match cadmpeg_ir::geometry::nurbs::NurbsCurve::from_lanes(
+            3,
+            directrix_data.knots.to_vec(),
+            controls,
+            None,
+            false,
+        ) {
+            Ok(curve) => curve,
+            Err(error) => {
+                note_tabulated_cylinder_refusals(
+                    row.id,
+                    record.offset,
+                    "dum_array directrix",
+                    &[error.to_string()],
+                    losses,
+                );
+                continue;
+            }
+        };
+        let mut refusal = crate::lane_refusal::LaneRefusals::new();
+        let surface = tabulated_extruded_nurbs_surface(
+            &directrix,
+            sweep,
+            &format_args!(
+                "{} surface row {} tabulated-cylinder dum_array prototype at offset {}",
+                section.name(),
+                row.id,
+                record.offset
+            ),
+            &mut refusal,
+        );
+        let refused = refusal.take_records();
+        let Some(surface) = surface.filter(|_| refused.is_empty()) else {
+            note_tabulated_cylinder_refusals(
+                row.id,
+                record.offset,
+                "dum_array extrusion",
+                &refused,
+                losses,
+            );
+            continue;
+        };
+        let curve_id = crate::identity::compose_checked::<CurveId>(
+            &crate::identity::VISIBGEOM_TABULATED_DIRECTRIX,
+            row.id,
+        )?;
+        let surface_id = crate::identity::compose_checked::<SurfaceId>(
+            &crate::identity::VISIBGEOM_SURFACE,
+            row.id,
+        )?;
+        let procedural_id = crate::identity::compose_checked::<ProceduralSurfaceId>(
+            &crate::identity::VISIBGEOM_TABULATED_EXTRUSION,
+            row.id,
+        )?;
+        if !source_carriers.admit_row_surface(
+            ctx,
+            ir,
+            annotations,
+            surface_id.clone(),
+            SurfaceGeometry::Solved(SolvedSurfaceGeometry::Nurbs(surface)),
+            CarrierRecord {
+                section: section.name(),
+                offset: row.offset,
+                tag: "tabulated_cylinder_dum_array_surface",
+                object: format_args!("{}:{}", section.name(), row.id),
+            },
+        )? {
+            continue;
+        }
+        annotate(
+            annotations,
+            &procedural_id,
+            section.name(),
+            cadmpeg_core::decode::u64_from_index(row.offset),
+            "tabulated_cylinder_dum_array_extrusion",
+            Exactness::Derived,
+        )?;
+        source_carriers.admit_row_curve(
+            ctx,
+            ir,
+            annotations,
+            curve_id.clone(),
+            CurveGeometry::Solved(SolvedCurveGeometry::Nurbs(directrix)),
+            CarrierRecord {
+                section: section.name(),
+                offset: record.offset,
+                tag: "tabulated_cylinder_dum_array_directrix",
+                object: format_args!("{}:tab_cyl_proto#{}", section.name(), row.id),
+            },
+        )?;
+        source_carriers.admit_procedural(
+            ir,
+            &surface_id,
+            cadmpeg_ir::geometry::surface_payloads::ExtrusionSurfaceConstruction::try_new(
+                curve_id,
+                Some([0.0, 1.0]),
+                Vector3::from(sweep),
+                None,
+                None,
+            )
+            .map(|admitted_payload| {
+                ProceduralSurface::new(
+                    procedural_id,
+                    ProceduralSurfaceDefinition::Extrusion(admitted_payload),
+                    None,
+                )
+            })
+            .map_err(cadmpeg_core::CodecError::malformed)?,
+        )?;
+        transferred += 1;
+    }
+    Ok(transferred)
+}
+
 fn ruled_rail_geometry(
     rail: crate::surface::PositionalRuledRail,
     [start, end]: [f64; 2],

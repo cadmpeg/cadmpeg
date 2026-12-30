@@ -1,6 +1,8 @@
 // SPDX-License-Identifier: Apache-2.0
 //! Inventor-native validation.
 
+#![cfg_attr(not(test), deny(clippy::arithmetic_side_effects))]
+
 use std::collections::{BTreeMap, HashMap, HashSet};
 
 mod records;
@@ -235,7 +237,7 @@ pub(crate) fn validate_native(
         data.unknowns.iter().map(|record| record.id.as_str()),
         "ASM unknown-record id",
     );
-    validate_properties(&data, &mut findings);
+    validate_properties(&data, &mut findings)?;
     validate_protein(&data, &mut findings);
     unique(
         &mut findings,
@@ -1774,7 +1776,16 @@ fn validate_segments(data: &NativeData, findings: &mut Vec<Finding>) {
         data.records
             .iter()
             .fold(HashMap::<&str, u64>::new(), |mut counts, record| {
-                *counts.entry(record.token.as_str()).or_default() += 1;
+                let count = counts.entry(record.token.as_str()).or_default();
+                if let Some(next) = count.checked_add(1) {
+                    *count = next;
+                } else {
+                    findings.push(finding(
+                        Check::NativeLinks,
+                        "Inventor RSe record count overflows u64".into(),
+                        Some(record.id.clone()),
+                    ));
+                }
                 let type_count = types_by_token
                     .get(record.token.as_str())
                     .map_or(0, HashSet::len);
@@ -1880,7 +1891,7 @@ fn validate_segment_states<'a>(
     }
 }
 
-fn validate_properties(data: &NativeData, findings: &mut Vec<Finding>) {
+fn validate_properties(data: &NativeData, findings: &mut Vec<Finding>) -> Result<(), CodecError> {
     unique(
         findings,
         data.property_sets.iter().map(|record| record.path.as_str()),
@@ -1889,12 +1900,18 @@ fn validate_properties(data: &NativeData, findings: &mut Vec<Finding>) {
     let mut sections_by_set = HashMap::<&str, u64>::new();
     let mut properties_by_section = HashMap::<(&str, u32), u64>::new();
     for section in &data.property_sections {
-        *sections_by_set.entry(&section.set_path).or_default() += 1;
+        let count = sections_by_set.entry(&section.set_path).or_default();
+        *count = count.checked_add(1).ok_or_else(|| {
+            CodecError::malformed("Inventor property-set section count overflows")
+        })?;
     }
     for property in &data.properties {
-        *properties_by_section
+        let count = properties_by_section
             .entry((&property.set_path, property.section_ordinal))
-            .or_default() += 1;
+            .or_default();
+        *count = count
+            .checked_add(1)
+            .ok_or_else(|| CodecError::malformed("Inventor property count overflows"))?;
     }
     for set in &data.property_sets {
         if sections_by_set.get(set.path.as_str()).copied().unwrap_or(0) != set.section_count {
@@ -1925,6 +1942,7 @@ fn validate_properties(data: &NativeData, findings: &mut Vec<Finding>) {
             ));
         }
     }
+    Ok(())
 }
 
 fn validate_protein(data: &NativeData, findings: &mut Vec<Finding>) {
@@ -2127,7 +2145,13 @@ fn validate_ufrx(ir: &CadIr, data: &NativeData, findings: &mut Vec<Finding>) {
     );
     let recorded = recorded_occurrences(data);
     let assembly_document = is_assembly_document(ir);
-    let joined = joined_occurrences(ir, data);
+    let joined = match joined_occurrences(ir, data) {
+        Ok(joined) => joined,
+        Err(error) => {
+            findings.push(finding(Check::NativeLinks, error.to_string(), None));
+            return;
+        }
+    };
     let resolve = crate::native::ufrx::occurrence_resolver(data.ufrx.external_references());
     let members = FamilyMembers::of(data.ufrx.external_references());
     for occurrence in data
@@ -2186,13 +2210,23 @@ impl JoinedOccurrences {
     }
 
     /// The number of `AmDc` occurrences that the declared count of `reference` calls for.
-    fn declared_records(self, reference: &ExternalReferenceRecord, members: &FamilyMembers) -> u64 {
+    fn declared_records(
+        self,
+        reference: &ExternalReferenceRecord,
+        members: &FamilyMembers,
+    ) -> Result<u64, CodecError> {
         let declared = declared_occurrences(reference, members).unwrap_or_default();
         if members.allow_no_record(reference) {
-            let unrecorded = self.listed - self.recorded;
-            declared.max(unrecorded) - unrecorded
+            let unrecorded = self.listed.checked_sub(self.recorded).ok_or_else(|| {
+                CodecError::malformed("Inventor recorded occurrences exceed listed occurrences")
+            })?;
+            Ok(if declared >= unrecorded {
+                declared.abs_diff(unrecorded)
+            } else {
+                0
+            })
         } else {
-            declared
+            Ok(declared)
         }
     }
 }
@@ -2214,7 +2248,10 @@ fn recorded_occurrences(data: &NativeData) -> HashSet<u32> {
         .collect()
 }
 
-fn joined_occurrences(ir: &CadIr, data: &NativeData) -> HashMap<u32, JoinedOccurrences> {
+fn joined_occurrences(
+    ir: &CadIr,
+    data: &NativeData,
+) -> Result<HashMap<u32, JoinedOccurrences>, CodecError> {
     let recorded = recorded_occurrences(data);
     let assembly_document = is_assembly_document(ir);
     let resolve = crate::native::ufrx::occurrence_resolver(data.ufrx.external_references());
@@ -2227,13 +2264,17 @@ fn joined_occurrences(ir: &CadIr, data: &NativeData) -> HashMap<u32, JoinedOccur
     {
         if let Some(reference) = resolve(occurrence) {
             let counts = joined.entry(reference.reference_id).or_default();
-            counts.listed += 1;
+            counts.listed = counts.listed.checked_add(1).ok_or_else(|| {
+                CodecError::malformed("Inventor listed occurrence count overflows")
+            })?;
             if !assembly_document || recorded.contains(&occurrence.occurrence_id) {
-                counts.recorded += 1;
+                counts.recorded = counts.recorded.checked_add(1).ok_or_else(|| {
+                    CodecError::malformed("Inventor recorded occurrence count overflows")
+                })?;
             }
         }
     }
-    joined
+    Ok(joined)
 }
 
 /// The occurrences that the references declare and no table entry joins. Each unread table
@@ -2321,7 +2362,7 @@ fn validate_assembly(
         }
     }
     if is_assembly_document(ir) && !data.ufrx.external_references().is_empty() {
-        let joined = joined_occurrences(ir, data);
+        let joined = joined_occurrences(ir, data)?;
         let members = FamilyMembers::of(data.ufrx.external_references());
         // An occurrence that names no external reference is declared by none.
         let recorded = recorded_occurrences(data);
@@ -2337,13 +2378,22 @@ fn validate_assembly(
         let declared = references
             .iter()
             .map(|reference| joined_to(reference, &joined).declared_records(reference, &members))
-            .chain([cadmpeg_core::decode::u64_from_index(unreferenced)])
-            .sum::<u64>();
+            .chain([Ok(cadmpeg_core::decode::u64_from_index(unreferenced))])
+            .try_fold(0_u64, |total, item| {
+                total.checked_add(item?).ok_or_else(|| {
+                    CodecError::malformed("Inventor declared occurrence count overflows")
+                })
+            })?;
         let recorded = cadmpeg_core::decode::u64_from_index(data.assembly_occurrences.len());
         let unread = data.ufrx.unread_occurrence_count();
-        if recorded + unrecorded_unread_count(references, &joined, &members, unread) < declared
-            || recorded > declared
-        {
+        let explained = recorded
+            .checked_add(unrecorded_unread_count(
+                references, &joined, &members, unread,
+            ))
+            .ok_or_else(|| {
+                CodecError::malformed("Inventor explained occurrence count overflows")
+            })?;
+        if explained < declared || recorded > declared {
             findings.push(finding(
                 Check::NativeLinks,
                 format!(
@@ -2639,10 +2689,10 @@ pub(crate) fn fillet_option_is_admitted<'a>(
     else {
         return true;
     };
-    option.index() == 0
-        || type_at(option.index() - 1).is_none_or(|type_id| {
-            type_id == crate::pmdc::type_id_string(crate::feature::BOOLEAN_TYPE)
-        })
+    option
+        .record_ordinal()
+        .and_then(type_at)
+        .is_none_or(|type_id| type_id == crate::pmdc::type_id_string(crate::feature::BOOLEAN_TYPE))
 }
 
 fn fillet_continuity_type_error<'a>(

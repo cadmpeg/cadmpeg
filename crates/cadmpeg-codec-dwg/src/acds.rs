@@ -3,6 +3,8 @@
 //! `AutoCAD` R2013+ (`AC1027`, `AC1032`) drawings to store ACIS/ASM body streams
 //! and auxiliary per-handle records such as PNG thumbnails.
 
+#![cfg_attr(not(test), deny(clippy::arithmetic_side_effects))]
+
 use std::collections::{BTreeMap, HashMap};
 use std::ops::Range;
 
@@ -480,11 +482,13 @@ fn parse_schemas(
         if let Some(range) = segment_body_range(raw, schdat) {
             if let Some(body) = raw.get(range) {
                 if let Some(pos) = memchr::memmem::rfind(body, b"sss") {
-                    if let Some(tail) = body.get(pos + 3..) {
+                    if let Some(tail) = pos.checked_add(3).and_then(|s| body.get(s..)) {
                         let mut v = View::over_retained(tail);
                         if let Some(count_u32) = v.u32_le() {
                             let count = index_from_u32(count_u32).min(MAX_ACDS_SCHEMA_STRINGS);
-                            let mut p = pos + 7;
+                            let Some(mut p) = pos.checked_add(7) else {
+                                continue;
+                            };
                             for _ in 0..count {
                                 let Some(rest) = body.get(p..) else {
                                     break;
@@ -960,13 +964,19 @@ fn parse_datidx_records(
                 state.thumbnail_count = state.thumbnail_count.checked_add(1).ok_or_else(|| {
                     CodecError::Malformed("AcDs thumbnail count overflow".to_owned())
                 })?;
-                *state
+                let count = state
                     .other_records
                     .entry("AcDb_Thumbnail_Schema".to_owned())
-                    .or_insert(0) += 1;
+                    .or_insert(0);
+                *count = count.checked_add(1).ok_or_else(|| {
+                    CodecError::Malformed("AcDs thumbnail record count overflow".to_owned())
+                })?;
             }
             AcdsRecordKind::Other(label) => {
-                *state.other_records.entry(label.clone()).or_insert(0) += 1;
+                let count = state.other_records.entry(label.clone()).or_insert(0);
+                *count = count.checked_add(1).ok_or_else(|| {
+                    CodecError::Malformed("AcDs record count overflow".to_owned())
+                })?;
             }
         }
         state.records.push(AcdsRecord {
@@ -987,7 +997,10 @@ fn assemble_blob(
     let raw = input.raw;
     let segments = input.segments;
     let work = input.work;
-    let Some(hdr_slice) = raw.get(ref_pos..ref_pos.checked_add(20).unwrap_or(raw.len())) else {
+    let Some(hdr_slice) = ref_pos
+        .checked_add(20)
+        .and_then(|end| raw.get(ref_pos..end))
+    else {
         losses.push(DwgLossCode::AcisStorageMalformed.note(format!(
             "AcDb:AcDsPrototype_1b blob reference {entry_i} header is truncated"
         )));

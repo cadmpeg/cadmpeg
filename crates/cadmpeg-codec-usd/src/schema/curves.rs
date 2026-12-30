@@ -8,6 +8,8 @@
 //! unrolled into an open curve that repeats its first points; a pinned curve
 //! carries its phantom points.
 
+#![cfg_attr(not(test), deny(clippy::arithmetic_side_effects))]
+
 use cadmpeg_ir::geometry::nurbs::index_knots;
 use cadmpeg_ir::unknown::part::Cause;
 
@@ -85,7 +87,7 @@ fn bezier_knots(segments: usize, degree: usize) -> Vec<f64> {
     for segment in 0..=segments {
         let value = cadmpeg_core::convert::f64_from_index(segment).unwrap_or(f64::NAN);
         let multiplicity = if segment == 0 || segment == segments {
-            degree + 1
+            degree.checked_add(1).unwrap_or(degree)
         } else {
             degree
         };
@@ -164,10 +166,13 @@ fn basis_curve(
     match basis {
         Basis::Bezier => {
             let count = points.len();
-            if count < 4 || !(count - 1).is_multiple_of(3) {
+            let Some(spans) = count.checked_sub(1) else {
+                return Err(Refusal::Broken);
+            };
+            if count < 4 || !spans.is_multiple_of(3) {
                 return Err(Refusal::Broken);
             }
-            let knots = bezier_knots((count - 1) / 3, 3);
+            let knots = bezier_knots(spans / 3, 3);
             Ok(CurveData {
                 degree: 3,
                 knots,
@@ -180,7 +185,8 @@ fn basis_curve(
             if points.len() < 4 {
                 return Err(Refusal::Broken);
             }
-            let knots = uniform_knots(points.len() + 4);
+            let knot_len = points.len().checked_add(4).ok_or(Refusal::Broken)?;
+            let knots = uniform_knots(knot_len);
             Ok(CurveData {
                 degree: 3,
                 knots,
@@ -200,7 +206,7 @@ fn basis_curve(
                 out.push(sub(p2, scale(sub(p3, p1), 1.0 / 6.0)));
                 out.push(p2);
             }
-            let segments = points.len() - 3;
+            let segments = points.len().checked_sub(3).ok_or(Refusal::Broken)?;
             Ok(CurveData {
                 degree: 3,
                 knots: bezier_knots(segments, 3),
@@ -273,8 +279,16 @@ pub(crate) fn basis_curves(prim: &Prim<'_>, issues: &mut Issues) -> Result<Batch
     for slice in slices {
         match slice.map(|points| basis_curve(points, cubic, wrap)) {
             Some(Ok(curve)) => out.curves.push(curve),
-            Some(Err(Refusal::Unread)) => out.unread += 1,
-            None | Some(Err(Refusal::Broken)) => out.broken += 1,
+            Some(Err(Refusal::Unread)) => {
+                if let Some(next) = out.unread.checked_add(1) {
+                    out.unread = next;
+                }
+            }
+            None | Some(Err(Refusal::Broken)) => {
+                if let Some(next) = out.broken.checked_add(1) {
+                    out.broken = next;
+                }
+            }
         }
     }
     Ok(out)
@@ -315,14 +329,17 @@ pub(crate) fn nurbs_curves(prim: &Prim<'_>, issues: &mut Issues) -> Result<Batch
                 .as_ref()
                 .and_then(|weights| weights.get(points_of_curve))
                 .map(<[f64]>::to_vec);
-            let domain = [*curve_knots.get(order - 1)?, *curve_knots.get(count)?];
+            let degree_usize = order.checked_sub(1)?;
+            let domain = [*curve_knots.get(degree_usize)?, *curve_knots.get(count)?];
+            let range_start = curve.checked_mul(2)?;
+            let range_end = range_start.checked_add(2)?;
             let range = ranges
                 .as_ref()
-                .and_then(|ranges| ranges.get(2 * curve..2 * curve + 2))
+                .and_then(|ranges| ranges.get(range_start..range_end))
                 .map(|range| [range[0], range[1]])
                 .filter(|range| *range != domain);
             Some(CurveData {
-                degree: u32::try_from(order - 1).ok()?,
+                degree: u32::try_from(degree_usize).ok()?,
                 knots: curve_knots,
                 points: slice.to_vec(),
                 weights: curve_weights,
@@ -331,7 +348,11 @@ pub(crate) fn nurbs_curves(prim: &Prim<'_>, issues: &mut Issues) -> Result<Batch
         });
         match parsed {
             Some(curve) => out.curves.push(curve),
-            None => out.broken += 1,
+            None => {
+                if let Some(next) = out.broken.checked_add(1) {
+                    out.broken = next;
+                }
+            }
         }
     }
     Ok(out)

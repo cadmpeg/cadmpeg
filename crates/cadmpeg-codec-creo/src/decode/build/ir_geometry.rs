@@ -38,6 +38,7 @@ use super::super::surfaces::fillet::transfer_fillet_surfaces;
 use super::super::surfaces::positional::{
     transfer_paired_envelope_spheres, transfer_positional_line_extrusion_planes,
     transfer_positional_ruled_arc_z_surfaces, transfer_positional_tori,
+    transfer_tabulated_cylinder_dum_array_prototypes,
     transfer_tabulated_cylinder_spline_extrusions,
 };
 use super::super::surfaces::prototypes::{
@@ -147,7 +148,15 @@ pub(super) fn transfer_and_record_scanned_geometry(
         annotations,
         transfer_losses,
         source_carriers,
-    )?;
+    )?
+        + transfer_tabulated_cylinder_dum_array_prototypes(
+            ctx,
+            scan,
+            ir,
+            annotations,
+            transfer_losses,
+            source_carriers,
+        )?;
     let _fillet_surface_count =
         transfer_fillet_surfaces(ctx, scan, ir, annotations, source_carriers)?;
     transfer_fc05_cap_cylinders(ctx, scan, ir, annotations, transfer_losses, source_carriers)?;

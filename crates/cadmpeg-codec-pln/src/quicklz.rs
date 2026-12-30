@@ -1,10 +1,11 @@
 // SPDX-License-Identifier: Apache-2.0
 //! Bounded pure-Rust `QuickLZ` 1.5.0 level-1 decompressor for `ROF FDB ` streams.
 
+#![cfg_attr(not(test), deny(clippy::arithmetic_side_effects))]
+
 use cadmpeg_core::decode::{index_from_u32, u64_from_index, DecodeContext, ExpandSpec, View};
 use cadmpeg_core::CodecError;
 
-const HASH_VALUES: usize = 4096;
 const MIN_END_LITERALS: usize = 11;
 
 /// Failure returned by [`decompress_level1`].
@@ -100,12 +101,14 @@ pub(crate) fn parse_header(src: &[u8]) -> Result<QlzHeader, QlzError> {
 }
 
 #[inline]
-fn hash_triplet(dst: &[u8], pos: usize) -> usize {
-    let b0 = u32::from(dst[pos]);
-    let b1 = u32::from(dst[pos + 1]);
-    let b2 = u32::from(dst[pos + 2]);
+fn hash_triplet(dst: &[u8], pos: usize) -> Option<usize> {
+    let end = pos.checked_add(3)?;
+    let tri: [u8; 3] = dst.get(pos..end)?.try_into().ok()?;
+    let b0 = u32::from(tri[0]);
+    let b1 = u32::from(tri[1]);
+    let b2 = u32::from(tri[2]);
     let v = b0 | (b1 << 8) | (b2 << 16);
-    index_from_u32(((v >> 12) ^ v) & 0x0FFF)
+    Some(index_from_u32(((v >> 12) ^ v) & 0x0FFF))
 }
 
 /// Decompresses a single `QuickLZ` 1.5.0 level-1 frame under `ctx` expansion
@@ -141,8 +144,12 @@ pub(crate) fn decompress_level1(
     let dst = if hdr.compressed {
         decode_compressed_body(ctx, frame, hdr.header_len, hdr.decompressed_size)?
     } else {
+        let body_end = hdr
+            .header_len
+            .checked_add(hdr.decompressed_size)
+            .ok_or(QlzError::Truncated)?;
         let body = frame
-            .get(hdr.header_len..hdr.header_len + hdr.decompressed_size)
+            .get(hdr.header_len..body_end)
             .ok_or(QlzError::Truncated)?;
         body.to_vec()
     };
@@ -174,24 +181,43 @@ fn decode_compressed_body(
     loop {
         if cword_val == 1 {
             cword_val = View::u32_le_at(frame, sp).ok_or(QlzError::Truncated)?;
-            sp += 4;
+            sp = sp.checked_add(4).ok_or(QlzError::Truncated)?;
         }
         if (cword_val & 1) != 0 {
             cword_val >>= 1;
-            let mut fetch: u32 = 0;
-            for k in 0..4 {
-                if let Some(&b) = frame.get(sp + k) {
-                    fetch |= u32::from(b) << (k * 8);
+            let mut fetch_bytes = [0_u8; 4];
+            if let Some(tail) = frame.get(sp..) {
+                let copy_len = tail.len().min(4);
+                if let (Some(dst_slice), Some(src_slice)) =
+                    (fetch_bytes.get_mut(..copy_len), tail.get(..copy_len))
+                {
+                    dst_slice.copy_from_slice(src_slice);
                 }
             }
-            let hash_idx = index_from_u32((fetch >> 4) & 0x0FFF) % HASH_VALUES;
-            let src_pos = ht[hash_idx];
+            let fetch = View::u32_le_at(&fetch_bytes, 0).ok_or(QlzError::Truncated)?;
+            // Masked to 12 bits (0..4096), matching the 4096-entry hash table.
+            let hash_idx = index_from_u32((fetch >> 4) & 0x0FFF);
+            let src_pos = ht.get(hash_idx).copied().ok_or(QlzError::InvalidMatch {
+                offset: 0,
+                length: 0,
+                out_pos: dp,
+                out_len: dsize,
+            })?;
             let match_len = if (fetch & 0x0F) != 0 {
-                sp += 2;
-                index_from_u32((fetch & 0x0F) + 2)
+                sp = sp.checked_add(2).ok_or(QlzError::Truncated)?;
+                let len_u32 = (fetch & 0x0F)
+                    .checked_add(2)
+                    .ok_or(QlzError::InvalidMatch {
+                        offset: src_pos,
+                        length: 0,
+                        out_pos: dp,
+                        out_len: dsize,
+                    })?;
+                index_from_u32(len_u32)
             } else {
-                let len_byte = *frame.get(sp + 2).ok_or(QlzError::Truncated)?;
-                sp += 3;
+                let len_off = sp.checked_add(2).ok_or(QlzError::Truncated)?;
+                let len_byte = *frame.get(len_off).ok_or(QlzError::Truncated)?;
+                sp = sp.checked_add(3).ok_or(QlzError::Truncated)?;
                 usize::from(len_byte)
             };
             let match_end = dp.checked_add(match_len).ok_or(QlzError::InvalidMatch {
@@ -209,43 +235,82 @@ fn decode_compressed_body(
                 });
             }
             for i in 0..match_len {
-                dst[dp + i] = dst[src_pos + i];
+                let src_i = src_pos.checked_add(i).ok_or(QlzError::InvalidMatch {
+                    offset: src_pos,
+                    length: match_len,
+                    out_pos: dp,
+                    out_len: dsize,
+                })?;
+                let dst_i = dp.checked_add(i).ok_or(QlzError::InvalidMatch {
+                    offset: src_pos,
+                    length: match_len,
+                    out_pos: dp,
+                    out_len: dsize,
+                })?;
+                let byte = *dst.get(src_i).ok_or(QlzError::InvalidMatch {
+                    offset: src_pos,
+                    length: match_len,
+                    out_pos: dp,
+                    out_len: dsize,
+                })?;
+                let slot = dst.get_mut(dst_i).ok_or(QlzError::InvalidMatch {
+                    offset: src_pos,
+                    length: match_len,
+                    out_pos: dp,
+                    out_len: dsize,
+                })?;
+                *slot = byte;
             }
             loop {
                 let next = match last_hashed {
                     None => 0,
-                    Some(prev) => prev + 1,
+                    Some(prev) => {
+                        let Some(n) = prev.checked_add(1) else {
+                            break;
+                        };
+                        n
+                    }
                 };
                 if next > dp {
                     break;
                 }
-                if next + 2 < dsize {
-                    ht[hash_triplet(&dst, next)] = next;
+                if let Some(next_hash_idx) = hash_triplet(&dst, next) {
+                    if let Some(slot) = ht.get_mut(next_hash_idx) {
+                        *slot = next;
+                    }
                 }
                 last_hashed = Some(next);
             }
             dp = match_end;
-            last_hashed = Some(dp - 1);
+            last_hashed = dp.checked_sub(1);
             if dp >= dsize {
                 break;
             }
         } else if last_matchstart.is_some_and(|limit| dp <= limit) {
             cword_val >>= 1;
             let b = *frame.get(sp).ok_or(QlzError::Truncated)?;
-            dst[dp] = b;
-            dp += 1;
-            sp += 1;
+            let slot = dst.get_mut(dp).ok_or(QlzError::Truncated)?;
+            *slot = b;
+            dp = dp.checked_add(1).ok_or(QlzError::Truncated)?;
+            sp = sp.checked_add(1).ok_or(QlzError::Truncated)?;
             if let Some(limit) = dp.checked_sub(3) {
                 loop {
                     let next = match last_hashed {
                         None => 0,
-                        Some(prev) => prev + 1,
+                        Some(prev) => {
+                            let Some(n) = prev.checked_add(1) else {
+                                break;
+                            };
+                            n
+                        }
                     };
                     if next > limit {
                         break;
                     }
-                    if next + 2 < dsize {
-                        ht[hash_triplet(&dst, next)] = next;
+                    if let Some(next_hash_idx) = hash_triplet(&dst, next) {
+                        if let Some(slot) = ht.get_mut(next_hash_idx) {
+                            *slot = next;
+                        }
                     }
                     last_hashed = Some(next);
                 }
@@ -256,16 +321,18 @@ fn decode_compressed_body(
         } else {
             while dp < dsize {
                 if cword_val == 1 {
-                    if sp + 4 > frame.len() {
+                    let next_sp = sp.checked_add(4).ok_or(QlzError::Truncated)?;
+                    if next_sp > frame.len() {
                         return Err(QlzError::Truncated);
                     }
-                    sp += 4;
+                    sp = next_sp;
                     cword_val = 0x8000_0000;
                 }
                 let b = *frame.get(sp).ok_or(QlzError::Truncated)?;
-                dst[dp] = b;
-                dp += 1;
-                sp += 1;
+                let slot = dst.get_mut(dp).ok_or(QlzError::Truncated)?;
+                *slot = b;
+                dp = dp.checked_add(1).ok_or(QlzError::Truncated)?;
+                sp = sp.checked_add(1).ok_or(QlzError::Truncated)?;
                 cword_val >>= 1;
             }
             break;
@@ -355,6 +422,28 @@ mod tests {
         with_ctx(|ctx| {
             let out = decompress_level1(ctx, &frame, 1024).unwrap();
             assert_eq!(out, vec![b'A'; 13]);
+        });
+    }
+
+    #[test]
+    fn rejects_truncated_uncompressed_and_short_tail_match_frames() {
+        let short_uncompressed = [0x44, 5, 10, 0, 0];
+        let zero_len_match = [0x45, 10, 12, 0x01, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00];
+        let truncated_match = [0x45, 9, 12, 0x01, 0x00, 0x00, 0x00, 0x00, 0x00];
+
+        with_ctx(|ctx| {
+            assert!(matches!(
+                decompress_level1(ctx, &short_uncompressed, 1024),
+                Err(QlzError::Truncated)
+            ));
+            assert!(matches!(
+                decompress_level1(ctx, &zero_len_match, 1024),
+                Err(QlzError::InvalidMatch { length: 0, .. })
+            ));
+            assert!(matches!(
+                decompress_level1(ctx, &truncated_match, 1024),
+                Err(QlzError::Truncated)
+            ));
         });
     }
 }

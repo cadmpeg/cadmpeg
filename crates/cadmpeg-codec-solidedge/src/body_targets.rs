@@ -1,6 +1,8 @@
 // SPDX-License-Identifier: Apache-2.0
 //! Targets proved from body entries, body records and ordered feature effects.
 
+#![cfg_attr(not(test), deny(clippy::arithmetic_side_effects))]
+
 use cadmpeg_core::body_count::{single_body_before, BodyEffect};
 use cadmpeg_ir::design::feature::FeatureOperation;
 use cadmpeg_ir::design::names::{NativeName, NativeNameValue};
@@ -57,7 +59,11 @@ pub(crate) fn project(
                 ).with_entity(feature_id(entry.object).to_string()));
             } else {
                 *targets = Some(Targets::All);
-                assumed += usize::from(recorded);
+                if recorded {
+                    if let Some(next) = assumed.checked_add(1) {
+                        assumed = next;
+                    }
+                }
             }
         }
     }
@@ -111,10 +117,12 @@ fn targets_of(operation: &mut FeatureOperation) -> Option<&mut Option<Targets>> 
 fn holds_one_body(listed: &[Listed], record: &DesignBody) -> bool {
     effects_after_first(listed).is_some_and(|(first, effects)| {
         Some(listed[first].object) == record.creator
-            && effects
-                .iter()
-                .skip(first + 1)
-                .all(|effect| *effect != BodyEffect::Unknown)
+            && first.checked_add(1).is_some_and(|start| {
+                effects
+                    .iter()
+                    .skip(start)
+                    .all(|effect| *effect != BodyEffect::Unknown)
+            })
     })
 }
 
@@ -154,8 +162,10 @@ pub(crate) fn copy_is_unchanged(
             || listed
                 .iter()
                 .any(|entry| entry.object == *object && entry.suppressed == Some(true))
-    }) && listed.iter().skip(index + 1).all(|entry| {
-        effect(entry) == BodyEffect::None || works_elsewhere(entry, made.body_id, bodies)
+    }) && index.checked_add(1).is_some_and(|start| {
+        listed.iter().skip(start).all(|entry| {
+            effect(entry) == BodyEffect::None || works_elsewhere(entry, made.body_id, bodies)
+        })
     })
 }
 
