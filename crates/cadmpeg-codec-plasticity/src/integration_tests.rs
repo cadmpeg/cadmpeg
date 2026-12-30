@@ -209,6 +209,11 @@ fn a_material_with_a_bad_alpha_keeps_its_colour() {
         decoded.ir().model.appearances[0].base_color,
         cadmpeg_ir::topology::Color::new(0.5, 0.6, 0.7, 1.0)
     );
+    assert!(decoded
+        .report()
+        .losses
+        .iter()
+        .any(|l| PlasticityLossCode::MaterialColorRefused.matches(l)));
 }
 
 #[test]

@@ -1572,6 +1572,7 @@ mod tests {
             .expect("default binding projection");
 
         assert_eq!(projection.unresolved_default, None);
+        assert_eq!(projection.refused_alphas, 1);
         let [appearance] = projection.appearances.as_slice() else {
             panic!("one fallback appearance must be projected");
         };

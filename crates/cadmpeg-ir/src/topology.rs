@@ -1948,6 +1948,23 @@ mod tests {
     }
 
     #[test]
+    fn only_a_wrong_alpha_keeps_the_color_as_opaque() {
+        use super::Color;
+
+        assert_eq!(
+            Color::with_alpha_or_opaque(0.1, 0.2, 0.3, 0.5),
+            Color::new(0.1, 0.2, 0.3, 0.5).map(|color| (color, false))
+        );
+        for alpha in [1.2, -0.1, f64::NAN] {
+            assert_eq!(
+                Color::with_alpha_or_opaque(0.1, 0.2, 0.3, alpha),
+                Color::new(0.1, 0.2, 0.3, 1.0).map(|color| (color, true))
+            );
+        }
+        assert_eq!(Color::with_alpha_or_opaque(1.2, 0.2, 0.3, 0.5), None);
+    }
+
+    #[test]
     fn color_rejects_invalid_components_on_construction_and_wire() {
         for invalid in [-1.0, 1.1, f64::NAN, f64::INFINITY, f64::NEG_INFINITY] {
             for index in 0..4 {
