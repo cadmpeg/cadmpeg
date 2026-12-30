@@ -26,7 +26,10 @@ fn a_mirrored_body_is_that_of_the_feature_that_lists_its_last_identifier() {
                 ("moMirrorSolid_c", "Last", 9),
             ],
         );
-        let native = crate::test_support::native::sldprt_native(&ir);
+        let mut native = crate::test_support::native::sldprt_native(&ir);
+        let mut other = native.feature_input_lanes[0].clone();
+        other.id.push_str("-other");
+        native.feature_input_lanes.push(other);
         let lane = &native.feature_input_lanes[0];
         let name = lane.names.iter().find(|name| name.value == "Last");
         let at = usize::try_from(name.unwrap().offset).unwrap() + 1;
@@ -35,6 +38,9 @@ fn a_mirrored_body_is_that_of_the_feature_that_lists_its_last_identifier() {
         walk_of(&mut exact, &lane.id).entities = vec![(at, Some(body))];
         let lists = lists.into_iter().map(|(name, ids)| (name.to_owned(), ids));
         walk_of(&mut exact, &lane.id).made_bodies = lists.collect();
+        // The lane of another configuration does not answer for this one.
+        let other = &native.feature_input_lanes[1].id;
+        walk_of(&mut exact, other).made_bodies = vec![("Boss".to_owned(), vec![42])];
         let mut objects = objects(&native.feature_histories, &native.feature_input_lanes);
         objects.witnessed.exact_profiles = &exact;
         let (timeline, _, _) = typed_timeline_with(&ir, &native, None, objects);

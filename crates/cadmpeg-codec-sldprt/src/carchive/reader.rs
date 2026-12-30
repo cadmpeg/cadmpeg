@@ -3323,21 +3323,21 @@ impl<'b> Reader<'b> {
         (!empty).then_some(selection)
     }
 
-    /// Keep the number of the contour that the component profile being read takes.
     /// The body of the component that ends here and has no face reference: a u32 count of
     /// identifiers, the identifiers and i32 `-1` follow it.
     fn numbered_body(&self) -> WalkedEntity {
         let read = || {
             let count = usize::try_from(self.pu32(self.p).ok()?).ok()?;
-            let first = self.p + size_of::<u32>();
+            let first = self.p.checked_add(size_of::<u32>())?;
             let end = first.checked_add(count.checked_mul(size_of::<u32>())?)?;
             let closed = count <= BODY_IDENTIFIERS && self.eq(end, &[0xff; 4]);
-            let ids = (0..count).map(|index| self.pu32(first + index * size_of::<u32>()).ok());
-            closed.then(|| ids.collect::<Option<Vec<_>>>())?
+            let ids = (first..end).step_by(size_of::<u32>());
+            closed.then(|| ids.map(|at| self.pu32(at).ok()).collect::<Option<Vec<_>>>())?
         };
         read().map_or(WalkedEntity::Body(None), WalkedEntity::BodyIds)
     }
 
+    /// Keep the number of the contour that the component profile being read takes.
     pub(crate) fn note_contour(&mut self, contour: u32) {
         self.contours.push((self.p, contour));
     }

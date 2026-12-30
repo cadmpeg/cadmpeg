@@ -278,7 +278,7 @@ impl<'a> Reader<'a> {
     /// The body with the identifiers `ids`, as what the feature that lists the last of them makes.
     /// The last identifier is the first one that the body had.
     fn numbered(&self, kind: NameKind, ids: &[u32]) -> Option<Picked> {
-        let maker = self.context.read.body_maker(*ids.last()?)?;
+        let maker = self.context.read.body_maker(self.record, *ids.last()?)?;
         let mut picked = self.made_by(kind, &[0, maker.source_value()?])?;
         picked.native = Some(native(ids));
         Some(picked)
