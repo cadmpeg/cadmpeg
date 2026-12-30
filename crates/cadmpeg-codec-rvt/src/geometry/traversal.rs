@@ -18,6 +18,13 @@ const OST_WALL_REF_PLANES: i64 = -2_000_896;
 /// Target detail level selected when evaluating `GConditionInt(m_param = 3)`.
 const DETAIL_LEVEL_FINE: i64 = 3;
 
+/// `GNode` flags mask for the four-bit visibility/role field (`bits 5..=8`).
+const GINFO_VISIBILITY_MASK: i64 = 0x1e0;
+
+/// `Geometry` `m_GInfo.m_flags` value marking hidden family geometry
+/// (`0x20 | 0x40 | 0x80`).
+const GINFO_GEOM_HIDDEN: i64 = 0xe0;
+
 /// `GInstance.m_forbiddenTarget.m_targets` marker for view-excluded hidden
 /// instances.
 const FORBIDDEN_TARGET_HIDDEN: i64 = 53_246;
@@ -168,6 +175,15 @@ fn is_wall_ref_plane_node(
     resolved == OST_WALL_REF_PLANES
 }
 
+/// Returns `true` when `obj` is a `Geometry` node marked hidden by
+/// `m_GInfo.m_flags & 0x1e0 == 0xe0`.
+fn is_hidden_geometry_node(obj: &GraphObject) -> bool {
+    obj.field("m_GInfo")
+        .and_then(|gi| gi.get("m_flags"))
+        .and_then(FieldValue::as_i64)
+        .is_some_and(|flags| (flags & GINFO_VISIBILITY_MASK) == GINFO_GEOM_HIDDEN)
+}
+
 /// Returns `true` when `obj` is a helper, annotation control, or light-source
 /// placeholder rather than model geometry.
 fn is_helper_class(class_name: &str) -> bool {
@@ -316,7 +332,7 @@ fn walk_node(
             FilterOutcome::SkipDetail => out.skipped_detail_branches += 1,
         },
         "Geometry" => {
-            if is_wall_ref_plane_node(obj, gstyle_categories) {
+            if is_wall_ref_plane_node(obj, gstyle_categories) || is_hidden_geometry_node(obj) {
                 out.skipped_helper_nodes += 1;
                 return;
             }
@@ -413,18 +429,18 @@ fn evaluate_filter(graph: &ObjectGraph, filter_idx: usize, obj: &GraphObject) ->
                 let comp = cond
                     .field("m_comp")
                     .and_then(FieldValue::as_i64)
-                    .unwrap_or(0);
+                    .unwrap_or(-1);
                 if param == 3 {
-                    // Detail level: comp 0 is ==, comp 3 is !=. Keep Fine (3).
-                    if (comp == 0 && value != DETAIL_LEVEL_FINE)
-                        || (comp == 3 && value == DETAIL_LEVEL_FINE)
+                    // Detail level: comp 0 is !=, comp 3 is ==. Keep Fine (3).
+                    if (comp == 3 && value != DETAIL_LEVEL_FINE)
+                        || (comp == 0 && value == DETAIL_LEVEL_FINE)
                     {
                         return FilterOutcome::SkipDetail;
                     }
                 } else if param == 1 {
-                    // View type: skip branches explicitly excluding 3D (value 4)
-                    // or requiring non-3D view types (value 1/2/3 with ==).
-                    if (comp == 0 && value != 4) || (comp == 3 && value == 4) {
+                    // View type: comp 0 is !=, comp 3 is ==. Skip branches
+                    // requiring non-3D view types or excluding 3D (value 4).
+                    if (comp == 3 && value != 4) || (comp == 0 && value == 4) {
                         return FilterOutcome::SkipView;
                     }
                 }

@@ -786,4 +786,41 @@ mod tests {
         let err = parse(Some(&ctx), &raw).expect_err("budget refusal");
         assert!(matches!(err, CodecError::ResourceLimit(_)), "got {err:?}");
     }
+
+    #[test]
+    fn unresolved_modifier_0x14_is_rejected_by_schema_and_reader() {
+        let mut buf = class_header("Mod20", 0, 1);
+        buf.extend_from_slice(&3_u32.to_le_bytes());
+        buf.extend_from_slice(b"m_a");
+        buf.extend_from_slice(&(0x04_u32 | (0x14_u32 << 8)).to_le_bytes());
+        buf.extend_from_slice(&0_u32.to_le_bytes());
+        buf.extend_from_slice(&[0_u8; 8]);
+        let err = parse(None, &buf).unwrap().unwrap_err();
+        assert!(err.0.contains("unsupported schema descriptor"), "got {err}");
+
+        let mut sb = SchemaBuilder::new(true);
+        let tag = sb.add_class("Mod20", 0, &[("m_a", 4, None)]);
+        let valid_raw = sb.finish();
+        let mut schema = parse(None, &valid_raw).unwrap().unwrap();
+        schema.classes[0].fields[0].modifier = 0x14;
+        schema.classes[0].fields[0].array_count = Some(2);
+
+        let mut body = Vec::new();
+        body.extend_from_slice(&tag.to_le_bytes());
+        body.extend_from_slice(&1_i32.to_le_bytes());
+        body.extend_from_slice(&2_i32.to_le_bytes());
+        let read_err = crate::reader::decode_graph(
+            None,
+            &body,
+            &schema,
+            None,
+            &crate::reader::GraphLimits::default(),
+        )
+        .unwrap()
+        .unwrap_err();
+        assert!(
+            read_err.to_string().contains("unsupported field modifier"),
+            "got {read_err}"
+        );
+    }
 }

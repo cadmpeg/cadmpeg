@@ -98,9 +98,50 @@ struct PreparedFace {
     raw_loops: Vec<RawLoop>,
 }
 
+#[derive(Clone, Copy, PartialEq, Eq, Hash)]
+enum EdgeKey {
+    Original(usize),
+    Split(usize, u32),
+}
+
+#[derive(Clone)]
+struct LoopEdgeRef {
+    /// Revit edge object index in `ObjectGraph`.
+    revt_edge_idx: usize,
+    /// Owning-face side (`0` or `1`) on that Revit edge.
+    side: usize,
+    /// For a validated region outer edge, maps onto a parent boundary edge:
+    /// `(parent_edge_idx, forward_on_parent, t_lo, t_hi)`.
+    parent_span: Option<(usize, bool, f64, f64)>,
+}
+
 struct RawLoop {
-    /// Ordered Revit edge indices and owning-face side (`0` or `1`).
-    edges: Vec<(usize, usize)>,
+    edges: Vec<LoopEdgeRef>,
+}
+
+struct LoopSegment {
+    edge_key: EdgeKey,
+    canonical_end0_ft: [f64; 3],
+    canonical_end1_ft: [f64; 3],
+    uv_pts: Vec<[f64; 2]>,
+}
+
+enum FaceGroup {
+    Whole(Box<PreparedFace>),
+    Split {
+        source_face_idx: usize,
+        parent: Box<PreparedFace>,
+        regions: Vec<PreparedFace>,
+        splits: HashMap<usize, Vec<f64>>,
+    },
+}
+
+struct ParentEdgeInfo {
+    revt_edge_idx: usize,
+    p0_ft: [f64; 3],
+    p1_ft: [f64; 3],
+    len_ft: f64,
+    intervals: Vec<(f64, f64)>,
 }
 
 struct WeldedPoint {
@@ -152,41 +193,92 @@ pub(crate) fn emit_geometry_solid(
         return None;
     }
 
-    let mut prepared_faces: Vec<PreparedFace> = Vec::new();
+    let mut face_groups: Vec<FaceGroup> = Vec::new();
     let mut empty_trim_faces_skipped = 0_usize;
+    let mut dropped_boundary = false;
 
     for fp in face_ptrs {
         let Some(ptr) = fp.as_ptr() else {
             continue;
         };
+        if ptr.is_null() {
+            continue;
+        }
         let Some(f_idx) = graph.follow(geom_idx, ptr) else {
+            dropped_boundary = true;
+            losses.push(RvtLossCode::SolidMalformed.note(format!(
+                "element {elem_id}: Geometry face pointer token {} could not be resolved",
+                ptr.token
+            )));
             continue;
         };
         let Some(f_obj) = graph.objects.get(f_idx) else {
+            dropped_boundary = true;
+            losses.push(RvtLossCode::SolidMalformed.note(format!(
+                "element {elem_id}: Geometry face object {f_idx} is missing"
+            )));
             continue;
         };
-        // Split faces store distinct material regions in m_faceRegions.
+        // Split faces store painted material sub-regions in m_faceRegions;
+        // verify they partition the parent face conformally before replacing it.
         let region_indices = collect_face_regions(graph, f_idx, f_obj);
-        let targets: Vec<(usize, Option<usize>)> = if region_indices.is_empty() {
-            vec![(f_idx, None)]
-        } else {
-            region_indices
-                .into_iter()
-                .map(|ridx| (ridx, Some(f_idx)))
-                .collect()
-        };
-        for (target_idx, fallback_parent) in targets {
-            match prepare_face(graph, target_idx, fallback_parent, losses, elem_id) {
-                FacePrep::Ok(pf) => {
-                    prepared_faces.push(*pf);
+        if region_indices.is_empty() {
+            match prepare_face(graph, f_idx, None, losses, elem_id) {
+                FacePrep::Ok(pf) => face_groups.push(FaceGroup::Whole(pf)),
+                FacePrep::EmptyTrim => empty_trim_faces_skipped += 1,
+                FacePrep::Drop => dropped_boundary = true,
+            }
+            continue;
+        }
+        match prepare_face(graph, f_idx, None, losses, elem_id) {
+            FacePrep::Ok(parent_pf) => {
+                let mut region_losses = Vec::new();
+                let mut regions = Vec::with_capacity(region_indices.len());
+                let mut all_ok = true;
+                for &ridx in &region_indices {
+                    match prepare_face(graph, ridx, Some(f_idx), &mut region_losses, elem_id) {
+                        FacePrep::Ok(rpf) => regions.push(*rpf),
+                        FacePrep::EmptyTrim | FacePrep::Drop => {
+                            all_ok = false;
+                            break;
+                        }
+                    }
                 }
-                FacePrep::EmptyTrim => {
-                    empty_trim_faces_skipped += 1;
+                if all_ok {
+                    match validate_and_map_regions(graph, &parent_pf, &region_indices, &mut regions)
+                    {
+                        Ok(splits) => {
+                            face_groups.push(FaceGroup::Split {
+                                source_face_idx: f_idx,
+                                parent: parent_pf,
+                                regions,
+                                splits,
+                            });
+                            continue;
+                        }
+                        Err(reason) => {
+                            losses.push(RvtLossCode::FaceRegionsDropped.note(format!(
+                                "element {elem_id}: face object {f_idx} regions dropped ({reason}); kept whole face"
+                            )));
+                        }
+                    }
+                } else {
+                    losses.push(RvtLossCode::FaceRegionsDropped.note(format!(
+                        "element {elem_id}: face object {f_idx} has incomplete regions; kept whole face"
+                    )));
                 }
-                FacePrep::Drop => {}
+                face_groups.push(FaceGroup::Whole(parent_pf));
+            }
+            FacePrep::EmptyTrim => {
+                empty_trim_faces_skipped += 1;
+            }
+            FacePrep::Drop => {
+                dropped_boundary = true;
             }
         }
     }
+
+    let (prepared_faces, face_segments) = resolve_face_groups(graph, face_groups, elem_id, losses);
 
     if prepared_faces.is_empty() {
         losses.push(RvtLossCode::SolidMalformed.note(format!(
@@ -200,7 +292,7 @@ pub(crate) fn emit_geometry_solid(
 
     let mut vertices: Vec<WeldedPoint> = Vec::new();
     let mut vertex_grid: HashMap<(i64, i64, i64), Vec<usize>> = HashMap::new();
-    let mut revt_edge_map: HashMap<usize, usize> = HashMap::new();
+    let mut revt_edge_map: HashMap<EdgeKey, usize> = HashMap::new();
     let mut edges: Vec<BuiltEdge> = Vec::new();
     let mut draft_coedges: Vec<DraftCoedge> = Vec::new();
     let mut draft_loops: Vec<Loop> = Vec::new();
@@ -230,10 +322,19 @@ pub(crate) fn emit_geometry_solid(
         let f_id = &face_ids[p_idx];
         let f_ord = face_ordinals[p_idx];
         let mut loop_ord = 0_u32;
-        for raw_loop in &pf.raw_loops {
-            let chained = match chain_loop_edges(graph, pf, raw_loop) {
+        let mut dropped_loop_on_face = false;
+        for loop_segs in &face_segments[p_idx] {
+            let chained = match chain_loop_segments(loop_segs) {
                 Some(c) if !c.is_empty() => c,
-                _ => continue,
+                _ => {
+                    dropped_boundary = true;
+                    dropped_loop_on_face = true;
+                    losses.push(RvtLossCode::SolidMalformed.note(format!(
+                        "element {elem_id}: face {} loop could not be chained",
+                        face_ids[p_idx]
+                    )));
+                    continue;
+                }
             };
             let loop_id = ids::loop_id(doc, elem_id, f_ord, loop_ord);
             let mut loop_coedges: Vec<CoedgeId> = Vec::with_capacity(chained.len());
@@ -241,7 +342,7 @@ pub(crate) fn emit_geometry_solid(
             let mut poly_uv: Vec<[f64; 2]> = Vec::new();
             for (ce_ord_usize, item) in chained.iter().enumerate() {
                 let ce_ord = u32::try_from(ce_ord_usize).unwrap_or(0);
-                let e_slot = *revt_edge_map.entry(item.revt_edge_idx).or_insert_with(|| {
+                let e_slot = *revt_edge_map.entry(item.edge_key).or_insert_with(|| {
                     let slot = edges.len();
                     let p0_mm = space::xyz_ft_to_mm(item.canonical_end0_ft);
                     let p1_mm = space::xyz_ft_to_mm(item.canonical_end1_ft);
@@ -354,6 +455,12 @@ pub(crate) fn emit_geometry_solid(
                 loop_ord += 1;
             }
         }
+        if dropped_loop_on_face && face_loop_ids[p_idx].is_empty() {
+            losses.push(RvtLossCode::SolidMalformed.note(format!(
+                "element {elem_id}: face {} dropped because no loops could be chained",
+                face_ids[p_idx]
+            )));
+        }
     }
 
     // Keep only faces that kept at least one valid loop.
@@ -365,7 +472,7 @@ pub(crate) fn emit_geometry_solid(
             laminar_edge_count += 1;
         }
     }
-    let body_kind = if laminar_edge_count == 0 && !edges.is_empty() {
+    let body_kind = if laminar_edge_count == 0 && !edges.is_empty() && !dropped_boundary {
         BodyKind::Solid
     } else {
         BodyKind::Sheet
@@ -377,11 +484,11 @@ pub(crate) fn emit_geometry_solid(
         let mut vol = 0.0_f64;
         for (p_idx, pf) in prepared_faces.iter().enumerate() {
             let face_flip = (pf.face_flags & 2) != 0;
-            let sn = pf.raw_loops.first().and_then(|l| {
-                let &(ei, side) = l.edges.first()?;
-                let (uv0, _) = read_edge_uv_endpoints(graph, ei, side)?;
-                pf.revt_surf.eval_normal(uv0, face_flip)
-            });
+            let sn = face_segments[p_idx]
+                .first()
+                .and_then(|l| l.first())
+                .and_then(|seg| seg.uv_pts.first().copied())
+                .and_then(|uv0| pf.revt_surf.eval_normal(uv0, face_flip));
             for poly in &face_polys_mm[p_idx] {
                 if poly.len() < 3 {
                     continue;
@@ -749,6 +856,694 @@ enum FacePrep {
     Drop,
 }
 
+fn validate_and_map_regions(
+    graph: &ObjectGraph,
+    parent: &PreparedFace,
+    region_indices: &[usize],
+    regions: &mut [PreparedFace],
+) -> Result<HashMap<usize, Vec<f64>>, &'static str> {
+    if regions.is_empty() || parent.raw_loops.is_empty() {
+        return Err("missing parent loops or regions");
+    }
+    let min_edge_ft = MIN_STRAIGHT_EDGE_MM / FEET_TO_MM;
+    let mut parent_edges: Vec<ParentEdgeInfo> = Vec::new();
+    for raw_loop in &parent.raw_loops {
+        for er in &raw_loop.edges {
+            let uv_pts = read_edge_uv_polyline(graph, er.revt_edge_idx, er.side)
+                .ok_or("parent edge missing UV polyline")?;
+            if uv_pts.len() != 2 {
+                return Err("parent boundary edge is curved");
+            }
+            let p0_ft = parent
+                .revt_surf
+                .eval_ft(uv_pts[0])
+                .ok_or("parent edge start evaluation failed")?;
+            let p1_ft = parent
+                .revt_surf
+                .eval_ft(uv_pts[1])
+                .ok_or("parent edge end evaluation failed")?;
+            let len_ft = dist3(p0_ft, p1_ft);
+            if !len_ft.is_finite() || len_ft <= min_edge_ft {
+                return Err("degenerate parent boundary edge");
+            }
+            parent_edges.push(ParentEdgeInfo {
+                revt_edge_idx: er.revt_edge_idx,
+                p0_ft,
+                p1_ft,
+                len_ft,
+                intervals: Vec::new(),
+            });
+        }
+    }
+    if parent_edges.is_empty() {
+        return Err("parent has no boundary edges");
+    }
+
+    let region_set: HashSet<usize> = region_indices.iter().copied().collect();
+    let mut internal_counts: HashMap<usize, usize> = HashMap::new();
+    let mut splits: HashMap<usize, Vec<f64>> = HashMap::new();
+
+    for rpf in regions.iter_mut() {
+        for raw_loop in &mut rpf.raw_loops {
+            for er in &mut raw_loop.edges {
+                let e_obj = graph
+                    .objects
+                    .get(er.revt_edge_idx)
+                    .ok_or("missing region edge object")?;
+                let pf_arr = e_obj
+                    .field("m_pFace")
+                    .and_then(FieldValue::as_array)
+                    .ok_or("region edge missing m_pFace")?;
+                if pf_arr.len() != 2 {
+                    return Err("region edge m_pFace length is not 2");
+                }
+                let f0 = pf_arr[0]
+                    .as_ptr()
+                    .and_then(|p| follow_backref(graph, er.revt_edge_idx, p, is_face_object));
+                let f1 = pf_arr[1]
+                    .as_ptr()
+                    .and_then(|p| follow_backref(graph, er.revt_edge_idx, p, is_face_object));
+                let both_regions = match (f0, f1) {
+                    (Some(a), Some(b)) => {
+                        a != b && region_set.contains(&a) && region_set.contains(&b)
+                    }
+                    _ => false,
+                };
+                if both_regions {
+                    *internal_counts.entry(er.revt_edge_idx).or_insert(0) += 1;
+                    er.parent_span = None;
+                    continue;
+                }
+                let uv_pts = read_edge_uv_polyline(graph, er.revt_edge_idx, er.side)
+                    .ok_or("region outer edge missing UV polyline")?;
+                if uv_pts.len() != 2 {
+                    return Err("region outer edge is curved");
+                }
+                let q0_ft = rpf
+                    .revt_surf
+                    .eval_ft(uv_pts[0])
+                    .ok_or("region edge start evaluation failed")?;
+                let q1_ft = rpf
+                    .revt_surf
+                    .eval_ft(uv_pts[1])
+                    .ok_or("region edge end evaluation failed")?;
+
+                let mut matched: Option<(usize, f64, f64)> = None;
+                for (pe_idx, pe) in parent_edges.iter().enumerate() {
+                    let Some((t0, t1)) =
+                        match_subsegment(q0_ft, q1_ft, pe.p0_ft, pe.p1_ft, pe.len_ft)
+                    else {
+                        continue;
+                    };
+                    if matched.is_some() {
+                        return Err("region outer edge matches multiple parent edges");
+                    }
+                    matched = Some((pe_idx, t0, t1));
+                }
+                let Some((pe_idx, t0, t1)) = matched else {
+                    return Err("region outer edge lies outside parent boundary");
+                };
+                let pe = &mut parent_edges[pe_idx];
+                let tol_t = (REVIT_VERTEX_TOL_FT / pe.len_ft).min(0.25);
+                let t_lo = t0.min(t1).clamp(0.0, 1.0);
+                let t_hi = t0.max(t1).clamp(0.0, 1.0);
+                let forward = t0 <= t1;
+                pe.intervals.push((t_lo, t_hi));
+                if t_lo > tol_t && t_lo < 1.0 - tol_t {
+                    splits.entry(pe.revt_edge_idx).or_default().push(t_lo);
+                }
+                if t_hi > tol_t && t_hi < 1.0 - tol_t {
+                    splits.entry(pe.revt_edge_idx).or_default().push(t_hi);
+                }
+                er.parent_span = Some((pe.revt_edge_idx, forward, t_lo, t_hi));
+            }
+        }
+    }
+
+    if internal_counts.values().any(|&c| c != 2) {
+        return Err("internal region seam edge is not shared by exactly two regions");
+    }
+
+    for pe in &mut parent_edges {
+        let tol_t = (REVIT_VERTEX_TOL_FT / pe.len_ft).min(0.25);
+        if pe.intervals.is_empty() {
+            return Err("parent boundary edge is uncovered");
+        }
+        pe.intervals
+            .sort_by(|a, b| a.0.total_cmp(&b.0).then_with(|| a.1.total_cmp(&b.1)));
+        if pe.intervals[0].0 > tol_t {
+            return Err("gap at start of parent boundary edge");
+        }
+        let mut covered = pe.intervals[0].1;
+        for &(lo, hi) in &pe.intervals[1..] {
+            if (lo - covered).abs() > tol_t {
+                return Err("gap or overlap along parent boundary edge");
+            }
+            covered = hi;
+        }
+        if 1.0 - covered > tol_t {
+            return Err("gap at end of parent boundary edge");
+        }
+    }
+
+    let parent_area = face_net_area_ft2(graph, parent).ok_or("parent area evaluation failed")?;
+    let mut region_area_sum = 0.0_f64;
+    for rpf in regions.iter() {
+        region_area_sum += face_net_area_ft2(graph, rpf).ok_or("region area evaluation failed")?;
+    }
+    let area_tol = (parent_area * 1.0e-3).max(1.0e-5);
+    if (region_area_sum - parent_area).abs() > area_tol {
+        return Err("region areas do not match parent face area");
+    }
+
+    Ok(splits)
+}
+
+fn match_subsegment(
+    q0: [f64; 3],
+    q1: [f64; 3],
+    p0: [f64; 3],
+    p1: [f64; 3],
+    len_ft: f64,
+) -> Option<(f64, f64)> {
+    let dir = sub3(p1, p0);
+    let len_sq = dot3(dir, dir);
+    if len_sq <= 0.0 {
+        return None;
+    }
+    let tol_t = (REVIT_VERTEX_TOL_FT / len_ft).min(0.25);
+    let proj = |q: [f64; 3]| -> Option<f64> {
+        let t = dot3(sub3(q, p0), dir) / len_sq;
+        if !t.is_finite() || t < -tol_t || t > 1.0 + tol_t {
+            return None;
+        }
+        let tc = t.clamp(0.0, 1.0);
+        let on_seg = lerp3(p0, p1, tc);
+        (dist3(q, on_seg) <= REVIT_VERTEX_TOL_FT).then_some(t)
+    };
+    let t0 = proj(q0)?;
+    let t1 = proj(q1)?;
+    ((t1 - t0).abs() > tol_t).then_some((t0, t1))
+}
+
+fn face_net_area_ft2(graph: &ObjectGraph, pf: &PreparedFace) -> Option<f64> {
+    let mut loops: Vec<(f64, f64, Vec<[f64; 2]>)> = Vec::with_capacity(pf.raw_loops.len());
+    for raw_loop in &pf.raw_loops {
+        let mut segs = Vec::with_capacity(raw_loop.edges.len());
+        for er in &raw_loop.edges {
+            let uv_pts = read_edge_uv_polyline(graph, er.revt_edge_idx, er.side)?;
+            if uv_pts.len() < 2 {
+                continue;
+            }
+            let p0 = pf.revt_surf.eval_ft(uv_pts[0])?;
+            let p1 = pf.revt_surf.eval_ft(*uv_pts.last()?)?;
+            segs.push(LoopSegment {
+                edge_key: EdgeKey::Original(er.revt_edge_idx),
+                canonical_end0_ft: p0,
+                canonical_end1_ft: p1,
+                uv_pts,
+            });
+        }
+        let chained = chain_loop_segments(&segs)?;
+        let mut poly_uv = Vec::new();
+        let mut poly3 = Vec::new();
+        for item in &chained {
+            let sample_count = item.uv_pts.len().checked_sub(1)?;
+            if item.reversed {
+                for uv in item.uv_pts.iter().rev().take(sample_count) {
+                    poly_uv.push(*uv);
+                    poly3.push(pf.revt_surf.eval_ft(*uv)?);
+                }
+            } else {
+                for uv in item.uv_pts.iter().take(sample_count) {
+                    poly_uv.push(*uv);
+                    poly3.push(pf.revt_surf.eval_ft(*uv)?);
+                }
+            }
+        }
+        if poly3.len() < 3 {
+            continue;
+        }
+        let uv_area = signed_uv_area(&poly_uv).abs();
+        let area3 = 0.5 * norm3(polygon_normal(&poly3));
+        if !uv_area.is_finite() || !area3.is_finite() {
+            return None;
+        }
+        loops.push((uv_area, area3, poly_uv));
+    }
+    if loops.is_empty() {
+        return None;
+    }
+    let mut net = 0.0_f64;
+    for (i, &(uv_i, area3_i, ref poly_i)) in loops.iter().enumerate() {
+        let probe = poly_i[0];
+        let mut depth = 0_usize;
+        for (j, &(uv_j, _, ref poly_j)) in loops.iter().enumerate() {
+            if i == j || uv_j <= uv_i {
+                continue;
+            }
+            if point_in_uv_poly(probe, poly_j) {
+                depth += 1;
+            }
+        }
+        if depth.is_multiple_of(2) {
+            net += area3_i;
+        } else {
+            net -= area3_i;
+        }
+    }
+    Some(net.abs())
+}
+
+fn dedup_edge_knots(raw: &[f64], len_ft: f64) -> Vec<f64> {
+    let tol_t = (REVIT_VERTEX_TOL_FT / len_ft).min(0.25);
+    let mut interior: Vec<f64> = raw
+        .iter()
+        .copied()
+        .filter(|t| t.is_finite() && *t > tol_t && *t < 1.0 - tol_t)
+        .collect();
+    interior.sort_by(f64::total_cmp);
+    let mut knots = Vec::with_capacity(interior.len() + 2);
+    knots.push(0.0);
+    for t in interior {
+        if let Some(&last) = knots.last() {
+            if t - last <= tol_t {
+                continue;
+            }
+        }
+        knots.push(t);
+    }
+    knots.push(1.0);
+    knots
+}
+
+fn nearest_knot_index(knots: &[f64], t: f64, tol_t: f64) -> Option<usize> {
+    let mut best: Option<(usize, f64)> = None;
+    for (idx, &k) in knots.iter().enumerate() {
+        let d = (k - t).abs();
+        if d <= tol_t && best.as_ref().is_none_or(|(_, bd)| d < *bd) {
+            best = Some((idx, d));
+        }
+    }
+    best.map(|(idx, _)| idx)
+}
+
+fn resolve_face_groups(
+    graph: &ObjectGraph,
+    mut groups: Vec<FaceGroup>,
+    elem_id: u64,
+    losses: &mut Vec<LossNote>,
+) -> (Vec<PreparedFace>, Vec<Vec<Vec<LoopSegment>>>) {
+    // Collect canonical 3D endpoints for every original edge referenced directly
+    // by a whole face or a split group's parent face.
+    let mut orig_edge_ends: HashMap<usize, ([f64; 3], [f64; 3], f64)> = HashMap::new();
+    let record_direct_edges =
+        |pf: &PreparedFace, map: &mut HashMap<usize, ([f64; 3], [f64; 3], f64)>| {
+            for rl in &pf.raw_loops {
+                for er in &rl.edges {
+                    if map.contains_key(&er.revt_edge_idx) {
+                        continue;
+                    }
+                    if let Some(uv_pts) = read_edge_uv_polyline(graph, er.revt_edge_idx, er.side) {
+                        if uv_pts.len() >= 2 {
+                            if let (Some(p0), Some(p1)) = (
+                                pf.revt_surf.eval_ft(uv_pts[0]),
+                                pf.revt_surf.eval_ft(*uv_pts.last().unwrap_or(&uv_pts[0])),
+                            ) {
+                                map.insert(er.revt_edge_idx, (p0, p1, dist3(p0, p1)));
+                            }
+                        }
+                    }
+                }
+            }
+        };
+    for g in &groups {
+        match g {
+            FaceGroup::Whole(pf) => record_direct_edges(pf, &mut orig_edge_ends),
+            FaceGroup::Split { parent, .. } => record_direct_edges(parent, &mut orig_edge_ends),
+        }
+    }
+
+    // Recompute split knots and revert any split group whose induced split
+    // violates straightness/linearity on an incident face or collapses a span.
+    let edge_knots = loop {
+        let mut raw_splits: HashMap<usize, Vec<f64>> = HashMap::new();
+        for g in &groups {
+            if let FaceGroup::Split { splits, .. } = g {
+                for (&e_idx, ts) in splits {
+                    raw_splits
+                        .entry(e_idx)
+                        .or_default()
+                        .extend(ts.iter().copied());
+                }
+            }
+        }
+        let mut knots_by_edge: HashMap<usize, Vec<f64>> = HashMap::new();
+        for (e_idx, ts) in raw_splits {
+            if let Some(&(_, _, len_ft)) = orig_edge_ends.get(&e_idx) {
+                let knots = dedup_edge_knots(&ts, len_ft);
+                if knots.len() > 2 {
+                    knots_by_edge.insert(e_idx, knots);
+                }
+            }
+        }
+        if knots_by_edge.is_empty() {
+            break knots_by_edge;
+        }
+        let mut bad_edges: HashSet<usize> = HashSet::new();
+        for g in &groups {
+            let active_faces: Vec<&PreparedFace> = match g {
+                FaceGroup::Whole(pf) => vec![pf],
+                FaceGroup::Split { regions, .. } => regions.iter().collect(),
+            };
+            for pf in active_faces {
+                for rl in &pf.raw_loops {
+                    for er in &rl.edges {
+                        if let Some((pe_idx, forward, t_lo, t_hi)) = er.parent_span {
+                            let Some(knots) = knots_by_edge.get(&pe_idx) else {
+                                continue;
+                            };
+                            let Some(&(orig_p0, orig_p1, len_ft)) = orig_edge_ends.get(&pe_idx)
+                            else {
+                                bad_edges.insert(pe_idx);
+                                continue;
+                            };
+                            let tol_t = (REVIT_VERTEX_TOL_FT / len_ft).min(0.25);
+                            let (Some(j_lo), Some(j_hi)) = (
+                                nearest_knot_index(knots, t_lo, tol_t),
+                                nearest_knot_index(knots, t_hi, tol_t),
+                            ) else {
+                                bad_edges.insert(pe_idx);
+                                continue;
+                            };
+                            if j_lo >= j_hi {
+                                bad_edges.insert(pe_idx);
+                                continue;
+                            }
+                            let Some(uv_pts) =
+                                read_edge_uv_polyline(graph, er.revt_edge_idx, er.side)
+                            else {
+                                bad_edges.insert(pe_idx);
+                                continue;
+                            };
+                            if uv_pts.len() != 2 {
+                                bad_edges.insert(pe_idx);
+                                continue;
+                            }
+                            let (uv_lo, uv_hi) = if forward {
+                                (uv_pts[0], uv_pts[1])
+                            } else {
+                                (uv_pts[1], uv_pts[0])
+                            };
+                            let span = knots[j_hi] - knots[j_lo];
+                            if span <= 0.0 {
+                                bad_edges.insert(pe_idx);
+                                continue;
+                            }
+                            for &t in &knots[j_lo..=j_hi] {
+                                let u = (t - knots[j_lo]) / span;
+                                let uv = lerp2(uv_lo, uv_hi, u);
+                                let Some(pt) = pf.revt_surf.eval_ft(uv) else {
+                                    bad_edges.insert(pe_idx);
+                                    break;
+                                };
+                                if dist3(pt, lerp3(orig_p0, orig_p1, t)) > REVIT_VERTEX_TOL_FT {
+                                    bad_edges.insert(pe_idx);
+                                    break;
+                                }
+                            }
+                        } else if let Some(knots) = knots_by_edge.get(&er.revt_edge_idx) {
+                            let Some(&(orig_p0, orig_p1, _)) =
+                                orig_edge_ends.get(&er.revt_edge_idx)
+                            else {
+                                bad_edges.insert(er.revt_edge_idx);
+                                continue;
+                            };
+                            let Some(uv_pts) =
+                                read_edge_uv_polyline(graph, er.revt_edge_idx, er.side)
+                            else {
+                                bad_edges.insert(er.revt_edge_idx);
+                                continue;
+                            };
+                            if uv_pts.len() != 2 {
+                                bad_edges.insert(er.revt_edge_idx);
+                                continue;
+                            }
+                            let Some(my0) = pf.revt_surf.eval_ft(uv_pts[0]) else {
+                                bad_edges.insert(er.revt_edge_idx);
+                                continue;
+                            };
+                            if pf.revt_surf.eval_ft(uv_pts[1]).is_none() {
+                                bad_edges.insert(er.revt_edge_idx);
+                                continue;
+                            }
+                            let forward = dist3(my0, orig_p0) <= dist3(my0, orig_p1);
+                            let (uv_a, uv_b) = if forward {
+                                (uv_pts[0], uv_pts[1])
+                            } else {
+                                (uv_pts[1], uv_pts[0])
+                            };
+                            for &t in &knots[1..knots.len() - 1] {
+                                let uv = lerp2(uv_a, uv_b, t);
+                                let Some(pt) = pf.revt_surf.eval_ft(uv) else {
+                                    bad_edges.insert(er.revt_edge_idx);
+                                    break;
+                                };
+                                if dist3(pt, lerp3(orig_p0, orig_p1, t)) > REVIT_VERTEX_TOL_FT {
+                                    bad_edges.insert(er.revt_edge_idx);
+                                    break;
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        }
+        if bad_edges.is_empty() {
+            break knots_by_edge;
+        }
+        let mut reverted_any = false;
+        for g in &mut groups {
+            let should_revert = match g {
+                FaceGroup::Split { splits, .. } => splits.keys().any(|k| bad_edges.contains(k)),
+                FaceGroup::Whole(_) => false,
+            };
+            if should_revert {
+                let old = std::mem::replace(
+                    g,
+                    FaceGroup::Whole(Box::new(PreparedFace {
+                        face_flags: 0,
+                        revt_surf: RevitSurface::Plane {
+                            origin_ft: [0.0; 3],
+                            x_vec: [1.0, 0.0, 0.0],
+                            y_vec: [0.0, 1.0, 0.0],
+                            orient_flag: true,
+                        },
+                        conv_surf: None,
+                        render_style_id: None,
+                        category_id: None,
+                        raw_loops: Vec::new(),
+                    })),
+                );
+                if let FaceGroup::Split {
+                    source_face_idx,
+                    parent,
+                    ..
+                } = old
+                {
+                    losses.push(RvtLossCode::FaceRegionsDropped.note(format!(
+                        "element {elem_id}: face object {source_face_idx} regions dropped (non-linear shared edge split); kept whole face"
+                    )));
+                    *g = FaceGroup::Whole(parent);
+                    reverted_any = true;
+                }
+            }
+        }
+        if !reverted_any {
+            break HashMap::new();
+        }
+    };
+
+    let mut prepared_faces: Vec<PreparedFace> = Vec::new();
+    let mut face_segments: Vec<Vec<Vec<LoopSegment>>> = Vec::new();
+    let expand_face = |pf: &PreparedFace| -> Vec<Vec<LoopSegment>> {
+        let mut loops_out = Vec::with_capacity(pf.raw_loops.len());
+        for rl in &pf.raw_loops {
+            // Establish loop traversal orientation on the unsplit edges so split
+            // sub-edges are emitted in loop order even when Revit stores an
+            // undirected edge reversed relative to this face's loop.
+            type UnsplitEdge = (usize, Vec<[f64; 2]>, [f64; 3], [f64; 3]);
+            let mut unsplit: Vec<UnsplitEdge> = Vec::with_capacity(rl.edges.len());
+            let mut prelim_segs: Vec<LoopSegment> = Vec::with_capacity(rl.edges.len());
+            for (idx, er) in rl.edges.iter().enumerate() {
+                let Some(uv_pts) = read_edge_uv_polyline(graph, er.revt_edge_idx, er.side) else {
+                    continue;
+                };
+                if uv_pts.len() < 2 {
+                    continue;
+                }
+                let (Some(p0_ft), Some(p1_ft)) = (
+                    pf.revt_surf.eval_ft(uv_pts[0]),
+                    pf.revt_surf.eval_ft(*uv_pts.last().unwrap_or(&uv_pts[0])),
+                ) else {
+                    continue;
+                };
+                prelim_segs.push(LoopSegment {
+                    edge_key: EdgeKey::Original(er.revt_edge_idx),
+                    canonical_end0_ft: p0_ft,
+                    canonical_end1_ft: p1_ft,
+                    uv_pts: uv_pts.clone(),
+                });
+                unsplit.push((idx, uv_pts, p0_ft, p1_ft));
+            }
+            let reversed_flags: Vec<bool> = match chain_loop_segments(&prelim_segs) {
+                Some(ch) if ch.len() == unsplit.len() => {
+                    ch.into_iter().map(|c| c.reversed).collect()
+                }
+                _ => vec![false; unsplit.len()],
+            };
+
+            let mut segs = Vec::with_capacity(unsplit.len());
+            for ((idx, uv_pts, p0_ft, p1_ft), loop_rev) in unsplit.into_iter().zip(reversed_flags) {
+                let er = &rl.edges[idx];
+                let loop_start_ft = if loop_rev { p1_ft } else { p0_ft };
+                if let Some((pe_idx, forward, t_lo, t_hi)) = er.parent_span {
+                    if let Some(&(orig_p0, orig_p1, len_ft)) = orig_edge_ends.get(&pe_idx) {
+                        let start_on_pe = if forward {
+                            lerp3(orig_p0, orig_p1, t_lo)
+                        } else {
+                            lerp3(orig_p0, orig_p1, t_hi)
+                        };
+                        let end_on_pe = if forward {
+                            lerp3(orig_p0, orig_p1, t_hi)
+                        } else {
+                            lerp3(orig_p0, orig_p1, t_lo)
+                        };
+                        let emit_asc = if dist3(loop_start_ft, start_on_pe)
+                            <= dist3(loop_start_ft, end_on_pe)
+                        {
+                            forward
+                        } else {
+                            !forward
+                        };
+                        if let Some(knots) = edge_knots.get(&pe_idx) {
+                            let tol_t = (REVIT_VERTEX_TOL_FT / len_ft).min(0.25);
+                            if let (Some(j_lo), Some(j_hi)) = (
+                                nearest_knot_index(knots, t_lo, tol_t),
+                                nearest_knot_index(knots, t_hi, tol_t),
+                            ) {
+                                if j_lo < j_hi {
+                                    let (uv_lo, uv_hi) = if forward {
+                                        (uv_pts[0], uv_pts[1])
+                                    } else {
+                                        (uv_pts[1], uv_pts[0])
+                                    };
+                                    let span = knots[j_hi] - knots[j_lo];
+                                    let iter_range: Vec<usize> = if emit_asc {
+                                        (j_lo..j_hi).collect()
+                                    } else {
+                                        (j_lo..j_hi).rev().collect()
+                                    };
+                                    for j in iter_range {
+                                        let u0 = (knots[j] - knots[j_lo]) / span;
+                                        let u1 = (knots[j + 1] - knots[j_lo]) / span;
+                                        segs.push(LoopSegment {
+                                            edge_key: EdgeKey::Split(
+                                                pe_idx,
+                                                u32::try_from(j).unwrap_or(0),
+                                            ),
+                                            canonical_end0_ft: lerp3(orig_p0, orig_p1, knots[j]),
+                                            canonical_end1_ft: lerp3(
+                                                orig_p0,
+                                                orig_p1,
+                                                knots[j + 1],
+                                            ),
+                                            uv_pts: vec![
+                                                lerp2(uv_lo, uv_hi, u0),
+                                                lerp2(uv_lo, uv_hi, u1),
+                                            ],
+                                        });
+                                    }
+                                    continue;
+                                }
+                            }
+                        }
+                        // Unsplit parent edge: region takes over the original edge directly.
+                        segs.push(LoopSegment {
+                            edge_key: EdgeKey::Original(pe_idx),
+                            canonical_end0_ft: orig_p0,
+                            canonical_end1_ft: orig_p1,
+                            uv_pts: if forward {
+                                vec![uv_pts[0], uv_pts[1]]
+                            } else {
+                                vec![uv_pts[1], uv_pts[0]]
+                            },
+                        });
+                        continue;
+                    }
+                }
+                if let Some(knots) = edge_knots.get(&er.revt_edge_idx) {
+                    if let Some(&(orig_p0, orig_p1, _)) = orig_edge_ends.get(&er.revt_edge_idx) {
+                        let forward = dist3(p0_ft, orig_p0) <= dist3(p0_ft, orig_p1);
+                        let emit_asc =
+                            dist3(loop_start_ft, orig_p0) <= dist3(loop_start_ft, orig_p1);
+                        let (uv_a, uv_b) = if forward {
+                            (uv_pts[0], uv_pts[1])
+                        } else {
+                            (uv_pts[1], uv_pts[0])
+                        };
+                        let k = knots.len() - 1;
+                        let iter_range: Vec<usize> = if emit_asc {
+                            (0..k).collect()
+                        } else {
+                            (0..k).rev().collect()
+                        };
+                        for j in iter_range {
+                            segs.push(LoopSegment {
+                                edge_key: EdgeKey::Split(
+                                    er.revt_edge_idx,
+                                    u32::try_from(j).unwrap_or(0),
+                                ),
+                                canonical_end0_ft: lerp3(orig_p0, orig_p1, knots[j]),
+                                canonical_end1_ft: lerp3(orig_p0, orig_p1, knots[j + 1]),
+                                uv_pts: vec![
+                                    lerp2(uv_a, uv_b, knots[j]),
+                                    lerp2(uv_a, uv_b, knots[j + 1]),
+                                ],
+                            });
+                        }
+                        continue;
+                    }
+                }
+                segs.push(LoopSegment {
+                    edge_key: EdgeKey::Original(er.revt_edge_idx),
+                    canonical_end0_ft: p0_ft,
+                    canonical_end1_ft: p1_ft,
+                    uv_pts,
+                });
+            }
+            loops_out.push(segs);
+        }
+        loops_out
+    };
+
+    for g in groups {
+        match g {
+            FaceGroup::Whole(pf) => {
+                face_segments.push(expand_face(&pf));
+                prepared_faces.push(*pf);
+            }
+            FaceGroup::Split { regions, .. } => {
+                for rpf in regions {
+                    face_segments.push(expand_face(&rpf));
+                    prepared_faces.push(rpf);
+                }
+            }
+        }
+    }
+    (prepared_faces, face_segments)
+}
+
 fn collect_face_regions(graph: &ObjectGraph, f_idx: usize, f_obj: &GraphObject) -> Vec<usize> {
     let Some(arr) = f_obj.field("m_faceRegions").and_then(FieldValue::as_array) else {
         return Vec::new();
@@ -869,10 +1664,17 @@ fn prepare_face(
             break;
         }
         let Some(l_obj) = graph.objects.get(l_idx) else {
+            losses.push(RvtLossCode::FaceBoundaryUnstated.note(format!(
+                "element {elem_id}: face object {f_idx} references missing loop object {l_idx}"
+            )));
             break;
         };
         let edges = walk_loop_edges(graph, f_idx, parent_face_idx, l_idx, l_obj);
-        if !edges.is_empty() {
+        if edges.is_empty() {
+            losses.push(RvtLossCode::FaceBoundaryUnstated.note(format!(
+                "element {elem_id}: face object {f_idx} loop object {l_idx} has no walkable edges"
+            )));
+        } else {
             raw_loops.push(RawLoop { edges });
         }
         cur_loop = l_obj
@@ -882,7 +1684,10 @@ fn prepare_face(
     }
 
     if raw_loops.is_empty() {
-        return FacePrep::EmptyTrim;
+        losses.push(RvtLossCode::FaceBoundaryUnstated.note(format!(
+            "element {elem_id}: face object {f_idx} has m_pFirstLoop but no walkable loops"
+        )));
+        return FacePrep::Drop;
     }
 
     FacePrep::Ok(Box::new(PreparedFace {
@@ -901,7 +1706,7 @@ fn walk_loop_edges(
     parent_face_idx: Option<usize>,
     loop_idx: usize,
     loop_obj: &GraphObject,
-) -> Vec<(usize, usize)> {
+) -> Vec<LoopEdgeRef> {
     let mut out = Vec::new();
     let Some(start_ptr) = loop_obj.field("m_next").and_then(FieldValue::as_ptr) else {
         return out;
@@ -937,7 +1742,11 @@ fn walk_loop_edges(
         } else {
             break;
         };
-        out.push((e_idx, side));
+        out.push(LoopEdgeRef {
+            revt_edge_idx: e_idx,
+            side,
+            parent_span: None,
+        });
         let next_ptr = e_obj
             .field("m_next")
             .and_then(FieldValue::as_array)
@@ -971,70 +1780,66 @@ fn follow_backref(
 }
 
 struct ChainedEdge {
-    revt_edge_idx: usize,
+    edge_key: EdgeKey,
     reversed: bool,
     canonical_end0_ft: [f64; 3],
     canonical_end1_ft: [f64; 3],
     uv_pts: Vec<[f64; 2]>,
 }
 
-type EdgeChainRecord = (usize, Vec<[f64; 2]>, [f64; 3], [f64; 3]);
-
-fn chain_loop_edges(
-    graph: &ObjectGraph,
-    pf: &PreparedFace,
-    raw_loop: &RawLoop,
-) -> Option<Vec<ChainedEdge>> {
-    let mut records: Vec<EdgeChainRecord> = Vec::with_capacity(raw_loop.edges.len());
-    for &(e_idx, side) in &raw_loop.edges {
-        let uv_pts = read_edge_uv_polyline(graph, e_idx, side)?;
-        if uv_pts.len() < 2 {
-            continue;
-        }
-        let p0_ft = pf.revt_surf.eval_ft(uv_pts[0])?;
-        let p1_ft = pf.revt_surf.eval_ft(*uv_pts.last()?)?;
-        records.push((e_idx, uv_pts, p0_ft, p1_ft));
-    }
+fn chain_loop_segments(records: &[LoopSegment]) -> Option<Vec<ChainedEdge>> {
     if records.is_empty() {
         return None;
     }
     if records.len() == 1 {
-        let (e_idx, uv_pts, p0, p1) = records.remove(0);
+        let seg = &records[0];
         return Some(vec![ChainedEdge {
-            revt_edge_idx: e_idx,
+            edge_key: seg.edge_key,
             reversed: false,
-            canonical_end0_ft: p0,
-            canonical_end1_ft: p1,
-            uv_pts,
+            canonical_end0_ft: seg.canonical_end0_ft,
+            canonical_end1_ft: seg.canonical_end1_ft,
+            uv_pts: seg.uv_pts.clone(),
         }]);
     }
     // Try both orientations of the first edge and pick the one closing cleanly.
     let mut best: Option<(f64, Vec<ChainedEdge>)> = None;
     for rev0 in [false, true] {
         let mut chain = Vec::with_capacity(records.len());
-        let (e0, uv0, p0a, p0b) = &records[0];
-        let start = if rev0 { *p0b } else { *p0a };
-        let mut tail = if rev0 { *p0a } else { *p0b };
+        let first = &records[0];
+        let start = if rev0 {
+            first.canonical_end1_ft
+        } else {
+            first.canonical_end0_ft
+        };
+        let mut tail = if rev0 {
+            first.canonical_end0_ft
+        } else {
+            first.canonical_end1_ft
+        };
         chain.push(ChainedEdge {
-            revt_edge_idx: *e0,
+            edge_key: first.edge_key,
             reversed: rev0,
-            canonical_end0_ft: *p0a,
-            canonical_end1_ft: *p0b,
-            uv_pts: uv0.clone(),
+            canonical_end0_ft: first.canonical_end0_ft,
+            canonical_end1_ft: first.canonical_end1_ft,
+            uv_pts: first.uv_pts.clone(),
         });
         let mut worst = 0.0_f64;
-        for (ei, uvs, pa, pb) in &records[1..] {
-            let da = dist3(*pa, tail);
-            let db = dist3(*pb, tail);
+        for seg in &records[1..] {
+            let da = dist3(seg.canonical_end0_ft, tail);
+            let db = dist3(seg.canonical_end1_ft, tail);
             let rev = db < da;
             worst = worst.max(da.min(db));
-            tail = if rev { *pa } else { *pb };
+            tail = if rev {
+                seg.canonical_end0_ft
+            } else {
+                seg.canonical_end1_ft
+            };
             chain.push(ChainedEdge {
-                revt_edge_idx: *ei,
+                edge_key: seg.edge_key,
                 reversed: rev,
-                canonical_end0_ft: *pa,
-                canonical_end1_ft: *pb,
-                uv_pts: uvs.clone(),
+                canonical_end0_ft: seg.canonical_end0_ft,
+                canonical_end1_ft: seg.canonical_end1_ft,
+                uv_pts: seg.uv_pts.clone(),
             });
         }
         worst = worst.max(dist3(tail, start));
@@ -1242,6 +2047,20 @@ fn signed_tet_vol(a: [f64; 3], b: [f64; 3], c: [f64; 3]) -> f64 {
         + a[1] * (b[2] * c[0] - b[0] * c[2])
         + a[2] * (b[0] * c[1] - b[1] * c[0]))
         / 6.0
+}
+
+#[inline]
+fn lerp2(a: [f64; 2], b: [f64; 2], t: f64) -> [f64; 2] {
+    [a[0] + (b[0] - a[0]) * t, a[1] + (b[1] - a[1]) * t]
+}
+
+#[inline]
+fn lerp3(a: [f64; 3], b: [f64; 3], t: f64) -> [f64; 3] {
+    [
+        a[0] + (b[0] - a[0]) * t,
+        a[1] + (b[1] - a[1]) * t,
+        a[2] + (b[2] - a[2]) * t,
+    ]
 }
 
 #[inline]

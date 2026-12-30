@@ -772,7 +772,7 @@ fn filters_wires_openings_and_sharing_rule() {
         vec![
             ("m_param", FieldValue::I64(3)),
             ("m_value", FieldValue::I64(3)),
-            ("m_comp", FieldValue::I64(0)),
+            ("m_comp", FieldValue::I64(3)),
         ],
     ));
     let cp1 = b.fwd_ptr(f_keep, c_dir_3d);

@@ -41,6 +41,7 @@ pub(crate) enum RvtLossCode {
     MeshUnsupported,
     SolidMalformed,
     FaceBoundaryUnstated,
+    FaceRegionsDropped,
     FormUnreadable,
     FormFormulaUnsupported,
     FormRebuildSkipped,
@@ -188,6 +189,10 @@ impl RvtLossCode {
             Self::FaceBoundaryUnstated => (
                 "topology.face-boundary-unstated",
                 LossTaxonomy::SourceTopologyInvalid,
+            ),
+            Self::FaceRegionsDropped => (
+                "geometry.face-regions-dropped",
+                LossTaxonomy::AppearanceReduced,
             ),
             Self::FormUnreadable => (
                 "family.form-unreadable",
@@ -365,6 +370,10 @@ mod tests {
             (
                 RvtLossCode::FaceBoundaryUnstated,
                 "topology.face-boundary-unstated",
+            ),
+            (
+                RvtLossCode::FaceRegionsDropped,
+                "geometry.face-regions-dropped",
             ),
             (RvtLossCode::FormUnreadable, "family.form-unreadable"),
             (

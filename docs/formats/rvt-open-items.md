@@ -178,10 +178,10 @@
 
 **Need.** Save minimal project files with two perspective 3D views using known focal lengths and crop box sizes, then compare `m_boundOffset` and `m_projDist`.
 
-### RV-23. Unconditional vs Coarse-level solid geometry on duct transition families
+### RV-24. Unobserved schema field modifier `0x14`
 
-**Question.** On rectangular duct transition family symbols, when a conditional `GFilter` branch guarded by `GConditionInt(m_param = 3, value = 1)` (Coarse) carries full-height solids while an unconditional sibling `GFilter` branch carries a half-height solid, which branch represents the rendered Fine-level geometry?
+**Question.** Does any Revit release emit field descriptor modifier `0x14` (20) in `Formats/Latest`, and if so, does it carry an `array_count` word or a fixed length implied elsewhere in the schema?
 
-**Known.** Across other element families, unconditional `GFilter` branches hold the Fine-level solid while conditional branches exclude Fine or Medium detail levels, so the decoder keeps `DETAIL_LEVEL_FINE = 3` and retains unconditional branches. On rectangular duct transitions, the Coarse branch holds three solids spanning the full transition height while the unconditional branch holds one half-height solid; IFC export confirms the full-height envelope.
+**Known.** Schema parsing accepts fixed-array modifiers `0x10`–`0x13` (reading a `u32` `array_count` for each) and rejects `0x14` because field descriptors in `Formats/Latest` carry no per-field byte length, so an unknown modifier cannot be skipped without desynchronizing the remaining stream. No file checked uses modifier `0x14`.
 
-**Need.** Save a minimal project file containing one rectangular duct transition at Coarse, Medium, and Fine detail levels, export companion IFCs for each level, and compare the serialized `GFilter` conditions and `ginfo` flags against the exported solids.
+**Need.** Inspect a Revit file whose `Formats/Latest` schema contains a field descriptor with modifier `0x14` and record the exact bytes following the descriptor word.

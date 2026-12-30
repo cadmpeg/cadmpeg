@@ -10,6 +10,8 @@ pub(crate) mod wires;
 
 #[cfg(test)]
 mod tests;
+#[cfg(test)]
+mod visibility_tests;
 
 use std::collections::BTreeMap;
 

@@ -907,7 +907,7 @@ impl Cursor<'_, '_> {
                 };
                 Ok(Ok(FieldValue::Str(Arc::from(utf16le_lossy(raw)))))
             }
-            0x10 | 0x11 | 0x12 | 0x13 | 0x14 | 0x50 | 0x51 | 0x52 | 0x53 | 0x54 => {
+            0x10 | 0x11 | 0x12 | 0x13 | 0x50 | 0x51 | 0x52 | 0x53 | 0x54 => {
                 let count = if modifier < 0x50 {
                     let Some(c) = array_count else {
                         return Ok(Err(ReadError::Malformed(

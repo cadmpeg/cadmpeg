@@ -901,15 +901,23 @@ impl RevitSurface {
                     return Err(drop("ConeSurf", "degenerate half-angle"));
                 }
                 let left_handed = dot3(cross3(*x_vec, *y_vec), *z_vec) < 0.0;
-                let (axis, v_scale, flip_normal) = if left_handed {
-                    (Vector3::new(-z.x, -z.y, -z.z), -ca * FEET_TO_MM, true)
+                let (axis, ref_dir, v_scale, flip_normal) = if left_handed {
+                    // Negate both axis and ref_direction so negative v_cadir
+                    // combined with (-x, -y) matches Revit's (x, y, z) point
+                    // map identically while flipping the surface normal.
+                    (
+                        Vector3::new(-z.x, -z.y, -z.z),
+                        Vector3::new(-x.x, -x.y, -x.z),
+                        -ca * FEET_TO_MM,
+                        true,
+                    )
                 } else {
-                    (z, ca * FEET_TO_MM, false)
+                    (z, x, ca * FEET_TO_MM, false)
                 };
                 let cone = ConeSurface::try_new(
                     space::point_ft_to_mm(*center_ft),
                     axis,
-                    x,
+                    ref_dir,
                     0.0,
                     1.0,
                     *half_angle,

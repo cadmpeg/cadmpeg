@@ -149,7 +149,7 @@ Field descriptor `modifier` codes (byte `1`):
 - `0x00`: scalar or inline class object.
 - `0x01`, `0x02`, `0x04`: owning pointer (`u32` token; if non-zero, followed by `u16` class tag and queued in FIFO order on first occurrence of `token`; token `0xffffffff` is unshared and always queues a fresh object).
 - `0x03`: token-only backreference or external pointer (`u32` token only, no class tag, never queued).
-- `0x10`–`0x13` (and `0x14` without a schema length word): fixed-length array of the base modifier `modifier & 0x0f`, using the schema's `array_count`.
+- `0x10`–`0x13`: fixed-length array of the base modifier `modifier & 0x0f`, using the schema's `array_count` (modifier `0x14` is unresolved; see `RV-24` in `rvt-open-items.md`).
 - `0x50`–`0x54`: `u32`-counted dynamic array of the base modifier `modifier & 0x0f`.
 - `0x60`: length-prefixed UTF-16LE string (`base = 8`).
 
@@ -190,7 +190,8 @@ Channel `103` stores one serialized object graph per element rooted at `GElement
 
 `GFilter` evaluates `m_oConditions`:
 
-- `GConditionInt`: `m_comp == 0` tests equality and `m_comp == 3` tests inequality. `m_param == 3` selects detail level (`1` coarse, `2` medium, `3` fine); `m_param == 1` selects view type.
+- `GConditionInt`: `m_comp == 0` tests inequality (`!=`) and `m_comp == 3` tests equality (`==`). `m_param == 3` selects detail level (`1` coarse, `2` medium, `3` fine); `m_param == 1` selects view type (`4` is 3D); `m_param == 6` and `m_param == 7` occur on view-specific wall, roof, and topography wire branches.
+- `Geometry.m_GInfo.m_flags`: bits `5..=8` (mask `0x1e0`) form a four-bit visibility/role field. On `Geometry` nodes, `0x00` marks visible model geometry, `0x20` marks opening/void/curve-driver geometry, and `0xe0` (`0x20 | 0x40 | 0x80`) marks hidden family geometry excluded from the active type or view (such as optional trims toggled off by visibility parameters). Other node classes (`Face`, `Edge`, `GGroup`, `GLine`, `GInstance`, `GBiFlipControl`) reuse the same mask with distinct role values.
 - `GConditionDir`: `m_comp == 8` with `m_negateDirCondition == true` selects non-plan 3D model geometry; `m_comp` values `0`, `6`, `7`, `8` (unnegated), `10`, and `11` select directional or 2D symbolic branches.
 - `GConditionCut`: `m_comp` values `6` and `7` with `m_negateDirCondition == false` select cut-view copies; negated conditions select uncut 3D solids.
 - `GConditionSelected`: selection-only branch.
@@ -201,7 +202,7 @@ Opening elements (such as `SWallRectOpening`) store void `Geometry` solids in ch
 
 `Geometry` lists `Face` objects in `m_pFaces` and `Edge` objects in `m_pEdges`.
 
-- `Face` carries `m_pSurf`, `m_pFirstLoop`, `m_faceRegions` (split sub-faces with distinct `m_renderStyleId`), `m_renderStyleId` (element id referencing `MaterialElem`, or negative sentinel/built-in id), `m_GInfo`, and face flags (`m_faceFlags` on Revit 2008–2013, `m_faceFlags_v9` on Revit 2014 and later; absent on Revit 2007). Bit `0x2` of the face flags toggles `Surface.m_orientFlag`. Faces with null `m_pFirstLoop` and `m_GInfo.m_flags` bit `0x8000` set are empty-trim placeholders.
+- `Face` carries `m_pSurf`, `m_pFirstLoop`, `m_faceRegions` (painted sub-faces with distinct `m_renderStyleId` whose outer edges carry null second face pointers and lie along the parent face's boundary edges while internal seam edges link sibling regions; adjacent split faces can partition a shared boundary edge at different positions, so conformal takeover splits shared straight edges at the union of knot positions), `m_renderStyleId` (element id referencing `MaterialElem`, or negative sentinel/built-in id), `m_GInfo`, and face flags (`m_faceFlags` on Revit 2008–2013, `m_faceFlags_v9` on Revit 2014 and later; absent on Revit 2007). Bit `0x2` of the face flags toggles `Surface.m_orientFlag`. Faces with null `m_pFirstLoop` and `m_GInfo.m_flags` bit `0x8000` set are empty-trim placeholders.
 - `EdgeLoop` and `EdgeLoopWithChainEnvelopes` chain along `m_nextLoop`, and reference the first loop edge via `m_next`.
 - `Edge` carries no 3D curve pointer; it stores `m_pFace[2]`, `m_next[2]`, `m_prev[2]`, `m_firstAndLastEdgePnts[2]` (`uv[2]`), `m_interiorEdgePnts[]` (`uv[2]`), and `m_flags`. The backreferences `m_pFace`, `m_next`, and `m_prev` on `Edge` and `EdgeLoop` use pointer modifier `0x03` / `0x13` (token-only backreferences with no class tag). The last edge's `m_next[side]` points back to the owning `EdgeLoop`. Edge endpoint order is undirected relative to either face; chaining endpoints end-to-start establishes coedge sense.
 
