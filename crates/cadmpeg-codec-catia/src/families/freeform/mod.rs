@@ -1267,12 +1267,12 @@ pub(crate) fn try_decode_freeform_surfaces(
             shown_wires
                 .as_ref()
                 .map_or(wire_topology_transferred, |shown| {
+                    let wire_positions = standalone_wires
+                        .iter()
+                        .map(|(_, _, position)| *position)
+                        .collect::<BTreeSet<_>>();
                     shown.unread_groups == 0
-                        && shown.curves.iter().all(|shown| {
-                            standalone_wires
-                                .iter()
-                                .any(|(_, _, position)| position == shown)
-                        })
+                        && shown.curves.is_subset(&wire_positions)
                         && (standalone_wires.is_empty() || wire_topology_transferred)
                 });
         let face_graph_missing =
@@ -1678,14 +1678,14 @@ fn attach_standalone_wires(
     admission: &mut FamilyEntityAdmission<'_, '_>,
 ) -> Result<bool, cadmpeg_core::CodecError> {
     let mut plans = Vec::new();
+    let curves = ir
+        .geometry
+        .curves
+        .iter()
+        .map(|curve| (&curve.id, &curve.geometry))
+        .collect::<HashMap<_, _>>();
     for (index, (curve_id, range, pos)) in wires.iter().enumerate() {
-        let Some(geometry) = ir
-            .geometry
-            .curves
-            .iter()
-            .find(|curve| curve.id == *curve_id)
-            .map(|curve| &curve.geometry)
-        else {
+        let Some(&geometry) = curves.get(curve_id) else {
             return Ok(false);
         };
         let Some(start) =
@@ -3166,6 +3166,31 @@ pub(in crate::families) fn append_resolved_consolidated_surface_curves(
             points,
         ));
     }
+    // A block can only attach to an edge with an end near its first locus.
+    let edge_ends = PointGrid::<Point3, 3>::of(
+        crate::families::ENDPOINT_MATCH_TOLERANCE_MM,
+        attachable_edges.iter().flat_map(|(.., ends)| *ends),
+    );
+    let mut surface_indices = ir
+        .geometry
+        .surfaces
+        .iter()
+        .enumerate()
+        .map(|(index, surface)| (surface.id.clone(), index))
+        .collect::<HashMap<_, _>>();
+    let carrier_indices = freeform_surfaces
+        .iter()
+        .enumerate()
+        .rev()
+        .map(|(index, surface)| (surface.pos, index))
+        .collect::<HashMap<_, _>>();
+    let mut coedges_by_edge = HashMap::<_, Vec<_>>::new();
+    for (index, coedge) in ir.geometry.coedges.iter().enumerate() {
+        coedges_by_edge
+            .entry(coedge.edge.clone())
+            .or_default()
+            .push(index);
+    }
     let mut attached_curves = HashSet::new();
     let mut binding_counts = ConsolidatedCurveBindingCounts::default();
     let mut partner_support_blocks = HashSet::new();
@@ -3194,12 +3219,9 @@ pub(in crate::families) fn append_resolved_consolidated_surface_curves(
                 let Some(surface_id) = surface_id else {
                     continue;
                 };
-                let Some(surface_geometry) = ir
-                    .geometry
-                    .surfaces
-                    .iter()
-                    .find(|surface| surface.id == *surface_id)
-                    .map(|surface| &surface.geometry)
+                let Some(surface_geometry) = surface_indices
+                    .get(surface_id)
+                    .map(|&index| &ir.geometry.surfaces[index].geometry)
                 else {
                     continue;
                 };
@@ -3230,11 +3252,7 @@ pub(in crate::families) fn append_resolved_consolidated_surface_curves(
                 },
             ) = binding
             {
-                let Some((carrier_index, _)) = freeform_surfaces
-                    .iter()
-                    .enumerate()
-                    .find(|(_, surface)| surface.pos == *pos)
-                else {
+                let Some(&carrier_index) = carrier_indices.get(pos) else {
                     continue;
                 };
                 let Some(support) = freeform_surface_ids.get(carrier_index) else {
@@ -3267,6 +3285,7 @@ pub(in crate::families) fn append_resolved_consolidated_surface_curves(
                         )?;
                         admission.charge()?;
                         let surface_owner_id = id.clone();
+                        surface_indices.insert(id.clone(), ir.geometry.surfaces.len());
                         ir.geometry.surfaces.push(Surface::new(
                             surface_owner_id,
                             SurfaceGeometry::Solved(SolvedSurfaceGeometry::Unknown {
@@ -3412,6 +3431,7 @@ pub(in crate::families) fn append_resolved_consolidated_surface_curves(
                 )?;
                 admission.charge()?;
                 let surface_owner_id = id.clone();
+                surface_indices.insert(id.clone(), ir.geometry.surfaces.len());
                 ir.geometry.surfaces.push(Surface {
                     source_object,
                     ..Surface::new(surface_owner_id, carrier)
@@ -3443,12 +3463,11 @@ pub(in crate::families) fn append_resolved_consolidated_surface_curves(
         };
         let inferred_partner = if let Some(resolved_side) = resolved_side {
             let partner = usize::from(resolved_side == 0);
-            let resolved_geometry = ir
-                .geometry
-                .surfaces
-                .iter()
-                .find(|surface| Some(&surface.id) == sides[resolved_side].surface.as_ref())
-                .map(|surface| &surface.geometry);
+            let resolved_geometry = sides[resolved_side]
+                .surface
+                .as_ref()
+                .and_then(|id| surface_indices.get(id))
+                .map(|&index| &ir.geometry.surfaces[index].geometry);
             if let (Some(resolved_geometry), Some(resolved_pcurve)) =
                 (resolved_geometry, sides[resolved_side].pcurve.as_ref())
             {
@@ -3503,13 +3522,19 @@ pub(in crate::families) fn append_resolved_consolidated_surface_curves(
             continue;
         }
         let selected_attachment = resolved.endpoint_loci.as_ref().and_then(|loci| {
+            let near = |number: usize| {
+                edge_ends.points()[number].distance(loci[0])
+                    <= crate::families::ENDPOINT_MATCH_TOLERANCE_MM
+            };
             unique_endpoint_pair_match(
                 *loci,
-                attachable_edges
-                    .iter()
-                    .enumerate()
-                    .filter(|(_, (_, _, curve, _, _))| !attached_curves.contains(curve))
-                    .map(|(index, (_, _, _, _, endpoints))| (index, *endpoints)),
+                edge_ends
+                    .nearby(loci[0])
+                    // Each edge has two ends; take an edge with two near ends once.
+                    .filter(|&(number, _)| number % 2 == 0 || !near(number - 1))
+                    .map(|(number, _)| number / 2)
+                    .filter(|&index| !attached_curves.contains(&attachable_edges[index].2))
+                    .map(|index| (index, attachable_edges[index].4)),
             )
         });
         let attachment = selected_attachment.map(|(index, reversed)| {
@@ -3569,21 +3594,16 @@ pub(in crate::families) fn append_resolved_consolidated_surface_curves(
                     .or(unique_resolved_side);
                 let partner_pcurves = if let Some(resolved_side) = resolved_side {
                     let resolved_surface = option_or_none!(sides[resolved_side].surface.as_ref());
-                    let resolved_geometry = &option_or_none!(ir
-                        .geometry
-                        .surfaces
-                        .iter()
-                        .find(|surface| &surface.id == resolved_surface))
-                    .geometry;
+                    let geometry_of = |id: &SurfaceId| {
+                        surface_indices
+                            .get(id)
+                            .map(|&index| &ir.geometry.surfaces[index].geometry)
+                    };
+                    let resolved_geometry = option_or_none!(geometry_of(resolved_surface));
                     let matches = standard_surfaces.each_ref().map(|id| {
-                        ir.geometry
-                            .surfaces
-                            .iter()
-                            .find(|surface| &surface.id == id)
-                            .is_some_and(|surface| {
-                                same_locus_chart_shift(&surface.geometry, resolved_geometry)
-                                    .is_some()
-                            })
+                        geometry_of(id).is_some_and(|geometry| {
+                            same_locus_chart_shift(geometry, resolved_geometry).is_some()
+                        })
                     });
                     let standard_resolved_side = match matches {
                         [true, false] => Some(0),
@@ -3595,12 +3615,8 @@ pub(in crate::families) fn append_resolved_consolidated_surface_curves(
                         let standard_partner_side = usize::from(standard_resolved_side == 0);
                         if let Some((_, carrier)) = inferred_partner {
                             let standard_partner = &standard_surfaces[standard_partner_side];
-                            let standard_partner_geometry = &option_or_none!(ir
-                                .geometry
-                                .surfaces
-                                .iter()
-                                .find(|surface| &surface.id == standard_partner))
-                            .geometry;
+                            let standard_partner_geometry =
+                                option_or_none!(geometry_of(standard_partner));
                             if !matches!(
                                 standard_partner_geometry,
                                 SurfaceGeometry::Solved(SolvedSurfaceGeometry::Unknown { .. })
@@ -3613,10 +3629,7 @@ pub(in crate::families) fn append_resolved_consolidated_surface_curves(
                             }
                         }
                         let standard_partner_geometry =
-                            &option_or_none!(ir.geometry.surfaces.iter().find(|surface| {
-                                surface.id == standard_surfaces[standard_partner_side]
-                            }))
-                            .geometry;
+                            option_or_none!(geometry_of(&standard_surfaces[standard_partner_side]));
                         let partner_pcurve = match &sides[partner].pcurve {
                             Some(pcurve) => pcurve.geometry.clone(),
                             None => {
@@ -3666,14 +3679,9 @@ pub(in crate::families) fn append_resolved_consolidated_surface_curves(
                                 pcurve
                             }
                         };
-                        let standard_surface_geometry = &option_or_none!(ir
-                            .geometry
-                            .surfaces
-                            .iter()
-                            .find(
-                                |surface| surface.id == standard_surfaces[standard_resolved_side]
-                            ))
-                        .geometry;
+                        let standard_surface_geometry = option_or_none!(geometry_of(
+                            &standard_surfaces[standard_resolved_side]
+                        ));
                         let resolved_pcurve = match rechart_equivalent_surface_pcurve(
                             &option_or_none!(sides[resolved_side].pcurve.as_ref()).geometry,
                             resolved_geometry,
@@ -3726,9 +3734,8 @@ pub(in crate::families) fn append_resolved_consolidated_surface_curves(
                         let mut coedges = Vec::new();
                         for (side, surface) in standard_surfaces.iter().enumerate() {
                             let mut selected_coedge = None;
-                            for (index, coedge) in ir.geometry.coedges.iter().enumerate() {
-                                if coedge.edge == *edge_id
-                                    && coedge.pcurves.is_empty()
+                            for &index in coedges_by_edge.get(edge_id).into_iter().flatten() {
+                                if ir.geometry.coedges[index].pcurves.is_empty()
                                     && coedge_surfaces[index].as_ref() == Some(surface)
                                     && selected_coedge.replace(index).is_some()
                                 {
@@ -3757,13 +3764,7 @@ pub(in crate::families) fn append_resolved_consolidated_surface_curves(
                                 };
                                 geometry = reversed_geometry;
                             }
-                            let Some(surface_geometry) = ir
-                                .geometry
-                                .surfaces
-                                .iter()
-                                .find(|value| &value.id == surface)
-                                .map(|value| &value.geometry)
-                            else {
+                            let Some(surface_geometry) = geometry_of(surface) else {
                                 continue;
                             };
                             let Some(solved_surface) = surface_geometry.solved() else {
@@ -3813,12 +3814,8 @@ pub(in crate::families) fn append_resolved_consolidated_surface_curves(
         if let Some((_, Some(binding))) = attachment.as_ref() {
             if let Some((standard_partner_side, carrier)) = binding.inferred_partner {
                 let surface_id = &binding.standard_surfaces[standard_partner_side];
-                if let Some(surface) = ir
-                    .geometry
-                    .surfaces
-                    .iter_mut()
-                    .find(|surface| &surface.id == surface_id)
-                {
+                if let Some(&index) = surface_indices.get(surface_id) {
+                    let surface = &mut ir.geometry.surfaces[index];
                     if matches!(
                         surface.geometry,
                         SurfaceGeometry::Solved(SolvedSurfaceGeometry::Unknown { .. })
