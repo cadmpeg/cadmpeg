@@ -1051,6 +1051,31 @@ mod tail_bodies {
     }
 
     #[test]
+    fn a_solved_body_of_an_unstored_entering_state_pins_the_state_after_its_creator() {
+        let creator =
+            crate::record_ids::neutral_feature_id(&scope_at(DesignFeatureKind::Split, CREATOR));
+        let mut case = Case::new(history(&[], &[5, 6]));
+        case.pairs = vec![pair(0, 7, Some("f3d:brep:entity#6"), false)];
+        case.gap = true;
+        let outcome = case.run();
+        assert_eq!(
+            outcome.at,
+            Anchor::Pinned(Position::After(Member::Feature(creator)))
+        );
+        assert_eq!(outcome.resolved, [Some(body_ref(6))]);
+        assert!(outcome.pick_errors.is_empty(), "{:?}", outcome.pick_errors);
+    }
+
+    #[test]
+    fn an_assumed_body_of_an_unstored_entering_state_stays_native() {
+        let mut case = Case::new(history(&[5], &[5, 6]));
+        case.gap = true;
+        let outcome = case.run();
+        assert_eq!(outcome.at, Anchor::Input);
+        assert_eq!(outcome.resolved, [None]);
+    }
+
+    #[test]
     fn a_solved_pair_that_disagrees_with_the_one_inserted_body_binds_nothing() {
         let mut case = Case::new(history(&[4], &[4, 6]));
         case.pairs = vec![pair(0, 7, Some("f3d:brep:entity#5"), false)];
