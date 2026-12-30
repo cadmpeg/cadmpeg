@@ -1,6 +1,8 @@
 // SPDX-License-Identifier: Apache-2.0
 //! Shared Design type registration and browser-node identities for generated output.
 
+#![cfg_attr(not(test), deny(clippy::arithmetic_side_effects))]
+
 use std::collections::{BTreeMap, BTreeSet};
 
 use cadmpeg_core::CodecError;
@@ -491,7 +493,9 @@ fn register_generated_type(
                 module: module.to_owned(),
                 entity_ids: Vec::new(),
             });
-            types.len() - 1
+            types.len().checked_sub(1_usize).ok_or_else(|| {
+                CodecError::malformed("F3D Design type registry is empty after push")
+            })?
         }
         [ordinal] => *ordinal,
         _ => {
@@ -669,7 +673,7 @@ mod tests {
             ],
             ..Default::default()
         };
-        let attributes = super::AttributeIndex::new(&target, &native);
+        let attributes = super::AttributeIndex::new(&target, &native).expect("attribute index");
         GeneratedDesignRegistry::new(&target, &native, &attributes, super::BodySelection::Stated)
             .expect("generated Design registry")
             .browser_nodes
@@ -691,7 +695,7 @@ mod tests {
             design_types: vec![browser_node_type(vec![u64::from(u32::MAX)])],
             ..Default::default()
         };
-        let attributes = super::AttributeIndex::new(&target, &native);
+        let attributes = super::AttributeIndex::new(&target, &native).expect("attribute index");
         let registry = GeneratedDesignRegistry::new(
             &target,
             &native,

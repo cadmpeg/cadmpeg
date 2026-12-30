@@ -1,6 +1,8 @@
 // SPDX-License-Identifier: Apache-2.0
 //! The area by which the faces in one plane grow in one step.
 
+#![cfg_attr(not(test), deny(clippy::arithmetic_side_effects))]
+
 use std::f64::consts::TAU;
 
 use cadmpeg_ir::math::{Point2, Vector3};
@@ -183,7 +185,7 @@ fn uncovered(
                     } if gap(center, about) <= tolerance
                         && (radius.get() - other.get()).abs() <= tolerance =>
                     {
-                        let from = (start_angle.min(end_angle) - first).rem_euclid(TAU);
+                        let from = f64::rem_euclid(start_angle.min(end_angle) - first, TAU);
                         let to = from + (end_angle - start_angle).abs();
                         Some([[from, to], [from - TAU, to - TAU]])
                     }

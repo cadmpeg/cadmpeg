@@ -2,6 +2,7 @@
 //! The tools of a `Combine` whose body selections store the Design entities of
 //! their bodies
 //! ([spec §3.1](https://github.com/cadmpeg/cadmpeg/blob/main/docs/formats/f3d.md#31-design-metadata)).
+#![cfg_attr(not(test), deny(clippy::arithmetic_side_effects))]
 
 use std::collections::hash_map::Entry;
 use std::collections::{HashMap, HashSet};
@@ -111,18 +112,23 @@ impl Reader<'_> {
             version == 1
         })?;
         let bytes = self.bytes.get(..end)?;
-        let mut at = start + INDEXED_HEADER_LEN;
-        if bytes.get(at..at + ZERO_RUN.len())? != ZERO_RUN {
+        let mut at = start.checked_add(INDEXED_HEADER_LEN)?;
+        let zero_end = at.checked_add(ZERO_RUN.len())?;
+        if bytes.get(at..zero_end)? != ZERO_RUN {
             return None;
         }
-        at += ZERO_RUN.len();
+        at = zero_end;
         let (record, _) = take_record_reference(bytes, &mut at)?;
         if View::u32_le_at(bytes, at)? != 1 {
             return None;
         }
-        let (_, context_at) = guid(bytes, at + 4)?;
+        let (_, context_at) = guid(bytes, at.checked_add(4_usize)?)?;
         let (context, form_at) = guid(bytes, context_at)?;
-        let form = [0, 4, 8].map(|offset| View::u32_le_at(bytes, form_at + offset));
+        let form = [
+            View::u32_le_at(bytes, form_at),
+            View::u32_le_at(bytes, form_at.checked_add(4_usize)?),
+            View::u32_le_at(bytes, form_at.checked_add(8_usize)?),
+        ];
         if form != [Some(2), Some(0), Some(1)] {
             return None;
         }
@@ -150,7 +156,7 @@ impl Reader<'_> {
         if View::u32_le_at(record, count_at)? != 1 {
             return None;
         }
-        let mut at = count_at + 4;
+        let mut at = count_at.checked_add(4_usize)?;
         let (member, _) = take_record_reference(record, &mut at)?;
         if member != selection {
             return None;

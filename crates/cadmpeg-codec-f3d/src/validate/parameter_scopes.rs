@@ -1,5 +1,6 @@
 // SPDX-License-Identifier: Apache-2.0
 //! Validation of parameter scopes and their feature operands.
+#![cfg_attr(not(test), deny(clippy::arithmetic_side_effects))]
 
 use super::assembly::{
     as_built_locator_layout, as_built_operand_frame_link, combine_form_frame_holds,
@@ -225,9 +226,10 @@ pub(super) fn ruled_surface_operation_valid(
         .copied()
         .collect::<Vec<_>>();
     let at = |field: usize| {
-        scope
-            .byte_offset()
-            .checked_add(u64_from_index(operation.controls_offset() + field))
+        operation
+            .controls_offset()
+            .checked_add(field)
+            .and_then(|offset| scope.byte_offset().checked_add(u64_from_index(offset)))
     };
     operation.header_holds()
         && at(ruled_controls::ALTERNATE_FACE) == Some(operation.alternate_face_offset)
@@ -694,9 +696,10 @@ pub(super) fn validate_parameter_scopes(
                             <= EPS_VALIDATE_VALIDATE_PARAMETER_SCOPES_E8
                         && instances.frames().enumerate().all(|(ordinal, frame)| {
                             let transform = &frame.transform.value;
-                            let (Some(ordinal), Some(divisor)) =
-                                (f64_from_index(ordinal), f64_from_index(count - 1))
-                            else {
+                            let (Some(ordinal), Some(divisor)) = (
+                                f64_from_index(ordinal),
+                                count.checked_sub(1).and_then(f64_from_index),
+                            ) else {
                                 return false;
                             };
                             let fraction = ordinal / divisor;
@@ -831,7 +834,9 @@ pub(super) fn validate_parameter_scopes(
                     {
                         carriers.operands.references().into_iter().enumerate().all(
                             |(ordinal, reference)| {
-                                let reference_ordinal = ordinal * 2;
+                                let Some(reference_ordinal) = ordinal.checked_mul(2) else {
+                                    return false;
+                                };
                                 scope
                                     .reference_members()
                                     .values()
@@ -864,14 +869,31 @@ pub(super) fn validate_parameter_scopes(
                                     } else {
                                         operand_frame_variant.is_some_and(|variant| {
                                             let offsets = variant.frame_offsets();
+                                            let Some(base_index) = ordinal.checked_mul(2) else {
+                                                return false;
+                                            };
+                                            let Some(second_index) = base_index.checked_add(1)
+                                            else {
+                                                return false;
+                                            };
+                                            let (Some(reference_at), Some(transform_at)) = (
+                                                offsets
+                                                    .get(base_index)
+                                                    .and_then(|offset| offset.checked_add(1))
+                                                    .map(u64_from_index),
+                                                offsets
+                                                    .get(second_index)
+                                                    .copied()
+                                                    .map(u64_from_index),
+                                            ) else {
+                                                return false;
+                                            };
                                             frame.reference_offset.checked_sub(scope.byte_offset())
-                                                == Some(u64_from_index(offsets[2 * ordinal] + 1))
+                                                == Some(reference_at)
                                                 && frame
                                                     .transform_offset
                                                     .checked_sub(scope.byte_offset())
-                                                    == Some(u64_from_index(
-                                                        offsets[2 * ordinal + 1],
-                                                    ))
+                                                    == Some(transform_at)
                                         })
                                     };
                                     let reference_exists = if as_built_frames {
@@ -965,8 +987,9 @@ pub(super) fn validate_parameter_scopes(
                                     let stride = if rigid_as_built || compact_as_built {
                                         as_built_locator_layout(scope, path, stream_types)?.reference_stride()
                                     } else { 11 };
-                                    u64::try_from(path_wrapper::PATH_REFERENCE + stride)
-                                        .ok()?
+                                    path_wrapper::PATH_REFERENCE
+                                        .checked_add(stride)
+                                        .and_then(|base| u64::try_from(base).ok())?
                                         .checked_add(u64::from(continuation_count).checked_mul(u64_from_index(stride))?)
                                         .and_then(|length| {
                                             path.link().wrapper_byte_offset.checked_add(length)
@@ -1123,8 +1146,10 @@ pub(super) fn validate_parameter_scopes(
                                 |(ordinal, (lane, value))| {
                                     scope_owners.clone().any(|owner| {
                                         owner.record_index() == lane.value
-                                            && u32::try_from(alignment_start + ordinal)
-                                                == Ok(owner.local_ordinal())
+                                            && alignment_start
+                                                .checked_add(ordinal)
+                                                .and_then(|expected| u32::try_from(expected).ok())
+                                                == Some(owner.local_ordinal())
                                             && owner.evaluated_value().get() == *value
                                             && owner.evaluated_value_offset() == lane.offset
                                     })
@@ -1177,9 +1202,9 @@ pub(super) fn validate_parameter_scopes(
                 } else if variable_reference {
                     (0..scope.reference_members().len())
                         .filter(|&start| {
-                            scope
-                                .reference_members()
-                                .values_in(start..start + alignment.owners.len())
+                            start
+                                .checked_add(alignment.owners.len())
+                                .and_then(|end| scope.reference_members().values_in(start..end))
                                 .is_some_and(|values| {
                                     values.eq(alignment.owners.iter().map(|owner| &owner.value))
                                 })
@@ -1194,21 +1219,28 @@ pub(super) fn validate_parameter_scopes(
                         .map_or(count == 0, |run| {
                             use crate::layout::assembly_as_built_scope_owner_run as layout;
                             usize::try_from(run.count.value).ok() == Some(count)
-                                && run.count.offset
-                                    == scope.byte_offset()
-                                        + u64_from_index(layout::ADDITIONAL_OWNER_COUNT)
+                                && scope
+                                    .byte_offset()
+                                    .checked_add(u64_from_index(layout::ADDITIONAL_OWNER_COUNT))
+                                    == Some(run.count.offset)
                                 && run.references.len() == count
                                 && run
                                     .references
                                     .iter()
                                     .enumerate()
                                     .all(|(ordinal, reference)| {
-                                        reference.offset
-                                            == scope.byte_offset()
-                                                + u64_from_index(
-                                                    layout::ADDITIONAL_OWNER_REFERENCES
-                                                        + 11 * ordinal,
-                                                )
+                                        ordinal
+                                            .checked_mul(11)
+                                            .and_then(|delta| {
+                                                layout::ADDITIONAL_OWNER_REFERENCES
+                                                    .checked_add(delta)
+                                            })
+                                            .and_then(|offset| {
+                                                scope
+                                                    .byte_offset()
+                                                    .checked_add(u64_from_index(offset))
+                                            })
+                                            == Some(reference.offset)
                                             && scope
                                                 .reference_members()
                                                 .values()
@@ -1283,14 +1315,16 @@ pub(super) fn validate_parameter_scopes(
                             .checked_add(u64_from_index(
                             crate::layout::component_insert_matrix_scope_414_264_prefix::TRANSFORM,
                         )) == Some(matrix.offset),
-                        (Some(frame @ (400 | 404)), Some(matrix)) => scope
-                            .byte_offset()
-                            .checked_add(
-                            u64_from_index(
-                                crate::layout::component_insert_matrix_scope_400_prefix::TRANSFORM,
-                            ) + frame
-                                - 400,
-                        ) == Some(matrix.offset),
+                        (Some(frame @ (400 | 404)), Some(matrix)) => frame
+                            .checked_sub(400)
+                            .and_then(|delta| {
+                                u64_from_index(
+                                    crate::layout::component_insert_matrix_scope_400_prefix::TRANSFORM,
+                                )
+                                .checked_add(delta)
+                            })
+                            .and_then(|offset| scope.byte_offset().checked_add(offset))
+                            == Some(matrix.offset),
                         _ => false,
                     }
             }),
@@ -1546,7 +1580,7 @@ pub(super) fn validate_parameter_scopes(
                     };
                 scope.reference_members().len() >= 4
                     && scope.reference_members().len().is_multiple_of(2)
-                    && selections.len() == scope.reference_members().len() / 2
+                    && Some(selections.len()) == scope.reference_members().len().checked_div(2)
                     && actual_selections.len() == selections.len()
                     && actual_selections == expected_selections
                     && operation.tools.iter().all(valid_external)

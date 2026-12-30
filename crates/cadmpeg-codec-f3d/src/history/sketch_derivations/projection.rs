@@ -5,6 +5,8 @@
 //! Only straight and circular edges take part: their stored ends, interior
 //! sample and axis determine the whole projection.
 
+#![cfg_attr(not(test), deny(clippy::arithmetic_side_effects))]
+
 use cadmpeg_ir::math::{Point3, Vector3};
 
 use crate::design::face_resolve::placement_basis;
@@ -65,10 +67,10 @@ impl Arc {
     fn angle(&self, point: Point3) -> f64 {
         let start = self.start.vector_from(self.center);
         let to = point.vector_from(self.center);
-        self.axis
-            .dot(start.cross(to))
-            .atan2(start.dot(to))
-            .rem_euclid(std::f64::consts::TAU)
+        f64::rem_euclid(
+            self.axis.dot(start.cross(to)).atan2(start.dot(to)),
+            std::f64::consts::TAU,
+        )
     }
 
     fn covers(&self, point: Point3) -> bool {

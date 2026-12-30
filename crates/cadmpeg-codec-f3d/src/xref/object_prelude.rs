@@ -1,6 +1,8 @@
 // SPDX-License-Identifier: Apache-2.0
 //! The object prelude of a compact legacy external placement.
 
+#![cfg_attr(not(test), deny(clippy::arithmetic_side_effects))]
+
 use cadmpeg_core::decode::View;
 use cadmpeg_f3d_native::bytes::Utf16Controls;
 
@@ -26,7 +28,7 @@ pub(super) fn end(body: &[u8], target: &LegacyOccurrenceTarget<'_>, at: usize) -
     if count == 0 {
         return None;
     }
-    at += 4;
+    at = at.checked_add(4)?;
     for _ in 0..count {
         let (name, next) = lp_ascii_strict(body, at, 1..=NAME_UNITS_MAX)?;
         if !name.bytes().all(|byte| byte.is_ascii_alphanumeric()) {
@@ -37,7 +39,7 @@ pub(super) fn end(body: &[u8], target: &LegacyOccurrenceTarget<'_>, at: usize) -
     if body.get(at) != Some(&flag) {
         return None;
     }
-    at += 1;
+    at = at.checked_add(1)?;
     let record = View::u64_le_at(body, legacy_prefix::ENTITY)?;
     if take_reference(body, &mut at)?.local()? != (record, None) {
         return None;

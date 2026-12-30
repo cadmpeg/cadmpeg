@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: Apache-2.0
 //! Decode the boundary-settings record a `SurfacePatch` scope references once
 //! per boundary component.
+#![cfg_attr(not(test), deny(clippy::arithmetic_side_effects))]
 
 use crate::metastream::IndexedRecordOffsets;
 use cadmpeg_core::decode::View;

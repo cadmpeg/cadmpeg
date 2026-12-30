@@ -2,6 +2,8 @@
 //! Dense slot/part identifiers, reusable generation-stamped mark sets, and
 //! compact inline lists for incremental history planning.
 
+#![cfg_attr(not(test), deny(clippy::arithmetic_side_effects))]
+
 use cadmpeg_f3d_native::history_records::fast_map::FastMap;
 use std::collections::hash_map::Entry;
 
@@ -49,6 +51,7 @@ impl DenseId for PartId {
 #[derive(Default)]
 pub(super) struct SlotInterner {
     direct_cap: usize,
+    total_len: usize,
     overflow: FastMap<i64, SlotId>,
     overflow_slots: Vec<i64>,
 }
@@ -57,6 +60,7 @@ impl SlotInterner {
     pub(super) fn new(direct_cap: usize) -> Self {
         Self {
             direct_cap,
+            total_len: direct_cap,
             overflow: FastMap::default(),
             overflow_slots: Vec::new(),
         }
@@ -64,7 +68,7 @@ impl SlotInterner {
 
     #[inline]
     pub(super) fn len(&self) -> usize {
-        self.direct_cap + self.overflow_slots.len()
+        self.total_len
     }
 
     #[inline]
@@ -98,7 +102,9 @@ impl SlotInterner {
             Entry::Vacant(entry) => {
                 let raw = self.direct_cap.checked_add(self.overflow_slots.len())?;
                 let id = SlotId(u32::try_from(raw).ok()?);
+                let next_len = raw.checked_add(1)?;
                 self.overflow_slots.push(slot);
+                self.total_len = next_len;
                 entry.insert(id);
                 Some(id)
             }
@@ -108,10 +114,10 @@ impl SlotInterner {
     #[inline]
     pub(super) fn slot(&self, id: SlotId) -> i64 {
         let index = id.idx();
-        if index < self.direct_cap {
-            i64::from(id.0)
+        if let Some(offset) = index.checked_sub(self.direct_cap) {
+            self.overflow_slots[offset]
         } else {
-            self.overflow_slots[index - self.direct_cap]
+            i64::from(id.0)
         }
     }
 }
@@ -164,7 +170,10 @@ impl<Id: DenseId> MarkSet<Id> {
     pub(super) fn insert(&mut self, id: Id) -> bool {
         let idx = id.idx();
         if idx >= self.marks.len() {
-            self.marks.resize(idx + 1, 0);
+            let Some(needed) = idx.checked_add(1) else {
+                return false;
+            };
+            self.marks.resize(needed, 0);
         }
         if self.marks[idx] == self.gen {
             false

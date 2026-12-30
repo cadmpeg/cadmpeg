@@ -1,6 +1,8 @@
 // SPDX-License-Identifier: Apache-2.0
 //! Record patchers that apply validated edit sets to archive bytes.
 
+#![cfg_attr(not(test), deny(clippy::arithmetic_side_effects))]
+
 use cadmpeg_core::decode::u64_from_index;
 
 use std::collections::{BTreeMap, BTreeSet};
@@ -183,7 +185,10 @@ pub(super) fn patch_tolerant_coedge_parameters(
         |bytes, asm_edits, record, range| {
             for (index, value) in [(11usize, range[0]), (12, range[1])] {
                 let offset = asm_edits.required_payload_field(bytes, record, index, 0x06)?;
-                AsmEditSet::patch_f64_payload(bytes, offset + 1, value)?;
+                let payload_at = offset.checked_add(1_usize).ok_or_else(|| {
+                    CodecError::Malformed("tolerant-coedge payload offset overflows usize".into())
+                })?;
+                AsmEditSet::patch_f64_payload(bytes, payload_at, value)?;
             }
             Ok(())
         },
@@ -317,14 +322,20 @@ pub(crate) fn patch_sketch_curves(
             }
         }
         for (ordinal, value) in values.into_iter().take(scalar_count).enumerate() {
-            AsmEditSet::patch_f64_payload(bytes, start + ordinal * 8, value)?;
+            let at = ordinal
+                .checked_mul(8_usize)
+                .and_then(|step| start.checked_add(step))
+                .ok_or_else(|| {
+                    CodecError::Malformed("sketch-curve scalar offset overflows usize".into())
+                })?;
+            AsmEditSet::patch_f64_payload(bytes, at, value)?;
         }
     }
     Ok(())
 }
 
 fn line_scalar_count(bytes: &[u8], values_at: usize) -> Result<usize, CodecError> {
-    let Some(marker_at) = values_at.checked_add(9 * 8) else {
+    let Some(marker_at) = values_at.checked_add(72_usize) else {
         return Err(CodecError::Malformed(
             "sketch-line scalar offset exceeds address space".into(),
         ));
@@ -363,32 +374,64 @@ fn patch_sketch_nurbs(
         .ok_or_else(|| CodecError::Malformed("sketch NURBS starts before its record".into()))?;
     let (_, _, members) = crate::design::decode::sketch::read_sketch_nurbs(&bytes[shift..], shift)?
         .ok_or_else(|| CodecError::Malformed("sketch NURBS payload has no form".into()))?;
-    let (fit_at, knots_at) = (shift + members.fit_tolerance, shift + members.knots + 12);
-    let weights_header = knots_at + knots.len() * 8;
-    let weights_at = weights_header + 12;
-    let points_header = weights_at + poles.weights().len() * 8;
-    let points_at = points_header + 12;
-    let end = points_at + poles.point_count() * 24;
+    let overflow = || CodecError::Malformed("sketch NURBS array offset overflows usize".into());
+    let fit_at = shift
+        .checked_add(members.fit_tolerance)
+        .ok_or_else(overflow)?;
+    let fit_end = fit_at.checked_add(8_usize).ok_or_else(overflow)?;
+    let knots_at = shift
+        .checked_add(members.knots)
+        .and_then(|at| at.checked_add(12_usize))
+        .ok_or_else(overflow)?;
+    let knots_bytes = knots.len().checked_mul(8_usize).ok_or_else(overflow)?;
+    let weights_header = knots_at.checked_add(knots_bytes).ok_or_else(overflow)?;
+    let weights_at = weights_header.checked_add(12_usize).ok_or_else(overflow)?;
+    let weights_bytes = poles
+        .weights()
+        .len()
+        .checked_mul(8_usize)
+        .ok_or_else(overflow)?;
+    let points_header = weights_at.checked_add(weights_bytes).ok_or_else(overflow)?;
+    let points_at = points_header.checked_add(12_usize).ok_or_else(overflow)?;
+    let points_bytes = poles
+        .point_count()
+        .checked_mul(24_usize)
+        .ok_or_else(overflow)?;
+    let end = points_at.checked_add(points_bytes).ok_or_else(overflow)?;
     if end > bytes.len() {
         return Err(CodecError::Malformed(
             "sketch NURBS arrays extend beyond BulkStream".into(),
         ));
     }
-    bytes[fit_at..fit_at + 8].copy_from_slice(&(fit_tolerance / LEN_TO_MM).to_le_bytes());
+    bytes[fit_at..fit_end].copy_from_slice(&(fit_tolerance / LEN_TO_MM).to_le_bytes());
     for (ordinal, value) in knots.iter().enumerate() {
-        let at = knots_at + ordinal * 8;
-        bytes[at..at + 8].copy_from_slice(&value.to_le_bytes());
+        let at = ordinal
+            .checked_mul(8_usize)
+            .and_then(|step| knots_at.checked_add(step))
+            .ok_or_else(overflow)?;
+        let at_end = at.checked_add(8_usize).ok_or_else(overflow)?;
+        bytes[at..at_end].copy_from_slice(&value.to_le_bytes());
     }
     for (ordinal, value) in poles.weights().enumerate() {
-        let at = weights_at + ordinal * 8;
-        bytes[at..at + 8].copy_from_slice(&value.to_le_bytes());
+        let at = ordinal
+            .checked_mul(8_usize)
+            .and_then(|step| weights_at.checked_add(step))
+            .ok_or_else(overflow)?;
+        let at_end = at.checked_add(8_usize).ok_or_else(overflow)?;
+        bytes[at..at_end].copy_from_slice(&value.to_le_bytes());
     }
     for (ordinal, point) in poles.points().enumerate() {
-        let at = points_at + ordinal * 24;
+        let at = ordinal
+            .checked_mul(24_usize)
+            .and_then(|step| points_at.checked_add(step))
+            .ok_or_else(overflow)?;
         for (component, value) in [point.x, point.y, point.z].into_iter().enumerate() {
-            let component_at = at + component * 8;
-            bytes[component_at..component_at + 8]
-                .copy_from_slice(&(value / LEN_TO_MM).to_le_bytes());
+            let component_at = component
+                .checked_mul(8_usize)
+                .and_then(|step| at.checked_add(step))
+                .ok_or_else(overflow)?;
+            let component_end = component_at.checked_add(8_usize).ok_or_else(overflow)?;
+            bytes[component_at..component_end].copy_from_slice(&(value / LEN_TO_MM).to_le_bytes());
         }
     }
     Ok(())

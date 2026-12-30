@@ -1,5 +1,6 @@
 // SPDX-License-Identifier: Apache-2.0
 //! Registered face operand frames and face operand decode.
+#![cfg_attr(not(test), deny(clippy::arithmetic_side_effects))]
 
 use super::edge_operands::is_surface_untrim_face_group;
 use super::face_operand_frames::{parse_face_operand_with_index, RecipeIndex};
@@ -427,9 +428,9 @@ pub(crate) fn decode_face_operands(
             {
                 continue;
             }
-            let caller_next_byte_offset = group
-                .members()
-                .get(group_member_index + 1)
+            let next_member_index = group_member_index.checked_add(1_usize);
+            let caller_next_byte_offset = next_member_index
+                .and_then(|next| group.members().get(next))
                 .and_then(|record| header_index.get(&(stream, record.value)))
                 .copied()
                 .map(|header| header.byte_offset)
@@ -437,7 +438,7 @@ pub(crate) fn decode_face_operands(
                     if !is_offset_faces_operand
                         && !is_shell_operand
                         && !is_extrude_operand
-                        && group_member_index + 1 != group.members().len()
+                        && next_member_index != Some(group.members().len())
                     {
                         return None;
                     }
@@ -445,7 +446,8 @@ pub(crate) fn decode_face_operands(
                         .reference_members()
                         .values()
                         .position(|candidate| candidate == record_index)
-                        .and_then(|ordinal| scope.reference_members().values().nth(ordinal + 1))
+                        .and_then(|ordinal| ordinal.checked_add(1_usize))
+                        .and_then(|next| scope.reference_members().values().nth(next))
                         .and_then(|record_index| header_index.get(&(stream, *record_index)))
                         .map(|next| next.byte_offset)
                         .filter(|next| {
@@ -627,10 +629,9 @@ pub(crate) fn decode_face_operands(
             };
             let caller_next_byte_offset =
                 if crate::design::assembly::LegacyAsBuilt421Generation::for_scope(scope).is_some() {
-                    scope
-                        .reference_members()
-                        .values()
-                        .nth(ordinal + 1)
+                    ordinal
+                        .checked_add(1_usize)
+                        .and_then(|next| scope.reference_members().values().nth(next))
                         .and_then(|record_index| header_index.get(&(stream, *record_index)))
                         .map(|header| header.byte_offset)
                 } else {
