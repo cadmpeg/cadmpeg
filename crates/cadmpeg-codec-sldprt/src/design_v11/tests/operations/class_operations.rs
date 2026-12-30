@@ -1356,13 +1356,13 @@ fn a_dome_rises_from_the_faces_of_its_first_list() {
     let lane = &native.feature_input_lanes[0];
     let name = lane.names.iter().find(|name| name.value == "Dome1");
     let at = usize::try_from(name.unwrap().offset).unwrap() + 1;
-    for plain in [true, false] {
+    // The bytes of a dome in another lane say nothing of this one.
+    for (plain, holder) in [(true, lane.id.as_str()), (false, "another-lane")] {
         let mut exact = ExactProfiles::default();
         let face = Some(WalkedEntity::Face(vec![74, 42, 7, 0, 1]));
         let members = vec![face];
         walk_of(&mut exact, &lane.id).fillet_lists = vec![WalkedList { at, members }];
-        let domes = plain.then_some(44).into_iter().collect();
-        walk_of(&mut exact, &lane.id).plain_domes = domes;
+        walk_of(&mut exact, holder).plain_domes = vec![44];
         let mut objects = objects(&native.feature_histories, &native.feature_input_lanes);
         objects.witnessed.exact_profiles = &exact;
         let (timeline, _, typed) = typed_timeline_with(&ir, &native, None, objects);

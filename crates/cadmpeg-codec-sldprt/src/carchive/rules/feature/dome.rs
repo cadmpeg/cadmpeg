@@ -11,6 +11,15 @@ const DOME_LEAD: usize = 58;
 /// The bytes before the last u32 of a dome that hold its options.
 const DOME_OPTIONS: usize = 16;
 
+/// Where the options of a dome start whose bytes after the mark record are `start..end`. A shorter
+/// block holds none.
+fn options_at(start: usize, end: usize) -> Option<usize> {
+    let at = end
+        .checked_sub(size_of::<u32>())?
+        .checked_sub(DOME_OPTIONS)?;
+    (at >= start).then_some(at)
+}
+
 /// `moDome_c`, `moPPGordonFeature_c`: a feature, 58 bytes, a mark record
 /// and a block that ends at the next named object.
 pub(crate) fn dome(r: &mut Reader<'_>, class: &str) -> Res<V> {
@@ -24,6 +33,7 @@ pub(crate) fn dome(r: &mut Reader<'_>, class: &str) -> Res<V> {
     }
     r.skip(DOME_LEAD);
     let mark = r.ptr(Some(PMARK))?;
+    let parts_start = r.p;
     let mut parts = Vec::new();
     let (before_frame, reach): (&[&str], usize) = if class == "moPPGordonFeature_c" {
         (&["moCompFace_c"], GORDON_FRAME_REACH)
@@ -40,7 +50,7 @@ pub(crate) fn dome(r: &mut Reader<'_>, class: &str) -> Res<V> {
         reach,
     )?;
     let feature = n.get("oid").as_int();
-    let options = r.p.checked_sub(DOME_OPTIONS + size_of::<u32>());
+    let options = options_at(parts_start, r.p);
     if class == "moDome_c" && options.is_some_and(|at| r.zeros(at, DOME_OPTIONS)) {
         r.plain_domes
             .extend(feature.and_then(|feature| u32::try_from(feature).ok()));
@@ -49,4 +59,17 @@ pub(crate) fn dome(r: &mut Reader<'_>, class: &str) -> Res<V> {
     n.set("mark", V::from(mark));
     n.set("parts", V::from(parts));
     Ok(n)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::options_at;
+
+    /// The zero bytes that end the mark record are no options of the dome.
+    #[test]
+    fn a_block_shorter_than_the_options_holds_none() {
+        assert_eq!(options_at(100, 120), Some(100));
+        assert_eq!(options_at(100, 119), None);
+        assert_eq!(options_at(0, 19), None);
+    }
 }
