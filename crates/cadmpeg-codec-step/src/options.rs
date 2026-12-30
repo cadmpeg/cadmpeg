@@ -177,6 +177,10 @@ pub struct StepWriteOptions {
     /// task-method graphs when the target schema cannot represent them
     /// losslessly.
     pub manufacturing_links_policy: ManufacturingLinksExportPolicy,
+    /// Policy for exporting authored design recipes and evaluated-shape
+    /// pairings when the target schema cannot represent them losslessly or
+    /// the recipe contains invalid, stale, broken, or opaque state.
+    pub design_recipe_policy: DesignRecipeExportPolicy,
     /// Options for AP242 BO-Model XML and Domain Model XML package exports.
     pub xml: StepXmlWriteOptions,
 }
@@ -195,6 +199,26 @@ pub enum ManufacturingLinksExportPolicy {
 
 impl ManufacturingLinksExportPolicy {
     /// Returns `true` when lossy manufacturing-link export must be refused.
+    #[must_use]
+    pub const fn refuse_lossy(self) -> bool {
+        matches!(self, Self::RefuseLossy)
+    }
+}
+
+/// Policy for exporting authored design recipes separately from evaluated
+/// shapes to target schemas.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
+pub enum DesignRecipeExportPolicy {
+    /// Emit named loss notes for schema gaps, opaque recovery, stale shapes,
+    /// broken links, or inert/invalid expressions and continue.
+    #[default]
+    BestEffort,
+    /// Refuse export when any design recipe cannot be transferred losslessly.
+    RefuseLossy,
+}
+
+impl DesignRecipeExportPolicy {
+    /// Returns `true` when lossy design-recipe export must be refused.
     #[must_use]
     pub const fn refuse_lossy(self) -> bool {
         matches!(self, Self::RefuseLossy)
@@ -244,6 +268,7 @@ impl Default for StepWriteOptions {
             add_periodic_seams: false,
             refuse_lossy_local_splines: false,
             manufacturing_links_policy: ManufacturingLinksExportPolicy::BestEffort,
+            design_recipe_policy: DesignRecipeExportPolicy::BestEffort,
             xml: StepXmlWriteOptions::default(),
         }
     }

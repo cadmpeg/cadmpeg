@@ -41,6 +41,7 @@ mod claims;
 mod composites;
 mod csg;
 pub(crate) mod dependencies;
+pub(crate) mod design_recipe;
 mod drawing;
 pub(crate) use self::drawing::ORIGIN_ASSUMED;
 pub(crate) mod geometry;
@@ -386,8 +387,16 @@ fn decode_exchange_mode(
         length_unit_record,
         mut locally_refined_records,
         manufacturing_out,
+        design_recipes_out,
     ) = if exchange.is_draft() && uses_draft_attribute_layout(exchange) {
-        (Vec::new(), BTreeMap::new(), None, Vec::new(), None)
+        (
+            Vec::new(),
+            BTreeMap::new(),
+            None,
+            Vec::new(),
+            None,
+            Vec::new(),
+        )
     } else {
         let withheld = match composites::find(exchange, session.ctx)? {
             Some(composites) => {
@@ -575,6 +584,13 @@ fn decode_exchange_mode(
         );
         session.body.losses.append(&mut mfg.losses);
         session.typed_records.append(mfg.claims);
+        let mut recipes = design_recipe::decode(
+            input,
+            exchange,
+            geometry.value.length_unit_record.factor_to_mm,
+        );
+        session.body.losses.append(&mut recipes.losses);
+        session.typed_records.append(recipes.claims);
         if session.ir.has_transferred_geometry() || !session.ir.geometry.bodies.is_empty() {
             session.body.transfer = cadmpeg_ir::report::decode::DecodeTransfer::at(
                 cadmpeg_core::decode::DecodeDepth::Design,
@@ -653,6 +669,7 @@ fn decode_exchange_mode(
             Some(geometry.value.length_unit_record),
             geometry.value.locally_refined,
             Some((mfg.histories, mfg.task_graphs)),
+            recipes.recipes,
         )
     };
     if matches!(mode, DecodeMode::Decode(_)) {
@@ -873,6 +890,9 @@ fn decode_exchange_mode(
                 task_graphs,
                 session.ctx,
             )?;
+        }
+        if !design_recipes_out.is_empty() {
+            design_recipe::store_native(&mut session.ir, token, &design_recipes_out, session.ctx)?;
         }
         source_fidelity.attach_native_unknown_records(
             &mut session.ir,

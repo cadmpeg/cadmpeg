@@ -68,6 +68,12 @@ pub(crate) fn plan(
         schema,
         codec.options.manufacturing_links_policy.refuse_lossy(),
     )?;
+    let design_recipes = crate::export::design_recipe::load_recipes(input.ir.native.own(token));
+    let design_recipe_losses = crate::export::design_recipe::plan_losses(
+        &design_recipes,
+        schema,
+        codec.options.design_recipe_policy.refuse_lossy(),
+    )?;
     let (placed, placement_losses) = placed_bodies(context, input.ir, schema)?;
     let placed = uses_on_pieces(context, placed, schema.supports_operator_3d())?;
     let recovered = recover_tolerant_edges_overlay(&placed, context)?;
@@ -75,6 +81,7 @@ pub(crate) fn plan(
     let native_export = StepNativeExportData {
         locally_refined: &local_splines,
         manufacturing_histories: &mfg_histories,
+        design_recipes: &design_recipes,
     };
     let (outcome, spooled_digest) = if let Some(spool) = input.spool {
         let mut sink = cadmpeg_ir::codec::write::SpoolSink::new(spool);
@@ -104,6 +111,7 @@ pub(crate) fn plan(
     losses.extend(placement_losses);
     losses.extend(local_spline_losses);
     losses.extend(mfg_losses);
+    losses.extend(design_recipe_losses);
     losses.extend(sampled.losses(
         |text| StepLossCode::EdgePcurveAgreementSampled.note(text),
         |text| StepLossCode::EdgePcurveSampledToBspline.note(text),
@@ -127,6 +135,13 @@ pub(crate) fn plan(
             native_dispositions.arena(
                 "step",
                 crate::native::MANUFACTURING_OPERATIONS_ARENA,
+                NativeDisposition::Regenerated,
+            );
+        }
+        if !design_recipes.is_empty() && schema.supports_design_recipes() {
+            native_dispositions.arena(
+                "step",
+                crate::native::DESIGN_RECIPES_ARENA,
                 NativeDisposition::Regenerated,
             );
         }
