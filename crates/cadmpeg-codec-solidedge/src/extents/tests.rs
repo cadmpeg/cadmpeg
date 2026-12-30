@@ -1040,6 +1040,7 @@ fn revolve_without_stated_sketch_emits_extent_loss_and_marks_unstated() {
     );
 }
 
+mod limit_order;
 mod profile_side;
 
 #[test]
