@@ -23,18 +23,13 @@ impl ExtrudeProfileReferenceField {
     }
 
     pub(crate) fn relocate(mut self, base: u64) -> Option<Self> {
-        let width: u64 = self
-            .references
-            .as_slice()
-            .iter()
-            .map(|token| cadmpeg_core::decode::u64_from_index(token.raw().len()))
-            .sum();
-        self.primary_offset = base.checked_add(self.primary_offset)?;
-        self.primary_offset.checked_add(width)?.checked_add(3_u64)?;
+        let tokens = self.references.as_slice();
+        self.primary_offset =
+            super::reference_index::relocate_token_field(self.primary_offset, base, 3_u64, tokens)?;
         if let Some(offset) = self.witness_offset {
-            let offset = base.checked_add(offset)?;
-            offset.checked_add(width)?.checked_add(2_u64)?;
-            self.witness_offset = Some(offset);
+            self.witness_offset = Some(super::reference_index::relocate_token_field(
+                offset, base, 2_u64, tokens,
+            )?);
         }
         Some(self)
     }
@@ -42,20 +37,17 @@ impl ExtrudeProfileReferenceField {
     pub(crate) fn references(
         &self,
     ) -> impl Iterator<Item = (PayloadIndexToken, u64, Option<u64>)> + '_ {
-        self.references
-            .as_slice()
-            .iter()
-            .scan(0_u64, move |relative, token| {
-                let position = *relative;
-                *relative = relative
-                    .checked_add(cadmpeg_core::decode::u64_from_index(token.raw().len()))?;
-                let primary = self.primary_offset.checked_add(position)?;
-                let witness = match self.witness_offset {
-                    Some(offset) => Some(offset.checked_add(position)?),
-                    None => None,
-                };
-                Some((*token, primary, witness))
-            })
+        let primary = self.primary_offset;
+        super::reference_index::token_offsets(self.references.as_slice(), primary, |token| {
+            token.raw().len()
+        })
+        .zip(self.references.as_slice())
+        .map(move |(offset, token)| {
+            let witness = self
+                .witness_offset
+                .and_then(|start| start.checked_add(offset.checked_sub(primary)?));
+            (*token, offset, witness)
+        })
     }
 }
 

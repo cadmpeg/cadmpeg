@@ -10,11 +10,11 @@ use crate::om::state_slots::StateSlots;
 use serde::{Deserialize, Serialize};
 
 #[derive(Serialize, Deserialize)]
-pub(super) struct OmAuditTrailRowWire {
-    id: String,
-    section_link: String,
+pub(super) struct OmAuditTrailRowWire<S = String, B = NativeBytes<Vec<u8>>> {
+    id: S,
+    section_link: S,
     ordinal: u32,
-    raw_ordinal: NativeBytes<Vec<u8>>,
+    raw_ordinal: B,
     #[serde(
         default,
         skip_serializing_if = "Option::is_none",
@@ -24,25 +24,8 @@ pub(super) struct OmAuditTrailRowWire {
     timestamp: u32,
     #[serde(flatten)]
     value: crate::om::state_tagged_value::StateTaggedValue,
-    raw: NativeBytes<Vec<u8>>,
-    source_entry: String,
-    source_offset: u64,
-    end_offset: u64,
-}
-
-#[derive(Serialize)]
-struct OmAuditTrailRowRef<'a> {
-    id: &'a str,
-    section_link: &'a str,
-    ordinal: u32,
-    raw_ordinal: NativeBytes<&'a [u8]>,
-    #[serde(skip_serializing_if = "Option::is_none")]
-    frame_selector: Option<u8>,
-    timestamp: u32,
-    #[serde(flatten)]
-    value: crate::om::state_tagged_value::StateTaggedValue,
-    raw: NativeBytes<&'a [u8]>,
-    source_entry: &'a str,
+    raw: B,
+    source_entry: S,
     source_offset: u64,
     end_offset: u64,
 }
@@ -51,16 +34,16 @@ impl Serialize for OmAuditTrailRow {
     fn serialize<S: serde::Serializer>(&self, serializer: S) -> Result<S::Ok, S::Error> {
         let record = self.record();
         let (raw, len) = record.raw_array();
-        OmAuditTrailRowRef {
-            id: &self.id,
-            section_link: &self.section_link,
+        OmAuditTrailRowWire {
+            id: self.id.as_str(),
+            section_link: self.section_link.as_str(),
             ordinal: record.ordinal.value(),
             raw_ordinal: (record.ordinal.raw()).into(),
             frame_selector: record.frame_selector,
             timestamp: record.timestamp,
             value: record.value,
             raw: (&raw[..len]).into(),
-            source_entry: &self.source_entry,
+            source_entry: self.source_entry.as_str(),
             source_offset: self.source_offset,
             end_offset: self.end_offset(),
         }

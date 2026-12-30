@@ -1,12 +1,11 @@
 // SPDX-License-Identifier: Apache-2.0
 //! Borrowed serialization of operation body-reference lanes.
 
-use super::borrowed_wires::serialize_feature_header;
+use super::borrowed_wires::{serialize_feature_header, serialize_located_tokens};
 use super::{
     FeatureOperationBodyReferenceLane, FeatureOperationBodyReferenceLaneEncoding,
     FeatureOperationBodyReferences,
 };
-use cadmpeg_core::iter_wire::IterWire;
 use serde::ser::SerializeMap;
 use serde::Serialize;
 
@@ -17,47 +16,34 @@ impl Serialize for FeatureOperationBodyReferenceLane {
         wire.serialize_entry("body_reference_ordinal", &self.body_reference_ordinal)?;
         wire.serialize_entry("body_object_index", &self.body_object_index)?;
         wire.serialize_entry("branch", &self.branch)?;
-        macro_rules! columns {
-            ($references:expr, $encoding:expr) => {{
-                wire.serialize_entry("encoding", &$encoding)?;
-                wire.serialize_entry(
-                    "object_indices",
-                    &IterWire($references.iter().map(|reference| reference.token.value())),
-                )?;
-                wire.serialize_entry(
-                    "raw_object_indices",
-                    &IterWire($references.iter().map(|reference| {
-                        cadmpeg_ir::native::bytes::NativeBytes::from(reference.token.raw())
-                    })),
-                )?;
-                wire.serialize_entry(
-                    "data_blocks",
-                    &IterWire(
-                        $references
-                            .iter()
-                            .map(|reference| reference.data_block.as_deref()),
-                    ),
-                )?;
-                wire.serialize_entry(
-                    "source_offsets",
-                    &IterWire($references.iter().map(|reference| reference.source_offset)),
-                )?;
-            }};
-        }
-        match &self.references {
-            FeatureOperationBodyReferences::CompactIndex(references) => {
-                columns!(
-                    references,
-                    FeatureOperationBodyReferenceLaneEncoding::CompactIndex
-                );
-            }
-            FeatureOperationBodyReferences::PayloadObjectIndex(references) => {
-                columns!(
-                    references,
-                    FeatureOperationBodyReferenceLaneEncoding::PayloadObjectIndex
-                );
-            }
-        }
+        let (encoding, references) = match &self.references {
+            FeatureOperationBodyReferences::CompactIndex(references) => (
+                FeatureOperationBodyReferenceLaneEncoding::CompactIndex,
+                references,
+            ),
+            FeatureOperationBodyReferences::PayloadObjectIndex(references) => (
+                FeatureOperationBodyReferenceLaneEncoding::PayloadObjectIndex,
+                references,
+            ),
+        };
+        wire.serialize_entry("encoding", &encoding)?;
+        serialize_located_tokens(
+            &mut wire,
+            (
+                "object_indices",
+                "raw_object_indices",
+                Some("data_blocks"),
+                Some("source_offsets"),
+            ),
+            references.iter().map(|r| {
+                (
+                    r.token.value(),
+                    r.token.raw(),
+                    r.data_block.as_deref(),
+                    r.source_offset,
+                )
+            }),
+        )?;
         wire.end()
     }
 }

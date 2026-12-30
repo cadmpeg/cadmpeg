@@ -6,9 +6,7 @@ use super::{
     FeatureDatumPlaneDescriptor, FeatureDatumPlanePayload, FeaturePayloadBlock,
     FeaturePayloadContent,
 };
-use crate::om::compact::RawCompactIndex;
 use crate::om::datum_index::DatumIndexLane;
-use cadmpeg_core::iter_wire::IterWire;
 use serde::ser::SerializeMap;
 use serde::Serialize;
 
@@ -34,17 +32,16 @@ impl Serialize for IndexColumns<'_> {
                 "index_lane_declared_count",
                 &usize::from(lane.declared_count()),
             )?;
-            wire.serialize_entry(
-                "index_lane_values",
-                &IterWire(lane.indices().map(|entry| entry.atom.value())),
-            )?;
-            wire.serialize_entry(
-                "index_lane_raw_indices",
-                &IterWire(lane.indices().map(|entry| RawCompactIndex(entry.atom))),
-            )?;
-            wire.serialize_entry(
-                "index_lane_value_offsets",
-                &IterWire(lane.indices().map(|entry| entry.offset)),
+            super::borrowed_wires::serialize_located_tokens(
+                &mut wire,
+                (
+                    "index_lane_values",
+                    "index_lane_raw_indices",
+                    None,
+                    Some("index_lane_value_offsets"),
+                ),
+                lane.indices()
+                    .map(|entry| (entry.atom.value(), entry.atom.raw(), None, entry.offset)),
             )?;
             wire.serialize_entry("index_lane_trailer", &lane.trailer())?;
         }

@@ -704,6 +704,10 @@ pub(in crate::native) fn feature_draft_construction_graph_payloads(
     references: &[FeatureDraftConstructionReference],
 ) -> Result<Vec<FeatureDraftConstructionGraphPayload>, cadmpeg_core::CodecError> {
     let blocks = offset_data_block_bytes(container)?;
+    let mut references_by_op =
+        super::surface_allocation::group_by_operation(references, |reference| {
+            reference.operation_label.as_str()
+        });
     let mut output = Vec::new();
     for lane in lanes {
         let FeatureDraftConstructionIndices::Resolved(tokens) = &lane.indices else {
@@ -716,32 +720,29 @@ pub(in crate::native) fn feature_draft_construction_graph_payloads(
         else {
             continue;
         };
-        let Some(graph) = super::ordered_by_ordinal(
-            references,
-            &lane.operation_label,
-            |reference| &reference.operation_label,
-            |reference| reference.ordinal,
-        ) else {
+        let Some(mut graph) = references_by_op.remove(lane.operation_label.as_str()) else {
             continue;
         };
+        graph.sort_by_key(|reference| reference.ordinal);
+        if !super::has_dense_ordinals(&graph, |reference| reference.ordinal) {
+            continue;
+        }
         let Ok(graph): Result<[&FeatureDraftConstructionReference; 4], _> = graph.try_into() else {
             continue;
         };
-        let Some(data_blocks) = graph
-            .iter()
-            .map(|reference| reference.data_block.clone())
-            .collect::<Option<Vec<_>>>()
+        let Some((_, content)) = super::single_store_payload_content(
+            &lane.operation_label,
+            graph
+                .iter()
+                .map(|reference| reference.data_block.as_deref()),
+            &blocks,
+        )?
         else {
             continue;
         };
-        if !super::payload_content::blocks_share_one_store(&data_blocks)
-            || crate::container::OffsetBlockId::store(&data_blocks[0]) != Some(store)
-        {
+        if crate::container::OffsetBlockId::store(&content.block_ids()[0]) != Some(store) {
             continue;
         }
-        let Some(content) = FeaturePayloadContent::from_source(data_blocks, &blocks)? else {
-            continue;
-        };
         let Some((_, key)) = lane.id.rsplit_once('#') else {
             continue;
         };

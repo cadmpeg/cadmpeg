@@ -3,8 +3,7 @@
 
 use super::DataBlockColumnRow;
 use crate::om::column_row::{IndexRow, LinkedRow, TargetRow};
-use crate::om::compact::{CompactIndexAtom, PositionedIndex, RawCompactIndex};
-use cadmpeg_core::iter_wire::IterWire;
+use crate::om::compact::{CompactIndexAtom, PositionedIndex};
 use serde::ser::SerializeMap;
 use serde::Serialize;
 
@@ -14,27 +13,31 @@ trait ColumnRowFrameWire {
     fn serialize_offsets<M: SerializeMap>(&self, wire: &mut M) -> Result<(), M::Error>;
 }
 
-fn serialize_compact_index<M: SerializeMap>(
+pub(in crate::native) fn serialize_compact_index<M: SerializeMap>(
     wire: &mut M,
     field: &str,
     raw_field: &str,
     atom: CompactIndexAtom,
 ) -> Result<(), M::Error> {
-    wire.serialize_entry(field, &atom.value())?;
-    wire.serialize_entry(raw_field, &RawCompactIndex(atom))
+    crate::native::features::borrowed_wires::serialize_token_pair(
+        wire,
+        field,
+        raw_field,
+        atom.value(),
+        atom.raw(),
+    )
 }
 
-fn serialize_indices<M: SerializeMap, const N: usize>(
+pub(in crate::native) fn serialize_indices<M: SerializeMap, const N: usize>(
     wire: &mut M,
     indices: &[PositionedIndex<'_, String, u64>; N],
 ) -> Result<(), M::Error> {
-    wire.serialize_entry(
-        "indices",
-        &IterWire(indices.iter().map(|index| index.atom.value())),
-    )?;
-    wire.serialize_entry(
-        "raw_indices",
-        &IterWire(indices.iter().map(|index| RawCompactIndex(index.atom))),
+    crate::native::features::borrowed_wires::serialize_located_tokens(
+        wire,
+        ("indices", "raw_indices", None, None),
+        indices
+            .iter()
+            .map(|index| (index.atom.value(), index.atom.raw(), None, index.offset)),
     )
 }
 

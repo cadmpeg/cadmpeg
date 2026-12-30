@@ -2751,10 +2751,7 @@ fn parse_material_texture_catalog(
     if root.tag_name().name() != "folderContents" {
         return Ok(Err("the root element is not folderContents"));
     }
-    let assets_by_path = assets
-        .iter()
-        .map(|asset| (asset.storage_path(), asset))
-        .collect::<BTreeMap<_, _>>();
+    let assets_by_path = super::attach::index_last_by_id(assets, |asset| asset.storage_path());
     let mut catalog = Vec::new();
     let mut seen_assets = BTreeSet::new();
     for node in root.children().filter(roxmltree::Node::is_element) {
@@ -4032,17 +4029,18 @@ pub(super) fn data_block_controls(
     let mut registries_by_entry =
         BTreeMap::<usize, BTreeMap<usize, &crate::om::TypeDefinition<'_>>>::new();
     let mut complete_by_entry = BTreeMap::<usize, bool>::new();
-    for (entry, section) in &framed_sections {
-        *complete_by_entry.entry(entry.index()).or_insert(true) &= section.type_registry_complete;
+    for (entry, type_registry_complete, types) in framed_sections
+        .iter()
+        .map(|(entry, section)| (entry, section.type_registry_complete, &section.types))
+        .chain(
+            indexed_sections
+                .iter()
+                .map(|(entry, section)| (entry, section.type_registry_complete, &section.types)),
+        )
+    {
+        *complete_by_entry.entry(entry.index()).or_insert(true) &= type_registry_complete;
         let map = registries_by_entry.entry(entry.index()).or_default();
-        for definition in section.types.iter() {
-            map.entry(definition.offset).or_insert(definition);
-        }
-    }
-    for (entry, section) in &indexed_sections {
-        *complete_by_entry.entry(entry.index()).or_insert(true) &= section.type_registry_complete;
-        let map = registries_by_entry.entry(entry.index()).or_default();
-        for definition in section.types.iter() {
+        for definition in types.iter() {
             map.entry(definition.offset).or_insert(definition);
         }
     }

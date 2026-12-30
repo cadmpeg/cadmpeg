@@ -348,10 +348,11 @@ impl<'a> ColorNameRosters<'a> {
 }
 
 /// The palette whose entries start at `first`.
-fn color_table_at<'a>(
+pub(super) fn color_table_at<'a>(
     bytes: &'a [u8],
     rosters: &ColorNameRosters<'a>,
     first: usize,
+    reversed: bool,
 ) -> Option<ColorTable<'a>> {
     let mut at = first;
     let class_width = registry_token_at(bytes, at)?.width();
@@ -365,7 +366,7 @@ fn color_table_at<'a>(
         let components = color_components(bytes, &mut at)?;
         let name = match bytes.get(at)? {
             // The name is in the entry.
-            0x03 => {
+            0x03 if !reversed => {
                 let name_at = at.checked_add(1)?;
                 let (name, width) = color_name_frame(bytes, name_at)?;
                 at = name_at.checked_add(width)?;
@@ -375,11 +376,17 @@ fn color_table_at<'a>(
             0x05 => {
                 let token_at = at.checked_add(1)?;
                 let token = registry_token_at(bytes, token_at)?;
-                if usize::try_from(token.value()).ok()?.checked_sub(1)? != ordinal {
+                let index = usize::try_from(token.value()).ok()?.checked_sub(1)?;
+                let expected = if reversed {
+                    PALETTE_SIZE.checked_sub(ordinal)?
+                } else {
+                    ordinal
+                };
+                if index != expected {
                     return None;
                 }
                 at = token_at.checked_add(token.width())?;
-                rosters.name(first, ordinal)?
+                rosters.name(first, index)?
             }
             _ => return None,
         };
@@ -404,17 +411,37 @@ fn color_table_at<'a>(
     })
 }
 
-pub(crate) fn color_tables(bytes: &[u8]) -> Vec<ColorTable<'_>> {
+pub(crate) fn color_tables_with_reverse(
+    bytes: &[u8],
+    include_reversed: bool,
+) -> Vec<ColorTable<'_>> {
+    let mut anchors = memchr::memmem::find_iter(bytes, COLOR_TABLE_ENTRIES).peekable();
+    if anchors.peek().is_none() {
+        return Vec::new();
+    }
     let rosters = ColorNameRosters::read(bytes);
-    memchr::memmem::find_iter(bytes, COLOR_TABLE_ENTRIES)
-        .filter_map(|start| {
-            color_table_at(
-                bytes,
-                &rosters,
-                start.checked_add(COLOR_TABLE_ENTRIES.len())?,
-            )
-        })
-        .collect()
+    let mut tables = Vec::new();
+    for start in anchors {
+        let Some(first) = start.checked_add(COLOR_TABLE_ENTRIES.len()) else {
+            continue;
+        };
+        if let Some(table) = color_table_at(bytes, &rosters, first, false) {
+            tables.push(table);
+        }
+        if include_reversed {
+            if let Some(table) = color_table_at(bytes, &rosters, first, true) {
+                tables.push(table);
+            }
+        }
+    }
+    if include_reversed {
+        tables.sort_by_key(|table| table.offset);
+    }
+    tables
+}
+
+pub(crate) fn color_tables(bytes: &[u8]) -> Vec<ColorTable<'_>> {
+    color_tables_with_reverse(bytes, false)
 }
 
 #[derive(Debug, Clone, Copy, PartialEq)]
@@ -1847,7 +1874,8 @@ pub(crate) fn identical_instance_output_payload_lane(
     if record.name() != "IDENTICAL INSTANCE OUTPUT" {
         return None;
     }
-    let decode = |start: usize| {
+    let mut scratch = Vec::new();
+    let mut decode = |start: usize| {
         let leading_schema_index = *record.payload().get(start)?;
         let count_schema_index =
             IdenticalInstanceSchemaIndex::new(*record.payload().get(start.checked_add(1)?)?)?;
@@ -1857,7 +1885,7 @@ pub(crate) fn identical_instance_output_payload_lane(
         let [first_schema_index, second_schema_index, third_schema_index] =
             count_schema_index.row_indices();
         let mut at = start.checked_add(4)?;
-        let mut selectors = Vec::with_capacity(usize::from(declared_count.checked_sub(1)?));
+        scratch.clear();
         for ordinal in 2..=declared_count {
             (record.payload().get(at) == Some(&first_schema_index)).then_some(())?;
             (record.payload().get(at.checked_add(1)?) == Some(&second_schema_index))
@@ -1868,7 +1896,7 @@ pub(crate) fn identical_instance_output_payload_lane(
             at = at.checked_add(5)?;
             let atom = CompactIndexAtom::read(record.payload().get(at..)?)?;
             let width = atom.raw().len();
-            selectors.push(LocatedCompactIndex {
+            scratch.push(LocatedCompactIndex {
                 atom,
                 offset: record.payload_offset().checked_add(at)?,
             });
@@ -1886,7 +1914,7 @@ pub(crate) fn identical_instance_output_payload_lane(
             .get(sentinel_start..sentinel_start.checked_add(SENTINEL.len())?)
             == Some(&SENTINEL))
         .then_some(())?;
-        let selectors = compact::CountedIndexMembers::new(selectors).ok()?;
+        let selectors = compact::CountedIndexMembers::new(scratch.clone()).ok()?;
         let offset = record.payload_offset().checked_add(start)?;
         Some(IdenticalInstanceOutputPayloadLane {
             offset,

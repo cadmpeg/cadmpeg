@@ -56,7 +56,7 @@ use feature_projection::{
     NewBodyEvidence, ProjectionArenas,
 };
 
-pub(super) fn index_last_by_id<'a, T>(
+pub(in crate::native) fn index_last_by_id<'a, T>(
     items: &'a [T],
     id: impl Fn(&'a T) -> &'a str,
 ) -> BTreeMap<&'a str, &'a T> {

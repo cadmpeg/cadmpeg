@@ -17,8 +17,6 @@ use std::collections::BTreeSet;
 use crate::container::Container;
 
 use super::borrowed_wires::Binary64LaneWire;
-use super::payload_content::blocks_share_one_store;
-use super::payload_content::FeaturePayloadContent;
 use super::FeatureConstructionOwner;
 use super::FeatureConstructionPayload;
 use super::FeatureOperationLabel;
@@ -522,11 +520,12 @@ fn selectors_from_wire(
         .zip(raw)
         .zip(offsets)
         .map(|((value, raw), offset)| {
-            Ok(crate::om::compact::LocatedCompactIndex {
-                atom: crate::om::compact::CompactIndexAtom::from_wire(value, &raw)
-                    .map_err(|error| format!("selectors/raw_selectors: {error}"))?,
+            crate::om::compact::LocatedCompactIndex::from_wire(
+                value,
+                &raw,
                 offset,
-            })
+                "selectors/raw_selectors",
+            )
         })
         .collect()
 }
@@ -771,11 +770,12 @@ impl TryFrom<FeatureMultiInstanceOutputLaneWire> for FeatureMultiInstanceOutputL
             .zip(wire.selector_source_offsets)
             .map(|(((value, raw), ordinal), offset)| {
                 Ok((
-                    crate::om::compact::LocatedCompactIndex {
-                        atom: crate::om::compact::CompactIndexAtom::from_wire(value, &raw)
-                            .map_err(|error| format!("selectors/raw_selectors: {error}"))?,
+                    crate::om::compact::LocatedCompactIndex::from_wire(
+                        value,
+                        &raw,
                         offset,
-                    },
+                        "selectors/raw_selectors",
+                    )?,
                     ordinal,
                 ))
             })
@@ -984,12 +984,11 @@ pub(in crate::native) fn feature_pattern_construction_payloads(
         .iter()
         .map(|label| (label.id.as_str(), label.value.as_str()))
         .collect::<BTreeMap<_, _>>();
-    let operations = references
-        .iter()
-        .map(|reference| reference.operation_label.as_str())
-        .collect::<BTreeSet<_>>();
+    let grouped = super::surface_allocation::group_by_operation(references, |reference| {
+        reference.operation_label.as_str()
+    });
     let mut output = Vec::new();
-    for operation_label in operations {
+    for (operation_label, mut graph) in grouped {
         let Some(kind) = kinds.get(operation_label) else {
             continue;
         };
@@ -998,35 +997,23 @@ pub(in crate::native) fn feature_pattern_construction_payloads(
             "Pattern Geometry" => FeaturePatternKind::Geometry,
             _ => continue,
         };
-        let Some(graph) = super::ordered_by_ordinal(
-            references,
-            operation_label,
-            |reference| &reference.operation_label,
-            |reference| reference.ordinal,
-        ) else {
-            continue;
-        };
-        if !matches!(graph.len(), 9 | 10)
+        graph.sort_by_key(|reference| reference.ordinal);
+        if !super::has_dense_ordinals(&graph, |reference| reference.ordinal)
+            || !matches!(graph.len(), 9 | 10)
             || graph
                 .iter()
                 .any(|reference| reference.layout != graph[0].layout)
         {
             continue;
         }
-        let Some(data_blocks) = graph
-            .iter()
-            .map(|reference| reference.data_block.clone())
-            .collect::<Option<Vec<_>>>()
+        let Some((operation_key, content)) = super::single_store_payload_content(
+            operation_label,
+            graph
+                .iter()
+                .map(|reference| reference.data_block.as_deref()),
+            &blocks,
+        )?
         else {
-            continue;
-        };
-        if !blocks_share_one_store(&data_blocks) {
-            continue;
-        }
-        let Some(content) = FeaturePayloadContent::from_source(data_blocks, &blocks)? else {
-            continue;
-        };
-        let Some((_, operation_key)) = operation_label.rsplit_once('#') else {
             continue;
         };
         let id = format!("nx:feature-history:pattern-construction-payload#{operation_key}");

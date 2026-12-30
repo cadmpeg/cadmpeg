@@ -473,10 +473,14 @@ impl XtHostHooks for NxXtHost<'_, '_> {
             let dropped = drop_unused_carriers(ctx, ir, &[], |_| true)?;
             let count = |arena| dropped.iter().filter(|c| c.arena == arena).count();
             let (surfaces, curves) = (count(CarrierArena::Surfaces), count(CarrierArena::Curves));
-            if surfaces != 0 || curves != 0 {
+            let (proc_surfaces, proc_curves) = (
+                count(CarrierArena::ProceduralSurfaces),
+                count(CarrierArena::ProceduralCurves),
+            );
+            if surfaces != 0 || curves != 0 || proc_surfaces != 0 || proc_curves != 0 {
                 self.attach_losses.push(
                     NxLossCode::GeometryCarrierNotTransferred.note(format!(
-                        "{surfaces} surface carrier(s) and {curves} curve carrier(s) that no emitted face, edge, or construction references are not transferred."
+                        "{surfaces} surface carrier(s) and {curves} curve carrier(s) ({proc_surfaces} procedural surface(s), {proc_curves} procedural curve(s)) that no emitted face, edge, or construction references are not transferred."
                     )),
                 );
             }

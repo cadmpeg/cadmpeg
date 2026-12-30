@@ -16,14 +16,6 @@ use cadmpeg_core::iter_wire::IterWire;
 use serde::ser::SerializeMap;
 use serde::Serialize;
 
-struct RawToken(crate::om::reference_index::PayloadIndexToken);
-
-impl Serialize for RawToken {
-    fn serialize<S: serde::Serializer>(&self, serializer: S) -> Result<S::Ok, S::Error> {
-        NativeBytes::from(self.0.raw()).serialize(serializer)
-    }
-}
-
 impl Serialize for FeaturePatternCountedReferenceLane {
     fn serialize<S: serde::Serializer>(&self, serializer: S) -> Result<S::Ok, S::Error> {
         let mut wire = serializer.serialize_map(None)?;
@@ -32,21 +24,17 @@ impl Serialize for FeaturePatternCountedReferenceLane {
             "declared_count",
             &usize::from(self.references.declared_count()),
         )?;
-        wire.serialize_entry(
-            "object_indices",
-            &IterWire(self.references.iter().map(|(_, token, _)| token.value())),
-        )?;
-        wire.serialize_entry(
-            "raw_object_indices",
-            &IterWire(self.references.iter().map(|(_, token, _)| RawToken(token))),
-        )?;
-        wire.serialize_entry(
-            "data_blocks",
-            &IterWire(
-                self.references
-                    .iter()
-                    .map(|(_, _, target)| target.as_deref()),
+        serialize_located_tokens(
+            &mut wire,
+            (
+                "object_indices",
+                "raw_object_indices",
+                Some("data_blocks"),
+                None,
             ),
+            self.references.iter().map(|(offset, token, target)| {
+                (token.value(), token.raw(), target.as_deref(), offset)
+            }),
         )?;
         wire.serialize_entry("source_offset", &self.references.offset())?;
         wire.serialize_entry(

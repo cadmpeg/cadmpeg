@@ -75,16 +75,14 @@ impl<T, O> IndexRow<T, O> {
         .sum()
     }
     fn byte_len(&self) -> u8 {
-        [
-            self.indices_start(),
-            self.indices
-                .iter()
-                .map(|index| index.atom.byte_len())
-                .sum::<u8>(),
-            INDEX_SUFFIX_LEN,
-        ]
-        .into_iter()
-        .sum()
+        self.indices_start()
+            .wrapping_add(
+                u8::try_from(super::compact::compact_targets_byte_len(
+                    self.indices.iter().map(Some),
+                ))
+                .unwrap_or(u8::MAX),
+            )
+            .wrapping_add(INDEX_SUFFIX_LEN)
     }
     pub(crate) fn flag(&self) -> LinkedIndexFlag {
         self.flag
@@ -161,17 +159,15 @@ impl<T, O> LinkedRow<T, O> {
         .sum()
     }
     fn byte_len(&self) -> u8 {
-        [
-            self.indices_start(),
-            self.indices
-                .iter()
-                .map(|index| index.atom.byte_len())
-                .sum::<u8>(),
-            4_u8,
-            ROW_SUFFIX_LEN,
-        ]
-        .into_iter()
-        .sum()
+        self.indices_start()
+            .wrapping_add(
+                u8::try_from(super::compact::compact_targets_byte_len(
+                    self.indices.iter().map(Some),
+                ))
+                .unwrap_or(u8::MAX),
+            )
+            .wrapping_add(4_u8)
+            .wrapping_add(ROW_SUFFIX_LEN)
     }
     pub(crate) fn discriminator(&self) -> LinkedIndexDiscriminator {
         self.discriminator
@@ -258,17 +254,15 @@ impl<T, O> TargetRow<T, O> {
         .sum()
     }
     fn byte_len(&self) -> u8 {
-        [
-            self.indices_start(),
-            self.indices
-                .iter()
-                .map(|index| index.atom.byte_len())
-                .sum::<u8>(),
-            4_u8,
-            ROW_SUFFIX_LEN,
-        ]
-        .into_iter()
-        .sum()
+        self.indices_start()
+            .wrapping_add(
+                u8::try_from(super::compact::compact_targets_byte_len(
+                    self.indices.iter().map(Some),
+                ))
+                .unwrap_or(u8::MAX),
+            )
+            .wrapping_add(4_u8)
+            .wrapping_add(ROW_SUFFIX_LEN)
     }
     pub(crate) fn mode(&self) -> IndexRowMode {
         self.mode

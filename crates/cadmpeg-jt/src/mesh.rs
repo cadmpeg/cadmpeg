@@ -54,12 +54,9 @@ pub struct DecodedJt9Mesh {
 fn take_vertex_array<T>(
     arrays: &[u8],
     cursor: &mut usize,
-    decode: impl FnOnce(&[u8]) -> Result<Option<DecodedVertexArray<T>>, CodecError>,
+    decode: impl FnOnce(&[u8]) -> Result<Option<(Vec<T>, usize)>, CodecError>,
 ) -> Result<Option<Vec<T>>, CodecError> {
-    let Some(DecodedVertexArray {
-        values, byte_len, ..
-    }) = decode(arrays.get(*cursor..).unwrap_or_default())?
-    else {
+    let Some((values, byte_len)) = decode(arrays.get(*cursor..).unwrap_or_default())? else {
         return Ok(None);
     };
     let Some(next) = cursor.checked_add(byte_len) else {
@@ -67,6 +64,16 @@ fn take_vertex_array<T>(
     };
     *cursor = next;
     Ok(Some(values))
+}
+
+fn take_decoded_vertex_array<T>(
+    arrays: &[u8],
+    cursor: &mut usize,
+    decode: impl FnOnce(&[u8]) -> Result<Option<DecodedVertexArray<T>>, CodecError>,
+) -> Result<Option<Vec<T>>, CodecError> {
+    take_vertex_array(arrays, cursor, |slice| {
+        Ok(decode(slice)?.map(|array| (array.values, array.byte_len)))
+    })
 }
 
 /// Decodes a complete JT 9 tri-strip shape-LOD element body into [`DecodedJt9Mesh`].
@@ -293,7 +300,7 @@ pub fn decode_jt9_tri_strip_mesh(
     }
 
     let mut array_cursor = 32usize;
-    let Some(points_m) = take_vertex_array(arrays, &mut array_cursor, |slice| {
+    let Some(points_m) = take_decoded_vertex_array(arrays, &mut array_cursor, |slice| {
         decode_vertex_coordinates(
             ctx,
             work_bound,
@@ -310,7 +317,7 @@ pub fn decode_jt9_tri_strip_mesh(
     let attr_count = cadmpeg_core::decode::index_from_u32(vertex_attribute_count);
 
     let normals = if vertex_attribute_count > 0 && vertex_bindings & 0x8 != 0 {
-        let Some(values) = take_vertex_array(arrays, &mut array_cursor, |slice| {
+        let Some(values) = take_decoded_vertex_array(arrays, &mut array_cursor, |slice| {
             decode_vertex_normals(ctx, work_bound, slice, attr_count, q1)
         })?
         else {
@@ -322,7 +329,7 @@ pub fn decode_jt9_tri_strip_mesh(
     };
 
     let colors = if vertex_attribute_count > 0 && vertex_bindings & 0x30 != 0 {
-        let Some(values) = take_vertex_array(arrays, &mut array_cursor, |slice| {
+        let Some(values) = take_decoded_vertex_array(arrays, &mut array_cursor, |slice| {
             decode_vertex_colors(ctx, work_bound, slice, attr_count, q3)
         })?
         else {
@@ -347,7 +354,7 @@ pub fn decode_jt9_tri_strip_mesh(
         if vertex_attribute_count == 0 {
             return Ok(None);
         }
-        let Some(values) = take_vertex_array(arrays, &mut array_cursor, |slice| {
+        let Some(values) = take_decoded_vertex_array(arrays, &mut array_cursor, |slice| {
             decode_vertex_texture_coordinates(ctx, work_bound, slice, attr_count, q2)
         })?
         else {
@@ -361,16 +368,10 @@ pub fn decode_jt9_tri_strip_mesh(
     }
 
     let vertex_flags = if vertex_attribute_count > 0 && vertex_bindings & 0x40 != 0 {
-        let Some((values, byte_len)) = decode_vertex_flags(
-            ctx,
-            work_bound,
-            arrays.get(array_cursor..).unwrap_or_default(),
-            attr_count,
-        )?
+        let Some(values) = take_vertex_array(arrays, &mut array_cursor, |slice| {
+            decode_vertex_flags(ctx, work_bound, slice, attr_count)
+        })?
         else {
-            return Ok(None);
-        };
-        let Some(_next) = array_cursor.checked_add(byte_len) else {
             return Ok(None);
         };
         Some(values)

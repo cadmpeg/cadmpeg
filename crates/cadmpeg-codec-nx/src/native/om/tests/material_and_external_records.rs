@@ -931,4 +931,49 @@ fn unreadable_expression_entry_and_extref_tail_charge_losses() {
         }),
         "expected ContainerNoncanonical for unreadable expression entry, got: {losses:?}"
     );
+
+    // Out-of-bounds external_reference_empty_records entry charges a loss.
+    let mut extref_losses = Vec::new();
+    let bad_indexed = [super::super::ExternalReferenceIndexedRecord {
+        id: "nx:external-reference-indexed-record:bad#1".to_owned(),
+        record_id: 1,
+        byte_len: 8,
+        sha256: cadmpeg_ir::hash::digest::Sha256Digest::digest(&[]),
+        handle_set_record: None,
+        source_entry: "/Root/UG_PART/ExternalReferences".to_owned(),
+        source_offset: oob,
+    }];
+    assert!(super::super::external_reference_empty_records(
+        &container,
+        &bad_indexed,
+        &mut extref_losses
+    )
+    .is_empty());
+    assert!(extref_losses.iter().any(|loss| {
+        loss.code == crate::loss::NxLossCode::ContainerNoncanonical.kind()
+            && loss.message.contains("bad#1")
+    }));
+
+    // Overflowing / out-of-bounds external_reference_tail_reference_pairs entry charges a loss.
+    let mut tail_losses = Vec::new();
+    let bad_records = [super::super::ExternalReferenceRecord {
+        id: "nx:external-reference-record:bad#1".to_owned(),
+        record_id: 1,
+        entry_ordinal: 0,
+        handles: crate::container::extref_handles::ExtrefHandles::new(vec![1]).unwrap(),
+        tail_byte_len: 8,
+        source_entry: "/Root/UG_PART/ExternalReferences".to_owned(),
+        source_offset: u64::MAX,
+    }];
+    assert!(super::super::external_reference_tail_reference_pairs(
+        &container,
+        &bad_records,
+        &mut tail_losses
+    )
+    .unwrap()
+    .is_empty());
+    assert!(tail_losses.iter().any(|loss| {
+        loss.code == crate::loss::NxLossCode::ContainerNoncanonical.kind()
+            && loss.message.contains("bad#1")
+    }));
 }
