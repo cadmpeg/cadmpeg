@@ -103,6 +103,26 @@ impl<'ir> JointSides<'ir> {
         self.records.owner_definition(feature.id.as_str())
     }
 
+    /// The occurrence that `path` ends at from `owner`, or the one that places
+    /// `owner` where there is no path.
+    fn last(
+        &self,
+        owner: Option<&'ir ProductDefinitionId>,
+        path: Option<&OccurrencePath>,
+    ) -> Result<&'ir Occurrence, Attached<'ir>> {
+        match path.filter(|path| !path.0.is_empty()) {
+            Some(path) => path
+                .last_occurrence_id()
+                .and_then(|id| self.records.occurrences.get(id.as_str()).copied())
+                .ok_or(Attached::Absent),
+            None => match owner.map(|owner| self.placements.of(owner)) {
+                None | Some([]) => Err(Attached::World),
+                Some([only]) => Ok(only),
+                Some([first, ..]) => Err(Attached::Repeated(&first.id)),
+            },
+        }
+    }
+
     /// What `path` reaches from `owner`. No path is `owner` itself.
     #[must_use]
     pub fn attached(
@@ -110,18 +130,9 @@ impl<'ir> JointSides<'ir> {
         owner: Option<&'ir ProductDefinitionId>,
         path: Option<&OccurrencePath>,
     ) -> Attached<'ir> {
-        let last = match path.filter(|path| !path.0.is_empty()) {
-            Some(path) => path
-                .last_occurrence_id()
-                .and_then(|id| self.records.occurrences.get(id.as_str()).copied()),
-            None => match owner.map(|owner| self.placements.of(owner)) {
-                None | Some([]) => return Attached::World,
-                Some([only]) => Some(*only),
-                Some([first, ..]) => return Attached::Repeated(&first.id),
-            },
-        };
-        let Some(last) = last else {
-            return Attached::Absent;
+        let last = match self.last(owner, path) {
+            Ok(last) => last,
+            Err(attached) => return attached,
         };
         match self.chain(last) {
             None => Attached::Repeated(&last.id),
@@ -134,6 +145,22 @@ impl<'ir> JointSides<'ir> {
                     Attached::Component(&chain[self.holder(&chain)].id)
                 }
             }
+        }
+    }
+
+    /// The place in the document of the coordinates of the definition that
+    /// `path` reaches from `owner`. `None` where the document does not place it
+    /// once.
+    #[must_use]
+    pub fn coordinates(
+        &self,
+        owner: Option<&'ir ProductDefinitionId>,
+        path: Option<&OccurrencePath>,
+    ) -> Option<Transform> {
+        match self.last(owner, path) {
+            Ok(last) => self.placement(Some(&last.id)),
+            Err(Attached::World) => Some(Transform::identity()),
+            Err(_) => None,
         }
     }
 

@@ -63,7 +63,12 @@ use topology::{check_subdivision_schemes, check_tolerances, check_topology_toler
 /// which punctuation can enclose.
 fn message_names(message: &str, id: &str) -> bool {
     message.match_indices(id).any(|(at, _)| {
-        let (before, after) = (&message[..at], &message[at + id.len()..]);
+        let Some(after_start) = at.checked_add(id.len()) else {
+            return false;
+        };
+        let (Some(before), Some(after)) = (message.get(..at), message.get(after_start..)) else {
+            return false;
+        };
         before
             .chars()
             .rev()
@@ -392,7 +397,9 @@ fn run_passes_on(
         if run_serial(ctx, scope, &passes[next], findings)? {
             return Ok(());
         }
-        next += 1;
+        next = next
+            .checked_add(1_usize)
+            .ok_or_else(|| CodecError::malformed("validation pass index overflow"))?;
     }
     if next == passes.len() {
         return Ok(());

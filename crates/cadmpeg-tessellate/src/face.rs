@@ -1,6 +1,8 @@
 // SPDX-License-Identifier: Apache-2.0
 //! The tessellation of one face.
 
+#![cfg_attr(not(test), deny(clippy::arithmetic_side_effects))]
+
 use std::f64::consts::TAU;
 
 use cadmpeg_ir::eval::admission::EvaluationAdmission;
@@ -73,12 +75,21 @@ fn ring(traced: &TracedLoop<'_>, left: bool) -> Ring {
     let mut nodes = Vec::new();
     let count = traced.coedges.len();
     for (position, coedge) in traced.coedges.iter().enumerate() {
-        let next = traced.coedges[(position + 1) % count].uv.first().copied();
+        let next_pos = if let Some(n) = position.checked_add(1) {
+            if n < count {
+                n
+            } else {
+                0
+            }
+        } else {
+            0
+        };
+        let next = traced.coedges[next_pos].uv.first().copied();
         let samples = coedge.uv.len();
         for (at, (uv, point)) in coedge.uv.iter().zip(&coedge.points).enumerate() {
-            let last = at + 1 == samples;
+            let last = at.checked_add(1) == Some(samples);
             let jump = last
-                && (position + 1 < count || traced.closes_at_pole)
+                && (position.checked_add(1).is_some_and(|n| n < count) || traced.closes_at_pole)
                 && next.is_some_and(|next| {
                     let scale = 1.0 + uv[0].abs() + uv[1].abs();
                     (next[0] - uv[0]).abs().max((next[1] - uv[1]).abs()) > JUNCTION_RATIO * scale
@@ -205,7 +216,16 @@ pub(crate) fn tessellate_within(
                 mesh.points.push(sample.point);
                 mesh.normals.push(sample.normal);
                 mesh.scales.push(sample.scales);
-                fixed.push((!node.open).then_some(start + (at + 1) % nodes.len()));
+                let next_at = if let Some(n) = at.checked_add(1) {
+                    if n < nodes.len() {
+                        n
+                    } else {
+                        0
+                    }
+                } else {
+                    0
+                };
+                fixed.push((!node.open).then(|| start.checked_add(next_at)).flatten());
             }
             let ring: Vec<_> = (start..mesh.uv.len()).collect();
             rings_by_index.push(ring);
@@ -331,19 +351,29 @@ fn cone_fan(
     if n < 5 || n > options.max_vertices / 2 {
         return Ok(None);
     }
-    let base = n - 2;
+    let Some(base) = n.checked_sub(2) else {
+        return Ok(None);
+    };
+    let Some(base_prev) = base.checked_sub(1) else {
+        return Ok(None);
+    };
+    let Some(base_next) = base.checked_add(1) else {
+        return Ok(None);
+    };
     let level = mesh.uv[0][1];
     if !mesh.uv[base..].iter().all(|uv| floats_agree(uv[1], apex))
         || !mesh.uv[..base].iter().all(|uv| floats_agree(uv[1], level))
-        || !floats_agree((mesh.uv[base - 1][0] - mesh.uv[0][0]).abs(), TAU)
-        || !floats_agree(mesh.uv[base][0], mesh.uv[base - 1][0])
-        || !floats_agree(mesh.uv[base + 1][0], mesh.uv[0][0])
+        || !floats_agree((mesh.uv[base_prev][0] - mesh.uv[0][0]).abs(), TAU)
+        || !floats_agree(mesh.uv[base][0], mesh.uv[base_prev][0])
+        || !floats_agree(mesh.uv[base_next][0], mesh.uv[0][0])
     {
         return Ok(None);
     }
-    let mut sectors = Vec::with_capacity(base - 1);
-    for i in 0..base - 1 {
-        let j = i + 1;
+    let mut sectors = Vec::with_capacity(base_prev);
+    for i in 0..base_prev {
+        let Some(j) = i.checked_add(1) else {
+            return Ok(None);
+        };
         let (a, b) = (mesh.uv[i], mesh.uv[j]);
         let (Some(first), Some(second)) = (mesh.normals[i], mesh.normals[j]) else {
             return Ok(None);
@@ -359,7 +389,10 @@ fn cone_fan(
         {
             return Ok(None);
         }
-        sectors.push([i, j, base + i]);
+        let Some(apex_idx) = base.checked_add(i) else {
+            return Ok(None);
+        };
+        sectors.push([i, j, apex_idx]);
     }
     let tip = mesh.points[base];
     mesh.uv.truncate(base);
@@ -391,7 +424,7 @@ fn torus_strip_rings(mesh: &Mesh) -> Option<TorusRings> {
     }
     let v0 = mesh.uv[0][1];
     let split = mesh.uv.iter().position(|uv| !floats_agree(uv[1], v0))?;
-    if split < 3 || n - split < 3 {
+    if split < 3 || n.checked_sub(split).is_none_or(|rest| rest < 3) {
         return None;
     }
     let v1 = mesh.uv[split][1];
@@ -401,11 +434,12 @@ fn torus_strip_rings(mesh: &Mesh) -> Option<TorusRings> {
     let mut first: Vec<usize> = (0..split).collect();
     let mut second: Vec<usize> = (split..n).collect();
     for ring in [&mut first, &mut second] {
-        if mesh.uv[ring[ring.len() - 1]][0] < mesh.uv[ring[0]][0] {
+        let (&first_idx, &last_idx) = (ring.first()?, ring.last()?);
+        if mesh.uv[last_idx][0] < mesh.uv[first_idx][0] {
             ring.reverse();
         }
-        let u_start = mesh.uv[ring[0]][0];
-        let u_end = mesh.uv[ring[ring.len() - 1]][0];
+        let u_start = mesh.uv[*ring.first()?][0];
+        let u_end = mesh.uv[*ring.last()?][0];
         if !floats_agree(u_end - u_start, TAU)
             || ring
                 .windows(2)
@@ -429,21 +463,34 @@ fn torus_strip_rings(mesh: &Mesh) -> Option<TorusRings> {
 }
 
 fn zipper_band(uv: &[Uv], low: &[usize], high: &[usize], out: &mut Vec<[usize; 3]>) {
-    let (mut i, mut k) = (0, 0);
-    while i + 1 < low.len() || k + 1 < high.len() {
-        let take_low = if i + 1 >= low.len() {
+    let (mut i, mut k) = (0_usize, 0_usize);
+    while i.checked_add(1).is_some_and(|next| next < low.len())
+        || k.checked_add(1).is_some_and(|next| next < high.len())
+    {
+        let next_i = i.checked_add(1);
+        let next_k = k.checked_add(1);
+        let take_low = if next_i.is_none_or(|ni| ni >= low.len()) {
             false
-        } else if k + 1 >= high.len() {
+        } else if next_k.is_none_or(|nk| nk >= high.len()) {
             true
         } else {
-            uv[low[i + 1]][0] <= uv[high[k + 1]][0]
+            let (Some(ni), Some(nk)) = (next_i, next_k) else {
+                break;
+            };
+            uv[low[ni]][0] <= uv[high[nk]][0]
         };
         if take_low {
-            out.push([low[i], low[i + 1], high[k]]);
-            i += 1;
+            let Some(ni) = next_i else {
+                break;
+            };
+            out.push([low[i], low[ni], high[k]]);
+            i = ni;
         } else {
-            out.push([low[i], high[k + 1], high[k]]);
-            k += 1;
+            let Some(nk) = next_k else {
+                break;
+            };
+            out.push([low[i], high[nk], high[k]]);
+            k = nk;
         }
     }
 }
@@ -512,7 +559,12 @@ fn torus_strip(
             (0..rows)
                 .max_by(|&a, &b| {
                     let score = |row: usize| {
-                        let v_mid = row_index(2 * row + 1, 2 * rows).unwrap_or(v_lo);
+                        let v_mid = 2_usize
+                            .checked_mul(row)
+                            .and_then(|r2| r2.checked_add(1))
+                            .zip(2_usize.checked_mul(rows))
+                            .and_then(|(num, denom)| row_index(num, denom))
+                            .unwrap_or(v_lo);
                         carrier.torus_latitude_cos(v_mid).map_or(0.0, f64::abs)
                     };
                     score(a).total_cmp(&score(b))
@@ -520,11 +572,15 @@ fn torus_strip(
                 .unwrap_or(0)
         };
         let extra_count = if aligned {
-            (rows - 1).checked_mul(lower.len())
+            rows.checked_sub(1)
+                .and_then(|inner| inner.checked_mul(lower.len()))
         } else {
-            trans
-                .checked_mul(lower.len())
-                .and_then(|a| (rows - 1 - trans).checked_mul(upper.len())?.checked_add(a))
+            trans.checked_mul(lower.len()).and_then(|a| {
+                rows.checked_sub(1)?
+                    .checked_sub(trans)?
+                    .checked_mul(upper.len())?
+                    .checked_add(a)
+            })
         };
         let Some(extra_count) = extra_count else {
             return Ok(None);
@@ -538,7 +594,10 @@ fn torus_strip(
         let mut extra_points = Vec::with_capacity(extra_count);
         let mut extra_normals = Vec::with_capacity(extra_count);
         let mut extra_scales = Vec::with_capacity(extra_count);
-        let mut row_nodes: Vec<Vec<usize>> = Vec::with_capacity(rows + 1);
+        let row_cap = rows
+            .checked_add(1)
+            .ok_or_else(|| Refusal::new("too many rows"))?;
+        let mut row_nodes: Vec<Vec<usize>> = Vec::with_capacity(row_cap);
         row_nodes.push(lower.clone());
         let mut sampled = true;
         for row in 1..rows {
@@ -562,7 +621,10 @@ fn torus_strip(
                     sampled = false;
                     break;
                 }
-                indices.push(n + extra_uv.len());
+                let Some(idx) = n.checked_add(extra_uv.len()) else {
+                    return Ok(None);
+                };
+                indices.push(idx);
                 extra_uv.push(uv);
                 extra_points.push(sample.point);
                 extra_normals.push(sample.normal);
@@ -578,24 +640,24 @@ fn torus_strip(
         }
         row_nodes.push(upper.clone());
         let get_uv = |idx: usize| {
-            if idx < n {
-                mesh.uv[idx]
+            if let Some(off) = idx.checked_sub(n) {
+                extra_uv[off]
             } else {
-                extra_uv[idx - n]
+                mesh.uv[idx]
             }
         };
         let get_point = |idx: usize| {
-            if idx < n {
-                mesh.points[idx]
+            if let Some(off) = idx.checked_sub(n) {
+                extra_points[off]
             } else {
-                extra_points[idx - n]
+                mesh.points[idx]
             }
         };
         let get_normal = |idx: usize| {
-            if idx < n {
-                mesh.normals[idx]
+            if let Some(off) = idx.checked_sub(n) {
+                extra_normals[off]
             } else {
-                extra_normals[idx - n]
+                mesh.normals[idx]
             }
         };
         let forward_tri = |[a, b, c]: [usize; 3]| -> bool {
@@ -607,21 +669,36 @@ fn torus_strip(
                 .filter_map(get_normal)
                 .all(|normal| dot(facing, normal) >= edge_on)
         };
-        let mut tris = Vec::with_capacity(rows * (lower.len() + upper.len()));
+        let Some(tri_cap) = lower
+            .len()
+            .checked_add(upper.len())
+            .and_then(|ring| rows.checked_mul(ring))
+        else {
+            return Ok(None);
+        };
+        let mut tris = Vec::with_capacity(tri_cap);
         let mut all_uv = Vec::new();
         for row in 0..rows {
-            let (low, high) = (&row_nodes[row], &row_nodes[row + 1]);
+            let Some(next_row) = row.checked_add(1) else {
+                return Ok(None);
+            };
+            let (low, high) = (&row_nodes[row], &row_nodes[next_row]);
             if low.len() == high.len() && (aligned || row != trans) {
-                for i in 0..low.len() - 1 {
-                    let (lo0, lo1, hi1, hi0) = (low[i], low[i + 1], high[i + 1], high[i]);
-                    let first_pair = [[lo0, lo1, hi1], [lo0, hi1, hi0]];
-                    let second_pair = [[lo0, lo1, hi0], [lo1, hi1, hi0]];
-                    if first_pair.into_iter().all(forward_tri) {
-                        tris.extend(first_pair);
-                    } else if second_pair.into_iter().all(forward_tri) {
-                        tris.extend(second_pair);
-                    } else {
-                        tris.extend(first_pair);
+                if let Some(last_i) = low.len().checked_sub(1) {
+                    for i in 0..last_i {
+                        let Some(next_i) = i.checked_add(1) else {
+                            return Ok(None);
+                        };
+                        let (lo0, lo1, hi1, hi0) = (low[i], low[next_i], high[next_i], high[i]);
+                        let first_pair = [[lo0, lo1, hi1], [lo0, hi1, hi0]];
+                        let second_pair = [[lo0, lo1, hi0], [lo1, hi1, hi0]];
+                        if first_pair.into_iter().all(forward_tri) {
+                            tris.extend(first_pair);
+                        } else if second_pair.into_iter().all(forward_tri) {
+                            tris.extend(second_pair);
+                        } else {
+                            tris.extend(first_pair);
+                        }
                     }
                 }
             } else {
@@ -786,7 +863,10 @@ fn on_iso_line(uv: &[Uv], scales: &[[f64; 2]], corners: [usize; 3]) -> bool {
         let high = values.iter().copied().fold(f64::NEG_INFINITY, f64::max);
         *width = high - low;
     }
-    (0..2).any(|axis| spread[axis] <= ISO_LINE_RATIO * spread[1 - axis])
+    (0..2).any(|axis| {
+        let other = usize::from(axis == 0);
+        spread[axis] <= ISO_LINE_RATIO * spread[other]
+    })
 }
 
 fn finish(
