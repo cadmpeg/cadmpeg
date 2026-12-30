@@ -109,6 +109,15 @@ fn typed_flange(ends: [f64; 2], retained: (&CodecName, &NativeOption)) -> Typed 
     typed_flange_past("", ends, retained)
 }
 
+/// The edges that the edge records of a flange name, its bend position, the value of the `D1` of
+/// its child, and whether that value is an angle.
+struct Named {
+    edges: Vec<Picked>,
+    position: Position,
+    radius: f64,
+    angled: bool,
+}
+
 /// Type a flange as `typed_flange` does, with the Keywords records `between`
 /// after the sheet and before the flange.
 fn typed_flange_past(
@@ -116,6 +125,27 @@ fn typed_flange_past(
     ends: [f64; 2],
     retained: (&CodecName, &NativeOption),
 ) -> Typed {
+    typed_flange_named(between, ends, retained, None)
+}
+
+/// Type a flange as `typed_flange_past` does. A flange with `named` edges has no pick points, so
+/// that the geometry of the sheet proves no edge.
+fn typed_flange_named(
+    between: &str,
+    ends: [f64; 2],
+    retained: (&CodecName, &NativeOption),
+    named: Option<Named>,
+) -> Typed {
+    flange_outcome(between, ends, retained, named).expect("a typed flange")
+}
+
+/// The flange of `typed_flange_named`, or the reason why it stays native.
+fn flange_outcome(
+    between: &str,
+    ends: [f64; 2],
+    retained: (&CodecName, &NativeOption),
+    named: Option<Named>,
+) -> Result<Typed, String> {
     use cadmpeg_ir::design::ids::{SketchEntityId, SketchId};
     use cadmpeg_ir::design::ops::sketch::{EntityDefinition, PlanarCurve};
     use cadmpeg_ir::scalar::FinitePoint2;
@@ -124,12 +154,19 @@ fn typed_flange_past(
     use crate::design_read::sketches::{Sketch, SketchEntityUse, SketchPlacement, SketchProfiles};
     use crate::resolved_features::edge_flanges::{Form, Picks as EdgePicks};
 
+    let angled = named.as_ref().is_some_and(|named| named.angled);
+    let child_radius = named.as_ref().map_or(2.0, |named| named.radius);
+    let radius = if angled {
+        r#"<Dimension Name="D1">4.5</Dimension>"#
+    } else {
+        ""
+    };
     let keywords = format!(
         r#"<Keywords Name="Bracket">
         <Feature Name="Rule" Type="Sheet-Metal" id="31"/>
         <Feature Name="Base" Type="Base-Flange" id="32"/>
         <Feature Name="Sheet" Type="Localized-Sheet" id="33"/>{between}
-        <Feature Name="Edge" Type="Edge-Flange" id="35"/>
+        <Feature Name="Edge" Type="Edge-Flange" id="35">{radius}</Feature>
         <Feature Name="Bend" Type="OneBend" id="36">
             <Dimension Name="D7">12.5</Dimension>
             <Dimension Name="D4">1.25</Dimension>
@@ -246,7 +283,7 @@ fn typed_flange_past(
             .unwrap()
             .clone()
     };
-    let parameters = [
+    let mut parameters = vec![
         stated(
             owned("D7").as_str(),
             &cadmpeg_core::json!({"length": 1, "mass": 0, "angle": 0, "time": 0}),
@@ -259,10 +296,15 @@ fn typed_flange_past(
         ),
         stated(
             owned("D1").as_str(),
-            &cadmpeg_core::json!({"length": 1, "mass": 0, "angle": 0, "time": 0}),
-            2.0,
+            &cadmpeg_core::json!({"length": u8::from(!angled), "mass": 0, "angle": u8::from(angled), "time": 0}),
+            child_radius,
         ),
     ];
+    if angled {
+        let own = entries.owned(&timeline.features[edge].id, "D1").unwrap();
+        let length = cadmpeg_core::json!({"length": 1, "mass": 0, "angle": 0, "time": 0});
+        parameters.push(stated(own.as_str(), &length, 4.5));
+    }
     let templates = [TemplateDimensions {
         feature: template,
         thickness: Some(0.0015),
@@ -276,10 +318,15 @@ fn typed_flange_past(
         children_disagree: false,
         outline: Some(outline_record.to_string()),
         form: Some(Form {
-            position: Some(Position::MaterialInside),
+            turn: STATED_ANGLE,
+            position: Some(
+                named
+                    .as_ref()
+                    .map_or(Position::MaterialInside, |named| named.position),
+            ),
             datum: Some(Datum::OuterSharp),
         }),
-        picks: Some(EdgePicks {
+        picks: named.is_none().then_some(EdgePicks {
             faces: [[0.005, 0.005, 0.0], [0.005, 0.0, 0.000_75]],
             edge: [0.005, 0.0, 0.0],
         }),
@@ -294,8 +341,13 @@ fn typed_flange_past(
     let rules = [rule];
     let solid = cube_with_bend(2.0, 3.5);
     let brep = TopologyRecords::new(&solid.geometry);
+    let edges = named
+        .map(|named| (timeline.features[edge].id.clone(), named.edges))
+        .into_iter()
+        .collect();
     let inputs = Inputs {
         edge_flanges: &flanges,
+        edges: &edges,
         rules: &rules,
         templates: &templates,
         parameters: &parameters,
@@ -316,7 +368,9 @@ fn typed_flange_past(
     native_options.insert(key.clone(), value.clone());
     source_settings.insert(key.clone(), value.clone());
     let typed = project(&mut timeline.features, &brep, &inputs);
-    assert!(typed.unprojected.is_empty(), "{:?}", typed.unprojected);
+    if !typed.unprojected.is_empty() {
+        return Err(format!("{:?}", typed.unprojected));
+    }
 
     let feature = timeline.features[edge].clone();
     let FeatureOperation::SheetMetal(sheet) = &feature.definition.operation else {
@@ -325,7 +379,7 @@ fn typed_flange_past(
     let SheetMetalKind::Flange(flange) = &sheet.kind else {
         panic!("flange")
     };
-    Typed {
+    Ok(Typed {
         base: base_id,
         flange: flange.clone(),
         options: sheet.native_options.clone(),
@@ -335,7 +389,7 @@ fn typed_flange_past(
             .expect("the base flange's polygon")
             .0,
         feature,
-    }
+    })
 }
 
 fn retained() -> (CodecName, NativeOption) {
@@ -371,6 +425,45 @@ fn a_flange_on_a_part_of_its_edge_names_the_assumed_extent_option() {
     let message = &typed.notes[1].message;
     assert!(message.contains(typed.feature.id.as_str()));
     assert!(message.contains("extent option"));
+}
+
+#[test]
+fn a_flange_without_a_proven_edge_picks_the_edges_that_its_records_name() {
+    let (key, value) = retained();
+    let edge = Picked::new(PickTarget::Native { within: None });
+    let typed = |position: Position| {
+        let named = Named {
+            edges: vec![edge.clone()],
+            position,
+            radius: 2.0,
+            angled: false,
+        };
+        typed_flange_named("", [0.0, 10.0], (&key, &value), Some(named))
+    };
+    let at_edge = typed(Position::AtEdge);
+    assert_eq!(at_edge.flange.position, Some(BendPosition::AtEdge));
+    assert_eq!(at_edge.flange.width, None);
+    assert_eq!(
+        at_edge.flange.edges.picks,
+        selection(vec![edge.clone()]).unwrap().picks
+    );
+    assert_eq!(
+        codes(&at_edge),
+        [
+            SldprtLossCode::DesignSheetFlangeReliefUnread.kind(),
+            SldprtLossCode::DesignSheetFlangeExtentUnread.kind(),
+        ]
+    );
+    let sharp = typed(Position::OuterSharp);
+    assert_eq!(sharp.flange.position, None);
+    assert_eq!(
+        codes(&sharp),
+        [
+            SldprtLossCode::DesignSheetFlangeReliefUnread.kind(),
+            SldprtLossCode::DesignSheetFlangeExtentUnread.kind(),
+            SldprtLossCode::DesignSheetFlangePositionUnstated.kind(),
+        ]
+    );
 }
 
 #[test]
@@ -577,4 +670,42 @@ fn bend_lengths_name_the_children_of_the_window_in_stream_order() {
         bend_lengths(&one_and_two, &timeline, &entries),
         vec![d7("Bend A")]
     );
+}
+
+#[test]
+fn a_flange_whose_stored_radius_is_not_positive_stays_native() {
+    let (key, value) = retained();
+    for radius in [0.0, -2.0] {
+        let named = Named {
+            edges: vec![Picked::new(PickTarget::Native { within: None })],
+            position: Position::AtEdge,
+            radius,
+            angled: false,
+        };
+        let outcome = flange_outcome("", [0.0, 10.0], (&key, &value), Some(named));
+        assert!(outcome.is_err(), "{radius}");
+    }
+}
+
+#[test]
+fn a_child_whose_first_dimension_is_an_angle_leaves_the_radius_to_the_flange() {
+    let (key, value) = retained();
+    let radius = |angled: bool| {
+        let named = Named {
+            edges: vec![Picked::new(PickTarget::Native { within: None })],
+            position: Position::AtEdge,
+            radius: 2.0,
+            angled,
+        };
+        let typed = typed_flange_named("", [0.0, 10.0], (&key, &value), Some(named));
+        match typed.flange.bend.radius {
+            Some(Dimension::Parameter(id)) => (id, typed.feature.id),
+            other => panic!("a radius parameter, not {other:?}"),
+        }
+    };
+    let (own, flange) = radius(true);
+    let (of_child, _) = radius(false);
+    assert_ne!(own, of_child);
+    let (_, key) = flange.as_str().split_once('#').unwrap();
+    assert!(own.as_str().contains(&format!("#{key}:")));
 }
