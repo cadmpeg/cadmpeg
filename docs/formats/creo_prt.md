@@ -405,7 +405,7 @@ component twice, including when that component is nonzero. A scalar's value
 does not establish an appearance-to-face binding or a surface side.
 
 A binary `color_rgb f8 03` field contains three logical RGB channels. In
-this field, `0f` represents `1`. `e4` emits one more copy of the preceding
+this field, `0f` represents `1` and `18` represents `0`. `e4` emits one more copy of the preceding
 logical channel; `e5` emits two more copies. A replay requires a predecessor
 and cannot exceed the three-channel field. The following appearance
 component cannot complete a missing RGB channel. Preserve each physical
@@ -428,9 +428,9 @@ e0 00 bump\0 e1 e0 00 decal\0 e1 e0 00 texture\0 e1
 and the same values without field labels or vector counts. A nonempty
 `bump`, `decal`, or `texture` body is outside this grammar. `colors e1`
 states a null color object. Scalar forms that store IEEE bytes use their
-§2.3 values. RGB `0d` and `18` remain unresolved (TP-16). A known channel
-must be in `[0, 1]`. A black color with three explicit zero channels is a
-color. An unresolved channel supplies no default. Non-RGB constants keep
+§2.3 values. RGB `0d` remains unresolved (TP-16). A known channel
+must be in `[0, 1]`. A black color with three explicit zero channels, such as
+`18 e5`, is a color. An unresolved channel supplies no default. Non-RGB constants keep
 their field-qualified meanings above.
 
 ### 1.3 Units
