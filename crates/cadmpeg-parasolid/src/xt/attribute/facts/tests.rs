@@ -837,9 +837,12 @@ fn early_stop_reports_refused_type_81_header_behind_stop() {
     bytes.extend(definition(50, 60, 8000, [0; 8], 1, &FLAGS_14, &[1]));
     bytes.extend_from_slice(&[0x00, 0xfb, 0x00, 0x00]);
     let bad_offset = bytes.len();
-    // Truncated type-81 header: valid tag, count, and non-null identity, missing body fields.
+    // Truncated type-81 header: valid tag, count, identity, sequence, and definition,
+    // missing the reference lane so entity_51_frame refuses it.
     bytes.extend_from_slice(&[0x00, 0x51, 0x00, 0x00, 0x00, 0x01]);
     bytes.extend(encoded_xmt(77));
+    bytes.extend_from_slice(&1_u32.to_be_bytes());
+    bytes.extend(encoded_xmt(50));
 
     let facts = attribute_facts(&bytes).unwrap();
     assert!(

@@ -776,15 +776,13 @@ fn missing_sab_and_sat_terminators_report_partial_framing_loss() {
     push_bin_str(&mut sab_dxf, 0, "ENDSEC");
     push_bin_str(&mut sab_dxf, 0, "SECTION");
     push_bin_str(&mut sab_dxf, 2, "ACDSDATA");
+    push_bin_str(&mut sab_dxf, 0, "ACDSSCHEMA");
+    push_bin_str(&mut sab_dxf, 1, "AcDb3DSolid_ASM_Data");
     push_bin_str(&mut sab_dxf, 0, "ACDSRECORD");
-    push_bin_str(&mut sab_dxf, 90, "1");
     push_bin_str(&mut sab_dxf, 2, "AcDbDs::ID");
     push_bin_str(&mut sab_dxf, 320, "ABCD");
     push_bin_str(&mut sab_dxf, 2, "ASM_Data");
-    push_bin_str(&mut sab_dxf, 94, &sab.len().to_string());
-    for chunk in sab.chunks(127) {
-        push_bin_str(&mut sab_dxf, 310, &to_upper_hex(chunk));
-    }
+    push_bin_bytes(&mut sab_dxf, 310, &sab);
     push_bin_str(&mut sab_dxf, 0, "ENDSEC");
     push_bin_str(&mut sab_dxf, 0, "EOF");
     let decoded_sab = decode_dxf(&sab_dxf);
