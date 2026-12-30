@@ -595,7 +595,9 @@ fn patch_instance_colors<'a>(
                 let property_id = match (schema.as_str(), name.as_str()) {
                     ("GenericSchema", "reflectivity_at_0deg") => "generic_reflectivity_at_0deg",
                     ("GenericSchema", "refraction_index") => "generic_refraction_index",
-                    ("PrismOpaqueSchema", "surface_roughness") => "surface_roughness",
+                    ("PrismOpaqueSchema" | "PrismMetalSchema", "surface_roughness") => {
+                        "surface_roughness"
+                    }
                     ("PrismTransparentSchema", "refraction_index") => {
                         "transparent_refraction_index"
                     }
@@ -654,7 +656,7 @@ fn patch_instance_colors<'a>(
                                 )
                             })?
                     }
-                    ("PrismOpaqueSchema", "surface_roughness") => record
+                    ("PrismOpaqueSchema" | "PrismMetalSchema", "surface_roughness") => record
                         .get(position..)
                         .and_then(|rest| ROUGHNESS_MARKER_FINDER.find(rest))
                         .and_then(|rel| position.checked_add(rel)?.checked_add(4))
