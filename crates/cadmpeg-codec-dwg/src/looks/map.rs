@@ -1740,16 +1740,6 @@ mod tests {
                                 factor: 1.0,
                                 rgb: 0x00FF_FFFF,
                             },
-                            ambient: MaterialColor {
-                                flag: 1,
-                                factor: 1.0,
-                                rgb: 0x0011_2233,
-                            },
-                            specular: MaterialColor {
-                                flag: 1,
-                                factor: 1.0,
-                                rgb: 0x0044_5566,
-                            },
                             opacity_percent: 1.0,
                             ..MaterialObject::default()
                         },
@@ -2104,36 +2094,81 @@ mod tests {
                 Some([0x11, 0x22, 0x33, 0xFF])
             );
         }
+        ctx.finish_session().unwrap();
+    }
+
+    #[test]
+    fn material_states_ambient_and_specular_channels() {
+        let arena = DecodeArena::new();
+        let policy = DecodePolicy::service();
+        let (ctx, _) = DecodeContext::from_root_bytes(&[], &arena, &policy).unwrap();
+        let mut db = DwgDatabase::new(DwgVersion::Ac1032, 30);
+        db.header.insunits = Some(4);
+        db.push_object(
+            &ctx,
+            ObjectRecord {
+                key: ObjectKey::Handle(0x90),
+                handle: 0x90,
+                type_code: 500,
+                is_entity: false,
+                common: CommonData::Object(Box::default()),
+                payload: ObjectPayload::Slice(Box::new(LooksObject::Material(Box::new(
+                    MaterialObject {
+                        name: "Painted".to_owned(),
+                        diffuse: MaterialColor {
+                            flag: 1,
+                            factor: 1.0,
+                            rgb: 0x00AA_BBCC,
+                        },
+                        ambient: MaterialColor {
+                            flag: 1,
+                            factor: 1.0,
+                            rgb: 0x0011_2233,
+                        },
+                        specular: MaterialColor {
+                            flag: 1,
+                            factor: 1.0,
+                            rgb: 0x0044_5566,
+                        },
+                        opacity_percent: 1.0,
+                        ..MaterialObject::default()
+                    },
+                )))),
+                unconsumed_bits: 0,
+            },
+        )
+        .unwrap();
+        let mut ir = CadIr::empty();
+        let mut losses = Vec::new();
+        let token = NativeToken::new(cadmpeg_ir::format_id!("dwg"));
+        apply(
+            &ctx,
+            token,
+            &db,
+            None,
+            &BTreeSet::new(),
+            &mut ir,
+            &mut losses,
+        )
+        .unwrap();
         let mat_app = ir
             .model
             .appearances
             .iter()
-            .find(|a| a.name.as_deref() == Some("Global"))
-            .expect("Global appearance");
-        assert!(
-            (mat_app.properties.get("ambient.r").unwrap().get() - (0x11 as f64 / 255.0)).abs()
-                < 1e-9
-        );
-        assert!(
-            (mat_app.properties.get("ambient.g").unwrap().get() - (0x22 as f64 / 255.0)).abs()
-                < 1e-9
-        );
-        assert!(
-            (mat_app.properties.get("ambient.b").unwrap().get() - (0x33 as f64 / 255.0)).abs()
-                < 1e-9
-        );
-        assert!(
-            (mat_app.properties.get("specular.r").unwrap().get() - (0x44 as f64 / 255.0)).abs()
-                < 1e-9
-        );
-        assert!(
-            (mat_app.properties.get("specular.g").unwrap().get() - (0x55 as f64 / 255.0)).abs()
-                < 1e-9
-        );
-        assert!(
-            (mat_app.properties.get("specular.b").unwrap().get() - (0x66 as f64 / 255.0)).abs()
-                < 1e-9
-        );
+            .find(|a| a.id == ids::appearance_id(ObjectKey::Handle(0x90)))
+            .expect("material 0x90 appearance");
+        for (key, byte) in [
+            ("ambient.r", 0x11_u8),
+            ("ambient.g", 0x22_u8),
+            ("ambient.b", 0x33_u8),
+            ("specular.r", 0x44_u8),
+            ("specular.g", 0x55_u8),
+            ("specular.b", 0x66_u8),
+        ] {
+            let expected = f64::from(byte) / 255.0;
+            let got = mat_app.properties.get(key).expect(key).get();
+            assert!((got - expected).abs() < 1e-9, "{key}: {got} vs {expected}");
+        }
         ctx.finish_session().unwrap();
     }
 }

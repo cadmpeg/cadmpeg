@@ -428,13 +428,16 @@ impl SketchScope<'_> {
         let parameter = match record.get("param").and_then(Value::as_str) {
             Some(param)
                 if self.scope.parameter_value(param).is_some_and(|(_, found)| {
-                    let held =
-                        cadmpeg_ir::design::units::ValueKind::Quantity(if found == Kind::Angle {
-                            Quantity::ANGLE
-                        } else {
-                            Quantity::LENGTH
-                        });
-                    cadmpeg_ir::design::parameter::dimension_binding(Some(&held), quantity, false)
+                    let held = match found {
+                        Kind::Angle => Some(cadmpeg_ir::design::units::ValueKind::Quantity(
+                            Quantity::ANGLE,
+                        )),
+                        Kind::Length => Some(cadmpeg_ir::design::units::ValueKind::Quantity(
+                            Quantity::LENGTH,
+                        )),
+                        Kind::Unitless => None,
+                    };
+                    cadmpeg_ir::design::parameter::dimension_binding(held.as_ref(), quantity, false)
                         == cadmpeg_ir::design::parameter::DimensionBinding::Parameter
                 }) =>
             {

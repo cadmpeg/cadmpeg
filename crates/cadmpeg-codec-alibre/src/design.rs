@@ -178,7 +178,7 @@ impl StoredShapes {
         for (at, feature) in history.features.iter().enumerate() {
             match &feature.operation {
                 Operation::Loft { sections, .. } => {
-                    let sketch = |section: usize| match &history.features[section].operation {
+                    let sketch = |section: usize| match &history.features.get(section)?.operation {
                         Operation::Sketch(sketch) => Some(&**sketch),
                         _ => None,
                     };

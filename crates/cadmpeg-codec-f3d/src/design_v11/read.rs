@@ -48,7 +48,8 @@ use super::unresolved_reason;
 use super::{selections, sketch};
 use crate::design::datum::entity_scopes::EntityScopes;
 use crate::design::decode::meta::{
-    OriginClassification, OriginEntity, OriginSummaryIndex, ORIGIN_POINT_TYPE_GUID,
+    registers_one_component, OriginClassification, OriginEntity, OriginSummaryIndex,
+    ORIGIN_POINT_TYPE_GUID,
 };
 use crate::design::decode::operands::sketch_profiles::separate_sketch_profiles;
 use crate::design::decode::operands::work_constructions::TRACKED_ENTITY_IDENTITY_TYPE_GUID;
@@ -3056,15 +3057,11 @@ impl<'a> Read<'a> {
             .is_some_and(|origin| !origin.is_empty())
     }
 
-    /// Whether the decoded naming spaces and type table prove one component for
-    /// the stream of `scope`, so that its numbers have one frame.
-    pub(super) fn sole_component(&self, scope: &DesignParameterScope) -> bool {
-        crate::history::scope_graph::sole_component(
-            &self.index.records.design_component_naming_spaces,
-            self.index.design_types,
-            &scope.id,
-        )
-        .is_some()
+    /// Whether the type table registers one component in the stream of `scope`, so
+    /// that its numbers have one frame.
+    pub(super) fn registers_one_component(&self, scope: &DesignParameterScope) -> bool {
+        native_stream(&scope.id)
+            .is_some_and(|stream| registers_one_component(self.index.design_types, stream))
     }
 
     fn directed_entity(

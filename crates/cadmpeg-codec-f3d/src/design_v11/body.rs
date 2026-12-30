@@ -202,7 +202,7 @@ impl<'a> Source<'a> {
                 }
             }
             DesignDirectionFrame::Unstated => {
-                let one_frame = self.read.sole_component(self.scope);
+                let one_frame = self.read.registers_one_component(self.scope);
                 (stored, (!one_frame).then_some(FRAME_UNSTATED))
             }
             DesignDirectionFrame::Unread => (stored, Some(FRAME_UNREAD)),
@@ -234,7 +234,7 @@ impl<'a> Source<'a> {
             }
             DesignDirectionFrame::Unplaced { .. } => Some(FRAME_UNPLACED),
             DesignDirectionFrame::Unstated => {
-                let one_frame = self.read.sole_component(self.scope);
+                let one_frame = self.read.registers_one_component(self.scope);
                 (!one_frame).then_some(FRAME_UNSTATED)
             }
             DesignDirectionFrame::Unread => Some(FRAME_UNREAD),

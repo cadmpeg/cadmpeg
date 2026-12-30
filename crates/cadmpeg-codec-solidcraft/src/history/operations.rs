@@ -546,7 +546,7 @@ impl Inputs<'_> {
         })))
     }
 
-    fn check_tangent_chain(&self, record: &Value) -> bool {
+    fn check_tangent_chain(record: &Value) -> bool {
         record
             .get("tangent_chain")
             .filter(|value| !value.is_null())
@@ -554,7 +554,7 @@ impl Inputs<'_> {
     }
 
     fn fillet(&self, record: &Value) -> Option<FeatureOperation> {
-        if !self.check_tangent_chain(record) {
+        if !Self::check_tangent_chain(record) {
             return None;
         }
         let chord = match record
@@ -609,7 +609,7 @@ impl Inputs<'_> {
     }
 
     fn chamfer(&self, record: &Value) -> Option<FeatureOperation> {
-        if !self.check_tangent_chain(record) {
+        if !Self::check_tangent_chain(record) {
             return None;
         }
         let distance = self.positive(record.get("distance"))?;

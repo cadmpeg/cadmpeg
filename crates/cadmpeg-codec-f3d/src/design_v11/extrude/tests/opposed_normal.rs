@@ -177,40 +177,6 @@ fn caps_turn_the_direction_only_in_the_known_component_of_the_sketch() {
     }
 }
 
-#[test]
-fn naming_space_absence_blocks_sole_component_even_with_one_registered_type() {
-    let mut one_type = owned(None, None);
-    one_type.records.design_types = vec![
-        cadmpeg_f3d_native::records::entity_header::SegmentType::try_new(
-            "f3d:Design/MetaStream.dat:design-type#0".to_owned(),
-            crate::design::test_support::design_type(
-                "11111111-2222-3333-4444-555555555555",
-                Some("21F379C8-CAFD-4985-B461-767673A4C502"),
-                0,
-                "Component",
-                vec![4],
-            ),
-        )
-        .unwrap(),
-    ];
-    let scope = &one_type.records.design_parameter_scopes[0];
-    assert!(crate::history::scope_graph::sole_component(
-        &one_type.records.design_component_naming_spaces,
-        &one_type.records.design_types,
-        &scope.id,
-    )
-    .is_none());
-    one_type.records.design_component_naming_spaces = vec![naming_space(4)];
-    assert_eq!(
-        crate::history::scope_graph::sole_component(
-            &one_type.records.design_component_naming_spaces,
-            &one_type.records.design_types,
-            &scope.id,
-        ),
-        Some(4)
-    );
-}
-
 fn naming_space(component: u64) -> DesignComponentNamingSpace {
     DesignComponentNamingSpace {
         id: format!("{STREAM}:design-component-naming-space#{component}"),

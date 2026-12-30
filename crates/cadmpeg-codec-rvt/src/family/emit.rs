@@ -970,19 +970,19 @@ pub(super) fn emit_family_doc_indexed(
                     };
                     sections.push(Section::of(selection));
                 }
-                if !readable {
-                    losses.push(RvtLossCode::FormUnreadable.note(format!(
-                        "Blend element {} has no readable sketch section.",
-                        bl.id
-                    )));
-                    FeatureOperation::unresolved(cadmpeg_ir::design::feature::OperationFamily::Loft)
-                } else {
+                if readable {
                     losses.extend(section_losses);
                     FeatureOperation::Loft(Box::new(Loft {
                         sections,
                         native_options: opts,
                         ..Loft::new(LoftShape::new(), output)
                     }))
+                } else {
+                    losses.push(RvtLossCode::FormUnreadable.note(format!(
+                        "Blend element {} has no readable sketch section.",
+                        bl.id
+                    )));
+                    FeatureOperation::unresolved(cadmpeg_ir::design::feature::OperationFamily::Loft)
                 }
             }
             FamilyForm::Sweep(sw) => {
@@ -1141,13 +1141,7 @@ pub(super) fn emit_family_doc_indexed(
                     };
                     sections.push(Section::of(selection));
                 }
-                if !readable {
-                    losses.push(RvtLossCode::FormUnreadable.note(format!(
-                        "SweptBlend element {} has no readable profile section.",
-                        sb.id
-                    )));
-                    FeatureOperation::unresolved(cadmpeg_ir::design::feature::OperationFamily::Loft)
-                } else {
+                if readable {
                     losses.extend(section_losses);
                     let spine = sb
                         .path_sketch_id
@@ -1165,6 +1159,12 @@ pub(super) fn emit_family_doc_indexed(
                         native_options: opts,
                         ..Loft::new(LoftShape::new(), output)
                     }))
+                } else {
+                    losses.push(RvtLossCode::FormUnreadable.note(format!(
+                        "SweptBlend element {} has no readable profile section.",
+                        sb.id
+                    )));
+                    FeatureOperation::unresolved(cadmpeg_ir::design::feature::OperationFamily::Loft)
                 }
             }
             FamilyForm::FreeForm {

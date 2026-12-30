@@ -893,9 +893,15 @@ fn blend_and_swept_blend_keep_unread_section_and_refuse_when_none_reads() {
             .unwrap();
     let idx = EmitIndex::build(&ir);
     emit_family_doc_indexed(&ctx, &fdoc, true, &mut ir, &mut losses, &mut stats, &idx).unwrap();
-    assert_eq!(ir.design.features.len(), 3);
+    let forms: Vec<_> = ir
+        .design
+        .features
+        .iter()
+        .filter(|f| !matches!(f.definition.operation, FeatureOperation::Sketch(_)))
+        .collect();
+    assert_eq!(forms.len(), 3);
     for idx in [0, 1] {
-        let FeatureOperation::Loft(loft) = &ir.design.features[idx].definition.operation else {
+        let FeatureOperation::Loft(loft) = &forms[idx].definition.operation else {
             panic!("expected loft at {idx}");
         };
         assert_eq!(loft.sections.len(), 2);
@@ -905,7 +911,7 @@ fn blend_and_swept_blend_keep_unread_section_and_refuse_when_none_reads() {
         assert_eq!(second.picks, Picks::Unread);
     }
     assert!(matches!(
-        ir.design.features[2].definition.operation,
+        forms[2].definition.operation,
         FeatureOperation::Unresolved { .. }
     ));
     assert!(losses
