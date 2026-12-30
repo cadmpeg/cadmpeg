@@ -599,7 +599,8 @@ fn rewrite_unknown_references_matches_identity_rewrite() {
 #[test]
 fn deferred_carry_does_not_reuse_single_history_cache_across_two_histories() {
     use super::super::memo::{
-        ChangeRef, StoredChange, StoredTargetMeta, StoredWalk, StoredWalkSteps, WalkArena,
+        ChangeRef, DeferredChange, StoredChange, StoredTargetMeta, StoredWalk, StoredWalkSteps,
+        WalkArena,
     };
     use super::super::steps::CompactChangeDelta;
     use std::sync::Arc;
@@ -640,6 +641,7 @@ fn deferred_carry_does_not_reuse_single_history_cache_across_two_histories() {
             target: StoredTargetMeta::default(),
         }],
         stops_at: None,
+        stops_chain: false,
     });
     let reservation = ledger.reserve_mandatory(0);
     let mut arena = WalkArena::new();
@@ -652,10 +654,10 @@ fn deferred_carry_does_not_reuse_single_history_cache_across_two_histories() {
             reservation,
         })
         .unwrap();
-    let change_refs = [ChangeRef {
+    let change_refs = [DeferredChange::Arena(ChangeRef {
         walk: walk_id,
         change: 0,
-    }];
+    })];
     let global = Topology::default();
     let mut held = cadmpeg_f3d_native::history_records::fast_map::FastMap::default();
     held.insert(unknown_b.as_str(), &record_b);

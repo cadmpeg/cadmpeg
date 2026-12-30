@@ -245,6 +245,39 @@ pub const fn band_above(axis: usize, forward: bool, reversed: bool) -> bool {
     (forward == (axis == 0)) != reversed
 }
 
+/// Shared relative slack for deciding whether two loops around a periodic
+/// surface lie at the same parameter height (or span one full period).
+pub const RING_BAND_RATIO: f64 = 1.0e-9;
+
+/// Shared slack for a `TAU`-periodic parameter in [`ring_band`] and
+/// [`sphere_pole_cap`]. Callers with looser source or join tolerances (such as
+/// USD's `1e-5 * TAU` turn-closure allowance in `usd.md §17.2`) pass them
+/// explicitly.
+pub const RING_BAND_SLACK: f64 = RING_BAND_RATIO * TAU;
+
+/// The latitude interval `[min_v, max_v]` of a sphere face bounded by one loop
+/// that travels `travel` (`[du, dv]`) and spans `v_span` in latitude without a
+/// pole trim. Returns `None` unless the loop makes one whole turn in longitude
+/// and zero turns in latitude within `slack`.
+#[must_use]
+pub fn sphere_pole_cap(
+    travel: [f64; 2],
+    v_span: [f64; 2],
+    same_sense: bool,
+    slack: f64,
+) -> Option<[f64; 2]> {
+    let [u, v] = travel;
+    if (u.abs() - TAU).abs() > slack || v.abs() > slack {
+        return None;
+    }
+    let pole = if (u > 0.0) == same_sense {
+        std::f64::consts::FRAC_PI_2
+    } else {
+        -std::f64::consts::FRAC_PI_2
+    };
+    Some([v_span[0].min(pole), v_span[1].max(pole)])
+}
+
 /// The band between two loops at `heights` along an axis with `period`, where
 /// `above` tells for each loop whether the band lies above it. One known side
 /// gives the other. The upper loop comes above the lower one by more than
@@ -252,6 +285,9 @@ pub const fn band_above(axis: usize, forward: bool, reversed: bool) -> bool {
 /// bound the whole period, whatever their sides.
 #[must_use]
 pub fn ring_band(heights: [f64; 2], above: [Option<bool>; 2], period: f64, slack: f64) -> RingBand {
+    if !heights[0].is_finite() || !heights[1].is_finite() || !period.is_finite() || period <= 0.0 {
+        return RingBand::Undecided;
+    }
     let lower = match above {
         [Some(first), Some(second)] if first == second => return RingBand::SameSide,
         [Some(first), _] => usize::from(!first),

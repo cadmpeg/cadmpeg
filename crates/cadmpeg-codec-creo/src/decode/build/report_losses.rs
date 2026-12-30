@@ -716,15 +716,8 @@ pub(super) fn push_brep_transfer_note(
         .iter()
         .map(|record| record.id.as_str())
         .chain(geometry.curves.iter().map(|record| record.id.as_str()))
-        .chain(geometry.pcurves.iter().map(|record| record.id.as_str()))
-        .chain(geometry.vertices.iter().map(|record| record.id.as_str()))
-        .chain(geometry.edges.iter().map(|record| record.id.as_str()))
-        .chain(geometry.coedges.iter().map(|record| record.id.as_str()))
-        .chain(geometry.loops.iter().map(|record| record.id.as_str()))
-        .chain(geometry.faces.iter().map(|record| record.id.as_str()))
-        .chain(geometry.shells.iter().map(|record| record.id.as_str()))
-        .chain(geometry.regions.iter().map(|record| record.id.as_str()))
         .chain(geometry.bodies.iter().map(|record| record.id.as_str()))
+        .chain(geometry.topology_and_pcurve_ids())
         .collect();
     losses.extend(diagnostics.gated_faces.iter().map(|(face, dropped)| {
         GivenUpRecord::new(

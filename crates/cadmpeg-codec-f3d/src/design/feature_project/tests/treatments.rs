@@ -93,22 +93,9 @@ fn localized_fillet_group_with_role(
     role: DesignOperandRole,
 ) -> DesignConstructionOperandGroup {
     DesignConstructionOperandGroup::try_from(DesignConstructionOperandGroupDraft {
-        id: format!("f3d:native/BulkStream.dat:construction-group#{record_index}"),
-        scope_record_index: 12,
         scope_reference_ordinal: ordinal,
-        record_index,
         byte_offset: 1000 + u64::from(ordinal) * 200,
         class_tag: DesignClassTag::try_from("288".to_owned()).unwrap(),
-
-        members: members
-            .into_iter()
-            .enumerate()
-            .map(|(index, value)| Located {
-                value,
-                offset: 1026 + u64::from(ordinal) * 200 + u64_from_index(index) * 11,
-            })
-            .collect(),
-        lost_edge_references: Vec::new(),
         frame: DesignConstructionOperandGroupFrame::try_from(
             DesignConstructionOperandGroupFrameDraft {
                 trailing_records: vec![Located {
@@ -124,11 +111,23 @@ fn localized_fillet_group_with_role(
             },
         )
         .unwrap(),
-        operand_role: DesignConstructionOperandRole::Other(role),
         role_offset: 1110 + u64::from(ordinal) * 200,
-
         paired_class_tag: DesignClassTag::try_from("259".to_owned()).unwrap(),
         paired_byte_offset: 1200 + u64::from(ordinal) * 200,
+        ..crate::design::test_support::operand_group_draft(
+            format!("f3d:native/BulkStream.dat:construction-group#{record_index}"),
+            12,
+            record_index,
+            members
+                .into_iter()
+                .enumerate()
+                .map(|(index, value)| Located {
+                    value,
+                    offset: 1026 + u64::from(ordinal) * 200 + u64_from_index(index) * 11,
+                })
+                .collect(),
+            DesignConstructionOperandRole::Other(role),
+        )
     })
     .unwrap()
 }

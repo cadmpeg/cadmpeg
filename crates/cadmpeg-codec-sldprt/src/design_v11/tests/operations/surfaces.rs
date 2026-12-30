@@ -110,6 +110,7 @@ fn surface_with(
         at: after + index,
         center_m: *center_m,
         faces: Vec::new(),
+        identities: Vec::new(),
         number: *body,
         count: (index == 0).then_some(pieces),
     });

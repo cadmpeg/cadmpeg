@@ -791,7 +791,7 @@ fn identity_texts(hops: &[WalkedFaceHop]) -> Option<NativeName> {
     })
 }
 
-fn identity_text(hop: &WalkedFaceHop) -> String {
+pub(super) fn identity_text(hop: &WalkedFaceHop) -> String {
     let mut parts = vec!["sldprt:identity".to_owned()];
     let mut next = Some(hop);
     while let Some(hop) = next {

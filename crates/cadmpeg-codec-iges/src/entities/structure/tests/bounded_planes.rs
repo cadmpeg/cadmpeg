@@ -99,13 +99,10 @@ fn bounded_plane_accepts_a_simple_piecewise_linear_nurbs_boundary() {
         "126,4,1,1,1,1,0,0,0,1,2,3,4,4,1,1,1,1,1,0,0,0,1,0,0,1,1,0,0,1,0,0,0,0,0,4,0,0,1;",
     ));
 
-    let face = result
-        .ir()
-        .geometry
-        .faces
-        .iter()
-        .find(|face| face.id.as_str() == "iges:model:face#bounded-plane-D1")
-        .expect("piecewise-linear NURBS boundary face");
+    let face = crate::test_support::test_lookups::face_by_id(
+        result.ir(),
+        "iges:model:face#bounded-plane-D1",
+    );
     assert_eq!(face.loops.stated().count(), 1);
     assert!(
         !has_entity_projection_loss(&result),
@@ -183,13 +180,10 @@ fn bounded_plane_accepts_a_simple_composite_line_boundary() {
         &[(1, 1), (3, 1), (5, 1), (7, 1), (9, 1), (11, 1)],
     ));
 
-    let face = result
-        .ir()
-        .geometry
-        .faces
-        .iter()
-        .find(|face| face.id.as_str() == "iges:model:face#bounded-plane-D1")
-        .expect("composite line boundary face");
+    let face = crate::test_support::test_lookups::face_by_id(
+        result.ir(),
+        "iges:model:face#bounded-plane-D1",
+    );
     assert_eq!(face.loops.stated().count(), 1);
     assert!(
         !has_entity_projection_loss(&result),

@@ -127,24 +127,49 @@ and reusable `IFCREPRESENTATIONMAP` definitions:
   `IFCINDEXEDPOLYGONALFACEWITHVOIDS` using hole-bridging and ear-clipping
   triangulation.
 - **`IFCFACETEDBREP` / `IFCFACETEDBREPWITHVOIDS`:** decodes outer
-  `IFCCLOSEDSHELL`/`IFCOPENSHELL` -> `IFCFACE` -> `IFCFACEOUTERBOUND`/
-  `IFCFACEBOUND` -> `IFCPOLYLOOP` loops with orientation reversal and
-  triangulation. Inner voids on `IFCFACETEDBREPWITHVOIDS` are skipped and
-  flagged with `ifc/geometry.unsupported`.
+  `IFCCLOSEDSHELL`/`IFCOPENSHELL` and inner `Voids` shells -> `IFCFACE` ->
+  `IFCFACEOUTERBOUND`/`IFCFACEBOUND` -> `IFCPOLYLOOP` loops with orientation
+  reversal and triangulation. Void shells are oriented inward (negative signed
+  volume) so closed cavities subtract from the outer solid.
+- **`IFCSHELLBASEDSURFACEMODEL` / `IFCFACEBASEDSURFACEMODEL`:** decodes
+  `IFCCLOSEDSHELL`, `IFCOPENSHELL`, and `IFCCONNECTEDFACESET` boundaries through
+  the same hole-bridging ear-clipping face pipeline.
 - **`IFCEXTRUDEDAREASOLID`:** tessellates `IFCRECTANGLEPROFILEDEF`,
-  `IFCCIRCLEPROFILEDEF` / `IFCCIRCLEHOLLOWPROFILEDEF` (32-segment circular
-  approximation), and `IFCARBITRARYCLOSEDPROFILEDEF` /
-  `IFCARBITRARYPROFILEDEFWITHVOIDS` (`IFCPOLYLINE`, `IFCINDEXEDPOLYCURVE` line
-  segments) along `ExtrudedDirection` by positive `Depth` into closed triangle
-  meshes.
+  `IFCRECTANGLEHOLLOWPROFILEDEF`, `IFCCIRCLEPROFILEDEF`,
+  `IFCCIRCLEHOLLOWPROFILEDEF`, `IFCELLIPSEPROFILEDEF`, `IFCISHAPEPROFILEDEF`,
+  `IFCLSHAPEPROFILEDEF`, `IFCTSHAPEPROFILEDEF`, `IFCUSHAPEPROFILEDEF`,
+  `IFCCSHAPEPROFILEDEF`, and `IFCARBITRARYCLOSEDPROFILEDEF` /
+  `IFCARBITRARYPROFILEDEFWITHVOIDS` (with `IFCPOLYLINE`,
+  `IFCINDEXEDPOLYCURVE` line and `IFCARCINDEX` circular-arc segments,
+  `IFCCOMPOSITECURVE` / `IFCCOMPOSITECURVESEGMENT`, `IFCTRIMMEDCURVE` over
+  `IFCLINE`/`IFCCIRCLE`/`IFCELLIPSE`, `IFCCIRCLE`, and `IFCELLIPSE`) along
+  `ExtrudedDirection` by positive `Depth` into closed triangle meshes, with
+  hole-bridged caps and inward-facing inner void walls.
+- **`IFCREVOLVEDAREASOLID`:** revolves any supported 2D profile (including
+  hollow and voided profiles) around `Axis` (`IFCAXIS1PLACEMENT`) by `Angle`
+  normalized via plane-angle units. Full 2π revolutions wrap seamlessly without
+  duplicate seam caps; partial revolutions emit oriented start and end caps.
+- **`IFCSWEPTDISKSOLID`:** sweeps a solid or hollow (`InnerRadius`) circular
+  cross section along a 3D `Directrix` (`IFCPOLYLINE`, `IFCINDEXEDPOLYCURVE`,
+  `IFCCOMPOSITECURVE`, `IFCTRIMMEDCURVE`, `IFCCIRCLE`, `IFCELLIPSE`) with
+  optional `StartParam`/`EndParam` trimming using rotation-minimizing (Bishop)
+  frames and watertight disk or annulus caps.
+- **`IFCBOOLEANCLIPPINGRESULT`:** supports `DIFFERENCE` (including nested
+  clipping chains) against `IFCHALFSPACESOLID` with planar `IFCPLANE` base
+  surfaces using Sutherland-Hodgman triangle clipping, cut-plane boundary edge
+  reconstruction, and hole-bridged planar cap triangulation respecting
+  ISO 16739-1 `AgreementFlag` polarity. Non-`DIFFERENCE` operators,
+  non-planar surfaces, and `IFCPOLYGONALBOUNDEDHALFSPACE` operands emit
+  `ifc/geometry.unsupported` without failing the rest of the exchange.
 - **`IFCMAPPEDITEM`:** creates one reusable `ProductDefinition` per
   `IFCREPRESENTATIONMAP` and places it via an `Occurrence` carrying
   `MappingTarget * MappingOrigin^-1` (`IFCCARTESIANTRANSFORMATIONOPERATOR3D` /
   `3DNONUNIFORM`). Cyclic or overly deep mappings are refused with
   `ifc/geometry.invalid`.
-- Unsupported 3D items (such as `IFCBOOLEANCLIPPINGRESULT`, `IFCADVANCEDBREP`,
-  `IFCREVOLVEDAREASOLID`, and `IFCSWEPTDISKSOLID`) are summarized per type with
-  `ifc/geometry.unsupported` without failing the rest of the exchange.
+- Unsupported 3D items (such as `IFCADVANCEDBREP`,
+  `IFCSURFACECURVESWEPTAREASOLID`, and non-clipping boolean operations) are
+  summarized per type with `ifc/geometry.unsupported` without failing the rest
+  of the exchange.
 - Non-3D representations (`Axis`, `FootPrint`, `Annotation`, `Box`,
   `SurveyPoints`, `Clearance`, `Curve2D`, `BoundingBox`) are ignored without
   spurious geometry-loss diagnostics.
@@ -152,18 +177,28 @@ and reusable `IFCREPRESENTATIONMAP` definitions:
 ## 7. Property sets, quantities, materials, and surface styles
 
 - **Property sets and quantities:** `IFCRELDEFINESBYPROPERTIES` and
-  `IFCRELDEFINESBYTYPE` attach `IFCPROPERTYSET` (`IFCPROPERTYSINGLEVALUE`) and
-  `IFCELEMENTQUANTITY` (`IFCQUANTITYLENGTH`, `IFCQUANTITYAREA`,
-  `IFCQUANTITYVOLUME`, `IFCQUANTITYWEIGHT`, `IFCQUANTITYCOUNT`) as
+  `IFCRELDEFINESBYTYPE` attach `IFCPROPERTYSET` (`IFCPROPERTYSINGLEVALUE`,
+  `IFCPROPERTYENUMERATEDVALUE`, `IFCPROPERTYLISTVALUE`,
+  `IFCPROPERTYBOUNDEDVALUE`, `IFCPROPERTYTABLEVALUE`, and recursively flattened
+  `IFCCOMPLEXPROPERTY` with cycle/depth guards) and `IFCELEMENTQUANTITY`
+  (`IFCQUANTITYLENGTH`, `IFCQUANTITYAREA`, `IFCQUANTITYVOLUME`,
+  `IFCQUANTITYWEIGHT`, `IFCQUANTITYTIME`, `IFCQUANTITYCOUNT`) as
   `{set_name}.{item_name}` `SourceAttribute` records on each product
-  definition. Typed length, area, volume, mass, and angle measures are
-  converted to canonical CADIR units. Instance values override type values on
-  key collision.
+  definition. Explicit per-property and per-quantity `Unit` overrides resolve
+  through `IFCSIUNIT` / `IFCCONVERSIONBASEDUNIT` ahead of the exchange default.
+  Typed length, area, volume, mass, angle, and time measures are converted to
+  canonical CADIR units. Instance values override type values on key collision.
 - **Materials:** `IFCRELASSOCIATESMATERIAL` resolves `IFCMATERIAL`,
   `IFCMATERIALLAYERSETUSAGE`, `IFCMATERIALLAYERSET`, `IFCMATERIALCONSTITUENTSET`,
-  and `IFCMATERIALLIST` into `ifc.material`, `ifc.material.category`,
-  `ifc.material.layers`, and `ifc.material.constituents` attributes, with
-  instance associations overriding type associations.
+  `IFCMATERIALLIST`, `IFCMATERIALPROFILESETUSAGE`, `IFCMATERIALPROFILESET`, and
+  `IFCMATERIALPROFILE` into `ifc.material`, `ifc.material.category`,
+  `ifc.material.layers`, `ifc.material.constituents`, and
+  `ifc.material.profiles` attributes, with instance associations overriding type
+  associations.
+- **Void and fill relationships:** `IFCRELVOIDSELEMENT` and
+  `IFCRELFILLSELEMENT` attach `ifc.voided_by`, `ifc.voids_element`,
+  `ifc.filled_by`, and `ifc.fills_opening` `SourceAttribute` records without
+  altering the spatial tree.
 - **Surface styles:** `IFCSTYLEDITEM` (supporting both IFC 2x3
   `IFCPRESENTATIONSTYLEASSIGNMENT` and direct IFC 4/4x3 `IFCSURFACESTYLE`)
   extracts `IFCSURFACESTYLERENDERING` / `IFCSURFACESTYLESHADING`
