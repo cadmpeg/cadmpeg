@@ -96,13 +96,24 @@ pub(crate) const ROUTES: &[Route] = &[
 pub(crate) use freeform::try_decode_freeform_surfaces as try_decode_wire_fallback;
 pub(crate) use standard::decode::try_decode_standard;
 
+/// Distance at which a lifted curve endpoint counts as matching a stored vertex.
+pub(crate) const ENDPOINT_MATCH_TOLERANCE_MM: f64 = 2.0e-3;
+
 pub(in crate::families) fn pass_or_limit<T>(
     result: Result<T, CodecError>,
+    refusal: &mut crate::nurbs::LaneRefusals,
+    stage: &'static str,
 ) -> Option<Result<T, CodecError>> {
     match result {
         Ok(value) => Some(Ok(value)),
         Err(error @ CodecError::ResourceLimit(_)) => Some(Err(error)),
-        Err(_) => None,
+        Err(error) => {
+            refusal.push_note(
+                crate::loss::CatiaLossCode::SourceRouteFellThrough,
+                format!("{stage} failed ({error}); the route fell through"),
+            );
+            None
+        }
     }
 }
 
@@ -169,4 +180,38 @@ pub(in crate::families) fn attach_unbound_point_owner(
         free_vertices,
     );
     Ok(())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::pass_or_limit;
+    use cadmpeg_core::CodecError;
+
+    #[test]
+    fn pass_or_limit_reports_non_limit_errors_and_propagates_limits() {
+        let mut refusal = crate::nurbs::LaneRefusals::new();
+        assert!(pass_or_limit::<()>(
+            Err(CodecError::malformed("attach failed")),
+            &mut refusal,
+            "standard attach",
+        )
+        .is_none());
+        let notes = refusal.take_notes();
+        let [note] = notes.as_slice() else {
+            panic!("expected one route-fell-through note, got {notes:?}");
+        };
+        assert_eq!(
+            note.code,
+            crate::loss::CatiaLossCode::SourceRouteFellThrough.kind()
+        );
+        assert!(note.message.contains("standard attach"));
+
+        let limit = crate::test_support::with_retained_limit(7, |ctx| {
+            ctx.retain_bytes(10, "catia_test_limit")
+        });
+        assert!(matches!(
+            pass_or_limit(limit, &mut refusal, "standard attach"),
+            Some(Err(CodecError::ResourceLimit(_)))
+        ));
+    }
 }
