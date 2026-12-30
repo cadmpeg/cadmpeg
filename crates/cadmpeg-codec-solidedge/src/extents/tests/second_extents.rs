@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: Apache-2.0
 
 use super::*;
-use crate::test_support::{two_extent_document, two_extent_document_with_header};
+use crate::test_support::second_extents::{two_extent_document, two_extent_document_with_header};
 
 fn limits(extrude: &Extrude) -> [&Limit<cadmpeg_ir::scalar::Length>; 2] {
     match extrude.span.as_ref().unwrap() {
