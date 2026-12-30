@@ -41,8 +41,8 @@ use cadmpeg_ir::design::ops::shared::{
 use cadmpeg_ir::design::ops::sheet_metal::{BendSpec, SheetMetal, SheetMetalKind};
 use cadmpeg_ir::design::ops::swept::{
     Guide, HelicalSection, HelicalSweep, Helix, HelixLaw, HelixShape, HelixStart, Loft, LoftShape,
-    ScalingLaw, Section, SectionForm, SectionPlacement, SectionShape, SpineLimits, Sweep,
-    SweepControls, SweepOrientation, SweepSection, Twist,
+    ScalingLaw, Section, SectionPlacement, SectionShape, SpineLimits, Sweep, SweepControls,
+    SweepOrientation, SweepSection, Twist,
 };
 use cadmpeg_ir::design::options::{
     Hand, LoopNesting, NativeOptions, SymmetricMeasure, Targets, Thickness, WallSide,
@@ -1139,9 +1139,9 @@ impl Inputs<'_> {
                         has_readable = true;
                         selection
                     }
-                    None => self
-                        .unread(section)
-                        .unwrap_or_else(|| Selection::new(Anchor::Input, Picks::Unread)),
+                    None => self.unread(section).unwrap_or_else(|| {
+                        Selection::new(cadmpeg_ir::design::selection::Anchor::Input, Picks::Unread)
+                    }),
                 };
                 Section::of(selection)
             })

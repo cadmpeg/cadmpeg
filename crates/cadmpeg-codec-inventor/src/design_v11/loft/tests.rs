@@ -496,7 +496,7 @@ fn resolved_sections_rails_and_centre_line_emit_sketch_picks() {
     };
     assert_eq!(loft.sections.len(), 2);
     for section in &loft.sections {
-        let SectionForm::Profile(profile) = &section.form else {
+        let cadmpeg_ir::design::ops::swept::SectionForm::Profile(profile) = &section.form else {
             panic!("profile section")
         };
         assert!(names_sketch_entities(profile));

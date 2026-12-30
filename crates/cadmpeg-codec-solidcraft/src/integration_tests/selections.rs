@@ -270,17 +270,12 @@ fn loft_keeps_unread_slot_for_unreadable_section() {
              ]}
         ]
     });
-    let result = decode(document.to_string().as_bytes()).unwrap();
-    let op = &result.ir().design.features[2].definition.operation;
-    let cadmpeg_ir::design::feature::FeatureOperation::Loft(loft) = op else {
-        panic!("expected loft with unread middle section, got {op:?}");
-    };
-    assert_eq!(loft.sections.len(), 3);
-    assert!(matches!(
-        &loft.sections[1].form,
-        cadmpeg_ir::design::ops::swept::SectionForm::Profile(sel)
-            if sel.picks == cadmpeg_ir::design::selection::Picks::Unread
-    ));
+    let operations = features(&document);
+    let op = &operations[2];
+    assert_eq!(op["kind"], "loft", "{op}");
+    let sections = op["value"]["sections"].as_array().unwrap();
+    assert_eq!(sections.len(), 3, "{sections:?}");
+    assert_eq!(sections[1]["form"]["value"]["picks"]["kind"], "unread");
 }
 
 #[test]

@@ -334,7 +334,7 @@ fn native_sketch_groups_require_unique_exact_ownership_atomically() {
             (None, None),
             &SketchSources {
                 point_uses: &[&point_use, &point_use],
-                point_groups: &[group],
+                point_groups: std::slice::from_ref(&group),
                 points: &[],
                 payload_scalars: &[],
                 fixed_points: &[],

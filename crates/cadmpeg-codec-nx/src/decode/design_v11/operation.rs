@@ -45,8 +45,8 @@ use cadmpeg_ir::design::ops::swept::{
     Sweep, SweepControls, SweepSection,
 };
 use cadmpeg_ir::design::options::{
-    BodyForm, Boolean, BooleanOp, NativeOption, NativeOptions, SheetOutput, SolidOutput,
-    SymmetricMeasure, Targets, Thickness, WallSide,
+    Boolean, BooleanOp, NativeOption, NativeOptions, SheetOutput, SolidOutput, SymmetricMeasure,
+    Targets, Thickness, WallSide,
 };
 use cadmpeg_ir::design::parameter::{DesignParameter, ParameterValue};
 use cadmpeg_ir::design::selection::{

@@ -810,7 +810,7 @@ fn attach_display_jt_color(
     (tessellation, source_offset): (&cadmpeg_ir::ids::TessellationId, u64),
     (color, properties): (
         Color,
-        BTreeMap<cadmpeg_core::text::NonBlankString, FiniteReal>,
+        BTreeMap<cadmpeg_core::text::NonBlankString, cadmpeg_ir::scalar::FiniteReal>,
     ),
 ) -> Result<(), CodecError> {
     let key = tessellation

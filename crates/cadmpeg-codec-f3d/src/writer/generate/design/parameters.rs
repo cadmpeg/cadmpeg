@@ -21,7 +21,7 @@ use std::collections::{BTreeMap, BTreeSet, HashMap};
 use cadmpeg_core::CodecError;
 use cadmpeg_ir::codec::taken_names::TakenNames;
 use cadmpeg_ir::codec::write::ListedExportLoss;
-use cadmpeg_ir::design::dimension::{Dimension, ParameterRef};
+use cadmpeg_ir::design::dimension::ParameterRef;
 use cadmpeg_ir::design::expr::Expression;
 use cadmpeg_ir::design::expr_eval::{cache_value, Value};
 use cadmpeg_ir::design::ids::ParameterId;

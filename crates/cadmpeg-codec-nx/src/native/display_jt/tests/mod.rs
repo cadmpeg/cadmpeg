@@ -975,9 +975,9 @@ fn jt_scene_binding_transfers_visible_triangles_in_document_units() {
         ["instance-node"]
     );
     assert_eq!(
-        tessellations[0].2,
+        tessellations[0].2.as_ref().map(|(color, _)| color),
         Some(
-            Color::new(
+            &Color::new(
                 f64::from(0.2_f32),
                 f64::from(0.3_f32),
                 f64::from(0.4_f32),

@@ -15,8 +15,8 @@ use cadmpeg_ir::design::ops::swept::{
     SweepOrientation, SweepSection, Twist,
 };
 use cadmpeg_ir::design::options::{
-    BodyForm, Boolean, BooleanOp, NativeOption, NativeOptions, ProfileRef, SolidOutput, Targets,
-    Thickness, ThinWall, WallSide,
+    BodyForm, Boolean, BooleanOp, NativeOption, NativeOptions, SolidOutput, Targets, Thickness,
+    ThinWall, WallSide,
 };
 use cadmpeg_ir::design::selection::{
     Anchor, MemberOrder, NativeOwner, OrderedSelection, PickTarget, Picked, Picks, Selection,

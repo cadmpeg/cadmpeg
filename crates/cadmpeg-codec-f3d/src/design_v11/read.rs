@@ -3840,7 +3840,7 @@ impl<'a> Read<'a> {
         !listed
             || crate::history::scope_graph::sole_component(
                 spaces,
-                self.index.records.design_types,
+                &self.index.records.design_types,
                 &scope.id,
             )
             .is_some()

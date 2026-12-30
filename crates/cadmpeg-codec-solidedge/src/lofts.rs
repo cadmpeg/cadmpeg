@@ -11,7 +11,7 @@
 
 use cadmpeg_ir::design::dimension::Dimension;
 use cadmpeg_ir::design::feature::FeatureOperation;
-use cadmpeg_ir::design::ops::swept::{Guide, Loft, LoftShape, Section, SectionForm};
+use cadmpeg_ir::design::ops::swept::{Guide, Loft, LoftShape, Section};
 use cadmpeg_ir::design::selection::{Anchor, OrderedSelection, Picks, Selection};
 use cadmpeg_ir::document::CadIr;
 use cadmpeg_ir::report::loss::LossNote;
@@ -103,16 +103,13 @@ pub(crate) fn operands(
             )));
             Selection::new(Anchor::Input, Picks::Unread)
         };
-        let profile = match word {
-            Ok(profile) => profile,
-            Err(()) => {
-                sections.push(Section::of(unread_slot(
-                    "the feature block holds no section slot".to_owned(),
-                    losses,
-                    &mut incomplete,
-                )));
-                continue;
-            }
+        let Ok(profile) = word else {
+            sections.push(Section::of(unread_slot(
+                "the feature block holds no section slot".to_owned(),
+                losses,
+                &mut incomplete,
+            )));
+            continue;
         };
         let selection = if let Some(proxy) = cluster.object_of_class(types, profile, PROXY_CLASS) {
             let (selection, stated) = edge_selection(&proxy);
