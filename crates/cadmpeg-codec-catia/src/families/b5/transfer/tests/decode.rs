@@ -279,7 +279,7 @@ fn offset_to_missing_surface_withholds_face_and_keeps_other_face() {
 
 #[test]
 fn transfer_groups_withheld_group_does_not_double_refuse_or_claim_kept_rest() {
-    use crate::families::b5::graph::B5BodyGroup;
+    use crate::families::b5::graph::body_groups::B5BodyGroup;
 
     let mut graph = crate::test_support::with_service_context(|ctx| {
         crate::families::b5::graph::parse(

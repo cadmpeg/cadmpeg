@@ -536,7 +536,10 @@ fn u32_a34_non_positive_weight_and_closed_axis_are_reported() {
     )
     .expect("ok")
     .expect("marked u32le A_34 surface accepts negative finite weight");
-    assert_eq!(neg_surface.weights().map(|rows| rows[0][1]), Some(-1.0));
+    assert_eq!(
+        neg_surface.weights().map(|rows| rows[0][1].get()),
+        Some(-1.0)
+    );
     assert_eq!(neg_refusal.note_count(), 0);
     let closed_bytes = build(None, [0x00, 0x00, 0xfe, 0xff]);
     let records = crate::wire::records::consolidated_records(&closed_bytes);

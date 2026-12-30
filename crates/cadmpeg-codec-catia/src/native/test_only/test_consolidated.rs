@@ -327,18 +327,27 @@ pub(super) fn validate_consolidated_tori(
 #[cfg(test)]
 mod tests {
     use super::validate_consolidated_tori;
+    use crate::checked::ExactUnitVector3;
     use crate::native::CatiaConsolidatedTorus;
-    use cadmpeg_ir::scalar::{IncreasingParameterInterval, PositiveLength, PositiveReal};
+    use cadmpeg_ir::scalar::{
+        FinitePoint3, FiniteReal, IncreasingParameterInterval, PositiveLength, PositiveReal,
+    };
 
     #[test]
     fn validate_consolidated_tori_accepts_left_handed_frame() {
         let torus = CatiaConsolidatedTorus {
             id: "catia:consolidated:torus#0".to_owned(),
             byte_offset: 0,
-            center: cadmpeg_ir::math::Point3::new(0.0, 0.0, 0.0),
-            direction_x: [1.0, 0.0, 0.0],
-            direction_y: [0.0, -1.0, 0.0],
-            axis: [0.0, 0.0, 1.0],
+            center: FinitePoint3::from_coordinates(
+                FiniteReal::ZERO,
+                FiniteReal::ZERO,
+                FiniteReal::ZERO,
+            )
+            .coordinates()
+            .into(),
+            direction_x: ExactUnitVector3::new([1.0, 0.0, 0.0]).expect("dx"),
+            direction_y: ExactUnitVector3::new([0.0, -1.0, 0.0]).expect("dy"),
+            axis: ExactUnitVector3::new([0.0, 0.0, 1.0]).expect("axis"),
             major_radius: PositiveLength::new(10.0).expect("major"),
             minor_radius: PositiveLength::new(2.0).expect("minor"),
             major_angular_range: IncreasingParameterInterval::new([0.0, 1.0]).expect("range"),

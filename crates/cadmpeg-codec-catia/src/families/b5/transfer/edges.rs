@@ -175,7 +175,7 @@ fn arcs_match_endpoints(
                     return Ok(false);
                 };
                 let delta = cadmpeg_ir::math::array::sub(sample.get().into(), center.into());
-                let angle = cadmpeg_ir::math::array::dot(delta, (*y).into())
+                let angle = cadmpeg_ir::math::array::dot(delta, y.into())
                     .atan2(cadmpeg_ir::math::array::dot(delta, (*x).into()));
                 let offset = (angle - start).rem_euclid(std::f64::consts::TAU);
                 if offset > span + ang_tol && offset < std::f64::consts::TAU - ang_tol {

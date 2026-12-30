@@ -1591,14 +1591,8 @@ fn parse_from_records_with_class21(
     let source_face_count = records.iter().filter(|record| record.class == 0x5f).count();
     let mut loops = BTreeMap::new();
     for parsed in &parsed_loops {
-        let Some(loop_) = parse_loop(
-            parsed,
-            by_id,
-            &pcurves,
-            &opaque_pcurves,
-            &implicit_pcurves,
-            &surfaces,
-        ) else {
+        let Some(loop_) = parse_loop(parsed, by_id, &pcurves, &opaque_pcurves, &implicit_pcurves)
+        else {
             continue;
         };
         loops.insert(parsed.object_id, loop_);
@@ -6039,7 +6033,6 @@ fn parse_loop(
     parsed_pcurves: &BTreeMap<u32, B5Pcurve>,
     opaque_pcurves: &BTreeMap<u32, B5OpaquePcurve>,
     implicit_pcurves: &BTreeMap<u32, u32>,
-    surfaces: &BTreeMap<u32, B5Surface>,
 ) -> Option<B5Loop> {
     let surface = record.surface;
     for member in &record.members {
