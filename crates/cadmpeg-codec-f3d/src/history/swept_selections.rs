@@ -552,7 +552,7 @@ pub(crate) fn bind_operand_regions(
 
     let pure = sources.pure();
     let workers = cadmpeg_core::parallelism();
-    let operand_results: Vec<Option<DesignProfileRegions>> = Schedule::at_once(workers)
+    let mut operand_results: Vec<Option<DesignProfileRegions>> = Schedule::at_once(workers)
         .when(operand_jobs.len() >= 4)
         .map(operand_jobs.len(), |idx| {
             let (stream, operand) = operand_jobs[idx];
@@ -560,7 +560,7 @@ pub(crate) fn bind_operand_regions(
                 .or_else(|| pure.regions(stream, operand, &sketches))
         });
     drop(operand_jobs);
-    let pure_loft_results: Vec<Option<DesignSelectedProfile>> = Schedule::at_once(workers)
+    let mut pure_loft_results: Vec<Option<DesignSelectedProfile>> = Schedule::at_once(workers)
         .when(pure_loft_jobs.len() >= 4)
         .map(pure_loft_jobs.len(), |idx| {
             pure.pure_loft_section_profile(pure_loft_jobs[idx], &sketches)
@@ -573,7 +573,7 @@ pub(crate) fn bind_operand_regions(
             if bound.iter().any(|held| held.record_index == record_index) {
                 continue;
             }
-            if let Some(region) = operand_results[job_idx].clone() {
+            if let Some(region) = operand_results[job_idx].take() {
                 bound.push(region);
             }
         }
@@ -597,7 +597,7 @@ pub(crate) fn bind_operand_regions(
         let mut group_profiles = Vec::<DesignGroupProfile>::new();
         for (group_record_index, job) in stage.lofts {
             let selected = match job {
-                LoftJob::Pure(job_idx) => pure_loft_results[job_idx].clone(),
+                LoftJob::Pure(job_idx) => pure_loft_results[job_idx].take(),
                 LoftJob::WithWork(sketch, profiles) => {
                     sources.sketch_profiles_loft_section(sketch, profiles, &sketches)
                 }

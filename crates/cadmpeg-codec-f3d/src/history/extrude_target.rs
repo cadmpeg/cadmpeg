@@ -75,7 +75,6 @@ pub(crate) fn bind(
         cadmpeg_core::decode::insert_unique(&mut groups_by_id, group.id.as_str(), idx);
     }
     let mut operand_by_member = FastMap::<(Option<&str>, u32, u32, u32), Option<usize>>::default();
-    let mut operands_by_group = FastMap::<(Option<&str>, u32, u32), Vec<usize>>::default();
     for (idx, operand) in input.operands.iter().enumerate() {
         let Some(group_record_index) = operand.group_record_index() else {
             continue;
@@ -91,10 +90,6 @@ pub(crate) fn bind(
             ),
             idx,
         );
-        operands_by_group
-            .entry((stream, operand.scope_record_index, group_record_index))
-            .or_default()
-            .push(idx);
     }
 
     let mut candidates = Vec::<Candidate<'_>>::new();
@@ -170,7 +165,6 @@ pub(crate) fn bind(
         groups_by_id: &groups_by_id,
         operands: &operands_view,
         operand_by_member: &operand_by_member,
-        operands_by_group: &operands_by_group,
         own_names: input.own_names.as_slice(),
         histories: input.histories,
         topologies: &topologies,
@@ -181,7 +175,7 @@ pub(crate) fn bind(
 
     let chunk_size = candidates.len().div_ceil(workers.max(1)).max(1);
     let chunks: Vec<&[Candidate<'_>]> = candidates.chunks(chunk_size).collect();
-    let eval_results: Vec<Result<Option<CandidateEval>, CodecError>> = Schedule::at_once(workers)
+    let eval_results: Vec<CandidateOutcome> = Schedule::at_once(workers)
         .when(chunks.len() >= 2)
         .map(chunks.len(), |chunk_idx| {
             let mut recipe_cache = FastMap::<(usize, usize), FaceRecipeIndex>::default();
@@ -207,11 +201,7 @@ pub(crate) fn bind(
         for end in ends.into_iter().flatten() {
             if let TravelEnd::Faces { group: id, .. } = end {
                 if let Some(Some(group_idx)) = groups_by_id.get(id.as_str()).copied() {
-                    if let Some(op_idx) =
-                        sole_face_operand_idx(&input.groups[group_idx], &operand_by_member)
-                    {
-                        ops.push(op_idx);
-                    }
+                    collect_group_read_operands(&input.groups[group_idx], &operands_view, &mut ops);
                 }
             }
         }
@@ -221,7 +211,6 @@ pub(crate) fn bind(
     }
     drop(operands_view);
     drop(operand_by_member);
-    drop(operands_by_group);
 
     let mut targets = Targets::new();
     let mut losses = Vec::new();
@@ -236,51 +225,63 @@ pub(crate) fn bind(
             .peek()
             .is_some_and(|(candidate, _)| candidate.ext_idx == ext_idx)
         {
-            if let Some((_, eval_result)) = candidate_iter.next() {
-                match eval_result? {
-                    None => None,
-                    Some(eval) => {
-                        let aliased = mutated_operands.contains(&eval.operand_idx)
-                            || eval
-                                .read_operands
-                                .iter()
-                                .any(|idx| mutated_operands.contains(idx))
-                            || (eval.checked_own_name
-                                && settled_own_names
-                                    .contains(&input.operands[eval.operand_idx].id));
-                        if aliased {
-                            reconciled(
-                                extrusion,
-                                sketches,
-                                input,
-                                &operand_places,
-                                &mut recipe_cache,
-                                &mut charged,
-                                (&mut mutated_operands, &mut settled_own_names),
-                            )?
-                        } else {
-                            if eval.settle_own_name {
-                                let id = input.operands[eval.operand_idx].id.clone();
-                                OwnNameFace::settle(input.own_names, &id);
-                                settled_own_names.insert(id);
-                            }
-                            match eval.mutation {
-                                OperandMutation::None => {}
-                                OperandMutation::Clear => {
-                                    let operand = &mut input.operands[eval.operand_idx];
-                                    operand.resolved_face_slots.clear();
-                                    operand.resolved_active_face = None;
-                                    mutated_operands.insert(eval.operand_idx);
+            if let Some((_, outcome)) = candidate_iter.next() {
+                let read_aliased = outcome
+                    .read_operands
+                    .iter()
+                    .any(|idx| mutated_operands.contains(idx));
+                if read_aliased {
+                    reconciled(
+                        extrusion,
+                        sketches,
+                        input,
+                        &operand_places,
+                        &mut recipe_cache,
+                        &mut charged,
+                        (&mut mutated_operands, &mut settled_own_names),
+                    )?
+                } else {
+                    match outcome.result? {
+                        None => None,
+                        Some(eval) => {
+                            let aliased = mutated_operands.contains(&eval.operand_idx)
+                                || (eval.checked_own_name
+                                    && settled_own_names
+                                        .contains(&input.operands[eval.operand_idx].id));
+                            if aliased {
+                                reconciled(
+                                    extrusion,
+                                    sketches,
+                                    input,
+                                    &operand_places,
+                                    &mut recipe_cache,
+                                    &mut charged,
+                                    (&mut mutated_operands, &mut settled_own_names),
+                                )?
+                            } else {
+                                if eval.settle_own_name {
+                                    let id = input.operands[eval.operand_idx].id.clone();
+                                    OwnNameFace::settle(input.own_names, &id);
+                                    settled_own_names.insert(id);
                                 }
-                                OperandMutation::SetSlot(slot) => {
-                                    let operand = &mut input.operands[eval.operand_idx];
-                                    operand.resolved_face_slots = vec![slot];
-                                    operand.resolved_active_face = None;
-                                    mutated_operands.insert(eval.operand_idx);
+                                match eval.mutation {
+                                    OperandMutation::None => {}
+                                    OperandMutation::Clear => {
+                                        let operand = &mut input.operands[eval.operand_idx];
+                                        operand.resolved_face_slots.clear();
+                                        operand.resolved_active_face = None;
+                                        mutated_operands.insert(eval.operand_idx);
+                                    }
+                                    OperandMutation::SetSlot(slot) => {
+                                        let operand = &mut input.operands[eval.operand_idx];
+                                        operand.resolved_face_slots = vec![slot];
+                                        operand.resolved_active_face = None;
+                                        mutated_operands.insert(eval.operand_idx);
+                                    }
                                 }
+                                charged = eval.losses;
+                                eval.target
                             }
-                            charged = eval.losses;
-                            eval.target
                         }
                     }
                 }
@@ -332,7 +333,6 @@ struct EvalContext<'a> {
     groups_by_id: &'a FastMap<&'a str, Option<usize>>,
     operands: &'a Operands<'a, DesignFaceOperand>,
     operand_by_member: &'a FastMap<(Option<&'a str>, u32, u32, u32), Option<usize>>,
-    operands_by_group: &'a FastMap<(Option<&'a str>, u32, u32), Vec<usize>>,
     own_names: &'a [OwnNameFace],
     histories: &'a [AsmHistory],
     topologies: &'a [Option<Arc<AsmHistoricalTopology>>],
@@ -347,14 +347,30 @@ enum OperandMutation {
     SetSlot(i64),
 }
 
+struct CandidateOutcome {
+    read_operands: Vec<usize>,
+    result: Result<Option<CandidateEval>, CodecError>,
+}
+
 struct CandidateEval {
     operand_idx: usize,
-    read_operands: Vec<usize>,
     checked_own_name: bool,
     settle_own_name: bool,
     mutation: OperandMutation,
     target: Option<Target>,
     losses: Vec<LossNote>,
+}
+
+fn collect_group_read_operands(
+    group: &DesignConstructionOperandGroup,
+    operands: &Operands<'_, DesignFaceOperand>,
+    out: &mut Vec<usize>,
+) {
+    for member in group.members() {
+        for (pos, _) in operands.placed(group, member.value) {
+            out.push(pos);
+        }
+    }
 }
 
 fn sole_face_operand_idx(
@@ -376,6 +392,20 @@ fn eval_candidate(
     ctx: &EvalContext<'_>,
     candidate: &Candidate<'_>,
     recipe_cache: &mut FastMap<(usize, usize), FaceRecipeIndex>,
+) -> CandidateOutcome {
+    let mut read_operands = Vec::new();
+    let result = eval_candidate_inner(ctx, candidate, recipe_cache, &mut read_operands);
+    CandidateOutcome {
+        read_operands,
+        result,
+    }
+}
+
+fn eval_candidate_inner(
+    ctx: &EvalContext<'_>,
+    candidate: &Candidate<'_>,
+    recipe_cache: &mut FastMap<(usize, usize), FaceRecipeIndex>,
+    read_operands: &mut Vec<usize>,
 ) -> Result<Option<CandidateEval>, CodecError> {
     let Extrusion {
         scope,
@@ -402,6 +432,22 @@ fn eval_candidate(
         return Ok(None);
     };
     let group = &ctx.groups[group_idx];
+    collect_group_read_operands(group, ctx.operands, read_operands);
+    let start_group = match &travel.start {
+        TravelStart::Faces {
+            group: start_group_id,
+            ..
+        } => ctx
+            .groups_by_id
+            .get(start_group_id.as_str())
+            .copied()
+            .flatten()
+            .map(|idx| &ctx.groups[idx]),
+        _ => None,
+    };
+    if let Some(start_group) = start_group {
+        collect_group_read_operands(start_group, ctx.operands, read_operands);
+    }
     let mut selection = crate::design::face_resolve::selected_limit(scope, group, ctx.operands)?;
     let updated = current
         .transition
@@ -409,46 +455,17 @@ fn eval_candidate(
         .map_or(&[][..], |transition| &transition.topology.faces.updated);
     super::selection::bind_face_selection(&mut selection, scope, ctx.groups, ctx.operands, updated);
     let face = selection;
-    let mut read_operands = Vec::new();
-    if let Some(indices) = ctx.operands_by_group.get(&(
-        native_stream(&group.id),
-        group.scope_record_index,
-        group.record_index,
-    )) {
-        read_operands.extend_from_slice(indices);
-    }
-    let start_face = if let TravelStart::Faces {
-        group: start_group_id,
-        ..
-    } = &travel.start
-    {
-        if let Some(start_group_idx) = ctx
-            .groups_by_id
-            .get(start_group_id.as_str())
-            .copied()
-            .flatten()
-        {
-            let start_group = &ctx.groups[start_group_idx];
-            if let Some(indices) = ctx.operands_by_group.get(&(
-                native_stream(&start_group.id),
-                start_group.scope_record_index,
-                start_group.record_index,
-            )) {
-                read_operands.extend_from_slice(indices);
-            }
-            let mut start_sel =
-                crate::design::face_resolve::selected_limit(scope, start_group, ctx.operands)?;
-            super::selection::bind_face_selection(
-                &mut start_sel,
-                scope,
-                ctx.groups,
-                ctx.operands,
-                updated,
-            );
-            selection_slots(&start_sel).and_then(|slots| sole(slots.into_iter()))
-        } else {
-            None
-        }
+    let start_face = if let Some(start_group) = start_group {
+        let mut start_sel =
+            crate::design::face_resolve::selected_limit(scope, start_group, ctx.operands)?;
+        super::selection::bind_face_selection(
+            &mut start_sel,
+            scope,
+            ctx.groups,
+            ctx.operands,
+            updated,
+        );
+        selection_slots(&start_sel).and_then(|slots| sole(slots.into_iter()))
     } else {
         None
     };
@@ -600,7 +617,6 @@ fn eval_candidate(
         if selected == Some(slot) {
             return Ok(Some(CandidateEval {
                 operand_idx,
-                read_operands,
                 checked_own_name: false,
                 settle_own_name: true,
                 mutation: OperandMutation::None,
@@ -614,7 +630,6 @@ fn eval_candidate(
         if selected.is_none() && by_earlier_features {
             return Ok(Some(CandidateEval {
                 operand_idx,
-                read_operands,
                 checked_own_name: true,
                 settle_own_name: false,
                 mutation: OperandMutation::None,
@@ -644,7 +659,6 @@ fn eval_candidate(
             }
             return Ok(Some(CandidateEval {
                 operand_idx,
-                read_operands,
                 checked_own_name: true,
                 settle_own_name,
                 mutation: OperandMutation::None,
@@ -682,7 +696,6 @@ fn eval_candidate(
         losses.push(assumed(&format!("preceding faces {retained:?}")));
         return Ok(Some(CandidateEval {
             operand_idx,
-            read_operands,
             checked_own_name: sole_retained.is_some(),
             settle_own_name: true,
             mutation: OperandMutation::None,
@@ -699,7 +712,6 @@ fn eval_candidate(
         losses.push(undecided(&format!("preceding faces {derived:?}")));
         return Ok(Some(CandidateEval {
             operand_idx,
-            read_operands,
             checked_own_name: sole_retained.is_some(),
             settle_own_name: true,
             mutation: OperandMutation::None,
@@ -717,7 +729,6 @@ fn eval_candidate(
     if let Some(slot) = selected {
         return Ok(Some(CandidateEval {
             operand_idx,
-            read_operands,
             checked_own_name: sole_retained.is_some(),
             settle_own_name: true,
             mutation: OperandMutation::SetSlot(slot),
@@ -735,7 +746,6 @@ fn eval_candidate(
     }
     Ok(Some(CandidateEval {
         operand_idx,
-        read_operands,
         checked_own_name: sole_retained.is_some(),
         settle_own_name: true,
         mutation: OperandMutation::Clear,
