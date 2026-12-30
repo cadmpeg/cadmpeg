@@ -2174,7 +2174,7 @@ fn scan_intersections(
                 let Some(value) = serialized_support_uv_geometry_budget.commit_charged(
                     work_used,
                     work_used,
-                    || ctx.commit_fork(&fork).then(|| fork.value.0),
+                    || ctx.commit_fork(&fork).then_some(fork.value.0),
                 ) else {
                     break;
                 };

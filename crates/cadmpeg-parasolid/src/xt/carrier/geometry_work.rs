@@ -286,7 +286,7 @@ impl<'a> GeometryWorkBudget<'a> {
             (check(value, *side_work)
                 && self.admits_blend_frame_fork(frames)
                 && self.ctx.commit_fork(&fork))
-            .then(|| fork.value)
+            .then_some(fork.value)
         })?;
         self.absorb_blend_frame_fork(frames);
         Some(value)
