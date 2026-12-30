@@ -147,6 +147,25 @@ fn an_unspecified_loop_reads_its_declared_side_with_the_complement() {
 }
 
 #[test]
+fn a_hole_that_touches_the_longest_side_stays_outside_the_face() {
+    let mut builder = Builder::new();
+    let surface = square_patch(&mut builder);
+    let outer = square_ring(
+        &mut builder,
+        [[0.25, 0.25], [1.75, 0.25], [1.75, 1.75], [0.25, 1.75]],
+    );
+    // Clockwise, with one corner on the middle of the first side of `outer`.
+    let hole = square_ring(
+        &mut builder,
+        [[1.0, 0.25], [0.75, 0.5], [1.0, 0.75], [1.25, 0.5]],
+    );
+    builder.face(&surface, Sense::Forward, &[outer, hole], false);
+    let report = measure(&builder.finish(BodyKind::Sheet), &faces());
+    let measures = only_face(&report).measures();
+    assert_measured(measures.area(), 2.25 - 0.125, 4.0);
+}
+
+#[test]
 fn a_loop_on_the_domain_boundary_is_confirmed_by_the_empty_complement() {
     let ir = patch_with_loop(
         Sense::Forward,
