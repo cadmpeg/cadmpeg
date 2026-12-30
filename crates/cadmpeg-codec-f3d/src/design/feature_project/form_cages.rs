@@ -2486,7 +2486,6 @@ fn collect_membership(
         bytes,
         records,
         scope,
-        stream,
         ..
     } = source;
     let held = stream_records(ctx, scan, source)?;

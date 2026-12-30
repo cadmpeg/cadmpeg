@@ -929,7 +929,7 @@ fn reconciled(
             };
             let ahead = |candidates| {
                 let ends = (
-                    (&before, &before_planes),
+                    (&*before, &before_planes),
                     caps.as_slice(),
                     (*offset)?,
                     tolerances,
