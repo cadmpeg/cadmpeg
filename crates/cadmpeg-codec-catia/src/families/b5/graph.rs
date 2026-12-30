@@ -2074,20 +2074,23 @@ pub(in crate::families) fn parameter_incidence(record: &B5Record) -> Option<B5Pa
     if record.payload.get(position) != Some(&expected) {
         return None;
     }
-    position = position.checked_add(1)?;
-    let mut lanes = Vec::new();
-    for curve in references {
-        let parameter = f64_le(&record.payload, position)?;
-        let next = position.checked_add(8)?;
-        position = next;
-        let control = wire::bytes::compact_int(&record.payload, &mut position)?;
-        lanes.push(B5IncidenceLane {
+    let lane = record.payload.get(position.checked_add(1)?..)?;
+    let parsed = crate::families::stored_elements::incidence_lanes(
+        count,
+        lane,
+        |at| wire::bytes::compact_int(lane, at),
+        false,
+    )?;
+    let lanes = references
+        .into_iter()
+        .zip(parsed)
+        .map(|(curve, (parameter, control))| B5IncidenceLane {
             curve,
             parameter,
             control,
-        });
-    }
-    (position == record.payload.len()).then_some(B5ParameterIncidence {
+        })
+        .collect();
+    Some(B5ParameterIncidence {
         object_id: record.object_id,
         lanes,
     })

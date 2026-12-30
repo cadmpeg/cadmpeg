@@ -575,3 +575,181 @@ fn supports_with_one_pair_of_ends_and_different_paths_do_not_agree() {
     };
     assert_eq!([2, 3].map(agree), [true, false]);
 }
+
+#[test]
+fn conflicting_helix_edge_keeps_body_and_drops_edge_curve() {
+    use crate::test_support::test_b5::{
+        finite, finite_lane, finite_vector, increasing, point, positive,
+    };
+    use cadmpeg_ir::scalar::OrthonormalFrame3;
+
+    let cylinder = |ref_dir: [f64; 3]| B5Surface::Cylinder {
+        origin: point([0.0, 0.0, 0.0]),
+        frame: OrthonormalFrame3::from_units(
+            crate::test_support::test_b5::unit([0.0, 0.0, 1.0]),
+            crate::test_support::test_b5::unit(ref_dir),
+        )
+        .expect("frame"),
+        radius: positive(1.0),
+        u_range: increasing([-10.0, 10.0]),
+        v_range: increasing([-10.0, 10.0]),
+        angular_scale: finite(1.0),
+        chart_origin: finite(0.0),
+        chart_scale: cadmpeg_ir::scalar::PositiveReal::ONE,
+    };
+    let slanted = |id: u32, surface: u32, start_u: f64, end_u: f64| B5Pcurve {
+        object_id: id,
+        surface,
+        degree: 1,
+        distinct_knots: finite_lane(&[0.0, 1.0]),
+        multiplicities: vec![2, 2],
+        control_points: vec![finite_vector([start_u, 0.0]), finite_vector([end_u, 1.0])],
+        weights: None,
+        parameter_range: None,
+        parameterization: B5PcurveParameterization::Native,
+        class_21_suffix_scalar: None,
+        lifted_endpoints: None,
+    };
+    let theta = 1.0_f64;
+    let p0 = [1.0, 0.0, 0.0];
+    let p1 = [theta.cos(), theta.sin(), 1.0];
+    let graph = B5Graph {
+        complete: true,
+        faces: vec![
+            B5Face {
+                object_id: 1,
+                surface: 10,
+                loops: vec![2],
+                terminal_control: None,
+            },
+            B5Face {
+                object_id: 3,
+                surface: 11,
+                loops: vec![4],
+                terminal_control: None,
+            },
+        ],
+        face_records: BTreeMap::new(),
+        loops: BTreeMap::from([
+            (
+                2,
+                B5Loop {
+                    object_id: 2,
+                    members: test_loop_members(&[20], &[30]),
+                    metadata: test_loop_metadata(),
+                    surface: 10,
+                },
+            ),
+            (
+                4,
+                B5Loop {
+                    object_id: 4,
+                    members: test_loop_members(&[21], &[30]),
+                    metadata: test_loop_metadata(),
+                    surface: 11,
+                },
+            ),
+        ]),
+        pcurves: BTreeMap::from([
+            (20, slanted(20, 10, 0.0, theta)),
+            (
+                21,
+                slanted(
+                    21,
+                    11,
+                    -std::f64::consts::FRAC_PI_2,
+                    theta - std::f64::consts::FRAC_PI_2,
+                ),
+            ),
+        ]),
+        opaque_pcurves: BTreeMap::new(),
+        implicit_pcurves: BTreeMap::new(),
+        surfaces: BTreeMap::from([
+            (10, cylinder([1.0, 0.0, 0.0])),
+            (11, cylinder([0.0, 1.0, 0.0])),
+        ]),
+        surface_aliases: BTreeMap::new(),
+        surface_copies: BTreeMap::new(),
+        chart_senses: BTreeMap::new(),
+        offset_surfaces: BTreeMap::new(),
+        extrusion_surfaces: BTreeMap::new(),
+        revolution_profiles: BTreeMap::new(),
+        supported_surfaces: BTreeMap::new(),
+        parameter_incidences: BTreeMap::from([
+            (
+                40,
+                B5ParameterIncidence {
+                    object_id: 40,
+                    lanes: vec![
+                        B5IncidenceLane {
+                            curve: 20,
+                            parameter: finite(0.0),
+                            control: 0,
+                        },
+                        B5IncidenceLane {
+                            curve: 21,
+                            parameter: finite(0.0),
+                            control: 0,
+                        },
+                    ],
+                },
+            ),
+            (
+                41,
+                B5ParameterIncidence {
+                    object_id: 41,
+                    lanes: vec![
+                        B5IncidenceLane {
+                            curve: 20,
+                            parameter: finite(1.0),
+                            control: 0,
+                        },
+                        B5IncidenceLane {
+                            curve: 21,
+                            parameter: finite(1.0),
+                            control: 0,
+                        },
+                    ],
+                },
+            ),
+        ]),
+        vertex_incidence_links: BTreeMap::new(),
+        vertices: crate::families::b5::graph::vertex_refs::B5Vertices::try_new(
+            Vec::new(),
+            vec![
+                B5LogicalVertex {
+                    object_id: 50,
+                    point: point(p0),
+                },
+                B5LogicalVertex {
+                    object_id: 51,
+                    point: point(p1),
+                },
+            ],
+            BTreeMap::from([(30, [B5VertexRef::Logical(0), B5VertexRef::Logical(1)])]),
+        )
+        .expect("vertices"),
+        edges: BTreeMap::new(),
+        edge_parameter_incidences: BTreeMap::from([(30, [40, 41])]),
+        vertex_residuals: BTreeMap::new(),
+        vertex_gaps: BTreeMap::new(),
+        profiles: BTreeMap::new(),
+    };
+    let mut ir = CadIr::empty();
+    let mut annotations = AnnotationBuilder::new();
+    let mut refusal = crate::nurbs::LaneRefusals::new();
+    let payload = UnknownId::mint("catia:payload:unknown#test".to_string()).expect("id");
+    let emitted = crate::test_support::with_service_context(|ctx| {
+        let mut admission = crate::admission::FamilyEntityAdmission::new(ctx);
+        transfer(
+            &mut ir,
+            &mut annotations,
+            &graph,
+            &payload,
+            &mut refusal,
+            &mut admission,
+        )
+    })
+    .expect("transfer");
+    assert!(emitted, "conflicting helix edge must not refuse the body");
+}

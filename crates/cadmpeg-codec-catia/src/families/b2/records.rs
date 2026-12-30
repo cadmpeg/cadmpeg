@@ -1445,6 +1445,12 @@ fn b2_adjacent_face_owners(data: &[u8]) -> Vec<B2AdjacentFaceOwner> {
     b2_adjacent_face_owners_from_records(data, &records)
 }
 
+fn names_following_owner(face: &B2FaceNode5f, last: u32, compact: bool) -> bool {
+    let terminal_is_admitted =
+        face.terminal == [0x03, 0x05] || (face.terminal == [0x03, 0x03] && compact);
+    terminal_is_admitted && face.target.checked_add(1) == Some(last)
+}
+
 pub(crate) fn b2_adjacent_face_owners_from_records(
     data: &[u8],
     records: &[ConsolidatedRecord],
@@ -1475,10 +1481,11 @@ pub(crate) fn b2_adjacent_face_owners_from_records(
         else {
             continue;
         };
-        let terminal_is_admitted = face_node.terminal == [0x03, 0x05]
-            || (face_node.terminal == [0x03, 0x03]
-                && owner.reference_encoding == B2OwnerReferenceEncoding::AllCompact);
-        if terminal_is_admitted && face_node.target.checked_add(1) == Some(owner.references[8]) {
+        if names_following_owner(
+            face_node,
+            owner.references[8],
+            owner.reference_encoding == B2OwnerReferenceEncoding::AllCompact,
+        ) {
             adjacent.push(B2AdjacentFaceOwner {
                 face_node: *face_node,
                 owner: owner.clone(),
@@ -1525,13 +1532,15 @@ pub(crate) fn b2_adjacent_face_counted_owners_from_records(
             {
                 let owner_pos = (source_index, next_record.byte_offset());
                 if let Some((_, owner)) = owners.get(&owner_pos) {
-                    if (face_node.terminal == [0x03, 0x05]
-                        || face_node.terminal == [0x03, 0x03]
-                            && face_node.target_encoding == B2FaceNode5fTargetEncoding::Compact
-                            && owner.reference_encodings.last()
-                                == Some(&AllocationReferenceEncoding::WidthCoded))
-                        && face_node.target.checked_add(1) == owner.references.last().copied()
-                    {
+                    if owner.references.last().copied().is_some_and(|last| {
+                        names_following_owner(
+                            &face_node,
+                            last,
+                            face_node.target_encoding == B2FaceNode5fTargetEncoding::Compact
+                                && owner.reference_encodings.last()
+                                    == Some(&AllocationReferenceEncoding::WidthCoded),
+                        )
+                    }) {
                         if let Some((_, owner)) = owners.remove(&owner_pos) {
                             adjacent.push(B2AdjacentFaceCountedOwner { face_node, owner });
                             continue;
@@ -1606,10 +1615,17 @@ fn b2_parameter_points(data: &[u8]) -> Vec<B2ParameterPoint> {
     b2_parameter_points_from_records(data, &records).collect()
 }
 
-pub(crate) fn b2_parameter_points_from_records<'a>(
+fn class18_records<'a>(
     data: &'a [u8],
     records: &'a [ConsolidatedRecord],
-) -> impl Iterator<Item = B2ParameterPoint> + 'a {
+) -> impl Iterator<
+    Item = (
+        crate::wire::records::FamilyFrame,
+        CompactUnsigned,
+        u8,
+        &'a [u8],
+    ),
+> + 'a {
     family_frames_from_records(records, ConsolidatedFamily::B, 0x18).filter_map(move |frame| {
         if frame.header_token != 5 {
             return None;
@@ -1618,19 +1634,28 @@ pub(crate) fn b2_parameter_points_from_records<'a>(
         let mut at = 0_usize;
         let operand = CompactUnsigned::read(bytes, &mut at)?;
         let control = *bytes.get(at)?;
-        at = at.checked_add(1_usize)?;
-        let payload = match bytes.len().checked_sub(at)? {
+        let lane = bytes.get(at.checked_add(1_usize)?..)?;
+        Some((frame, operand, control, lane))
+    })
+}
+
+pub(crate) fn b2_parameter_points_from_records<'a>(
+    data: &'a [u8],
+    records: &'a [ConsolidatedRecord],
+) -> impl Iterator<Item = B2ParameterPoint> + 'a {
+    class18_records(data, records).filter_map(|(frame, operand, control, lane)| {
+        let payload = match lane.len() {
             8 => B2ParameterPointPayload::Scalar {
-                value: f64_le(bytes, at)?,
+                value: f64_le(lane, 0)?,
             },
             16 => B2ParameterPointPayload::TwoScalars {
-                values: read_f64_array::<2>(bytes, at)?.into(),
+                values: read_f64_array::<2>(lane, 0)?.into(),
             },
             24 => B2ParameterPointPayload::ThreeScalars {
-                values: read_f64_array::<3>(bytes, at)?.into(),
+                values: read_f64_array::<3>(lane, 0)?.into(),
             },
             40 => B2ParameterPointPayload::FiveScalars {
-                values: read_f64_array::<5>(bytes, at)?.into(),
+                values: read_f64_array::<5>(lane, 0)?.into(),
             },
             _ => return None,
         };
@@ -1783,36 +1808,19 @@ pub(in crate::families) fn b2_class25_descriptors_from_records(
     data: &[u8],
     records: &[ConsolidatedRecord],
 ) -> Vec<B2Class25Descriptor> {
-    let mut descriptors = Vec::new();
-    for frame in family_frames_from_records(records, ConsolidatedFamily::B, 0x18) {
-        let parsed = (|| {
-            if frame.header_token != 5 {
+    class18_records(data, records)
+        .filter_map(|(frame, operand, control, lane)| {
+            if !matches!(control, 0x02 | 0x0a) || !matches!(lane.len(), 16 | 24) {
                 return None;
             }
-            let mut at = frame.payload;
-            let record_id = compact_int(data, &mut at)?;
-            let control = *data.get(at)?;
-            at = at.checked_add(1_usize)?;
-            if !matches!(control, 0x02 | 0x0a) {
-                return None;
-            }
-            let lane = data.get(at..frame.end)?;
-            matches!(lane.len(), 16 | 24).then_some((record_id, control, lane))
-        })();
-        let Some((record_id, control, lane)) = parsed else {
-            continue;
-        };
-        let Some(values) = finite_f64_lane(lane) else {
-            continue;
-        };
-        descriptors.push(B2Class25Descriptor {
-            pos: frame.pos,
-            record_id,
-            control,
-            values,
-        });
-    }
-    descriptors
+            Some(B2Class25Descriptor {
+                pos: frame.pos,
+                record_id: operand.value(),
+                control,
+                values: finite_f64_lane(lane)?,
+            })
+        })
+        .collect()
 }
 
 /// Shared-edge parameter range stored in a `b2 03 23` packet.

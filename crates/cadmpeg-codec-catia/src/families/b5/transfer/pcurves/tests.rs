@@ -50,3 +50,44 @@ fn non_line_pcurve_on_nurbs_surface_fits_and_reports_loss() {
             && note.message.contains("object id 1")));
     });
 }
+
+#[test]
+fn constant_v_line_on_cylinder_lifts_to_circle() {
+    crate::test_support::with_service_context(|ctx| {
+        let cylinder = B5Surface::Cylinder {
+            origin: test_b5::point([0.0, 0.0, 0.0]),
+            frame: cadmpeg_ir::scalar::OrthonormalFrame3::IDENTITY,
+            radius: test_b5::positive(2.0),
+            u_range: test_b5::increasing([0.0, 4.0]),
+            v_range: test_b5::increasing([-1.0, 1.0]),
+            angular_scale: test_b5::finite(1.0),
+            chart_origin: test_b5::finite(0.0),
+            chart_scale: cadmpeg_ir::scalar::PositiveReal::ONE,
+        };
+        let pcurve = B5Pcurve {
+            object_id: 2,
+            surface: 3,
+            degree: 1,
+            distinct_knots: test_b5::finite_lane(&[0.0, 1.0]),
+            multiplicities: vec![2, 2],
+            control_points: vec![
+                test_b5::finite_vector([0.0, 0.0]),
+                test_b5::finite_vector([1.0, 0.0]),
+            ],
+            weights: None,
+            parameter_range: None,
+            parameterization: B5PcurveParameterization::Native,
+            class_21_suffix_scalar: None,
+            lifted_endpoints: None,
+        };
+        let mut refusal = crate::nurbs::LaneRefusals::default();
+        let lifted = parameterized_lift(ctx, &pcurve, &cylinder, &mut refusal).expect("budget");
+        assert!(
+            matches!(
+                lifted,
+                Some(CurveGeometry::Solved(SolvedCurveGeometry::Circle(_)))
+            ),
+            "expected circular directrix on cylinder, got {lifted:?}"
+        );
+    });
+}

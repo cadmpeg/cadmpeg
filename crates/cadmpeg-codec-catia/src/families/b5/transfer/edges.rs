@@ -564,4 +564,62 @@ mod endpoint_admission_tests {
             assert_eq!(ctx.resource_refusal(), Some(limit));
         });
     }
+
+    #[test]
+    fn merge_curve_plan_keeps_exact_circle_over_matching_nurbs() {
+        use super::{merge_curve_plan, CurvePlan};
+        use cadmpeg_ir::geometry::nurbs::NurbsCurve;
+        use cadmpeg_ir::geometry::{CurveGeometry, SolvedCurveGeometry};
+        use cadmpeg_ir::math::Vector3;
+        use std::collections::{HashMap, HashSet};
+
+        let half = std::f64::consts::FRAC_1_SQRT_2;
+        let circle = crate::test_support::test_geometry::circle_curve(
+            Point3::new(0.0, 0.0, 0.0),
+            Vector3::new(0.0, 0.0, 1.0),
+            Vector3::new(1.0, 0.0, 0.0),
+            1.0,
+        );
+        let nurbs = CurveGeometry::Solved(SolvedCurveGeometry::Nurbs(
+            NurbsCurve::from_lanes(
+                2,
+                vec![0.0, 0.0, 0.0, 1.0, 1.0, 1.0],
+                vec![
+                    Point3::new(1.0, 0.0, 0.0),
+                    Point3::new(1.0, 1.0, 0.0),
+                    Point3::new(0.0, 1.0, 0.0),
+                ],
+                Some(vec![1.0, half, 1.0]),
+                false,
+            )
+            .expect("quarter circle nurbs"),
+        ));
+        let mut plans = HashMap::new();
+        let mut conflicts = HashSet::new();
+        merge_curve_plan(
+            &mut plans,
+            &mut conflicts,
+            7,
+            CurvePlan {
+                geometry: nurbs,
+                parameter_range: Some([0.0, 1.0]),
+                cache_fit_tolerance: None,
+            },
+        );
+        merge_curve_plan(
+            &mut plans,
+            &mut conflicts,
+            7,
+            CurvePlan {
+                geometry: circle.clone(),
+                parameter_range: Some([0.0, std::f64::consts::FRAC_PI_2]),
+                cache_fit_tolerance: None,
+            },
+        );
+        assert!(
+            !conflicts.contains(&7),
+            "matching circle and NURBS rim must not conflict"
+        );
+        assert_eq!(plans.get(&7).map(|p| &p.geometry), Some(&circle));
+    }
 }

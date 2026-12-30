@@ -373,3 +373,38 @@ fn a_copy_that_leads_back_to_a_rolling_ball_leaves_the_ball_its_own_width() {
         }
     }
 }
+
+#[test]
+fn conflicting_duplicate_loop_id_keeps_other_face() {
+    use crate::test_support::test_b5::{
+        append_b5_record, b5_closed_triangle_stream, b5_object_ref,
+    };
+    let mut stream = b5_closed_triangle_stream();
+    let tail_at = stream.len() - 45;
+    let tail = stream.split_off(tail_at);
+    let mut loop_payload = vec![0x83];
+    loop_payload.extend(b5_object_ref(200));
+    loop_payload.extend(b5_object_ref(300));
+    loop_payload.extend(b5_object_ref(100));
+    loop_payload.extend([
+        0x83, 0x05, 0x05, 0x03, 0x01, 0x00, 0xff, 0xff, 0x01, 0x00, 0x01,
+    ]);
+    // Add a second independent face (id 501) using loop 401 on surface 100.
+    append_b5_record(&mut stream, 0x62, 401, &loop_payload);
+    let mut second_face = vec![0x82];
+    second_face.extend(b5_object_ref(100));
+    second_face.extend(b5_object_ref(401));
+    second_face.push(0x05);
+    append_b5_record(&mut stream, 0x5f, 501, &second_face);
+    // Append a conflicting copy of loop 401 with a different byte.
+    let mut conflicting = loop_payload;
+    conflicting[conflicting.len() - 2] = 0x02;
+    append_b5_record(&mut stream, 0x62, 401, &conflicting);
+    stream.extend(tail);
+    let graph = crate::test_support::with_service_context(|ctx| {
+        super::super::parse(ctx, &stream, &mut crate::nurbs::LaneRefusals::new())
+    })
+    .expect("parse");
+    let graph = graph.expect("conflicting duplicate loop 401 must not discard the whole graph");
+    assert!(graph.faces.iter().any(|face| face.object_id == 500));
+}

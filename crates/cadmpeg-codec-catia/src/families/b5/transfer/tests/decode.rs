@@ -134,3 +134,45 @@ fn an_unclosed_b5_graph_gives_up_its_face_records() {
         .decode(&mut Cursor::new(bytes), &options)
         .expect("a pinned decode admits a graph that the decoder does not close");
 }
+
+#[test]
+fn one_damaged_cylinder_surface_still_transfers_other_face() {
+    let mut stream = b5_closed_triangle_stream();
+    let tail_at = stream.len() - 45;
+    let tail = stream.split_off(tail_at);
+    // Add a damaged cylinder surface (id 101, radius NaN), loop 401, and face 501.
+    let mut cyl = vec![0x81];
+    for value in [0.0_f64, 0.0, 0.0, 1.0, 0.0, 0.0, 0.0, 1.0, 0.0, f64::NAN] {
+        cyl.extend(value.to_le_bytes());
+    }
+    for value in [0.0_f64, 1.0, 0.0, 1.0, 1.0, 1.0, 0.0] {
+        cyl.extend(value.to_le_bytes());
+    }
+    append_b5_record(&mut stream, 0x28, 101, &cyl);
+    let mut loop_payload = vec![0x83];
+    loop_payload.extend_from_slice(&b5_object_ref(200));
+    loop_payload.extend_from_slice(&b5_object_ref(300));
+    loop_payload.extend_from_slice(&b5_object_ref(101));
+    loop_payload.extend_from_slice(&[
+        0x83, 0x05, 0x05, 0x03, 0x01, 0x00, 0xff, 0xff, 0x01, 0x00, 0x01,
+    ]);
+    append_b5_record(&mut stream, 0x62, 401, &loop_payload);
+    let mut face_payload = vec![0x82];
+    face_payload.extend_from_slice(&b5_object_ref(101));
+    face_payload.extend_from_slice(&b5_object_ref(401));
+    face_payload.push(0x05);
+    append_b5_record(&mut stream, 0x5f, 501, &face_payload);
+    stream.extend(tail);
+
+    let result = CatiaCodec
+        .decode(
+            &mut Cursor::new(object_main_catpart(&stream)),
+            &DecodeOptions::default(),
+        )
+        .expect("decode with one damaged cylinder");
+    assert_eq!(
+        result.ir().geometry.faces.len(),
+        1,
+        "valid face 500 must still transfer when cylinder 101 has NaN radius"
+    );
+}
