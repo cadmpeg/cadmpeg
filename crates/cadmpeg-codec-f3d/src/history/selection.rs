@@ -1269,6 +1269,7 @@ pub(super) struct MirrorFacePlaneOutcome {
     plane: Option<HistoricalMirrorPlane>,
     /// The faces that the Mirror adds select the plane among several.
     from_result: bool,
+    work_exceeded: bool,
 }
 
 struct MirrorEntityItem {
@@ -1434,9 +1435,7 @@ pub(super) fn prepare_mirror_selection_planes(
             continue;
         }
         let mut matching_face_operands = face_operands.iter().filter(|operand| {
-            cadmpeg_f3d_native::ids::native_stream(&operand.id) == stream.as_deref()
-                && operand.scope_record_index == record_index
-                && operand.group_record_index() == Some(group.record_index)
+            super::extrude_target::in_group(operand, group)
                 && operand.group_member_ordinal() == Some(0)
                 && operand.record_index() == selection_record_index
         });
@@ -1575,18 +1574,29 @@ pub(super) fn visit_mirror_face_plane_job(
 ) -> MirrorFacePlaneOutcome {
     let named = coincident_mirror_plane_in_topology(&job.slots, topology);
     let from_result = named.is_none();
+    let mut work_exceeded = false;
+    let plane = named.or_else(|| {
+        let mut states = history
+            .states()
+            .iter()
+            .filter(|state| state.state_id == job.state_id);
+        let state = states.next().filter(|_| states.next().is_none())?;
+        let after = history.topology(state)?;
+        let work =
+            cadmpeg_core::decode::WorkBudget::new(super::face_recipe::MAX_FACE_RECIPE_MATCH_WORK);
+        match super::mirror_result::plane(&job.slots, topology, &after, &work) {
+            Ok(plane) => plane,
+            Err(cadmpeg_core::decode::BudgetExhausted) => {
+                work_exceeded = true;
+                None
+            }
+        }
+    });
     MirrorFacePlaneOutcome {
         scope_index: job.scope_index,
-        plane: named.or_else(|| {
-            let mut states = history
-                .states()
-                .iter()
-                .filter(|state| state.state_id == job.state_id);
-            let state = states.next().filter(|_| states.next().is_none())?;
-            let after = history.topology(state)?;
-            super::mirror_result::plane(&job.slots, topology, &after)
-        }),
+        plane,
         from_result,
+        work_exceeded,
     }
 }
 
@@ -1603,6 +1613,14 @@ pub(super) fn finish_mirror_selection_planes(
         apply_mirror_plane(&mut scopes[scope_index], &plane);
     }
     for outcome in face_outcomes {
+        if outcome.work_exceeded {
+            losses.push(
+                crate::loss::F3dLossCode::FaceRecipeMatchWorkExceeded.note(format!(
+                    "Mirror scope {} exhausted MAX_FACE_RECIPE_MATCH_WORK while checking its added faces against candidate mirror planes; its plane selection is retained.",
+                    scopes[outcome.scope_index].id
+                )),
+            );
+        }
         if let Some(plane) = outcome.plane {
             let scope = &mut scopes[outcome.scope_index];
             apply_mirror_plane(scope, &plane);

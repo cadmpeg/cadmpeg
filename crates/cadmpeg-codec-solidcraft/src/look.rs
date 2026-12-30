@@ -12,6 +12,8 @@
 //! decoded body or face, and a look of a whole component, stay in the retained
 //! section.
 
+#![cfg_attr(not(test), deny(clippy::arithmetic_side_effects))]
+
 use std::collections::{BTreeMap, BTreeSet};
 
 use cadmpeg_core::decode::{u64_from_index, DecodeContext};
@@ -440,10 +442,10 @@ impl<'a> Looks<'a> {
                 ..MassProperties::new(id, target.into())
             });
         }
-        ctx.charge_entities(
-            u64_from_index(self.records.len() + self.bindings.len()),
-            "solidcraft looks",
-        )?;
+        let look_count = u64_from_index(self.records.len())
+            .checked_add(u64_from_index(self.bindings.len()))
+            .ok_or_else(|| malformed("solidcraft look count overflow"))?;
+        ctx.charge_entities(look_count, "solidcraft looks")?;
         for record in std::mem::take(&mut self.records).into_values() {
             ir.model
                 .appearances

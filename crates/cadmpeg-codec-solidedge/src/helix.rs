@@ -9,6 +9,8 @@
 //! `feature.extent-unread`. Stored lengths are metres; the design states
 //! millimetres.
 
+#![cfg_attr(not(test), deny(clippy::arithmetic_side_effects))]
+
 use cadmpeg_core::text::NonBlankString;
 use cadmpeg_ir::design::construction::{kinds, Construction, FrameValue};
 use cadmpeg_ir::design::dimension::Dimension;

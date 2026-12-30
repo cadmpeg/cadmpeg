@@ -92,7 +92,8 @@ impl Inputs<'_> {
                         .is_some_and(|piece| within(piece.middle(), std::slice::from_ref(ring)))
             })
         });
-        if nested || !has_the_stored_pieces(&rings, groups) {
+        let alone = groups.iter().all(|group| group.further.is_empty());
+        if nested || !alone || !has_the_stored_pieces(&rings, groups) {
             return None;
         }
         let regions = rings.into_iter().map(|ring| vec![ring]).collect::<Vec<_>>();
@@ -110,7 +111,8 @@ fn pieces(
     ring.iter().map(|edge| edge.piece).collect()
 }
 
-/// Whether each stored loop has as many entries as one of `rings` has pieces.
+/// Whether each loop of the first region of each group has as many entries as
+/// one of `rings` has pieces. The first region is the outline of its group.
 pub(super) fn has_the_stored_pieces(
     rings: &[Vec<PlanarSegment>],
     groups: &[DesignProfileRegionGroup],
@@ -123,7 +125,7 @@ pub(super) fn has_the_stored_pieces(
         .collect::<Vec<_>>();
     shown.sort_unstable();
     stored.sort_unstable();
-    groups.iter().all(|group| group.further.is_empty()) && shown == stored
+    shown == stored
 }
 
 /// The parts of `piece` that no one of `others` runs along.

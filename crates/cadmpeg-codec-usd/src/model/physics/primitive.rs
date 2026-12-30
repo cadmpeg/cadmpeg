@@ -5,6 +5,8 @@
 //! The collider states its shape in the coordinates of the definition that
 //! holds the prim, in millimetres.
 
+#![cfg_attr(not(test), deny(clippy::arithmetic_side_effects))]
+
 use cadmpeg_ir::math::{Point3, Vector3};
 use cadmpeg_ir::physics::solver::SolverTarget;
 use cadmpeg_ir::physics::{Collider, ColliderShape, PhysicsTarget};
@@ -41,7 +43,12 @@ fn placed(shape: Primitive, matrix: Transform, scale: f64) -> Option<ColliderSha
     let (axes, scales) = frame(matrix)?;
     let origin = matrix.translation().get();
     let point = |offset: Vector3| {
-        let reached = (origin + offset).scale(scale);
+        let reached = Vector3::new(
+            origin.x + offset.x,
+            origin.y + offset.y,
+            origin.z + offset.z,
+        )
+        .scale(scale);
         FinitePoint3::new(Point3::new(reached.x, reached.y, reached.z))
     };
     Some(match shape {

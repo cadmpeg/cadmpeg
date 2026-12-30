@@ -45,7 +45,7 @@ const EPS_COAXIAL_CIRCLE: f64 = 1.0e-12;
 const EPS_CONIC_INTERSECTION: f64 = 1.0e-12;
 
 #[test]
-fn zero_orientation_arc_runs_clockwise_from_first_endpoint() {
+fn zero_orientation_arc_runs_counterclockwise_from_first_endpoint() {
     let segment = crate::feature::definitions::FeatureSegment {
         kind: crate::feature::definitions::FeatureSegmentKind::Arc([1, 2]),
         directions: [None; 3],
@@ -73,8 +73,8 @@ fn zero_orientation_arc_runs_clockwise_from_first_endpoint() {
         Length::from(radius),
         Length::new(2.0).expect("finite length fixture")
     );
-    assert!((start_angle.get() - std::f64::consts::FRAC_PI_2).abs() < 1.0e-12);
-    assert!((end_angle.get() - 3.0 * std::f64::consts::FRAC_PI_2).abs() < 1.0e-12);
+    assert!((start_angle.get() + std::f64::consts::FRAC_PI_2).abs() < 1.0e-12);
+    assert!((end_angle.get() - std::f64::consts::FRAC_PI_2).abs() < 1.0e-12);
 }
 
 #[test]

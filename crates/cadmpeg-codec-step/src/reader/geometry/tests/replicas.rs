@@ -247,12 +247,11 @@ fn trimmed_curve_replica_keeps_parent_parameterization_for_both_selectors() {
         Ok(Point3::new(12.0, 0.0, 0.0))
     );
 
-    let text = written_step(result.ir(), StepSchema::Ap214).0;
+    let (text, _, round_trip) =
+        crate::test_support::exchange::written_and_decoded(result.ir(), StepSchema::Ap214);
     assert!(text.contains("CURVE_REPLICA"));
     assert!(text.contains("TRIMMED_CURVE"));
-    let round_trip = decode_source(text);
     assert!(round_trip
-        .ir()
         .geometry
         .procedural_curves
         .iter()
@@ -412,12 +411,11 @@ fn surface_replica_dependencies_resolve_before_trimmed_surfaces() {
         Ok(Point3::new(4.0, 4.0, 0.0))
     );
 
-    let text = written_step(decoded.ir(), StepSchema::Ap214).0;
+    let (text, _, round_trip) =
+        crate::test_support::exchange::written_and_decoded(decoded.ir(), StepSchema::Ap214);
     assert!(text.contains("SURFACE_REPLICA"));
     assert!(text.contains("RECTANGULAR_TRIMMED_SURFACE"));
-    let round_trip = decode_source(text);
     assert!(round_trip
-        .ir()
         .geometry
         .procedural_surfaces
         .iter()

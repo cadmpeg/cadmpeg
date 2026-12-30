@@ -100,9 +100,11 @@ pub(super) fn read(
     };
     let is_curve = match &read {
         ReadCurve::Line { start, end } => start != end,
-        ReadCurve::Circle { angles, .. } => angles[0] != angles[1],
+        ReadCurve::Circle { angles, .. } | ReadCurve::Ellipse { angles, .. } => {
+            angles[0] != angles[1]
+        }
         ReadCurve::RegularPolygon { sides, .. } => *sides >= 3,
-        ReadCurve::Vertex(_) | ReadCurve::Ellipse { .. } | ReadCurve::Polyline { .. } => true,
+        ReadCurve::Vertex(_) | ReadCurve::Polyline { .. } => true,
     };
     Ok(is_curve.then_some(read))
 }
@@ -207,11 +209,7 @@ pub(super) fn read_section(
     properties: &[&PropertyRecord],
     links: &Links<'_>,
 ) -> Result<Option<ReadSection>, CodecError> {
-    let operand = |name: &str| {
-        crate::native::property(properties, name)
-            .filter(|property| property.links().len() == 1)
-            .map(|property| links.selection(property))
-    };
+    let operand = |name: &str| super::combine::read_selection(properties, links, name, 1..=1);
     Ok(Some(ReadSection {
         base: required!(operand("Base")),
         tool: required!(operand("Tool")),

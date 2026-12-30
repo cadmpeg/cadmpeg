@@ -364,6 +364,9 @@ pub(in super::super) fn bounded_cylinder_span(
     frame: crate::surface::PositionalCylinderFrame,
     planes: &[([f64; 3], [f64; 3])],
 ) -> Option<ExtrusionCarrierSpan> {
+    if frame.origin_at_midpoint() {
+        return None;
+    }
     let axis = unit_length(*frame.frame().orthonormal_frame().axis());
     let vector = (|| -> Option<[f64; 3]> {
         let vector = match frame.length() {

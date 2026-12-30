@@ -612,3 +612,148 @@ fn curves_profile_ignores_unselected_duplicate_reversed_line() {
     let outer = target["value"]["region"]["outer"].as_array().unwrap();
     assert_eq!(outer.len(), 2, "{outer:?}");
 }
+
+#[test]
+fn cached_body_face_names_populate_design_and_evaluation_names() {
+    use std::io::Cursor;
+
+    use cadmpeg_ir::codec::{Codec, DecodeOptions};
+    use cadmpeg_ir::design::names::{NameKind, TopoName};
+    use cadmpeg_ir::design::refs::EntityRef;
+
+    use crate::SolidcraftCodec;
+
+    let fixture = include_bytes!("../../tests/fixtures/cli-saved.sc");
+    let members = crate::test_support::members(fixture);
+    let get = |name: &str| {
+        members
+            .iter()
+            .find(|(member, _)| member == name)
+            .map(|(_, bytes)| bytes.clone())
+            .unwrap()
+    };
+    let build = |face_names: Value, two_states: bool| {
+        let mut doc: Value =
+            cadmpeg_core::serde_erase::json::from_slice(&get("document.json")).unwrap();
+        doc["features"].as_array_mut().unwrap().push(json!({
+            "id": 2,
+            "name": "Chamfer1",
+            "suppressed": false,
+            "type": "chamfer",
+            "body": "Body1",
+            "edges": [[10.0, 10.0, 5.0]],
+            "edge_names": ["Body1:face:0|Body1:face:1"],
+            "distance": "1 mm"
+        }));
+        let doc_bytes = serde_json::to_vec(&doc).unwrap();
+        let payload = get("cache/bodies.bin");
+        let mut manifest: Value =
+            cadmpeg_core::serde_erase::json::from_slice(&get("cache/model.json")).unwrap();
+        manifest["document"] = Value::String(cadmpeg_ir::hash::sha256_hex(&doc_bytes));
+        manifest["model"]["names"] = json!([{"faces": face_names}]);
+        if two_states {
+            let state0 = manifest["model"]["states"][0].clone();
+            manifest["model"]["states"] = json!([state0.clone(), state0]);
+            manifest["model"]["features"] = json!([
+                {"id": 1, "skipped": false, "state": 0},
+                {"id": 2, "skipped": false, "state": 1}
+            ]);
+        }
+        let manifest_bytes = serde_json::to_vec(&manifest).unwrap();
+        crate::test_support::container(
+            &doc,
+            &[
+                ("cache/model.json", &manifest_bytes),
+                ("cache/bodies.bin", &payload),
+            ],
+        )
+    };
+    let valid_names = json!([
+        "Body1:face:0",
+        "Body1:face:1",
+        "Body1:face:2",
+        "Body1:face:3",
+        "Body1:face:4",
+        "Body1:face:5"
+    ]);
+    let options = DecodeOptions {
+        demand: cadmpeg_core::decode::DecodeDepth::Design.into(),
+        ..DecodeOptions::default()
+    };
+
+    // Single-state cache: design.names holds all 6 faces and check has zero warnings.
+    let single = SolidcraftCodec
+        .decode(
+            &mut Cursor::new(build(valid_names.clone(), false)),
+            &options,
+        )
+        .unwrap();
+    let single_faces: Vec<_> = single
+        .ir()
+        .design
+        .names
+        .entries()
+        .iter()
+        .filter(|(entity, _)| matches!(entity, EntityRef::Face(_)))
+        .collect();
+    assert_eq!(single_faces.len(), 6);
+    for (_, entry) in &single_faces {
+        let Some(TopoName::Generated {
+            kind,
+            feature,
+            role,
+            index,
+            ..
+        }) = &entry.name
+        else {
+            panic!("expected generated face name, got {:?}", entry.name);
+        };
+        assert_eq!(*kind, NameKind::Face);
+        assert_eq!(feature.as_str(), "solidcraft:design:feature#1");
+        assert!(role.is_none());
+        assert!(index.is_some());
+    }
+    let single_check = cadmpeg_check::validate::validate_neutral(single.ir()).unwrap();
+    assert!(single_check.is_ok(), "{:?}", single_check.findings);
+    assert!(
+        single_check
+            .findings
+            .iter()
+            .all(|f| f.rule.as_str() != "design.entity-pick-name-matches-no-entity"),
+        "{:?}",
+        single_check.findings
+    );
+
+    // Two-state cache: evaluation state resolves the chamfer edge pick cleanly too.
+    let two = SolidcraftCodec
+        .decode(&mut Cursor::new(build(valid_names, true)), &options)
+        .unwrap();
+    assert_eq!(two.ir().design.evaluations.len(), 1);
+    let two_check = cadmpeg_check::validate::validate_neutral(two.ir()).unwrap();
+    assert!(two_check.is_ok(), "{:?}", two_check.findings);
+    assert!(
+        two_check
+            .findings
+            .iter()
+            .all(|f| f.rule.as_str() != "design.entity-pick-name-matches-no-entity"),
+        "{:?}",
+        two_check.findings
+    );
+
+    // Mismatched face-name length: no EntityRef::Face entries are emitted.
+    let bad = SolidcraftCodec
+        .decode(
+            &mut Cursor::new(build(json!(["Body1:face:0"]), false)),
+            &options,
+        )
+        .unwrap();
+    let bad_faces = bad
+        .ir()
+        .design
+        .names
+        .entries()
+        .keys()
+        .filter(|entity| matches!(entity, EntityRef::Face(_)))
+        .count();
+    assert_eq!(bad_faces, 0);
+}

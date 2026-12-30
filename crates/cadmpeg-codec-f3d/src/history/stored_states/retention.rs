@@ -98,12 +98,14 @@ impl PackedRowKey {
     }
 }
 
-/// Inline small `(EdgeId, NodeId)` list eliminating heap `Vec` allocations for rows with `<= 2` edges.
+/// Inline small `(EdgeId, NodeId)` list eliminating heap `Vec` allocations for rows with `<= 4` edges.
 #[derive(Clone, Debug)]
 enum SmallEdgeList {
     Empty,
     One((ReachEdgeId, NodeId)),
     Two([(ReachEdgeId, NodeId); 2]),
+    Three([(ReachEdgeId, NodeId); 3]),
+    Four([(ReachEdgeId, NodeId); 4]),
     Many(Box<[(ReachEdgeId, NodeId)]>),
 }
 
@@ -114,6 +116,8 @@ impl SmallEdgeList {
             [] => Self::Empty,
             [a] => Self::One(*a),
             [a, b] => Self::Two([*a, *b]),
+            [a, b, c] => Self::Three([*a, *b, *c]),
+            [a, b, c, d] => Self::Four([*a, *b, *c, *d]),
             more => Self::Many(more.into()),
         }
     }
@@ -124,6 +128,8 @@ impl SmallEdgeList {
             Self::Empty => &[],
             Self::One(a) => std::slice::from_ref(a),
             Self::Two(a) => a,
+            Self::Three(a) => a,
+            Self::Four(a) => a,
             Self::Many(b) => b,
         }
     }
@@ -1182,6 +1188,21 @@ fn collect_dep_edges(
     })
 }
 
+#[derive(Default)]
+struct RetentionScratch {
+    dirty_prefix: FastSet<(ArenaKind, OrderKey)>,
+    removed_prefix: Vec<(ArenaKind, OrderKey)>,
+    removed_rows: Vec<(ArenaKind, OrderKey)>,
+    gained_set: FastSet<NodeId>,
+    to_upsert: Vec<(ArenaKind, OrderKey)>,
+}
+
+impl Clone for RetentionScratch {
+    fn clone(&self) -> Self {
+        Self::default()
+    }
+}
+
 /// Complete persistent F3D retention + admission state held inside
 /// [`super::engine::F3dEngineSnapshot`].
 ///
@@ -1206,6 +1227,7 @@ pub(super) struct F3dRetentionState {
     /// `CurveId` (`row.0`), not `row.1.id`, so keep a separate map for them.
     proc_curve_keys: FastMap<ProceduralCurveId, OrderKey>,
     synced: bool,
+    scratch: RetentionScratch,
 }
 
 impl F3dRetentionState {
@@ -1221,11 +1243,14 @@ impl F3dRetentionState {
             unknowns_dirty: false,
             proc_curve_keys: FastMap::default(),
             synced: false,
+            scratch: RetentionScratch::default(),
         }
     }
 
     pub(super) fn reset(&mut self, tolerances: Tolerances) {
+        let scratch = std::mem::take(&mut self.scratch);
         *self = Self::new(tolerances);
+        self.scratch = scratch;
     }
 
     /// Runs the incremental `WitnessReachGraph` + `RetentionAdmissionState` +
@@ -1250,6 +1275,34 @@ impl F3dRetentionState {
         // Mark unsynced while mutating; restored to `true` only on clean Ok.
         self.synced = false;
 
+        let mut scratch = std::mem::take(&mut self.scratch);
+        scratch.dirty_prefix.clear();
+        scratch.removed_prefix.clear();
+        scratch.removed_rows.clear();
+        scratch.gained_set.clear();
+        scratch.to_upsert.clear();
+
+        let result = self.retain_and_admit_inner(
+            ctx,
+            out,
+            selected_bodies,
+            prefix,
+            skip_manifest,
+            &mut scratch,
+        );
+        self.scratch = scratch;
+        result
+    }
+
+    fn retain_and_admit_inner(
+        &mut self,
+        ctx: &DecodeContext<'_>,
+        out: &AsmStepOutput,
+        selected_bodies: &[BodyId],
+        prefix: &str,
+        skip_manifest: bool,
+        scratch: &mut RetentionScratch,
+    ) -> Result<Option<(RowSnapshot, bool)>, CodecError> {
         let sync = self
             .reach
             .sync_and_reach(ctx, out, selected_bodies, skip_manifest)?;
@@ -1258,39 +1311,39 @@ impl F3dRetentionState {
         }
 
         let needs_prefix = !prefix.is_empty();
-        let mut dirty_prefix: FastSet<(ArenaKind, OrderKey)> = FastSet::default();
-        let mut removed_prefix: Vec<(ArenaKind, OrderKey)> = Vec::new();
 
         // 1. Remove rows belonging to lost nodes or removed while reached.
-        let mut removed_rows: Vec<(ArenaKind, OrderKey)> = sync.removed_while_reached;
+        scratch.removed_rows.extend(sync.removed_while_reached);
         for &lost_node in &sync.lost_nodes {
-            removed_rows.extend_from_slice(self.reach.rows_for_node(lost_node));
+            scratch
+                .removed_rows
+                .extend_from_slice(self.reach.rows_for_node(lost_node));
         }
-        for (kind, key) in removed_rows {
+        for &(kind, key) in &scratch.removed_rows {
             self.remove_retained_row(kind, key);
             if needs_prefix {
-                removed_prefix.push((kind, key));
+                scratch.removed_prefix.push((kind, key));
             }
         }
 
         // 2. Insert/update rows belonging to gained nodes and reached upserted rows.
-        let mut gained_set: FastSet<NodeId> = FastSet::default();
         for &node in &sync.gained_nodes {
-            gained_set.insert(node);
+            scratch.gained_set.insert(node);
         }
-        let mut to_upsert: Vec<(ArenaKind, OrderKey)> = Vec::new();
         for &gained_node in &sync.gained_nodes {
-            to_upsert.extend_from_slice(self.reach.rows_for_node(gained_node));
+            scratch
+                .to_upsert
+                .extend_from_slice(self.reach.rows_for_node(gained_node));
         }
         for (kind, key, node) in sync.upserted_rows {
-            if self.reach.is_node_reached(node) && !gained_set.contains(&node) {
-                to_upsert.push((kind, key));
+            if self.reach.is_node_reached(node) && !scratch.gained_set.contains(&node) {
+                scratch.to_upsert.push((kind, key));
             }
         }
-        for (kind, key) in to_upsert {
+        for &(kind, key) in &scratch.to_upsert {
             self.upsert_retained_row(out, kind, key);
             if needs_prefix {
-                dirty_prefix.insert((kind, key));
+                scratch.dirty_prefix.insert((kind, key));
             }
         }
 
@@ -1321,7 +1374,7 @@ impl F3dRetentionState {
                     .surfaces
                     .insert_record(RowOrderKey::Asm(key), row);
                 if needs_prefix {
-                    dirty_prefix.insert((ArenaKind::Surfaces, key));
+                    scratch.dirty_prefix.insert((ArenaKind::Surfaces, key));
                 }
             }
         }
@@ -1335,7 +1388,7 @@ impl F3dRetentionState {
                     .curves
                     .insert_record(RowOrderKey::Asm(key), row);
                 if needs_prefix {
-                    dirty_prefix.insert((ArenaKind::Curves, key));
+                    scratch.dirty_prefix.insert((ArenaKind::Curves, key));
                 }
             }
         }
@@ -1349,7 +1402,7 @@ impl F3dRetentionState {
                     .edges
                     .insert_record(RowOrderKey::Asm(key), row);
                 if needs_prefix {
-                    dirty_prefix.insert((ArenaKind::Edges, key));
+                    scratch.dirty_prefix.insert((ArenaKind::Edges, key));
                 }
             }
         }
@@ -1363,7 +1416,7 @@ impl F3dRetentionState {
                     .coedges
                     .insert_record(RowOrderKey::Asm(key), row);
                 if needs_prefix {
-                    dirty_prefix.insert((ArenaKind::Coedges, key));
+                    scratch.dirty_prefix.insert((ArenaKind::Coedges, key));
                 }
             }
         }
@@ -1376,7 +1429,9 @@ impl F3dRetentionState {
                     .procedural_curves
                     .insert_record(RowOrderKey::Asm(key), row);
                 if needs_prefix {
-                    dirty_prefix.insert((ArenaKind::ProceduralCurves, key));
+                    scratch
+                        .dirty_prefix
+                        .insert((ArenaKind::ProceduralCurves, key));
                 }
             }
         }
@@ -1384,7 +1439,12 @@ impl F3dRetentionState {
         // 8. Member prefixing ONLY AFTER admission succeeds (`O(Δ)` incremental mirror
         //    when `!prefix.is_empty()`, zero work when `prefix.is_empty()`!).
         let final_arenas = if needs_prefix {
-            self.update_prefixed_mirror(ctx, prefix, &removed_prefix, &dirty_prefix)?;
+            self.update_prefixed_mirror(
+                ctx,
+                prefix,
+                &scratch.removed_prefix,
+                &scratch.dirty_prefix,
+            )?;
             for note in &mut outcome.notes {
                 super::prefix_note(prefix, note);
             }

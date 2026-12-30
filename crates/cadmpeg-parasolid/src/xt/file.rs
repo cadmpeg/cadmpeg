@@ -6,6 +6,7 @@
 //! end-of-header line. [`read`] frames the preamble and states where the
 //! transmit stream starts, and [`write()`] states a preamble that it frames. The binary stream after it is the neutral-binary
 //! form that [`crate::stream`] reads.
+#![cfg_attr(not(test), deny(clippy::arithmetic_side_effects))]
 
 use std::borrow::Cow;
 
@@ -23,6 +24,8 @@ const END_OF_HEADER_HEAD: &[u8] = b"**END_OF_HEADER";
 
 const FORMAT_KEY: &[u8] = b"FORMAT";
 
+const GUISE_KEY: &[u8] = b"GUISE";
+
 /// The transmit-stream form a preamble declares.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum TransmitFileForm {
@@ -33,6 +36,37 @@ pub enum TransmitFileForm {
     /// The preamble states no `FORMAT` key, or a value other than `binary`
     /// and `text`.
     Undeclared,
+}
+
+/// The Parasolid file guise a preamble declares via `GUISE=<value>;`.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum TransmitFileGuise {
+    /// `GUISE=transmit`: a transmit model file.
+    Transmit,
+    /// `GUISE=schema`: a schema definition file (carries no geometry).
+    Schema,
+    /// `GUISE=journal`: a session journal file (carries no geometry).
+    Journal,
+    /// The preamble states no `GUISE` key, or another value.
+    Other,
+}
+
+impl TransmitFile<'_> {
+    /// The file guise declared by the preamble's `GUISE` entry.
+    #[must_use]
+    pub fn guise(&self) -> TransmitFileGuise {
+        self.entries
+            .iter()
+            .find(|entry| entry.key.as_ref() == GUISE_KEY)
+            .map_or(TransmitFileGuise::Other, |entry| {
+                match entry.value.as_ref() {
+                    b"transmit" => TransmitFileGuise::Transmit,
+                    b"schema" => TransmitFileGuise::Schema,
+                    b"journal" => TransmitFileGuise::Journal,
+                    _ => TransmitFileGuise::Other,
+                }
+            })
+    }
 }
 
 /// One `KEY=value;` entry of a preamble section.
@@ -195,7 +229,7 @@ pub fn read(bytes: &[u8]) -> Result<TransmitFile<'_>, PreambleError> {
 /// bytes that fill that line after the marker.
 #[must_use]
 pub fn after_header(bytes: &[u8]) -> Option<(usize, &[u8])> {
-    let fill = find(bytes, END_OF_HEADER_HEAD)? + END_OF_HEADER_HEAD.len();
+    let fill = find(bytes, END_OF_HEADER_HEAD)?.checked_add(END_OF_HEADER_HEAD.len())?;
     let mut lines = Lines {
         bytes,
         position: fill,
@@ -260,9 +294,9 @@ fn is_end_of_header(line: &[u8]) -> bool {
 fn part_prefix(line: &[u8]) -> Option<(u32, &[u8])> {
     let rest = line.strip_prefix(PART_HEAD)?;
     let semi = rest.iter().position(|byte| *byte == b';')?;
-    let digits = &rest[..semi];
+    let digits = rest.get(..semi)?;
     let number = cadmpeg_core::text::decimal_number(std::str::from_utf8(digits).ok()?)?;
-    Some((number, &rest[semi + 1..]))
+    Some((number, rest.get(semi.checked_add(1)?..)?))
 }
 
 #[derive(Clone, Copy)]
@@ -284,15 +318,35 @@ fn parse_section_buffer<'a>(
     };
     let mut start = 0_usize;
     while start < slice.len() {
-        let Some(rel_semi) = slice[start..].iter().position(|byte| *byte == b';') else {
+        let Some(rest) = slice.get(start..) else {
+            return;
+        };
+        let Some(rel_semi) = rest.iter().position(|byte| *byte == b';') else {
             if !marked {
                 noncanonical_lines.push(offset);
             }
             return;
         };
-        let end = start + rel_semi;
-        let segment = &slice[start..end];
-        start = end + 1;
+        let seg_start = start;
+        let Some(end) = seg_start.checked_add(rel_semi) else {
+            if !marked {
+                noncanonical_lines.push(offset);
+            }
+            return;
+        };
+        let Some(segment) = slice.get(seg_start..end) else {
+            if !marked {
+                noncanonical_lines.push(offset);
+            }
+            return;
+        };
+        let Some(next_start) = end.checked_add(1) else {
+            if !marked {
+                noncanonical_lines.push(offset);
+            }
+            return;
+        };
+        start = next_start;
         if segment.is_empty() {
             continue;
         }
@@ -304,7 +358,9 @@ fn parse_section_buffer<'a>(
             continue;
         };
         let key_len = split;
-        let key_bytes = &segment[..key_len];
+        let Some(key_bytes) = segment.get(..key_len) else {
+            return;
+        };
         if key_bytes.is_empty() || key_bytes.starts_with(b"*") {
             if !marked {
                 noncanonical_lines.push(offset);
@@ -312,16 +368,35 @@ fn parse_section_buffer<'a>(
             }
             continue;
         }
-        let seg_start = end - segment.len();
+        let Some(key_end) = seg_start.checked_add(key_len) else {
+            if !marked {
+                noncanonical_lines.push(offset);
+            }
+            return;
+        };
+        let Some(val_start) = key_end.checked_add(1) else {
+            if !marked {
+                noncanonical_lines.push(offset);
+            }
+            return;
+        };
         let (key, value) = match buffer {
-            SectionBuffer::Borrowed(bytes) => (
-                Cow::Borrowed(&bytes[seg_start..seg_start + key_len]),
-                Cow::Borrowed(&bytes[seg_start + key_len + 1..end]),
-            ),
-            SectionBuffer::Owned(bytes) => (
-                Cow::Owned(bytes[seg_start..seg_start + key_len].to_vec()),
-                Cow::Owned(bytes[seg_start + key_len + 1..end].to_vec()),
-            ),
+            SectionBuffer::Borrowed(bytes) => {
+                let (Some(key), Some(value)) =
+                    (bytes.get(seg_start..key_end), bytes.get(val_start..end))
+                else {
+                    return;
+                };
+                (Cow::Borrowed(key), Cow::Borrowed(value))
+            }
+            SectionBuffer::Owned(bytes) => {
+                let (Some(key), Some(value)) =
+                    (bytes.get(seg_start..key_end), bytes.get(val_start..end))
+                else {
+                    return;
+                };
+                (Cow::Owned(key.to_vec()), Cow::Owned(value.to_vec()))
+            }
         };
         entries.push(PreambleEntry { part, key, value });
     }
@@ -345,8 +420,8 @@ impl<'a> Iterator for Lines<'a> {
         let start = self.position;
         let rest = self.bytes.get(start..)?;
         let length = rest.iter().position(|byte| *byte == b'\n')?;
-        self.position = start + length + 1;
-        let line = &rest[..length];
+        self.position = start.checked_add(length)?.checked_add(1)?;
+        let line = rest.get(..length)?;
         Some((start, line.strip_suffix(b"\r").unwrap_or(line)))
     }
 }

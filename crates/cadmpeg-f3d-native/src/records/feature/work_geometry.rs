@@ -1,6 +1,8 @@
 // SPDX-License-Identifier: Apache-2.0
 //! Work axes, work points, work planes and the vertex recipes they resolve through.
 
+#![cfg_attr(not(test), deny(clippy::arithmetic_side_effects))]
+
 pub mod joint_origin;
 
 use crate::records::topology::entity_selection::SelectionSerializationForm;
@@ -219,6 +221,7 @@ pub struct DesignVertexRecipe {
     paired_class_tag: DesignClassTag,
     /// Byte offset of the vertex-recipe record header.
     recipe_record_byte_offset: u64,
+    recipe_prefix_offset: u64,
     /// Native construction-recipe arena id.
     pub recipe_id: String,
     /// Complete prefix before the length-prefixed recipe-family name.
@@ -246,10 +249,13 @@ impl DesignVertexRecipe {
                     .into(),
             );
         }
-        draft
+        let recipe_prefix_offset = draft
             .recipe_record_byte_offset
             .checked_add(11)
             .ok_or("recipe_prefix_offset overflows")?;
+        if recipe_prefix_offset != draft.recipe_prefix_offset {
+            return Err("recipe_prefix_offset disagrees with frame layout".into());
+        }
         let frame = crate::records::frame_chain::RecordFrameChain::try_new(
             draft.record_index,
             draft.byte_offset,
@@ -262,6 +268,7 @@ impl DesignVertexRecipe {
             paired_byte_offset: draft.paired_byte_offset,
             paired_class_tag: draft.paired_class_tag,
             recipe_record_byte_offset: draft.recipe_record_byte_offset,
+            recipe_prefix_offset,
             recipe_id: draft.recipe_id,
             recipe_prefix_bytes: (draft.recipe_prefix_bytes).into(),
             recipe_references: draft.recipe_references,
@@ -272,9 +279,6 @@ impl DesignVertexRecipe {
         };
         if value.recipe_record_index() != draft.recipe_record_index {
             return Err("recipe_record_index disagrees with frame layout".into());
-        }
-        if value.recipe_prefix_offset() != draft.recipe_prefix_offset {
-            return Err("recipe_prefix_offset disagrees with frame layout".into());
         }
         if value.next_record_index() != draft.next_record_index {
             return Err("next_record_index disagrees with frame layout".into());
@@ -319,7 +323,7 @@ impl DesignVertexRecipe {
         self.recipe_record_byte_offset
     }
     pub fn recipe_prefix_offset(&self) -> u64 {
-        self.recipe_record_byte_offset + 11
+        self.recipe_prefix_offset
     }
     pub fn next_record_index(&self) -> u32 {
         self.frame.index(5)
@@ -571,7 +575,10 @@ struct WorkPointSelectionHeader {
     context_id: DesignRelaxedGuidText,
     context_id_offset: u64,
     serialization_form: SelectionSerializationForm,
+    identity_record_index: u32,
     identity_record_offset: u64,
+    next_record_index: u32,
+    next_byte_offset: u64,
 }
 
 impl WorkPointSelectionHeader {
@@ -581,8 +588,13 @@ impl WorkPointSelectionHeader {
         frame_len: u64,
         arity_err: &'static str,
     ) -> Result<Self, String> {
-        if record_index.checked_add(3) != Some(draft.identity_record_index)
-            || record_index.checked_add(4) != Some(draft.next_record_index)
+        let (Some(identity_record_index), Some(next_record_index)) =
+            (record_index.checked_add(3), record_index.checked_add(4))
+        else {
+            return Err(arity_err.into());
+        };
+        if identity_record_index != draft.identity_record_index
+            || next_record_index != draft.next_record_index
         {
             return Err(arity_err.into());
         }
@@ -594,7 +606,10 @@ impl WorkPointSelectionHeader {
             ],
             frame_len,
         )?;
-        if draft.identity_record_offset + frame_len != draft.next_byte_offset {
+        let Some(next_byte_offset) = draft.identity_record_offset.checked_add(frame_len) else {
+            return Err("next_byte_offset overflows frame layout".into());
+        };
+        if next_byte_offset != draft.next_byte_offset {
             return Err("next_byte_offset disagrees with frame layout".into());
         }
         Ok(Self {
@@ -604,11 +619,14 @@ impl WorkPointSelectionHeader {
             context_id: draft.context_id,
             context_id_offset: draft.context_id_offset,
             serialization_form: draft.serialization_form,
+            identity_record_index,
             identity_record_offset: draft.identity_record_offset,
+            next_record_index,
+            next_byte_offset,
         })
     }
 
-    fn wire_ref(&self, record_index: u32, frame_len: u64) -> WorkPointSelectionHeaderRef<'_> {
+    fn wire_ref(&self, _record_index: u32, _frame_len: u64) -> WorkPointSelectionHeaderRef<'_> {
         WorkPointSelectionHeaderRef {
             class_tag: self.class_tag.as_str(),
             asset_id: &self.asset_id,
@@ -616,10 +634,10 @@ impl WorkPointSelectionHeader {
             context_id: &self.context_id,
             context_id_offset: self.context_id_offset,
             serialization_form: self.serialization_form,
-            identity_record_index: record_index + 3,
+            identity_record_index: self.identity_record_index,
             identity_record_offset: self.identity_record_offset,
-            next_record_index: record_index + 4,
-            next_byte_offset: self.identity_record_offset + frame_len,
+            next_record_index: self.next_record_index,
+            next_byte_offset: self.next_byte_offset,
         }
     }
 }
@@ -659,6 +677,7 @@ pub struct DesignWorkPointPlaneSelection {
     header: WorkPointSelectionHeader,
     /// Serialized primary identity that names the `WorkPlane` scope.
     pub primary_identity: u64,
+    primary_identity_offset: u64,
     pub work_plane_scope_record_index: u32,
 }
 
@@ -673,15 +692,19 @@ impl DesignWorkPointPlaneSelection {
             29,
             "carrier.identity_record_index/next_record_index must follow record_index by 3/4",
         )?;
-        let value = Self {
-            header,
-            primary_identity: draft.primary_identity,
-            work_plane_scope_record_index: draft.work_plane_scope_record_index,
-        };
-        if value.primary_identity_offset() != draft.primary_identity_offset {
+        let primary_identity_offset = header
+            .identity_record_offset
+            .checked_add(21)
+            .ok_or("primary_identity_offset overflows frame layout")?;
+        if primary_identity_offset != draft.primary_identity_offset {
             return Err("primary_identity_offset disagrees with frame layout".into());
         }
-        Ok(value)
+        Ok(Self {
+            header,
+            primary_identity: draft.primary_identity,
+            primary_identity_offset,
+            work_plane_scope_record_index: draft.work_plane_scope_record_index,
+        })
     }
     pub fn class_tag(&self) -> &DesignClassTag {
         &self.header.class_tag
@@ -690,7 +713,7 @@ impl DesignWorkPointPlaneSelection {
         self.header.asset_id_offset
     }
     fn primary_identity_offset(&self) -> u64 {
-        self.header.identity_record_offset + 21
+        self.primary_identity_offset
     }
 }
 
@@ -716,6 +739,7 @@ pub work_plane_scope_record_index: u32,
 pub struct DesignWorkPointOriginPlaneSelection {
     header: WorkPointSelectionHeader,
     pub primary_identity: u64,
+    primary_identity_offset: u64,
     pub plane: u8,
 }
 
@@ -733,15 +757,19 @@ impl DesignWorkPointOriginPlaneSelection {
             29,
             "carrier.identity_record_index/next_record_index must follow record_index by 3/4",
         )?;
-        let value = Self {
-            header,
-            primary_identity: draft.primary_identity,
-            plane: draft.plane,
-        };
-        if value.primary_identity_offset() != draft.primary_identity_offset {
+        let primary_identity_offset = header
+            .identity_record_offset
+            .checked_add(21)
+            .ok_or("primary_identity_offset overflows frame layout")?;
+        if primary_identity_offset != draft.primary_identity_offset {
             return Err("primary_identity_offset disagrees with frame layout".into());
         }
-        Ok(value)
+        Ok(Self {
+            header,
+            primary_identity: draft.primary_identity,
+            primary_identity_offset,
+            plane: draft.plane,
+        })
     }
     pub fn class_tag(&self) -> &DesignClassTag {
         &self.header.class_tag
@@ -762,10 +790,10 @@ impl DesignWorkPointOriginPlaneSelection {
         self.header.identity_record_offset
     }
     pub fn primary_identity_offset(&self) -> u64 {
-        self.header.identity_record_offset + 21
+        self.primary_identity_offset
     }
     pub fn next_byte_offset(&self) -> u64 {
-        self.header.identity_record_offset + 29
+        self.header.next_byte_offset
     }
 }
 
@@ -834,7 +862,9 @@ pub struct DesignWorkPointSketchPointSelection {
     header: WorkPointSelectionHeader,
     identity_form: DesignWorkPointSketchPointIdentityForm,
     pub sketch_record_index: u32,
+    sketch_record_index_offset: u64,
     pub point_persistent_id: u64,
+    point_persistent_id_offset: u64,
     pub point_native_id: String,
 }
 
@@ -850,20 +880,33 @@ impl DesignWorkPointSketchPointSelection {
             frame_len,
             "carrier identity/next_record_index disagree with input frame",
         )?;
-        let value = Self {
+        let sketch_record_index_offset = header
+            .identity_record_offset
+            .checked_add(u64_from_index(
+                draft.identity_form.sketch_record_index_offset(),
+            ))
+            .ok_or("sketch_record_index_offset overflows frame layout")?;
+        let point_persistent_id_offset = header
+            .identity_record_offset
+            .checked_add(u64_from_index(
+                draft.identity_form.point_persistent_id_offset(),
+            ))
+            .ok_or("point_persistent_id_offset overflows frame layout")?;
+        if sketch_record_index_offset != draft.sketch_record_index_offset {
+            return Err("sketch_record_index_offset disagrees with frame layout".into());
+        }
+        if point_persistent_id_offset != draft.point_persistent_id_offset {
+            return Err("point_persistent_id_offset disagrees with frame layout".into());
+        }
+        Ok(Self {
             header,
             identity_form: draft.identity_form,
             sketch_record_index: draft.sketch_record_index,
+            sketch_record_index_offset,
             point_persistent_id: draft.point_persistent_id,
+            point_persistent_id_offset,
             point_native_id: draft.point_native_id,
-        };
-        if value.sketch_record_index_offset() != draft.sketch_record_index_offset {
-            return Err("sketch_record_index_offset disagrees with frame layout".into());
-        }
-        if value.point_persistent_id_offset() != draft.point_persistent_id_offset {
-            return Err("point_persistent_id_offset disagrees with frame layout".into());
-        }
-        Ok(value)
+        })
     }
     pub fn class_tag(&self) -> &DesignClassTag {
         &self.header.class_tag
@@ -872,12 +915,10 @@ impl DesignWorkPointSketchPointSelection {
         self.header.asset_id_offset
     }
     fn sketch_record_index_offset(&self) -> u64 {
-        self.header.identity_record_offset
-            + u64_from_index(self.identity_form.sketch_record_index_offset())
+        self.sketch_record_index_offset
     }
     fn point_persistent_id_offset(&self) -> u64 {
-        self.header.identity_record_offset
-            + u64_from_index(self.identity_form.point_persistent_id_offset())
+        self.point_persistent_id_offset
     }
 }
 

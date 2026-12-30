@@ -12,6 +12,8 @@
 //! line is the one the pcurve stores, so nothing is assumed, approximated or
 //! left out, as with the choice between the two signs of an edge interval.
 
+#![cfg_attr(not(test), deny(clippy::arithmetic_side_effects))]
+
 use std::collections::{BTreeMap, BTreeSet};
 
 use cadmpeg_core::decode::DecodeContext;

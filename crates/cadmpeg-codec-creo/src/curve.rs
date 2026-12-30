@@ -39,7 +39,7 @@ pub(crate) struct CurvePrototype {
     /// determines the interpretation.
     pub(crate) type_byte: u8,
     pub(crate) feature_id: Option<u32>,
-    directions: Option<[u8; 2]>,
+    pub(crate) directions: Option<[u8; 2]>,
     pub(crate) offset: usize,
 }
 
@@ -8552,9 +8552,11 @@ fn curve_row_int<T: From<u32>>(
     offset: usize,
     fallback: impl FnOnce(&[u8], usize) -> Option<(T, usize)>,
 ) -> Option<(T, usize)> {
+    if let Some((value, end)) = psb::canonical_packed_int(row, offset) {
+        return Some((value.into(), end));
+    }
     if matches!(row.get(offset), Some(0xc0..=0xdf)) {
-        let (value, end) = psb::packed_compact_int(row, offset)?;
-        return (value >= 0x4000).then_some((value.into(), end));
+        return None;
     }
     fallback(row, offset)
 }

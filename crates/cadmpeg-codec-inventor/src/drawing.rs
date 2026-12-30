@@ -1,6 +1,8 @@
 // SPDX-License-Identifier: Apache-2.0
 //! Native drawing segment records.
 
+#![cfg_attr(not(test), deny(clippy::arithmetic_side_effects))]
+
 mod records;
 pub(crate) mod references;
 mod token_wire;
@@ -157,6 +159,9 @@ impl Inventory<'_> {
     }
 }
 
+const META_REFERENCE_ENTRY_LEN: usize =
+    crate::layout::meta_reference_header::LEN + crate::layout::meta_reference_pair::LEN;
+
 pub(crate) fn inventory<'a>(
     ctx: &DecodeContext<'_>,
     container: &InventorContainer<'a>,
@@ -195,7 +200,10 @@ pub(crate) fn inventory<'a>(
             SegmentKind::Drawing(family) if drawing_document => family,
             _ => continue,
         };
-        inventory.segment_count += 1;
+        inventory.segment_count = inventory
+            .segment_count
+            .checked_add(1)
+            .ok_or_else(|| CodecError::malformed("Inventor drawing segment count overflows"))?;
         if let SegmentMetaState::Parsed(meta) = &segment.meta {
             let table = references::Tables::read(ctx, segment.pair.token.key(), meta)?;
             for ((index, _), reference) in crate::records::REFERENCE_SECTIONS
@@ -230,11 +238,7 @@ pub(crate) fn inventory<'a>(
                 }
                 let mut view = section.payload;
                 let bounded = view
-                    .counted(
-                        u64::from(section.discriminator),
-                        crate::layout::meta_reference_header::LEN
-                            + crate::layout::meta_reference_pair::LEN,
-                    )
+                    .counted(u64::from(section.discriminator), META_REFERENCE_ENTRY_LEN)
                     .ok_or_else(|| {
                         CodecError::malformed(
                             "drawing metadata reference count exceeds its payload",
@@ -322,7 +326,10 @@ pub(crate) fn inventory<'a>(
         let (Some(version), Some(table)) = (segment.version_major(), segment.record_table()) else {
             continue;
         };
-        inventory.record_count += table.records.len();
+        inventory.record_count = inventory
+            .record_count
+            .checked_add(table.records.len())
+            .ok_or_else(|| CodecError::malformed("Inventor drawing record count overflows"))?;
         for frame in &table.records {
             if !records::recognizes(family, frame.type_id) {
                 continue;

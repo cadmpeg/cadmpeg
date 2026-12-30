@@ -10,7 +10,6 @@ use std::collections::BTreeMap;
 use std::fmt;
 use std::io::{self, Write};
 use std::path::Path;
-use std::sync::atomic::{AtomicBool, Ordering};
 
 use cadmpeg_ir::report::Severity;
 
@@ -22,14 +21,21 @@ const LIST_BYTES: usize = 240;
 const ITEMS_KEPT: usize = 3;
 const MESSAGE_BYTES: usize = 960;
 
-static VERBOSE: AtomicBool = AtomicBool::new(false);
-
-pub(crate) fn set_verbose(verbose: bool) {
-    VERBOSE.store(verbose, Ordering::Relaxed);
-}
-
-pub(super) fn verbose() -> bool {
-    VERBOSE.load(Ordering::Relaxed)
+fn severity_counts(items: impl IntoIterator<Item = (Severity, usize)>) -> Option<(usize, String)> {
+    let mut counts: BTreeMap<std::cmp::Reverse<Severity>, usize> = BTreeMap::new();
+    for (severity, count) in items {
+        *counts.entry(std::cmp::Reverse(severity)).or_default() += count;
+    }
+    if counts.is_empty() {
+        return None;
+    }
+    let total: usize = counts.values().sum();
+    let formatted = counts
+        .iter()
+        .map(|(severity, count)| format!("{count} {}", severity.0))
+        .collect::<Vec<_>>()
+        .join(", ");
+    Some((total, formatted))
 }
 
 pub(super) fn write_summary(
@@ -37,19 +43,9 @@ pub(super) fn write_summary(
     heading: &str,
     severities: impl IntoIterator<Item = Severity>,
 ) -> io::Result<()> {
-    let mut counts: BTreeMap<std::cmp::Reverse<Severity>, usize> = BTreeMap::new();
-    for severity in severities {
-        *counts.entry(std::cmp::Reverse(severity)).or_default() += 1;
-    }
-    if counts.is_empty() {
+    let Some((total, counts)) = severity_counts(severities.into_iter().map(|s| (s, 1))) else {
         return Ok(());
-    }
-    let total: usize = counts.values().sum();
-    let counts = counts
-        .iter()
-        .map(|(severity, count)| format!("{count} {}", severity.0))
-        .collect::<Vec<_>>()
-        .join(", ");
+    };
     writeln!(
         writer,
         "{heading}: {total} ({counts}); --verbose lists them"
@@ -57,20 +53,30 @@ pub(super) fn write_summary(
 }
 
 #[derive(Clone, Copy, Debug, Default)]
-pub(crate) struct FullReport<'a>(Option<&'a Path>);
+pub(crate) struct FullReport<'a> {
+    path: Option<&'a Path>,
+    verbose: bool,
+}
 
 impl<'a> FullReport<'a> {
-    pub(crate) fn of(report: Option<&'a ReportDestination>) -> Self {
-        Self(report.map(|report| match report {
-            ReportDestination::File(file) => file.path.as_path(),
-            ReportDestination::Stdout => Path::new("-"),
-        }))
+    pub(crate) fn of(report: Option<&'a ReportDestination>, verbose: bool) -> Self {
+        Self {
+            path: report.map(|report| match report {
+                ReportDestination::File(file) => file.path.as_path(),
+                ReportDestination::Stdout => Path::new("-"),
+            }),
+            verbose,
+        }
+    }
+
+    pub(crate) const fn verbose(self) -> bool {
+        self.verbose
     }
 }
 
 impl fmt::Display for FullReport<'_> {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
-        match self.0 {
+        match self.path {
             Some(path) => write!(f, "{} holds every note whole", path.display()),
             None => f.write_str("`--report FILE` writes every note whole"),
         }
@@ -137,18 +143,10 @@ pub(super) fn write_entries<'a>(
         }
     }
     let rest = &kinds[listed..];
-    if !rest.is_empty() {
-        let mut counts: BTreeMap<std::cmp::Reverse<Severity>, usize> = BTreeMap::new();
-        for kind in rest {
-            *counts
-                .entry(std::cmp::Reverse(kind.examples[0].severity))
-                .or_default() += kind.count;
-        }
-        let counts = counts
-            .iter()
-            .map(|(severity, count)| format!("{count} {}", severity.0))
-            .collect::<Vec<_>>()
-            .join(", ");
+    if let Some((_, counts)) = severity_counts(
+        rest.iter()
+            .map(|kind| (kind.examples[0].severity, kind.count)),
+    ) {
         writeln!(writer, "  {} more kind(s) of {noun}: {counts}", rest.len())?;
     }
     Ok(shortened)

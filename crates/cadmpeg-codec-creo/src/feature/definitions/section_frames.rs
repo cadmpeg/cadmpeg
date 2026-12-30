@@ -8,16 +8,8 @@ use super::{
 use crate::{psb, scalar};
 
 pub(super) fn plane_id(bytes: &[u8], offset: usize) -> (Option<u32>, usize) {
-    let read = || {
-        let end = offset.checked_add(3)?;
-        let &[0xc0, high, low] = bytes.get(offset..end)? else {
-            return None;
-        };
-        let id = (u32::from(high) << 8) | u32::from(low);
-        (id >= 0x4000).then_some((Some(id), end))
-    };
     if bytes.get(offset) == Some(&0xc0) {
-        read().unwrap_or((None, offset))
+        psb::canonical_packed_int(bytes, offset).map_or((None, offset), |(id, end)| (Some(id), end))
     } else {
         super::segment_int(bytes, offset)
     }

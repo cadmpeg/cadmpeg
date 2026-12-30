@@ -992,3 +992,220 @@ fn a_design_of_d_names_writes_the_stated_context_value_without_a_loss() {
     let notes = context_notes(&report);
     assert!(notes.is_empty(), "{notes:#?}");
 }
+
+#[test]
+fn negative_one_sided_blind_extrude_flips_direction() {
+    let span = Span::Between {
+        start: Box::new(Limit::AtOrigin),
+        end: Box::new(Limit::Amount(Dimension::Literal(
+            Length::new(-SIDE).expect("negative length"),
+        ))),
+    };
+    let mut ir = sketch_and_extrude_of(square(), span, false);
+    let extrude_id = FeatureId::mint(EXTRUDE).expect("identity grammar");
+    let feature = ir
+        .design
+        .features
+        .iter_mut()
+        .find(|f| f.id == extrude_id)
+        .expect("extrude feature");
+    // Reverse base direction so negative depth flips to +Z, matching the positive-Z box.
+    if let FeatureOperation::Extrude(ref mut op) = feature.definition.operation {
+        op.direction = Some(ExtrudeDirection::ProfileNormal {
+            reversed: Some(Dimension::Literal(true)),
+        });
+    }
+    let (report, decoded, _) = write_bytes(&ir);
+    assert_eq!(
+        kinds(&decoded),
+        ["sketch", "extrude"],
+        "{:#?}",
+        report.losses
+    );
+}
+
+#[test]
+fn extrude_with_native_option_is_refused() {
+    let span = Span::Between {
+        start: Box::new(Limit::AtOrigin),
+        end: Box::new(Limit::Amount(Dimension::Literal(
+            Length::new(SIDE).expect("length"),
+        ))),
+    };
+    let mut ir = sketch_and_extrude_of(square(), span, false);
+    let extrude_id = FeatureId::mint(EXTRUDE).expect("identity grammar");
+    let feature = ir
+        .design
+        .features
+        .iter_mut()
+        .find(|f| f.id == extrude_id)
+        .expect("extrude feature");
+    if let FeatureOperation::Extrude(ref mut op) = feature.definition.operation {
+        op.native_options.insert(
+            cadmpeg_ir::codec_name!("fcstd:InnerWireTaper"),
+            cadmpeg_ir::design::options::NativeOption::Integer(Dimension::Literal(0)),
+        );
+    }
+    let (report, decoded, _) = write_bytes(&ir);
+    assert!(
+        !kinds(&decoded).contains(&"extrude"),
+        "extrude with native option must be refused until non-geometric options are marked portably: {:#?}",
+        report.losses
+    );
+    let missing = loss(&report, "export/evaluation.missing");
+    assert!(
+        missing.iter().any(|msg| msg.contains("native option")),
+        "expected loss naming native option refusal, got {missing:#?}"
+    );
+}
+
+#[test]
+fn extrude_with_unstated_body_form_and_no_result_reports_feature_lowered() {
+    let span = Span::Between {
+        start: Box::new(Limit::AtOrigin),
+        end: Box::new(Limit::Amount(Dimension::Literal(
+            Length::new(SIDE).expect("length"),
+        ))),
+    };
+    let mut ir = sketch_and_extrude_of(square(), span, false);
+    let extrude_id = FeatureId::mint(EXTRUDE).expect("identity grammar");
+    let feature = ir
+        .design
+        .features
+        .iter_mut()
+        .find(|f| f.id == extrude_id)
+        .expect("extrude feature");
+    if let FeatureOperation::Extrude(ref mut op) = feature.definition.operation {
+        op.output.body = None;
+    }
+    let sketch_id = FeatureId::mint(SKETCH).expect("identity grammar");
+    if let Some(Container::Ordered { rollback, .. }) = ir.design.containers.first_mut() {
+        *rollback = Some(cadmpeg_ir::design::container::Rollback::Before(
+            Member::Feature(sketch_id),
+        ));
+    }
+    let (report, _, _) = write_bytes_as(&ir, MissingStateForm::HistoryTrue);
+    let lowered = loss(&report, "export/feature.lowered");
+    assert!(
+        lowered.iter().any(|msg| msg.contains(EXTRUDE)),
+        "expected feature.lowered for unstated body form, got {lowered:#?}"
+    );
+}
+
+#[test]
+fn malformed_timeline_problem_is_refused_by_design_plan() {
+    let span = Span::Between {
+        start: Box::new(Limit::AtOrigin),
+        end: Box::new(Limit::Amount(Dimension::Literal(
+            Length::new(SIDE).expect("length"),
+        ))),
+    };
+    let mut ir = sketch_and_extrude_of(square(), span, false);
+    let missing =
+        cadmpeg_ir::design::ids::ContainerId::mint("synthetic:test:container#missing").unwrap();
+    ir.design.scopes[0].roots.push(missing);
+    let limits = cadmpeg_core::decode::ResourceLimits::default();
+    let Err(err) = super::super::plan(
+        &ir,
+        MissingStateForm::GeometryTrue,
+        &limits,
+        &super::super::Fallback::default(),
+    ) else {
+        panic!("missing container in scope.roots must be refused");
+    };
+    assert!(
+        matches!(err, cadmpeg_core::CodecError::Malformed(_)),
+        "unexpected error: {err:?}"
+    );
+}
+
+#[test]
+fn state_at_marker_reports_loss_for_unresolved_current_evaluation() {
+    use cadmpeg_ir::design::evaluation::{
+        Evaluation, EvaluationStatus, StateBase, StateContent, StateDelta,
+    };
+    use cadmpeg_ir::design::ids::EvaluationId;
+    use cadmpeg_ir::design::refs::{Evaluated, Member, Position};
+
+    let span = Span::Between {
+        start: Box::new(Limit::AtOrigin),
+        end: Box::new(Limit::Amount(Dimension::Literal(
+            Length::new(SIDE).expect("length"),
+        ))),
+    };
+    let mut ir = sketch_and_extrude_of(square(), span, false);
+    let scope = ir.design.scopes[0].definition.clone();
+    let extrude_id = FeatureId::mint(EXTRUDE).expect("identity grammar");
+    let after_id = FeatureId::mint("test:design:feature#after").expect("identity grammar");
+    if let Some(Container::Ordered { rollback, .. }) = ir.design.containers.first_mut() {
+        *rollback = Some(cadmpeg_ir::design::container::Rollback::Before(
+            Member::Feature(after_id),
+        ));
+    }
+    let at = Position::After(Member::Feature(extrude_id));
+    let missing_base = EvaluationId::mint("synthetic:test:evaluation#missing").expect("eval id");
+    let broken_id = EvaluationId::mint("synthetic:test:evaluation#broken").expect("eval id");
+    ir.design.evaluations.push(Evaluation {
+        content: Some(StateContent {
+            base: StateBase::Evaluation(missing_base),
+            delta: StateDelta::default(),
+        }),
+        ..Evaluation::new(
+            broken_id.clone(),
+            scope,
+            Evaluated::State(at),
+            EvaluationStatus::Current,
+        )
+    });
+    let limits = cadmpeg_core::decode::ResourceLimits::default();
+    let (staged, loss) = super::super::state_at_marker(
+        cadmpeg_ir::codec::Codec::native_token(&crate::F3dCodec),
+        &ir,
+        &limits,
+    )
+    .expect("non-limit resolution failure becomes a loss");
+    assert!(staged.is_none());
+    let loss = loss.expect("unresolved evaluation at marker must report a loss");
+    assert!(
+        loss.message.contains(broken_id.as_str()),
+        "expected loss naming {broken_id}, got {}",
+        loss.message
+    );
+}
+
+#[test]
+fn extrude_with_geometry_altering_native_option_is_refused() {
+    let span = Span::Between {
+        start: Box::new(Limit::AtOrigin),
+        end: Box::new(Limit::Amount(Dimension::Literal(
+            Length::new(SIDE).expect("length"),
+        ))),
+    };
+    let mut ir = sketch_and_extrude_of(square(), span, false);
+    let extrude_id = FeatureId::mint(EXTRUDE).expect("identity grammar");
+    let feature = ir
+        .design
+        .features
+        .iter_mut()
+        .find(|f| f.id == extrude_id)
+        .expect("extrude feature");
+    if let FeatureOperation::Extrude(ref mut op) = feature.definition.operation {
+        op.native_options.insert(
+            cadmpeg_ir::codec_name!("fcstd:FaceMakerClass"),
+            cadmpeg_ir::design::options::NativeOption::Text(Dimension::Literal(
+                cadmpeg_core::nonblank_literal!("Part::FaceMakerCustom"),
+            )),
+        );
+    }
+    let (report, decoded, _) = write_bytes(&ir);
+    assert!(
+        !kinds(&decoded).contains(&"extrude"),
+        "geometry-altering native option must not pass through as an extrude note: {:#?}",
+        report.losses
+    );
+    let missing = loss(&report, "export/evaluation.missing");
+    assert!(
+        missing.iter().any(|msg| msg.contains("native option")),
+        "expected loss naming native option refusal, got {missing:#?}"
+    );
+}

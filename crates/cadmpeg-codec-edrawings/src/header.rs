@@ -24,6 +24,8 @@
 //! When a prefix field check fails, the header metadata is dropped with
 //! `tail_unverified` set.
 
+#![cfg_attr(not(test), deny(clippy::arithmetic_side_effects))]
+
 use cadmpeg_core::decode::View;
 use cadmpeg_core::text::attribute_text_checked;
 
@@ -140,7 +142,9 @@ pub(crate) fn parse(stream: View<'_>) -> Result<ParsedHeader<'_>, HeaderError> {
             let (build, b_assumed, b_removed) = decode_field(build_raw);
             if valid {
                 encoding_assumed = w_assumed || b_assumed;
-                removed_control_chars = w_removed + b_removed;
+                removed_control_chars = w_removed
+                    .checked_add(b_removed)
+                    .ok_or_else(|| malformed("user data header control-char count overflowed"))?;
                 header = Some(ApplicationHeader {
                     writer: writer.clone(),
                     build: build.clone(),
@@ -163,7 +167,12 @@ pub(crate) fn parse(stream: View<'_>) -> Result<ParsedHeader<'_>, HeaderError> {
                     Ok(mut parsed) => {
                         if parsed.header.is_some() {
                             parsed.encoding_assumed |= encoding_assumed;
-                            parsed.removed_control_chars += removed_control_chars;
+                            parsed.removed_control_chars = parsed
+                                .removed_control_chars
+                                .checked_add(removed_control_chars)
+                                .ok_or_else(|| {
+                                    malformed("user data header control-char count overflowed")
+                                })?;
                         }
                         return Ok(parsed);
                     }
@@ -280,7 +289,7 @@ fn frame_general_bracket(
         if bytes.get(end) != Some(&BLOCK_CLOSE) {
             continue;
         }
-        let next = bytes.get(end + 1).copied();
+        let next = end.checked_add(1).and_then(|idx| bytes.get(idx).copied());
         let valid_follower = match next {
             Some(opcode) => is_known_opcode(opcode),
             None => delta == 0,

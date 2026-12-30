@@ -125,11 +125,12 @@ pub(crate) fn valid<'a>(flange: &Flange, type_at: impl Fn(u32) -> Option<&'a str
                     .record_ordinal()
                     .is_none_or(|ordinal| type_at(ordinal).is_some())
             })
-        && flange.children.references().iter().all(|reference| {
-            reference.record_ordinal().is_none_or(|ordinal| {
-                type_at(ordinal).is_some_and(|actual| {
-                    actual == crate::pmdc::type_id_string(super::super::FEATURE_TYPE)
-                })
-            })
-        })
+        && super::references_match_types(
+            flange
+                .children
+                .references()
+                .iter()
+                .map(|r| (*r, super::super::FEATURE_TYPE)),
+            type_at,
+        )
 }

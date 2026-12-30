@@ -701,7 +701,17 @@ fn incidence_parameter(
         return None;
     }
     if let Some(first_tag) = inferred {
-        refusal.push_endpoint_station_reading_inferred(record, curve, t, first_tag);
+        let reading = if first_tag {
+            "first-scalar tag"
+        } else {
+            "final-scalar tag"
+        };
+        refusal.push_note(
+            crate::loss::CatiaLossCode::TopologyEndpointStationReadingInferred,
+            format!(
+                "For incidence allocation {record} and curve allocation {curve}, chose the {reading} reading of an ambiguous three-lane endpoint station; native parameter {t}."
+            ),
+        );
     }
     let arc_station = count == 2
         && knots.is_some()

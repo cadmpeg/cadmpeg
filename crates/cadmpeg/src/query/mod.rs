@@ -1254,7 +1254,10 @@ fn print_json(view: &str, payload: impl Serialize) -> Result<()> {
     impl<T: Serialize> crate::reporting::ReportBody for Body<'_, T> {}
     println!(
         "{}",
-        crate::reporting::command_report_json("query", Body { payload, view })?
+        crate::reporting::command_report_json(
+            crate::reporting::ReportCommand::Query,
+            Body { payload, view },
+        )?
     );
     Ok(())
 }

@@ -1,8 +1,8 @@
 // SPDX-License-Identifier: Apache-2.0
 //! Chart limits that the loops of a standard face state.
 
-use crate::families::b2::counted_owner_tail::{ChartLimits, CountedOwnerTail};
-use crate::families::b2::records::b2_counted_owner_payload;
+use crate::families::b2::counted_owner_tail::ChartLimits;
+use crate::families::b2::records::counted_owner_payload_and_tail;
 use crate::families::consolidated::allocation::AllocationJournal;
 use crate::families::consolidated::owner_closure::counted_face_references;
 use crate::families::knot_lane::KnotLane;
@@ -83,11 +83,8 @@ impl LoopChart {
 
 /// The chart limits that the class-`62` loop `payload` states.
 fn loop_limits(payload: &[u8]) -> Option<[ChartLimits; 2]> {
-    let mut at = 1;
-    for _ in b2_counted_owner_payload(payload)? {
-        allocation_reference(payload, &mut at)?;
-    }
-    CountedOwnerTail::new(payload.get(at..)?.to_vec())?.chart_limits()
+    let (_, tail) = counted_owner_payload_and_tail(payload)?;
+    tail.chart_limits()
 }
 
 pub(super) fn extended(

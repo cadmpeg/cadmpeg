@@ -13,7 +13,9 @@ use std::collections::{btree_map::Entry, BTreeMap, BTreeSet};
 use std::rc::Rc;
 
 use crate::families::b2::records::is_group_separator;
-use crate::wire::bytes::{allocation_reference, AllocationReference, AllocationReferenceEncoding};
+use crate::wire::bytes::{
+    allocation_reference, leading_count, AllocationReference, AllocationReferenceEncoding,
+};
 use crate::wire::records::{
     parse_consolidated_allocation_record, ConsolidatedFamily as Family,
     ConsolidatedFrameFlag as Flag, ConsolidatedRecord, LogicalExtents,
@@ -46,11 +48,7 @@ fn identity_root(record: &ConsolidatedRecord, bytes: &[u8]) -> bool {
 }
 
 fn root_with_header(record: &ConsolidatedRecord, bytes: &[u8], header_ok: bool) -> bool {
-    if record.family() != Family::B
-        || record.flag() != Flag::Flag13
-        || record.class() != 0x5b
-        || !header_ok
-    {
+    if record.family() != Family::B || !record.is_body_group() || !header_ok {
         return false;
     }
     let Some(body) = payload(bytes, record).filter(|p| shell_slots(p).is_some()) else {
@@ -77,10 +75,7 @@ fn root_with_header(record: &ConsolidatedRecord, bytes: &[u8], header_ok: bool) 
     next.class() == 0x61
         && next.flag() == Flag::Flag03
         && payload(bytes, &next)
-            .and_then(|p| {
-                sheet_references(p, next.family(), 3)
-                    .or_else(|| sheet_references(p, next.family(), 1))
-            })
+            .and_then(|p| sheet_references(p, 3).or_else(|| sheet_references(p, 1)))
             .is_some()
 }
 
@@ -90,8 +85,7 @@ pub(super) fn backward_root(record: &ConsolidatedRecord, bytes: &[u8]) -> bool {
 
 fn distant_root(record: &ConsolidatedRecord, bytes: &[u8]) -> bool {
     record.family() == Family::B
-        && record.flag() == Flag::Flag13
-        && record.class() == 0x5b
+        && record.is_body_group()
         && allocation_width(record).is_some()
         && payload(bytes, record)
             .and_then(|body| domain_slots(body, false))
@@ -180,16 +174,8 @@ pub(super) fn has_distant_sheet_root(bytes: &[u8], records: &[ConsolidatedRecord
         let offset = prefix_after[first..seg_end[seg]].partition_point(|&sum| sum - base <= end);
         (offset > 0).then_some(first + offset - 1)
     };
-    let is_axis_group = |group_index: usize| {
-        group_index
-            .checked_sub(crate::families::b5::graph::AXIS_SYSTEM_CARRIERS.len())
-            .is_some_and(|start| {
-                records[start..group_index]
-                    .iter()
-                    .map(ConsolidatedRecord::class)
-                    .eq(crate::families::b5::graph::AXIS_SYSTEM_CARRIERS)
-            })
-    };
+    let is_axis_group =
+        |group_index: usize| shown_wires::axis_system_carrier_start(records, group_index).is_some();
     let resolve_face = |shell_index: usize, reference: AllocationReference| -> bool {
         let Ok(value) = usize::try_from(reference.value) else {
             return false;
@@ -251,8 +237,7 @@ pub(super) fn has_distant_sheet_root(bytes: &[u8], records: &[ConsolidatedRecord
             continue;
         };
         let shell_frame = &records[shell_index];
-        let refs = payload(bytes, shell_frame)
-            .and_then(|body| sheet_references(body, shell_frame.family(), control));
+        let refs = payload(bytes, shell_frame).and_then(|body| sheet_references(body, control));
         if let Some((references, _)) = refs {
             if !references.is_empty()
                 && references
@@ -272,8 +257,7 @@ fn identity_backward_root(record: &ConsolidatedRecord, bytes: &[u8]) -> bool {
 
 fn backward_root_with_header(record: &ConsolidatedRecord, bytes: &[u8], header_ok: bool) -> bool {
     record.family() == Family::B
-        && record.flag() == Flag::Flag13
-        && record.class() == 0x5b
+        && record.is_body_group()
         && payload(bytes, record)
             .and_then(backward_shell_distance)
             .is_some()
@@ -315,29 +299,26 @@ fn shell_slots(bytes: &[u8]) -> Option<Vec<usize>> {
 }
 
 fn domain_slots(bytes: &[u8], require_zero_start: bool) -> Option<Vec<usize>> {
-    let (count, mut at) = match *bytes.first()? {
-        0x08 => (*bytes.get(1)?, 2),
-        lead => (lead.checked_sub(0x80)?, 1),
-    };
-    let slots = increasing_slots(bytes, usize::from(count), &mut at, require_zero_start)?;
-    group_trailer(bytes.get(at..)?, count)?;
+    let (count, mut at) = leading_count(bytes)?;
+    let count_u8 = u8::try_from(count).ok()?;
+    let slots = increasing_slots(bytes, count, &mut at, require_zero_start)?;
+    group_trailer(bytes.get(at..)?, count_u8)?;
     Some(slots)
 }
 
 fn is_uncompressed_group(bytes: &[u8]) -> bool {
-    let Some((count, mut at)) = (match bytes.first().copied() {
-        Some(0x08) => bytes.get(1).copied().map(|c| (c, 2)),
-        Some(lead) => lead.checked_sub(0x80).map(|c| (c, 1)),
-        None => None,
-    }) else {
+    let Some((count, mut at)) = leading_count(bytes) else {
         return false;
     };
-    if increasing_slots(bytes, usize::from(count), &mut at, true).is_none() {
+    let Ok(count_u8) = u8::try_from(count) else {
+        return false;
+    };
+    if increasing_slots(bytes, count, &mut at, true).is_none() {
         return false;
     }
     bytes
         .get(at..)
-        .and_then(|tail| uncompressed_bounds_trailer(tail, count))
+        .and_then(|tail| uncompressed_bounds_trailer(tail, count_u8))
         .is_some()
 }
 
@@ -378,13 +359,7 @@ fn shell_container(bytes: &[u8]) -> Option<Vec<AllocationReference>> {
 }
 
 fn counted_allocation_references(bytes: &[u8]) -> Option<(Vec<AllocationReference>, usize)> {
-    let (count, mut at) = match *bytes.first()? {
-        0x08 => (usize::from(*bytes.get(1)?), 2),
-        lead => (usize::from(lead.checked_sub(0x80)?), 1),
-    };
-    if count == 0 {
-        return None;
-    }
+    let (count, mut at) = leading_count(bytes)?;
     let refs = (0..count)
         .map(|_| allocation_reference(bytes, &mut at))
         .collect::<Option<Vec<_>>>()?;
@@ -434,11 +409,10 @@ fn bounds_trailer(bytes: &[u8], count: u8) -> Option<&[u8]> {
 }
 
 fn roster(bytes: &[u8], family: Family) -> Option<(Vec<usize>, &[u8])> {
-    let (count, mut at) = match (*bytes.first()?, family) {
-        (0x18, Family::A) => return wide_roster(bytes, 3),
-        (0x08, Family::A | Family::B) => (usize::from(*bytes.get(1)?), 2),
-        (lead, _) => (usize::from(lead.checked_sub(0x80)?), 1),
-    };
+    if (*bytes.first()?, family) == (0x18, Family::A) {
+        return wide_roster(bytes, 3);
+    }
+    let (count, mut at) = leading_count(bytes)?;
     let slots = increasing_slots(bytes, count, &mut at, false)?;
     let tail = bytes.get(at..)?;
     let bits = roster_tail(tail, count)?;
@@ -449,7 +423,7 @@ fn roster(bytes: &[u8], family: Family) -> Option<(Vec<usize>, &[u8])> {
 /// Whether a class-`61` sheet states a member before itself, or states slots
 /// that the forward roster grammar does not admit.
 fn names_member_ends(bytes: &[u8], family: Family) -> bool {
-    sheet_references(bytes, family, 3).is_some_and(|(references, _)| {
+    sheet_references(bytes, 3).is_some_and(|(references, _)| {
         references.iter().any(|reference| {
             matches!(
                 reference.encoding,
@@ -710,9 +684,7 @@ impl Allocations {
             .enumerate()
             .skip(group_index + 1)
             .find(|(_, frame)| {
-                (frame.family() == Family::B
-                    && frame.flag() == Flag::Flag13
-                    && frame.class() == 0x5b)
+                (frame.family() == Family::B && frame.is_body_group())
                     || is_group_separator(bytes, frame)
             })
             .map_or(self.limit, |(index, _)| self.starts[index]);
@@ -866,7 +838,7 @@ impl Allocations {
         let body = payload(bytes, frame)?;
         let (references, bits) = controls
             .iter()
-            .find_map(|&control| sheet_references(body, frame.family(), control))?;
+            .find_map(|&control| sheet_references(body, control))?;
         let mut seen = BTreeSet::new();
         for (index, reference) in references.into_iter().enumerate() {
             let face = self.resolve(shell, reference, true)?;
@@ -924,7 +896,7 @@ fn selected_indices(alloc: &Allocations, ends: &[usize]) -> Option<Vec<usize>> {
         .map(|&end| {
             let index = alloc.ending_before(end)?;
             let frame = &alloc.records[index];
-            (frame.class() == 0x5b && frame.flag() == Flag::Flag13).then_some(index)
+            frame.is_body_group().then_some(index)
         })
         .collect()
 }
@@ -974,10 +946,7 @@ fn selected_groups_by_identity_tokens(
         let Some(frame) = parse_consolidated_allocation_record(bytes, start, bytes.len()) else {
             continue;
         };
-        if !matches!(frame.family(), Family::A | Family::B)
-            || frame.class() != 0x5b
-            || frame.flag() != Flag::Flag13
-        {
+        if !frame.is_body_group() {
             continue;
         }
         let Some(token) = identity_token(&frame) else {
@@ -1099,11 +1068,7 @@ fn selected_groups_in_journal(
             alloc
                 .records
                 .iter()
-                .filter(|frame| {
-                    frame.family() == Family::B
-                        && frame.class() == 0x5b
-                        && frame.flag() == Flag::Flag13
-                })
+                .filter(|frame| frame.family() == Family::B && frame.is_body_group())
                 .map(|frame| frame.source_range().start)
                 .collect::<BTreeSet<_>>()
         } else {
@@ -1315,10 +1280,10 @@ fn group_wire(
     runs: &mut RunCache<'_>,
     bytes: &[u8],
     source: usize,
-    group: &ConsolidatedRecord,
+    (group, group_position): (&ConsolidatedRecord, usize),
     journal: Journal,
     extents: &LogicalExtents,
-    group_position: usize,
+    refusal: &mut crate::nurbs::LaneRefusals,
 ) -> Option<super::wire_body::WireBody> {
     let slots = domain_slots(payload(bytes, group)?, false)?;
     let alloc = runs.reaching(bytes, source, journal, group.source_range().start);
@@ -1333,6 +1298,7 @@ fn group_wire(
         &slots,
         |index, reference, end_anchored| alloc.resolve(index, reference, end_anchored),
         |position| extents.physical(position),
+        refusal,
     )
 }
 
@@ -1405,9 +1371,7 @@ fn sheet_group_positions(
 ) -> Result<BTreeMap<(usize, usize), usize>, cadmpeg_core::CodecError> {
     let mut groups = records
         .iter()
-        .filter(|frame| {
-            frame.family() == Family::B && frame.class() == 0x5b && frame.flag() == Flag::Flag13
-        })
+        .filter(|frame| frame.family() == Family::B && frame.is_body_group())
         .map(|frame| {
             (
                 (frame.source_index(), frame.source_range().start),
@@ -1542,10 +1506,10 @@ pub(super) fn patches(
                     &mut runs,
                     bytes,
                     source,
-                    &group,
+                    (&group, group_position),
                     journal,
                     extents,
-                    group_position,
+                    refusal,
                 )
             });
             if let Some(wire) = wire.flatten() {

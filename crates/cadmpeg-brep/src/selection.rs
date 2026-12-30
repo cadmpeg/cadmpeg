@@ -1,6 +1,8 @@
 // SPDX-License-Identifier: Apache-2.0
 //! Restrict a decoded shape to numbered subelements in its original root frame.
 
+#![cfg_attr(not(test), deny(clippy::arithmetic_side_effects))]
+
 use std::collections::HashSet;
 
 use cadmpeg_core::decode::DecodeContext;
@@ -54,7 +56,7 @@ pub fn restrict(
             Transform::identity(),
             false,
         )];
-        let mut count = 0;
+        let mut count: usize = 0;
         let mut found = None;
         while let Some((shape_use, parent, relative, reversed)) = stack.pop() {
             ctx.charge_entities(1, "select FCStd link subelement")?;
@@ -83,7 +85,9 @@ pub fn restrict(
             };
             let shape = tables.tshapes.resolve(shape_use.shape)?;
             if shape.kind() == target {
-                count += 1;
+                count = count
+                    .checked_add(1)
+                    .ok_or_else(|| CodecError::malformed("subelement count overflow"))?;
                 if count == number {
                     found = Some((shape_use.shape, relative, reversed));
                     break;

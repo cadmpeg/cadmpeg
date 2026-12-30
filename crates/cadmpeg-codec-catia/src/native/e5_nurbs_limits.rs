@@ -6,7 +6,6 @@ use cadmpeg_core::CodecError;
 use serde::{Deserialize, Serialize};
 
 use crate::families::e5::limit_program::{CurveLimits, SurfaceLimits};
-use crate::layout::e5_record_frame as header;
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, cadmpeg_derive::DeserializeTagged)]
 #[serde(tag = "kind", rename_all = "snake_case", deny_unknown_fields)]
@@ -28,16 +27,11 @@ pub(crate) struct CatiaE5NurbsLimitRecord {
 }
 
 fn axis_control_count(view: &mut View<'_>) -> Option<usize> {
-    let degree = usize::try_from(view.u32_le()?).ok()?;
-    if degree == 0 || view.u32_le()? != 0 || view.u32_le()? > 1 {
-        return None;
-    }
-    let count = usize::try_from(view.u32_le()?).ok()?;
-    let _first_arc = view.i32_le()?;
+    let (degree, _word, count, _first_arc) = crate::families::e5::records::nurbs_axis_header(view)?;
+    let degree = usize::try_from(degree).ok()?;
     if count < 2 {
         return None;
     }
-    view.counted(u64_from_index(count), 12)?;
     let mut previous = None;
     for _ in 0..count {
         let knot = view.f64_le()?;
@@ -58,21 +52,15 @@ fn axis_control_count(view: &mut View<'_>) -> Option<usize> {
     (controls > degree).then_some(controls)
 }
 
-fn finite_coordinates(view: &mut View<'_>, count: usize, dimensions: usize) -> Option<()> {
-    view.counted(u64_from_index(count), dimensions.checked_mul(8)?)?;
-    for _ in 0..count.checked_mul(dimensions)? {
-        if !view.f64_le()?.is_finite() {
-            return None;
-        }
-    }
-    Some(())
-}
-
-fn usable_weights(view: &mut View<'_>, count: usize) -> Option<()> {
-    view.counted(u64_from_index(count), 8)?;
-    for _ in 0..count {
-        let weight = view.f64_le()?;
-        if !weight.is_finite() || weight == 0.0 {
+fn skip_f64_lane(
+    view: &mut View<'_>,
+    count: usize,
+    stride: usize,
+    accepts: impl Fn(f64) -> bool,
+) -> Option<()> {
+    view.counted(u64_from_index(count), stride.checked_mul(8)?)?;
+    for _ in 0..count.checked_mul(stride)? {
+        if !accepts(view.f64_le()?) {
             return None;
         }
     }
@@ -94,9 +82,9 @@ fn program(payload: &[u8], class_word: u16) -> Option<(usize, LimitProgram)> {
                 return None;
             }
             let count = axis_control_count(&mut view)?;
-            finite_coordinates(&mut view, count, 2)?;
+            skip_f64_lane(&mut view, count, 2, f64::is_finite)?;
             if mode == 1 {
-                usable_weights(&mut view, count)?;
+                skip_f64_lane(&mut view, count, 1, |w| w.is_finite() && w != 0.0)?;
             }
             let offset = payload.len().checked_sub(view.remaining())?;
             let limits = CurveLimits::read(&mut view)?;
@@ -113,9 +101,9 @@ fn program(payload: &[u8], class_word: u16) -> Option<(usize, LimitProgram)> {
                 return None;
             }
             let count = u.checked_mul(v)?;
-            finite_coordinates(&mut view, count, 3)?;
+            skip_f64_lane(&mut view, count, 3, f64::is_finite)?;
             if mode == 1 {
-                usable_weights(&mut view, count)?;
+                skip_f64_lane(&mut view, count, 1, |w| w.is_finite() && w != 0.0)?;
             }
             let offset = payload.len().checked_sub(view.remaining())?;
             let limits = SurfaceLimits::read(&mut view)?;
@@ -125,34 +113,30 @@ fn program(payload: &[u8], class_word: u16) -> Option<(usize, LimitProgram)> {
     }
 }
 
-fn records(bytes: &[u8]) -> impl Iterator<Item = CatiaE5NurbsLimitRecord> + '_ {
-    crate::container::all_e5_record_spans(bytes).filter_map(|span| {
-        let frame = bytes.get(span.clone())?;
-        let class_word = View::u16_le_at(frame, header::CLASS)?;
-        if !matches!(class_word, 0x00aa | 0x00e7) {
-            return None;
-        }
-        let (offset, program) = program(frame.get(header::LEN..)?, class_word)?;
-        Some(CatiaE5NurbsLimitRecord {
-            id: format!("catia:e5:nurbs-limits#{}", span.start),
-            byte_offset: u64_from_index(span.start),
-            byte_len: u64_from_index(span.len()),
-            record_id: View::u32_le_at(frame, header::RECORD_ID)?,
-            class_word,
-            limit_payload_offset: u64_from_index(offset),
-            program,
-        })
-    })
-}
-
 pub(super) fn derive(
     ctx: &DecodeContext<'_>,
     bytes: &[u8],
 ) -> Result<Vec<CatiaE5NurbsLimitRecord>, CodecError> {
-    super::admit_records(
+    super::derive_e5_records(
         ctx,
-        records(bytes).map(Ok),
+        bytes,
+        "nurbs-limits",
         "admit CATIA E5 NURBS limit programs",
+        |header, payload| {
+            if !matches!(header.class_word, 0x00aa | 0x00e7) {
+                return None;
+            }
+            let (offset, program) = program(payload, header.class_word)?;
+            Some(CatiaE5NurbsLimitRecord {
+                id: header.id,
+                byte_offset: header.byte_offset,
+                byte_len: header.byte_len,
+                record_id: header.record_id,
+                class_word: header.class_word,
+                limit_payload_offset: u64_from_index(offset),
+                program,
+            })
+        },
     )
 }
 

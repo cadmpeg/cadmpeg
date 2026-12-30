@@ -2,6 +2,7 @@
 //! The wall of the `SheetMetal` add-on: a Python feature of class
 //! `SMBendWall` that bends a wall up from edges of a plate
 //! (`docs/formats/freecad_fcstd.md` §8).
+#![cfg_attr(not(test), deny(clippy::arithmetic_side_effects))]
 
 use std::borrow::Cow;
 use std::collections::{BTreeMap, HashMap, HashSet};
@@ -12,10 +13,12 @@ use cadmpeg_core::CodecError;
 use cadmpeg_ir::design::ids::FeatureId;
 use cadmpeg_ir::design::ops::sheet_metal::{BendPosition, HeightDatum};
 use cadmpeg_ir::document::CadIr;
+use cadmpeg_ir::geometry::placement::{placed_curve, placed_surface};
 use cadmpeg_ir::geometry::{SolvedCurveGeometry, SolvedSurfaceGeometry};
 use cadmpeg_ir::index::records::TopologyRecords;
 use cadmpeg_ir::math::{Point3, Vector3};
 use cadmpeg_ir::scalar::{Angle, FiniteReal, NonNegativeLength, PositiveLength};
+use cadmpeg_ir::transform::Transform;
 
 use super::body::ReadBody;
 use super::feature::ReadFeature;
@@ -126,10 +129,13 @@ pub(super) fn is_command(
     module: &str,
     class: &str,
 ) -> bool {
-    matches!(
-        object.type_name.as_str(),
-        "PartDesign::FeaturePython" | "Part::FeaturePython"
-    ) && property(properties, "Proxy").is_some_and(|proxy| proxy.is_python_class(module, class))
+    crate::native::is_python_proxy(
+        object,
+        properties,
+        &["PartDesign::FeaturePython", "Part::FeaturePython"],
+        module,
+        class,
+    )
 }
 
 pub(super) fn read(
@@ -493,6 +499,7 @@ pub(super) struct StoredShapes<'a> {
     vertices: HashMap<&'a str, Vec<Point3>>,
     pub(super) shape_faces: HashMap<&'a str, Vec<&'a str>>,
     records: TopologyRecords<'a>,
+    placements: HashMap<&'a str, Transform>,
     pub(super) face_edges: HashMap<&'a str, Vec<&'a str>>,
     pub(super) edge_faces: HashMap<&'a str, Vec<&'a str>>,
 }
@@ -641,6 +648,15 @@ fn agrees(
     true
 }
 
+fn place_point(placements: &HashMap<&str, Transform>, id: &str, point: Point3) -> Option<Point3> {
+    match placements.get(id) {
+        Some(transform) => transform
+            .apply_point(point)
+            .map(cadmpeg_ir::scalar::FinitePoint3::get),
+        None => Some(point),
+    }
+}
+
 impl<'a> StoredShapes<'a> {
     pub(super) fn new(
         ir: &'a CadIr,
@@ -649,35 +665,90 @@ impl<'a> StoredShapes<'a> {
     ) -> Self {
         let topology = &ir.geometry;
         let records = TopologyRecords::new(topology);
-        let mut vertices = HashMap::<_, Vec<_>>::new();
-        let mut shape_faces = HashMap::<_, Vec<_>>::new();
-        for occurrence in occurrences {
-            if occurrence.indexed_name == "Face" {
-                shape_faces
-                    .entry(occurrence.property.as_str())
-                    .or_default()
-                    .push(occurrence.topology_id.as_str());
-            }
-            if occurrence.indexed_name == "Vertex" {
-                if let Some(point) = position(&records, occurrence.topology_id.as_str()) {
-                    vertices
-                        .entry(occurrence.property.as_str())
-                        .or_default()
-                        .push(point);
-                }
-            }
-        }
-        let topology_records = TopologyRecords::new(topology);
         let mut face_edges = HashMap::<_, Vec<_>>::new();
         let mut edge_faces = HashMap::<_, Vec<_>>::new();
         for coedge in &topology.coedges {
-            if let Some(face) = topology_records
+            if let Some(face) = records
                 .loops(coedge.owner_loop.as_str())
                 .map(|face_loop| face_loop.face.as_str())
             {
                 let edge = coedge.edge.as_str();
                 face_edges.entry(face).or_default().push(edge);
                 edge_faces.entry(edge).or_default().push(face);
+            }
+        }
+        let mut placements = HashMap::<&'a str, Transform>::new();
+        let transformed: HashMap<_, _> = topology
+            .bodies
+            .iter()
+            .filter_map(|body| {
+                Some((
+                    &body.id,
+                    body.transform.filter(|t| *t != Transform::identity())?,
+                ))
+            })
+            .collect();
+        if !transformed.is_empty() {
+            let owners = topology.body_owners();
+            let place_edge = |placements: &mut HashMap<&'a str, Transform>, edge_id: &'a str, t| {
+                placements.insert(edge_id, t);
+                if let Some(ends) = records.edges(edge_id).and_then(|e| e.ends.as_ref()) {
+                    placements.insert(ends.start.as_str(), t);
+                    placements.insert(ends.end.as_str(), t);
+                }
+            };
+            for face in &topology.faces {
+                let Some(t) = owners
+                    .of_shell(&face.shell)
+                    .and_then(|b| transformed.get(b))
+                    .copied()
+                else {
+                    continue;
+                };
+                placements.insert(face.id.as_str(), t);
+                for edge_id in face_edges.get(face.id.as_str()).into_iter().flatten() {
+                    place_edge(&mut placements, edge_id, t);
+                }
+            }
+            for shell in &topology.shells {
+                let Some(t) = owners
+                    .of_shell(&shell.id)
+                    .and_then(|b| transformed.get(b))
+                    .copied()
+                else {
+                    continue;
+                };
+                for member in &shell.members {
+                    match member {
+                        cadmpeg_ir::topology::ShellMember::WireEdge { id } => {
+                            place_edge(&mut placements, id.as_str(), t);
+                        }
+                        cadmpeg_ir::topology::ShellMember::FreeVertex { id } => {
+                            placements.insert(id.as_str(), t);
+                        }
+                        cadmpeg_ir::topology::ShellMember::Subd { .. } => {}
+                    }
+                }
+            }
+        }
+        let mut vertices = HashMap::<_, Vec<_>>::new();
+        let mut shape_faces = HashMap::<_, Vec<_>>::new();
+        for occurrence in occurrences {
+            let id = occurrence.topology_id.as_str();
+            if occurrence.indexed_name == "Face" {
+                shape_faces
+                    .entry(occurrence.property.as_str())
+                    .or_default()
+                    .push(id);
+            } else if occurrence.indexed_name == "Vertex" {
+                if let Some(point) =
+                    position(&records, id).and_then(|p| place_point(&placements, id, p))
+                {
+                    vertices
+                        .entry(occurrence.property.as_str())
+                        .or_default()
+                        .push(point);
+                }
             }
         }
         Self {
@@ -691,6 +762,7 @@ impl<'a> StoredShapes<'a> {
             vertices,
             shape_faces,
             records,
+            placements,
             face_edges,
             edge_faces,
         }
@@ -710,28 +782,37 @@ impl<'a> StoredShapes<'a> {
 
     pub(super) fn ends(&self, id: &str) -> Option<[Point3; 2]> {
         let ends = self.records.edges(id)?.ends.as_ref()?;
+        let [start, end] = [ends.start.as_str(), ends.end.as_str()];
         Some([
-            position(&self.records, ends.start.as_str())?,
-            position(&self.records, ends.end.as_str())?,
+            place_point(&self.placements, start, position(&self.records, start)?)?,
+            place_point(&self.placements, end, position(&self.records, end)?)?,
         ])
     }
 
-    /// The curve of edge `id`, in the coordinates of its body.
+    /// The curve of edge `id`, in model coordinates.
     pub(super) fn curve(&self, id: &str) -> Option<Cow<'a, SolvedCurveGeometry>> {
         let edge = self.records.edges(id)?;
         let curve = self.records.curves(edge.curve()?.as_str())?;
-        curve.geometry.solved()?.flattened()
+        let solved = curve.geometry.solved()?.flattened()?;
+        match self.placements.get(id) {
+            Some(transform) => placed_curve(*transform, solved.as_ref()).map(Cow::Owned),
+            None => Some(solved),
+        }
     }
 
     pub(super) fn range(&self, id: &str) -> Option<[f64; 2]> {
         Some(self.records.edges(id)?.param_range()?.get())
     }
 
-    /// The surface of face `id`, in the coordinates of its body.
+    /// The surface of face `id`, in model coordinates.
     pub(super) fn surface(&self, id: &str) -> Option<Cow<'a, SolvedSurfaceGeometry>> {
         let face = self.records.faces(id)?;
         let surface = self.records.surfaces(face.surface.as_str())?;
-        surface.geometry.solved()?.flattened()
+        let solved = surface.geometry.solved()?.flattened()?;
+        match self.placements.get(id) {
+            Some(transform) => placed_surface(*transform, solved.as_ref()).map(Cow::Owned),
+            None => Some(solved),
+        }
     }
 
     fn settle(&self, object: &str, wall: &mut ReadWall) -> Result<(), &'static str> {
@@ -768,11 +849,11 @@ impl<'a> StoredShapes<'a> {
         let matches = |wall: &ReadWall| {
             let mut explained = plate_vertices.to_vec();
             let each = edges.iter().zip(&shared).all(|(sides, shared)| {
-                let mut found = 0;
+                let mut found = 0_usize;
                 for edge in sides {
                     let mut own = Vec::new();
                     if agrees(wall, edge, *shared, vertices, &mut own) {
-                        found += 1;
+                        found = found.checked_add(1).unwrap_or(2);
                         explained.extend(own);
                     }
                 }
@@ -906,17 +987,11 @@ impl<'a> StoredShapes<'a> {
         let Some((plate, numbers)) = edge_numbers(&contour.edges) else {
             return false;
         };
-        let Some(shape) = self.shapes.get(plate).copied() else {
-            return false;
-        };
-        let Some(vertices) = self.vertices.get(shape) else {
+        let Some((shape, vertices)) = self.shape(plate) else {
             return false;
         };
         numbers.into_iter().all(|number| {
-            self.occurrences
-                .get(&(shape, "Edge", number))
-                .copied()
-                .flatten()
+            self.element(shape, "Edge", number)
                 .and_then(|id| self.plate_edge(id, vertices))
                 .is_some_and(|[edge, _]| edge.along.cross(normal).norm() <= EPS_PERPENDICULAR)
         })

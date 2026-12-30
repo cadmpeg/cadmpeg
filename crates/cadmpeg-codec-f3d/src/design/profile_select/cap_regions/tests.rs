@@ -679,6 +679,14 @@ fn cut_selection(
     holed.extend(cut.iter().map(|index| window.openings[*index].clone()));
     let before = plane_faces(&[(1, 0.0, vec![plate.clone()]), (2, -5.0, vec![plate])]);
     let after = plane_faces(&[(3, 0.0, holed.clone()), (4, -5.0, holed)]);
+    cut_between(window, (before, after), work)
+}
+
+fn cut_between(
+    window: &BracedWindow,
+    (before, after): (AsmHistoricalTopology, AsmHistoricalTopology),
+    work: &ProfileGeometryWork,
+) -> Option<ResolvedProfileSelection> {
     let history = cut_history(before, after);
     let ctx = cadmpeg_core::decode::test_support::service_decode_context();
     let resolution = super::super::ScopedExtrudeProfileResolution {
@@ -698,6 +706,57 @@ fn cut_selection(
         RemovedScope::StoredProfile,
     )
     .unwrap()
+}
+
+/// The states around a cut of the four openings through a plate. An edge of the
+/// upper face has no carrier. The step also makes the holes `beside` in this face.
+fn cut_with_an_unread_face(
+    window: &BracedWindow,
+    beside: &[Vec<(f64, f64)>],
+) -> (AsmHistoricalTopology, AsmHistoricalTopology) {
+    let plate = vec![(-20.0, -20.0), (20.0, -20.0), (20.0, 20.0), (-20.0, 20.0)];
+    let lower = std::iter::once(plate.clone())
+        .chain(window.openings.iter().cloned())
+        .collect::<Vec<_>>();
+    let upper = [lower.as_slice(), beside].concat();
+    let mut before = plane_faces(&[(1, 0.0, vec![plate.clone()]), (2, -5.0, vec![plate])]);
+    let mut after = plane_faces(&[(3, 0.0, upper), (4, -5.0, lower)]);
+    for topology in [&mut before, &mut after] {
+        topology.curve_axes.remove(1);
+    }
+    (before, after)
+}
+
+#[test]
+fn an_unread_cut_face_that_gains_the_corners_of_the_regions_alone_is_a_loss() {
+    use crate::loss::F3dLossCode;
+    let window = braced_window();
+    let work = ProfileGeometryWork::new();
+    let states = cut_with_an_unread_face(&window, &[]);
+    let Some(ResolvedProfileSelection::Regions(regions)) = cut_between(&window, states, &work)
+    else {
+        panic!("the regions of the other plane");
+    };
+    assert_eq!(regions.len(), 4);
+    work.finish_selection();
+    let losses = work.losses();
+    for code in [
+        F3dLossCode::FeatureProfileCutRegionsAssumed,
+        F3dLossCode::FeatureProfileCutFaceUnread,
+    ] {
+        assert!(
+            losses.iter().any(|loss| loss.code == code.kind()),
+            "{losses:?}"
+        );
+    }
+}
+
+#[test]
+fn an_unread_cut_face_that_gains_another_corner_refuses_the_regions() {
+    let window = braced_window();
+    let beside = [vec![(14.0, 14.0), (16.0, 14.0), (15.0, 16.0)]];
+    let states = cut_with_an_unread_face(&window, &beside);
+    assert!(cut_between(&window, states, &ProfileGeometryWork::new()).is_none());
 }
 
 #[test]
@@ -1255,6 +1314,7 @@ fn scan_bands_include_the_seam_and_the_edge_between_groups() {
 }
 
 mod arrangement;
+mod unread_cut;
 
 /// The halves of the unit square on both sides of a line at u = 0.5, which the
 /// second half traces over `range`, against it when `opposite`.

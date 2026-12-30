@@ -6,8 +6,9 @@ use std::collections::BTreeSet;
 
 use cadmpeg_core::decode::View;
 
-use super::stream_form::{short_text, ByteOrder, StreamForm, OPENING_CLASS, UNNAMED};
+use super::stream_form::{short_text, StreamForm, OPENING_CLASS, UNNAMED};
 use super::LegacyEntityRun;
+use crate::wire::tokens::ByteOrder;
 
 pub(crate) mod object_records;
 

@@ -2,6 +2,8 @@
 //! Subphase 0: Persistent `LiveSlotGraph`, reverse dependency maps, and complete
 //! structural reachability across faces, saved free edges, and wire shells.
 
+#![cfg_attr(not(test), deny(clippy::arithmetic_side_effects))]
+
 use std::collections::BTreeMap;
 use std::ops::ControlFlow;
 use std::sync::Arc;
@@ -23,9 +25,9 @@ use crate::fast_hash::{FastMap, FastSet};
 use crate::sab::Record;
 
 /// Fewest affected faces that Subphase 0 walks on worker threads.
-const PARALLEL_FACE_WALKS: usize = 64;
+const PARALLEL_FACE_WALKS: usize = 256;
 /// Faces one worker claims at a time.
-const FACE_WALK_CHUNK: usize = 32;
+const FACE_WALK_CHUNK: usize = 64;
 /// Fewest initial sorted upserts that parallelize reverse-edge extraction.
 const PARALLEL_SEED_SLOTS: usize = 4_096;
 
@@ -207,7 +209,31 @@ struct Subphase0Builder {
     face_surface_count_deltas: BTreeMap<i64, i64>,
 }
 
+#[inline]
+fn capped_workers(workers: usize) -> usize {
+    match cadmpeg_core::parallelism::available_helpers().checked_add(1) {
+        Some(limit) => workers.min(limit),
+        None => workers,
+    }
+}
+
 impl Subphase0Builder {
+    fn add_dangling_pcurves(&mut self, count: usize) {
+        if let Ok(value) = i64::try_from(count) {
+            if let Some(next) = self.face_walk_dangling_pcurves_delta.checked_add(value) {
+                self.face_walk_dangling_pcurves_delta = next;
+            }
+        }
+    }
+
+    fn sub_dangling_pcurves(&mut self, count: usize) {
+        if let Ok(value) = i64::try_from(count) {
+            if let Some(next) = self.face_walk_dangling_pcurves_delta.checked_sub(value) {
+                self.face_walk_dangling_pcurves_delta = next;
+            }
+        }
+    }
+
     fn finalize(self) -> Subphase0Delta {
         Subphase0Delta {
             changed_slots: self.changed_slots,
@@ -335,6 +361,7 @@ impl LiveSlotGraph {
         &mut self,
         changes: &[AsmSlotChange],
         saved_entity_limit: Option<i64>,
+        workers: usize,
     ) -> Subphase0Delta {
         let mut delta = Subphase0Builder::default();
         if changes.is_empty() {
@@ -375,9 +402,12 @@ impl LiveSlotGraph {
             for change in changes {
                 delta.changed_slots.push(change.slot());
             }
-            let workers = cadmpeg_core::parallelism();
-            if changes.len() >= PARALLEL_SEED_SLOTS && workers >= 2 {
-                self.link_sorted_upserts_parallel(changes, workers);
+            if changes.len() >= PARALLEL_SEED_SLOTS
+                && workers >= 2
+                && cadmpeg_core::parallelism::available_helpers() >= 1
+            {
+                let seed_workers = capped_workers(workers);
+                self.link_sorted_upserts_parallel(changes, seed_workers);
             } else {
                 for change in changes {
                     if let AsmSlotChange::Upsert { slot, record } = change {
@@ -402,20 +432,14 @@ impl LiveSlotGraph {
                 }
             }
             coalesced.sort_by_key(|(slot, _)| *slot);
-            if coalesced.len() > 1 {
-                let mut write = 0_usize;
-                for read in 1..coalesced.len() {
-                    if coalesced[read].0 == coalesced[write].0 {
-                        coalesced[write].1 = coalesced[read].1.take();
-                    } else {
-                        write += 1;
-                        if write != read {
-                            coalesced.swap(write, read);
-                        }
-                    }
+            coalesced.dedup_by(|later, earlier| {
+                if later.0 == earlier.0 {
+                    earlier.1 = later.1.take();
+                    true
+                } else {
+                    false
                 }
-                coalesced.truncate(write + 1);
-            }
+            });
             delta.changed_slots = coalesced.iter().map(|(slot, _)| *slot).collect();
 
             if !was_empty {
@@ -474,7 +498,7 @@ impl LiveSlotGraph {
         let mut accum = FaceWalkAccum::default();
         let mut surface_count_before = FastMap::<i64, u32>::default();
         let affected_faces = into_sorted_vec(affected_faces);
-        let mut ready_walks = self.walk_faces_in_parallel(&affected_faces);
+        let mut ready_walks = self.walk_faces_in_parallel(&affected_faces, workers);
 
         for &face_slot in &affected_faces {
             let ready_walk = ready_walks.as_mut().and_then(Iterator::next).flatten();
@@ -522,6 +546,9 @@ impl LiveSlotGraph {
                             accum.touched_edges_for_saved.insert(e);
                             delta.dirty_edges.insert(e);
                         }
+                        for &(pc, _) in new_walk.pcurve_uses.iter() {
+                            delta.dirty_pcurves.insert(pc);
+                        }
                         for &v in new_walk.vertices.iter() {
                             delta.dirty_vertices.insert(v);
                         }
@@ -534,8 +561,7 @@ impl LiveSlotGraph {
                         if let Some(missing) = old_walk.missing_surface_kind {
                             delta.face_walk_missing_surface_removed.push(missing);
                         }
-                        delta.face_walk_dangling_pcurves_delta -=
-                            i64::try_from(old_walk.dangling_pcurve_count).unwrap_or(0);
+                        delta.sub_dangling_pcurves(old_walk.dangling_pcurve_count);
                         if let Some(surf) = old_walk.surface_slot {
                             surface_count_before.entry(surf).or_insert_with(|| {
                                 self.face_surface_counts.get(surf).copied().unwrap_or(0)
@@ -546,8 +572,7 @@ impl LiveSlotGraph {
                     if let Some(missing) = new_walk.missing_surface_kind {
                         delta.face_walk_missing_surface_added.push(missing);
                     }
-                    delta.face_walk_dangling_pcurves_delta +=
-                        i64::try_from(new_walk.dangling_pcurve_count).unwrap_or(0);
+                    delta.add_dangling_pcurves(new_walk.dangling_pcurve_count);
                     if let Some(surf) = new_walk.surface_slot {
                         surface_count_before.entry(surf).or_insert_with(|| {
                             self.face_surface_counts.get(surf).copied().unwrap_or(0)
@@ -561,8 +586,7 @@ impl LiveSlotGraph {
                     if let Some(missing) = old_walk.missing_surface_kind {
                         delta.face_walk_missing_surface_removed.push(missing);
                     }
-                    delta.face_walk_dangling_pcurves_delta -=
-                        i64::try_from(old_walk.dangling_pcurve_count).unwrap_or(0);
+                    delta.sub_dangling_pcurves(old_walk.dangling_pcurve_count);
                     if let Some(surf) = old_walk.surface_slot {
                         surface_count_before.entry(surf).or_insert_with(|| {
                             self.face_surface_counts.get(surf).copied().unwrap_or(0)
@@ -652,9 +676,9 @@ impl LiveSlotGraph {
         for (surf, before) in surface_count_before {
             let after = self.face_surface_counts.get(surf).copied().unwrap_or(0);
             if before != after {
-                delta
-                    .face_surface_count_deltas
-                    .insert(surf, i64::from(after) - i64::from(before));
+                if let Some(diff) = i64::from(after).checked_sub(i64::from(before)) {
+                    delta.face_surface_count_deltas.insert(surf, diff);
+                }
             }
             if (before == 0) != (after == 0) {
                 delta.dirty_surfaces.insert(surf);
@@ -1342,21 +1366,22 @@ impl LiveSlotGraph {
             pairs.sort_unstable();
             pairs.dedup();
             let mut entries = Vec::new();
-            let mut start = 0_usize;
-            while start < pairs.len() {
-                let target = pairs[start].0;
-                let mut end = start + 1;
-                while end < pairs.len() && pairs[end].0 == target {
-                    end += 1;
-                }
-                let refs: Vec<i64> = pairs[start..end].iter().map(|&(_, r)| r).collect();
+            for group in pairs.chunk_by(|a, b| a.0 == b.0) {
+                let Some(&(target, _)) = group.first() else {
+                    continue;
+                };
+                let refs: Vec<i64> = group.iter().map(|&(_, r)| r).collect();
                 entries.push((target, SmallRevSet::from_sorted_dedup(&refs)));
-                start = end;
             }
             SlotPagedMap::from_sorted_iter(entries)
         }
 
-        let chunk_size = changes.len().div_ceil(workers).max(1_024);
+        let chunk_size = changes
+            .len()
+            .checked_sub(1)
+            .and_then(|last| last.checked_div(workers))
+            .and_then(|quot| quot.checked_add(1))
+            .map_or_else(|| changes.len().max(1_024), |size| size.max(1_024));
         let chunks: Vec<&[AsmSlotChange]> = changes.chunks(chunk_size).collect();
         let extracted: Vec<SeedChunk> = Schedule::at_once(workers).map(chunks.len(), |at| {
             let slice = chunks[at];
@@ -1664,12 +1689,16 @@ impl LiveSlotGraph {
     fn walk_faces_in_parallel(
         &self,
         faces: &[i64],
+        workers: usize,
     ) -> Option<std::vec::IntoIter<Option<FaceWalkSummary>>> {
-        let workers = cadmpeg_core::parallelism();
-        if faces.len() < PARALLEL_FACE_WALKS || workers < 2 {
+        if faces.len() < PARALLEL_FACE_WALKS
+            || workers < 2
+            || cadmpeg_core::parallelism::available_helpers() < 1
+        {
             return None;
         }
-        let walks: Vec<Option<FaceWalkSummary>> = Schedule::at_once(workers)
+        let walk_workers = capped_workers(workers);
+        let walks: Vec<Option<FaceWalkSummary>> = Schedule::at_once(walk_workers)
             .map_chunks(faces, FACE_WALK_CHUNK, |&face_slot| {
                 (self.kind(face_slot) == Some(RecordKind::Face))
                     .then(|| self.walk_face_structure(face_slot))
@@ -1759,8 +1788,8 @@ impl LiveSlotGraph {
                                     surface_slot: Some(surf_ref),
                                 },
                             ));
-                        } else {
-                            dangling_pcurve_count += 1;
+                        } else if let Some(next) = dangling_pcurve_count.checked_add(1) {
+                            dangling_pcurve_count = next;
                         }
                     }
                     if let Some(ei) = edge_ref {
@@ -1787,7 +1816,9 @@ impl LiveSlotGraph {
                             }
                         }
                     }
-                    walk_ordinal += 1;
+                    if let Some(next) = walk_ordinal.checked_add(1) {
+                        walk_ordinal = next;
+                    }
                     Ok(true)
                 }
             },

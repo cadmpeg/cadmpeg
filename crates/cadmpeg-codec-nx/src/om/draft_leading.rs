@@ -17,27 +17,18 @@ impl<T, O> DraftLeadingLane<T, O> {
         self.indices.declared_count()
     }
     fn byte_len(&self) -> u16 {
-        26 + self
-            .indices
-            .as_slice()
-            .iter()
-            .map(|token| u16::from(token.atom.byte_len()))
-            .sum::<u16>()
+        26 + super::compact::compact_targets_byte_len(self.indices.as_slice().iter().map(Some))
     }
 }
 
 impl<T, O: Copy + Add<Output = O> + From<u16>> DraftLeadingLane<T, O> {
     pub(crate) fn indices(&self) -> impl Iterator<Item = PositionedIndex<'_, T, O>> + Clone {
-        let mut offset = self.offset + O::from(24);
-        self.indices.as_slice().iter().map(move |token| {
-            let positioned = PositionedIndex {
-                atom: token.atom,
-                target: &token.target,
-                offset,
-            };
-            offset = offset + O::from(u16::from(token.atom.byte_len()));
-            positioned
-        })
+        super::compact::positioned_compact_stream(
+            self.indices.as_slice(),
+            self.offset + O::from(24),
+            |token| token.atom.byte_len(),
+            |token, offset| token.positioned(offset),
+        )
     }
 }
 
@@ -60,10 +51,7 @@ checked_origin!(u64);
 
 impl DraftLeadingLane<(), usize> {
     pub(crate) fn into_absolute(self, base: u64) -> Option<DraftLeadingLane<(), u64>> {
-        DraftLeadingLane::<(), u64>::new(
-            self.indices,
-            base.checked_add(cadmpeg_core::decode::u64_from_index(self.offset))?,
-        )
+        DraftLeadingLane::<(), u64>::new(self.indices, super::checked_relocate(base, self.offset)?)
     }
 }
 

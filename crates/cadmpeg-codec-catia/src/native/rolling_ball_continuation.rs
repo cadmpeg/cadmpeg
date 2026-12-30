@@ -235,23 +235,6 @@ impl TryFrom<ContinuationWire> for CatiaRollingBallContinuation {
     }
 }
 
-fn candidates<'a>(
-    bytes: &'a [u8],
-    records: &'a [ConsolidatedRecord],
-) -> impl Iterator<Item = (&'a ConsolidatedRecord, &'a [u8], Fields)> + 'a {
-    records
-        .iter()
-        .filter(|r| {
-            r.family() == ConsolidatedFamily::A
-                && r.class() == 0x32
-                && header_valid(r.width(), r.header_token())
-        })
-        .filter_map(|r| {
-            let payload = bytes.get(r.payload()?)?;
-            Some((r, payload, fields(payload)?))
-        })
-}
-
 fn scalar_jet(
     ctx: &DecodeContext<'_>,
     payload: &[u8],
@@ -313,12 +296,18 @@ pub(super) fn derive(
     bytes: &[u8],
     records: &[ConsolidatedRecord],
 ) -> Result<Vec<CatiaRollingBallContinuation>, CodecError> {
-    super::admit_records(
+    super::derive_consolidated_records(
         ctx,
-        candidates(bytes, records)
-            .enumerate()
-            .map(|(ordinal, (r, p, f))| admit(ctx, ordinal, r, p, &f)),
-        "admit CATIA rolling-ball continuations",
+        bytes,
+        records,
+        (
+            ConsolidatedFamily::A,
+            0x32,
+            "admit CATIA rolling-ball continuations",
+        ),
+        |r| header_valid(r.width(), r.header_token()),
+        fields,
+        |ctx, ordinal, r, p, f| admit(ctx, ordinal, r, p, &f),
     )
 }
 

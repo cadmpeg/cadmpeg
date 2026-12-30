@@ -454,16 +454,14 @@ fn build_result(
         )?);
     }
 
-    let geometry_transferred = !(ir.geometry.surfaces.is_empty()
-        && ir.geometry.points.is_empty()
-        && ir.geometry.faces.is_empty());
+    let geometry_transferred = ir.has_transferred_geometry();
     losses.extend(dialect_loss(&kernel));
     if !geometry_transferred {
         let branch = text_dialect.map_or(String::new(), |dialect| {
             format!(" The stream ends with `{}`.", dialect.end_record())
         });
         losses.push(SatLossCode::GeometryFramedWithoutCarriers.note(format!(
-            "the stream framed but its records decoded no surfaces, points, or faces; its \
+            "the stream framed but its records decoded no geometry carriers; its \
              version or branch is outside the ASM decoders' coverage.{branch}"
         )));
     }

@@ -6,8 +6,6 @@ use cadmpeg_core::bytes::find_from as find;
 use super::{BoundaryType, SurfaceKind, SurfaceRow};
 use crate::psb;
 
-const PACKED_ROW_FIELD_MIN: u32 = 0x4000;
-
 const FRAME_END_LABELS: [&[u8]; 4] = [
     b"srf_array\0",
     b"crv_array\0",
@@ -38,8 +36,7 @@ pub(super) enum RowReading {
 fn packed_field(payload: &[u8], offset: usize, limit: usize) -> Option<(u32, usize)> {
     matches!(payload.get(offset), Some(0xc0..=0xdf)).then_some(())?;
     let limit = limit.min(label_limit(payload, offset, PACKED_FIELD_LEN));
-    let (value, end) = psb::packed_compact_int(payload.get(..limit)?, offset)?;
-    (value >= PACKED_ROW_FIELD_MIN).then_some(())?;
+    let (value, end) = psb::canonical_packed_int(payload.get(..limit)?, offset)?;
     (offset.checked_add(1)?..end)
         .all(|at| super::named_record_length(payload, at).is_none())
         .then_some((value, end))

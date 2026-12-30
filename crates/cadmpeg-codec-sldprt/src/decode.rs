@@ -1163,6 +1163,12 @@ fn unprojected_sketch_relation_records(
         .sketch_constraints
         .iter()
         .map(|constraint| constraint.id.as_str())
+        .chain(
+            read.row_relations
+                .spatial
+                .iter()
+                .map(|row| row.row.as_str()),
+        )
         .collect::<HashSet<_>>();
     let sketch_feature_refs = read
         .nodes
@@ -1240,6 +1246,7 @@ fn unprojected_sketch_relation_records(
                 .as_deref()
                 .is_some_and(|feature_ref| sketch_feature_refs.contains(feature_ref))
                 && !record_markers.contains(marker.id())
+                && !read.row_relations.slot_records.contains(marker.id())
                 && crate::resolved_features::typed_relations::marker_owns_constraint(
                     marker,
                     &markers_by_id,
@@ -1263,8 +1270,8 @@ fn unprojected_sketch_relation_records(
             .collect::<HashSet<_>>();
         let unowned = |row: &&crate::design_read::relations::UnownedRow| {
             let of_sketch = row.feature.as_deref();
-            of_sketch.is_none_or(|feature| sketch_feature_refs.contains(feature))
-                && !constraint_ids.contains(row.id.as_str())
+            let counts = of_sketch.is_none_or(|feature| sketch_feature_refs.contains(feature));
+            row.applied && counts && !constraint_ids.contains(row.id.as_str())
         };
         let walked = read.row_relations.unowned.get(&lane.id);
         let walked = walked.map(|rows| rows.iter().filter(unowned).count());
@@ -1426,8 +1433,10 @@ fn active_body_streams<'a>(scan: &'a ContainerScan<'_>) -> Vec<ActiveParasolidSi
 /// MFC `CString` header (4) + flag (4) + pad (1) + span (4) + zero (1) +
 /// chain length (4).
 const MIN_LOCAL_BODY_ENTRY_LEN: usize = 18;
+/// The same without the name: one body of an entry.
+const MIN_LOCAL_BODY_LEN: usize = 14;
 
-/// One entry of a `Config-<N>-FeatureBodies/LocalBodies` section (spec §3.3).
+/// One body of a `Config-<N>-FeatureBodies/LocalBodies` section (spec §3.3).
 #[derive(Debug, PartialEq, Eq)]
 struct LocalBodyEntry {
     /// The Imported feature that owns the body; `None` where the name is not
@@ -1437,7 +1446,25 @@ struct LocalBodyEntry {
     flag: u32,
 }
 
-/// The entries of a `LocalBodies` section, by the offset of their streams.
+/// The offset of the stream, the state flag and the end of the body of a `LocalBodies` entry at
+/// `at`.
+fn local_body(payload: &[u8], at: usize) -> Option<(usize, u32, usize)> {
+    let flag = View::u32_le_at(payload, at)?;
+    let pad = *payload.get(at.checked_add(4)?)?;
+    let section_span = View::u32_le_at(payload, at.checked_add(5)?)?;
+    let zero = *payload.get(at.checked_add(9)?)?;
+    let chain_len_at = at.checked_add(10)?;
+    let chain_len = View::u32_le_at(payload, chain_len_at)?;
+    if pad != 0 || zero != 0 || section_span != chain_len.checked_add(5)? {
+        return None;
+    }
+    let next = chain_len_at
+        .checked_add(4)?
+        .checked_add(usize::try_from(chain_len).ok()?)?;
+    (next <= payload.len()).then_some((chain_len_at, flag, next))
+}
+
+/// The bodies of a `LocalBodies` section, by the offset of their streams.
 fn local_bodies_entries(payload: &[u8]) -> Option<BTreeMap<usize, LocalBodyEntry>> {
     let entry_count = usize::try_from(View::u32_le_at(payload, 0)?).ok()?;
     if entry_count > payload.len() / MIN_LOCAL_BODY_ENTRY_LEN {
@@ -1448,23 +1475,26 @@ fn local_bodies_entries(payload: &[u8]) -> Option<BTreeMap<usize, LocalBodyEntry
     for _ in 0..entry_count {
         let feature = crate::framed_string::text_at(payload, pos).map(|(name, _)| name);
         pos = crate::framed_string::text_range(payload, pos)?.end;
-        let flag = View::u32_le_at(payload, pos)?;
-        let pad = *payload.get(pos.checked_add(4)?)?;
-        let section_span = View::u32_le_at(payload, pos.checked_add(5)?)?;
-        let zero = *payload.get(pos.checked_add(9)?)?;
-        let chain_len_at = pos.checked_add(10)?;
-        let chain_len = View::u32_le_at(payload, chain_len_at)?;
-        if pad != 0 || zero != 0 || section_span != chain_len.checked_add(5)? {
+        let body = |(stream, flag)| {
+            let feature = feature.clone();
+            (stream, LocalBodyEntry { feature, flag })
+        };
+        if let Some((stream, flag, next)) = local_body(payload, pos) {
+            entries.extend([body((stream, flag))]);
+            pos = next;
+            continue;
+        }
+        let bodies = usize::try_from(View::u32_le_at(payload, pos.checked_add(4)?)?).ok()?;
+        let listed = View::u32_le_at(payload, pos)? == 0 && bodies != 0;
+        if !listed || bodies > payload.len() / MIN_LOCAL_BODY_LEN {
             return None;
         }
-        let next = chain_len_at
-            .checked_add(4)?
-            .checked_add(usize::try_from(chain_len).ok()?)?;
-        if next > payload.len() {
-            return None;
+        pos = pos.checked_add(8)?;
+        for _ in 0..bodies {
+            let (stream, flag, next) = local_body(payload, pos)?;
+            entries.extend([body((stream, flag))]);
+            pos = next;
         }
-        entries.insert(chain_len_at, LocalBodyEntry { feature, flag });
-        pos = next;
     }
     (pos == payload.len()).then_some(entries)
 }
@@ -1780,16 +1810,88 @@ fn try_decode_brep(
     let active_site = container::select_active_parasolid_site(scan).map(|site| site.site_key());
     let solves = ReplaySolves::default();
     let mut decoded_sites = Vec::new();
-    for (site, indices) in &sites {
+    let site_list: Vec<(&String, &Vec<usize>)> = sites.iter().collect();
+    let workers = cadmpeg_core::parallelism();
+    let mut pos = 0;
+    while pos < site_list.len() {
+        let (site, indices) = site_list[pos];
+        let is_active = active_site.as_ref() == Some(site);
+        if !is_active && workers > 1 && site_list.len() >= 2 {
+            let run_end = site_list[pos..]
+                .iter()
+                .position(|(candidate, _)| active_site.as_ref() == Some(*candidate))
+                .map_or(site_list.len(), |len| pos + len);
+            let run = &site_list[pos..run_end];
+            if run.len() >= 2 {
+                let forked = ctx.fork_each(workers, run, |fork_ctx, &(_, indices)| {
+                    let first = indices[0];
+                    let bodies = indices
+                        .iter()
+                        .map(|&index| streams[index].body_stream())
+                        .collect::<Vec<_>>();
+                    let mut decoded = fork_ctx
+                        .run_part(|| {
+                            decode_bodies_with_solves(
+                                fork_ctx,
+                                &bodies,
+                                streams[first].source_stream(),
+                                None,
+                            )
+                        })
+                        .ok()?
+                        .ok()?;
+                    append_missing_body_loss(&bodies, &mut decoded).ok()?;
+                    Some(decoded)
+                });
+                let mut committed = 0usize;
+                for ((site, indices), result) in run.iter().zip(forked) {
+                    if !ctx.commit_fork(&result) {
+                        break;
+                    }
+                    decoded_sites.push(((*site).clone(), indices[0], result.value));
+                    committed += 1;
+                }
+                for &(site, indices) in &run[committed..] {
+                    let first = indices[0];
+                    let bodies = indices
+                        .iter()
+                        .map(|&index| streams[index].body_stream())
+                        .collect::<Vec<_>>();
+                    match ctx.run_part(|| {
+                        decode_bodies_with_solves(
+                            ctx,
+                            &bodies,
+                            streams[first].source_stream(),
+                            None,
+                        )
+                    })? {
+                        Ok(mut decoded) => {
+                            append_missing_body_loss(&bodies, &mut decoded)?;
+                            decoded_sites.push((site.clone(), first, decoded));
+                        }
+                        Err(error) => {
+                            let cause = cadmpeg_ir::unknown::part::Cause::Unreadable.of(&error);
+                            given_up.push(ctx.give_up_part(
+                                site_part(streams, indices),
+                                cause,
+                                error,
+                            )?);
+                        }
+                    }
+                }
+                pos = run_end;
+                continue;
+            }
+        }
         let first = indices[0];
         let replayed = ctx.wants(Product::StoredStates)
-            && active_site.as_ref() == Some(site)
+            && is_active
             && indices.iter().any(|&index| {
                 contains_ascii_case_insensitive(&streams[index].header.description, "deltas")
             });
         let decode = || {
             if let ScannedPart::Retained(source) = scan {
-                if active_site.as_ref() == Some(site) {
+                if is_active {
                     let group = indices
                         .iter()
                         .map(|&index| streams[index])
@@ -1822,6 +1924,7 @@ fn try_decode_brep(
                 given_up.push(ctx.give_up_part(site_part(streams, indices), cause, error)?);
             }
         }
+        pos += 1;
     }
     let given_up_partitions = partitions_given_up(scan, given_up);
     if decoded_sites.is_empty() {
@@ -3373,8 +3476,14 @@ fn build_ir(
             &read.sketches,
             &histories,
         );
+        let chosen = |name: &str| {
+            let mut lanes = sketch_lanes.iter();
+            lanes.any(|lane| exact_profiles.selection(&lane.id, name).is_some())
+        };
         pmi_losses.extend(crate::history::bind::reused_contours_note(
             &read.nodes,
+            &histories,
+            chosen,
             &read.sketches,
         ));
         crate::resolved_features::component_paths::project_dissected_sketches(
@@ -3460,6 +3569,12 @@ fn build_ir(
             &read.nodes,
             &read.parameters,
             sketch_lanes,
+        );
+        crate::resolved_features::spatial_rows::project(
+            &mut read.row_relations,
+            &read.nodes,
+            &read.spatial_sketch_entities,
+            &mut read.spatial_sketch_constraints,
         );
         (relation_points, unbound_readings, outside_profile)
     } else {
@@ -3734,7 +3849,7 @@ fn build_ir(
             eligible_features: &native_appearance_plan.feature_sources,
             configurations: &read.configurations,
         },
-        cadmpeg_core::parallelism::Schedule::default(),
+        Schedule::at_once(cadmpeg_core::parallelism()),
     )?;
     for appearance in &ir.model.appearances {
         appearance_ids.insert(appearance.id.clone());
@@ -3897,6 +4012,7 @@ fn build_ir(
             )
         });
     }
+    crate::appearance::face_colors::bind(&mut ir);
     ctx.admit_entities(
         u64_from_index(ir.entity_count()),
         admitted_entities,
@@ -4316,7 +4432,7 @@ fn finish_design_projection(
     let replaced = projection
         .left_out_relations
         .iter()
-        .map(cadmpeg_ir::design::ids::SketchConstraintId::as_str)
+        .map(String::as_str)
         .collect::<HashSet<_>>();
     annotations.retain_provenance(|id| !replaced.contains(id));
     let mut builder = AnnotationBuilder::resume(std::mem::take(annotations));

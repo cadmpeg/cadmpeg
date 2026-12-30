@@ -12,6 +12,8 @@
 //! checkpoint, so the caller's context is never charged; the recorded
 //! [`DecodeTrace`] replays the framing admission where the caller accepts it.
 
+#![cfg_attr(not(test), deny(clippy::arithmetic_side_effects))]
+
 use std::collections::HashSet;
 use std::ops::Range;
 
@@ -50,25 +52,33 @@ const SUMMARY_HEADS: [&str; 13] = [
     "subshell", "lump", "wire",
 ];
 
-/// Compact `start..start + len` range into one of the archive's flat tables.
+/// Compact `start..end` range into one of the archive's flat tables.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 struct Span {
     start: u32,
-    len: u32,
+    end: u32,
 }
 
 impl Span {
     fn between(start: usize, end: usize) -> Option<Self> {
+        if end < start {
+            return None;
+        }
         Some(Self {
             start: u32::try_from(start).ok()?,
-            len: u32::try_from(end.checked_sub(start)?).ok()?,
+            end: u32::try_from(end).ok()?,
+        })
+    }
+
+    fn shift(self, offset: u32) -> Option<Self> {
+        Some(Self {
+            start: self.start.checked_add(offset)?,
+            end: self.end.checked_add(offset)?,
         })
     }
 
     fn range(self) -> Range<usize> {
-        let start = index_from_u32(self.start);
-        let end = start.checked_add(index_from_u32(self.len)).unwrap_or(start);
-        start..end
+        index_from_u32(self.start)..index_from_u32(self.end)
     }
 }
 
@@ -209,8 +219,13 @@ impl RevisionMeta {
     /// owned strings.
     #[must_use]
     pub fn materialization_bytes(&self) -> u64 {
-        u64::from(self.token_count) * u64_from_index(std::mem::size_of::<Token>())
-            + u64::from(self.estimated_string_bytes)
+        let Some(total) = u64::from(self.token_count)
+            .checked_mul(u64_from_index(std::mem::size_of::<Token>()))
+            .and_then(|bytes| bytes.checked_add(u64::from(self.estimated_string_bytes)))
+        else {
+            return u64::MAX;
+        };
+        total
     }
 }
 
@@ -298,7 +313,9 @@ impl RawSabArchive {
         bytes: &[u8],
         width: RefWidth,
     ) -> Result<ArchiveOutcome, CodecError> {
-        let boundary = crate::asm_header::solved_record_limit(bytes).unwrap_or(0);
+        let boundary = crate::kernel_header::BinaryHeader::parse(bytes)
+            .and_then(|header| header.solved_record_limit(bytes))
+            .unwrap_or(0);
         Self::build_from_boundary(ctx, key, bytes, width, boundary)
     }
 
@@ -655,21 +672,38 @@ impl RawSabArchive {
     /// and the stream bytes.
     #[must_use]
     pub fn resident_bytes(&self) -> u64 {
-        let bytes = std::mem::size_of_val(&*self.rev_to_slot)
-            + std::mem::size_of_val(&*self.meta)
-            + std::mem::size_of_val(&*self.chunks)
-            + std::mem::size_of_val(&*self.refs)
-            + std::mem::size_of_val(&*self.geometry_refs)
-            + std::mem::size_of_val(&*self.binder_defs)
-            + std::mem::size_of_val(&*self.binder_refs)
-            + self.kinds.iter().map(|name| name.len()).sum::<usize>()
-            + std::mem::size_of_val(&*self.states)
-            + std::mem::size_of_val(&*self.changes)
-            + std::mem::size_of_val(&*self.rows)
-            + self.slots_keyed_earlier.capacity() * std::mem::size_of::<SlotId>();
-        u64_from_index(bytes)
+        let mut bytes = 0_u64;
+        let mut add = |term: usize| {
+            if let Some(next) = bytes.checked_add(u64_from_index(term)) {
+                bytes = next;
+            } else {
+                bytes = u64::MAX;
+            }
+        };
+        add(std::mem::size_of_val(&*self.rev_to_slot));
+        add(std::mem::size_of_val(&*self.meta));
+        add(std::mem::size_of_val(&*self.chunks));
+        add(std::mem::size_of_val(&*self.refs));
+        add(std::mem::size_of_val(&*self.geometry_refs));
+        add(std::mem::size_of_val(&*self.binder_defs));
+        add(std::mem::size_of_val(&*self.binder_refs));
+        for name in &self.kinds {
+            add(name.len());
+        }
+        add(std::mem::size_of_val(&*self.states));
+        add(std::mem::size_of_val(&*self.changes));
+        add(std::mem::size_of_val(&*self.rows));
+        let Some(total) = self
+            .slots_keyed_earlier
+            .capacity()
+            .checked_mul(std::mem::size_of::<SlotId>())
+            .and_then(|term| bytes.checked_add(u64_from_index(term)))
+        else {
+            return u64::MAX;
+        };
+        total
             .checked_add(self.unbound_parse_trace.retained_bytes_estimate())
-            .unwrap_or_else(|| u64_from_index(bytes))
+            .unwrap_or(total)
     }
 }
 
@@ -687,11 +721,16 @@ pub(super) fn fingerprint(bytes: &[u8]) -> u64 {
         mix(byte);
     }
     let edge = bytes.len().min(256);
-    bytes[..edge].iter().copied().for_each(&mut mix);
-    bytes[bytes.len() - edge..]
-        .iter()
-        .copied()
-        .for_each(&mut mix);
+    if let Some(head) = bytes.get(..edge) {
+        head.iter().copied().for_each(&mut mix);
+    }
+    if let Some(tail) = bytes
+        .len()
+        .checked_sub(edge)
+        .and_then(|start| bytes.get(start..))
+    {
+        tail.iter().copied().for_each(&mut mix);
+    }
     let step = (bytes.len() / 64).max(1);
     bytes.iter().step_by(step).copied().for_each(&mut mix);
     hash
@@ -1008,7 +1047,10 @@ impl<'b> RecordSink<'b> for RecordIndexer<'_, '_, '_, '_> {
 
     fn token(&mut self, token: ScanToken<'b>) {
         let position = self.token_count;
-        self.token_count += 1;
+        match self.token_count.checked_add(1) {
+            Some(next) => self.token_count = next,
+            None => self.state_bits |= IDX_OVERFLOW,
+        }
         if self.tables.is_none() {
             return;
         }
@@ -1023,9 +1065,17 @@ impl<'b> RecordSink<'b> for RecordIndexer<'_, '_, '_, '_> {
             }
         }
         match &token {
-            ScanToken::Str(value) => self.string_bytes += u64_from_index(value.len()),
+            ScanToken::Str(value) => {
+                match self.string_bytes.checked_add(u64_from_index(value.len())) {
+                    Some(next) => self.string_bytes = next,
+                    None => self.state_bits |= IDX_OVERFLOW,
+                }
+            }
             ScanToken::Ident(name) | ScanToken::SubIdent(name) => {
-                self.string_bytes += u64_from_index(name.len());
+                match self.string_bytes.checked_add(u64_from_index(name.len())) {
+                    Some(next) => self.string_bytes = next,
+                    None => self.state_bits |= IDX_OVERFLOW,
+                }
             }
             ScanToken::Value(_) => {}
         }
@@ -1044,7 +1094,10 @@ impl<'b> RecordSink<'b> for RecordIndexer<'_, '_, '_, '_> {
         };
         if let Some(value) = chunk {
             let index = self.chunk_index;
-            self.chunk_index += 1;
+            match self.chunk_index.checked_add(1) {
+                Some(next) => self.chunk_index = next,
+                None => self.state_bits |= IDX_OVERFLOW,
+            }
             if let Some(slot) = usize::try_from(index).ok().filter(|&slot| slot < 5) {
                 self.head[slot] = value.map_or(ChunkClass::Other, ChunkClass::of);
                 if let Some(Token::Ref(reference)) = value {
@@ -1125,7 +1178,7 @@ impl Parts {
             width,
             byte_len: u64_from_index(bytes.len()),
             fingerprint: fingerprint(bytes),
-            save_format_version: crate::asm_header::parse(bytes)
+            save_format_version: crate::kernel_header::BinaryHeader::parse(bytes)
                 .and_then(|header| header.metadata.save_format_version)
                 .map(i64::from),
             active_count: self.active_count,
@@ -1194,7 +1247,9 @@ impl<'c, 'a, 'b> Builder<'c, 'a, 'b> {
                 break;
             };
             let meta = sink.finish(scanner.name(), pos, end, scanner.header_len());
-            count += 1;
+            count = count.checked_add(1).ok_or_else(|| {
+                StreamFailure::from_operation(CodecError::malformed("record count overflow"))
+            })?;
             gate.admit(count)?;
             if !each(&mut self.tables, scanner.name(), pos..end, meta) {
                 self.tables.rollback(mark);
@@ -1207,15 +1262,17 @@ impl<'c, 'a, 'b> Builder<'c, 'a, 'b> {
     fn run(mut self) -> Result<Option<Parts>, StreamFailure> {
         let bytes = self.bytes;
         let width = self.width;
-        let scan_start = if self.history_boundary > 0 {
-            (self.history_boundary - 1).min(bytes.len())
-        } else {
-            0
-        };
-        let offsets: Vec<usize> = delta_state_offsets(&bytes[scan_start..], width)
+        let scan_start = self
+            .history_boundary
+            .checked_sub(1)
+            .map_or(0, |boundary| boundary.min(bytes.len()));
+        let Some(offsets): Option<Vec<usize>> = delta_state_offsets(&bytes[scan_start..], width)
             .into_iter()
-            .map(|offset| scan_start + offset)
-            .collect();
+            .map(|offset| scan_start.checked_add(offset))
+            .collect()
+        else {
+            return Ok(None);
+        };
         let mut states = Vec::with_capacity(offsets.len());
         let mut changes = Vec::new();
         let mut rows: Vec<Row> = Vec::new();
@@ -1238,9 +1295,13 @@ impl<'c, 'a, 'b> Builder<'c, 'a, 'b> {
             };
             let first_row = rows.len();
             let start = state_records_start(bytes, body_end, width);
-            let limit = offsets
-                .get(ordinal + 1)
-                .map_or(bytes.len(), |next| next + 1);
+            let limit = match ordinal.checked_add(1).and_then(|next| offsets.get(next)) {
+                Some(&next) => match next.checked_add(1) {
+                    Some(end) => end,
+                    None => return Ok(None),
+                },
+                None => bytes.len(),
+            };
             if start < limit {
                 self.frame_span(
                     start..limit,
@@ -1248,10 +1309,13 @@ impl<'c, 'a, 'b> Builder<'c, 'a, 'b> {
                     usize::MAX,
                     |tables, name, row, meta| {
                         let keep = census.count(name);
-                        let snapshot = keep.then(|| {
+                        let snapshot = if keep {
+                            let at = snapshots.len();
                             snapshots.push((meta, ends_at_terminator(bytes, &row)));
-                            snapshots.len() - 1
-                        });
+                            Some(at)
+                        } else {
+                            None
+                        };
                         rows.push(Row {
                             start: row.start,
                             end: row.end,
@@ -1302,22 +1366,22 @@ impl<'c, 'a, 'b> Builder<'c, 'a, 'b> {
                 meta.push(row_meta);
             }
         }
-        if meta.len() != active + archived || u32::try_from(meta.len()).is_err() {
+        if active.checked_add(archived) != Some(meta.len()) || u32::try_from(meta.len()).is_err() {
             return Ok(None);
         }
         let state_rows = rows
             .iter()
             .map(|row| {
                 let revision = match row.snapshot {
-                    Some(at) if archived != 0 => {
-                        Some(RevisionId::from_index(u32::try_from(active + at).ok()?))
-                    }
+                    Some(at) if archived != 0 => Some(RevisionId::from_index(
+                        u32::try_from(active.checked_add(at)?).ok()?,
+                    )),
                     _ => None,
                 };
                 Some(StateRow {
                     revision,
                     byte_start: u64_from_index(row.start),
-                    byte_len: u64_from_index(row.end - row.start),
+                    byte_len: u64_from_index(row.end.checked_sub(row.start)?),
                     kind: row.kind,
                 })
             })
@@ -1350,14 +1414,15 @@ impl<'c, 'a, 'b> Builder<'c, 'a, 'b> {
             return Ok(None);
         };
         let workers = cadmpeg_core::parallelism();
+        let avail = cadmpeg_core::parallelism::available_helpers();
         if let Some(active_count) = active {
             if self.bytes.len() >= PARALLEL_PREFIX_MIN_BYTES
                 && active_count >= PARALLEL_PREFIX_MIN_ACTIVE
                 && workers >= 2
+                && avail >= 2
                 && self.ctx.resource_refusal().is_none()
             {
-                if let Some(result) =
-                    self.frame_prefix_parallel(span.clone(), active_count, workers)
+                if let Some(result) = self.frame_prefix_parallel(span.clone(), active_count, avail)
                 {
                     return Ok(Some(result));
                 }
@@ -1377,24 +1442,26 @@ impl<'c, 'a, 'b> Builder<'c, 'a, 'b> {
         &mut self,
         span: Range<usize>,
         active: usize,
-        workers: usize,
+        avail_helpers: usize,
     ) -> Option<(Vec<RevisionMeta>, usize)> {
         let bytes = self.bytes;
         let width = self.width;
         let limit = span.end;
         let headroom = usize::try_from(self.ctx.nesting_headroom()).ok();
-        if let Ok(entity_cap) = usize::try_from(self.ctx.policy().limits.max_entities) {
-            if active > entity_cap {
-                return None;
-            }
+        let entity_cap = usize::try_from(self.ctx.policy().limits.max_entities).ok()?;
+        if active > entity_cap {
+            return None;
         }
-        let k = workers.min(12);
+        let k = avail_helpers.checked_add(1)?.min(8);
         let mut starts = vec![span.start];
         for i in 1..k {
-            let target = span.start + span.len().checked_mul(i)? / k;
+            let offset = span.len().checked_mul(i)?.checked_div(k)?;
+            let target = span.start.checked_add(offset)?;
             if let Some(cand) = find_candidate_prefix_start(bytes, target, limit, width) {
-                if (span.start + 1..limit).contains(&cand) {
-                    starts.push(cand);
+                if let Some(after_start) = span.start.checked_add(1) {
+                    if (after_start..limit).contains(&cand) {
+                        starts.push(cand);
+                    }
                 }
             }
         }
@@ -1407,12 +1474,17 @@ impl<'c, 'a, 'b> Builder<'c, 'a, 'b> {
         let depth_cap = headroom.map_or(SPECULATIVE_PREFIX_MAX_DEPTH, |cap| {
             cap.min(SPECULATIVE_PREFIX_MAX_DEPTH)
         });
+        let remaining = std::sync::atomic::AtomicUsize::new(entity_cap);
         let chunks: Vec<Option<PrefixChunk>> =
             cadmpeg_core::parallelism::Schedule::at_once(k).map(starts.len(), |idx| {
                 let start = starts[idx];
-                let end = starts.get(idx + 1).copied().unwrap_or(limit);
+                let end = idx
+                    .checked_add(1)
+                    .and_then(|next| starts.get(next))
+                    .copied()
+                    .unwrap_or(limit);
                 let cap = if idx == 0 { headroom } else { Some(depth_cap) };
-                frame_prefix_chunk(bytes, start..end, limit, width, cap)
+                frame_prefix_chunk(bytes, start..end, limit, width, cap, &remaining)
             });
 
         let mut chunk_iter = starts.into_iter().zip(chunks).peekable();
@@ -1432,7 +1504,16 @@ impl<'c, 'a, 'b> Builder<'c, 'a, 'b> {
                 Some(ch) => ch,
                 None => {
                     let gap_end = chunk_iter.peek().map_or(limit, |(start, _)| *start);
-                    frame_prefix_chunk(bytes, cur_pos..gap_end, limit, width, headroom)?
+                    let gap_budget =
+                        std::sync::atomic::AtomicUsize::new(entity_cap.checked_sub(total_count)?);
+                    frame_prefix_chunk(
+                        bytes,
+                        cur_pos..gap_end,
+                        limit,
+                        width,
+                        headroom,
+                        &gap_budget,
+                    )?
                 }
             };
             total_count = total_count.checked_add(next_chunk.metas.len())?;
@@ -1447,8 +1528,7 @@ impl<'c, 'a, 'b> Builder<'c, 'a, 'b> {
         if cur_pos != limit || total_count != active {
             return None;
         }
-        let mut gate = SessionGate::new(self.ctx);
-        if gate.nest(max_depth).is_err() || gate.admit(total_count).is_err() {
+        if headroom.is_some_and(|cap| max_depth > cap) {
             return None;
         }
 
@@ -1459,6 +1539,13 @@ impl<'c, 'a, 'b> Builder<'c, 'a, 'b> {
         let mut total_brefs = self.tables.binder_refs.len();
         let mut total_kinds = self.tables.kind_names.len();
         for chunk in &stitched {
+            let chunk_offsets = [
+                u32::try_from(total_chunks).ok()?,
+                u32::try_from(total_refs).ok()?,
+                u32::try_from(total_geom).ok()?,
+                u32::try_from(total_bdefs).ok()?,
+                u32::try_from(total_brefs).ok()?,
+            ];
             total_chunks = total_chunks.checked_add(chunk.tables.chunks.len())?;
             total_refs = total_refs.checked_add(chunk.tables.refs.len())?;
             total_geom = total_geom.checked_add(chunk.tables.geometry.len())?;
@@ -1470,6 +1557,14 @@ impl<'c, 'a, 'b> Builder<'c, 'a, 'b> {
                 if kind_idx >= chunk.tables.kind_names.len() {
                     return None;
                 }
+                if meta.chunks.shift(chunk_offsets[0]).is_none()
+                    || meta.refs.shift(chunk_offsets[1]).is_none()
+                    || meta.geometry.shift(chunk_offsets[2]).is_none()
+                    || meta.binder_defs.shift(chunk_offsets[3]).is_none()
+                    || meta.binder_refs.shift(chunk_offsets[4]).is_none()
+                {
+                    return None;
+                }
             }
         }
         if u32::try_from(total_chunks).is_err()
@@ -1479,6 +1574,21 @@ impl<'c, 'a, 'b> Builder<'c, 'a, 'b> {
             || u32::try_from(total_brefs).is_err()
             || u32::try_from(total_kinds).is_err()
         {
+            return None;
+        }
+
+        // Probe nesting and entity admission on an isolated checkpoint before
+        // touching `self.ctx` or `self.tables`, so any refusal falls back to
+        // serial `frame_span` with zero mutation or double-charge.
+        let probe_arena = cadmpeg_core::decode::DecodeArena::new();
+        let probe_ctx = self.ctx.checkpoint().resume(&probe_arena);
+        {
+            let mut probe_gate = SessionGate::new(&probe_ctx);
+            if probe_gate.nest(max_depth).is_err() || probe_gate.admit(total_count).is_err() {
+                return None;
+            }
+        }
+        if !self.ctx.accept_trace(&probe_ctx.take_trace()) {
             return None;
         }
 
@@ -1503,11 +1613,11 @@ impl<'c, 'a, 'b> Builder<'c, 'a, 'b> {
             for mut meta in chunk.metas {
                 let kind_idx = usize::try_from(meta.kind.0).ok()?;
                 meta.kind = *kind_remap.get(kind_idx)?;
-                meta.chunks.start = meta.chunks.start.checked_add(offsets[0])?;
-                meta.refs.start = meta.refs.start.checked_add(offsets[1])?;
-                meta.geometry.start = meta.geometry.start.checked_add(offsets[2])?;
-                meta.binder_defs.start = meta.binder_defs.start.checked_add(offsets[3])?;
-                meta.binder_refs.start = meta.binder_refs.start.checked_add(offsets[4])?;
+                meta.chunks = meta.chunks.shift(offsets[0])?;
+                meta.refs = meta.refs.shift(offsets[1])?;
+                meta.geometry = meta.geometry.shift(offsets[2])?;
+                meta.binder_defs = meta.binder_defs.shift(offsets[3])?;
+                meta.binder_refs = meta.binder_refs.shift(offsets[4])?;
                 metas.push(meta);
             }
         }
@@ -1519,6 +1629,29 @@ const PARALLEL_PREFIX_MIN_BYTES: usize = 8 << 20;
 const PARALLEL_PREFIX_MIN_ACTIVE: usize = 4_096;
 const PARALLEL_PREFIX_SCAN_BYTES: usize = 64 << 10;
 const SPECULATIVE_PREFIX_MAX_DEPTH: usize = 256;
+const PARALLEL_PREFIX_ENTITY_BATCH: usize = 512;
+
+fn draw_prefix_entity_quota(remaining: &std::sync::atomic::AtomicUsize) -> usize {
+    let mut current = remaining.load(std::sync::atomic::Ordering::Relaxed);
+    loop {
+        if current == 0 {
+            return 0;
+        }
+        let take = current.min(PARALLEL_PREFIX_ENTITY_BATCH);
+        let Some(next) = current.checked_sub(take) else {
+            return 0;
+        };
+        match remaining.compare_exchange_weak(
+            current,
+            next,
+            std::sync::atomic::Ordering::Relaxed,
+            std::sync::atomic::Ordering::Relaxed,
+        ) {
+            Ok(_) => return take,
+            Err(observed) => current = observed,
+        }
+    }
+}
 
 struct PrefixChunk {
     tables: Tables,
@@ -1527,12 +1660,14 @@ struct PrefixChunk {
     max_depth: usize,
 }
 
-struct ChunkDepthGate {
+struct ChunkDepthGate<'q> {
     depth_cap: Option<usize>,
     max_depth: usize,
+    remaining: &'q std::sync::atomic::AtomicUsize,
+    quota: usize,
 }
 
-impl FrameGate for ChunkDepthGate {
+impl FrameGate for ChunkDepthGate<'_> {
     type Refusal = StreamFailure;
 
     fn nest(&mut self, depth: usize) -> Result<(), StreamFailure> {
@@ -1546,6 +1681,14 @@ impl FrameGate for ChunkDepthGate {
     }
 
     fn admit(&mut self, _records: usize) -> Result<(), StreamFailure> {
+        if self.quota == 0 {
+            self.quota = draw_prefix_entity_quota(self.remaining);
+        }
+        self.quota = self.quota.checked_sub(1).ok_or_else(|| {
+            StreamFailure::from_operation(CodecError::malformed(
+                "speculative prefix chunk exceeded entity quota",
+            ))
+        })?;
         Ok(())
     }
 }
@@ -1581,22 +1724,28 @@ fn find_candidate_prefix_start(
         .checked_add(PARALLEL_PREFIX_SCAN_BYTES)
         .map_or(limit, |end| end.min(limit));
     let mut pos = scan_start;
-    while pos + 2 < scan_end {
-        if bytes[pos - 1] == 0x11 && matches!(bytes[pos], 0x0d | 0x0e) {
-            let len = usize::from(bytes[pos + 1]);
-            if (1..=64).contains(&len) {
-                let word_end = pos + 2 + len;
-                if word_end <= limit
-                    && bytes[pos + 2..word_end]
-                        .iter()
-                        .all(|&b| b.is_ascii_alphanumeric() || b == b'_' || b == b'-')
-                    && probe_prefix_records(bytes, pos, limit, width)
-                {
-                    return Some(pos);
+    while let Some(probe_end) = pos.checked_add(2) {
+        if probe_end >= scan_end {
+            break;
+        }
+        if let Some(prev) = pos.checked_sub(1) {
+            if bytes[prev] == 0x11 && matches!(bytes[pos], 0x0d | 0x0e) {
+                let len = usize::from(bytes[pos.checked_add(1)?]);
+                if (1..=64).contains(&len) {
+                    if let Some(word_end) = probe_end.checked_add(len) {
+                        if word_end <= limit
+                            && bytes[probe_end..word_end]
+                                .iter()
+                                .all(|&b| b.is_ascii_alphanumeric() || b == b'_' || b == b'-')
+                            && probe_prefix_records(bytes, pos, limit, width)
+                        {
+                            return Some(pos);
+                        }
+                    }
                 }
             }
         }
-        pos += 1;
+        pos = pos.checked_add(1)?;
     }
     None
 }
@@ -1621,8 +1770,8 @@ fn probe_prefix_records(bytes: &[u8], start: usize, limit: usize, width: RefWidt
     true
 }
 
-struct ChunkIndexer<'t, 'g> {
-    gate: &'g mut ChunkDepthGate,
+struct ChunkIndexer<'t, 'g, 'q> {
+    gate: &'g mut ChunkDepthGate<'q>,
     tables: &'t mut Tables,
     embedded: EmbeddedNameState,
     token_count: u64,
@@ -1637,8 +1786,8 @@ struct ChunkIndexer<'t, 'g> {
     starts: [usize; 5],
 }
 
-impl<'t, 'g> ChunkIndexer<'t, 'g> {
-    fn new(gate: &'g mut ChunkDepthGate, tables: &'t mut Tables) -> Self {
+impl<'t, 'g, 'q> ChunkIndexer<'t, 'g, 'q> {
+    fn new(gate: &'g mut ChunkDepthGate<'q>, tables: &'t mut Tables) -> Self {
         let starts = tables.checkpoint();
         Self {
             gate,
@@ -1822,7 +1971,7 @@ impl<'t, 'g> ChunkIndexer<'t, 'g> {
     }
 }
 
-impl<'b> RecordSink<'b> for ChunkIndexer<'_, '_> {
+impl<'b> RecordSink<'b> for ChunkIndexer<'_, '_, '_> {
     type Refusal = StreamFailure;
 
     fn begin_payload(&mut self, parts: &[&'b str]) {
@@ -1839,7 +1988,10 @@ impl<'b> RecordSink<'b> for ChunkIndexer<'_, '_> {
 
     fn token(&mut self, token: ScanToken<'b>) {
         let position = self.token_count;
-        self.token_count += 1;
+        match self.token_count.checked_add(1) {
+            Some(next) => self.token_count = next,
+            None => self.state_bits |= IDX_OVERFLOW,
+        }
         if !matches!(self.embedded, EmbeddedNameState::Inactive) {
             match &token {
                 ScanToken::SubIdent(part) => self.classify_name_part(part, false),
@@ -1851,9 +2003,17 @@ impl<'b> RecordSink<'b> for ChunkIndexer<'_, '_> {
             }
         }
         match &token {
-            ScanToken::Str(value) => self.string_bytes += u64_from_index(value.len()),
+            ScanToken::Str(value) => {
+                match self.string_bytes.checked_add(u64_from_index(value.len())) {
+                    Some(next) => self.string_bytes = next,
+                    None => self.state_bits |= IDX_OVERFLOW,
+                }
+            }
             ScanToken::Ident(name) | ScanToken::SubIdent(name) => {
-                self.string_bytes += u64_from_index(name.len());
+                match self.string_bytes.checked_add(u64_from_index(name.len())) {
+                    Some(next) => self.string_bytes = next,
+                    None => self.state_bits |= IDX_OVERFLOW,
+                }
             }
             ScanToken::Value(_) => {}
         }
@@ -1872,7 +2032,10 @@ impl<'b> RecordSink<'b> for ChunkIndexer<'_, '_> {
         };
         if let Some(value) = chunk {
             let index = self.chunk_index;
-            self.chunk_index += 1;
+            match self.chunk_index.checked_add(1) {
+                Some(next) => self.chunk_index = next,
+                None => self.state_bits |= IDX_OVERFLOW,
+            }
             if let Some(slot) = usize::try_from(index).ok().filter(|&slot| slot < 5) {
                 self.head[slot] = value.map_or(ChunkClass::Other, ChunkClass::of);
                 if let Some(Token::Ref(reference)) = value {
@@ -1924,30 +2087,38 @@ fn frame_prefix_chunk(
     limit: usize,
     width: RefWidth,
     depth_cap: Option<usize>,
+    remaining: &std::sync::atomic::AtomicUsize,
 ) -> Option<PrefixChunk> {
     let mut scanner = RecordScanner::new(bytes, span.start..limit, width, Extent::Exact).ok()?;
     let mut gate = ChunkDepthGate {
         depth_cap,
         max_depth: 0,
+        remaining,
+        quota: 0,
     };
-    let mut tables = Tables::default();
-    let mut metas = Vec::new();
-    let mut pos = span.start;
-    while pos < span.end {
-        let mut sink = ChunkIndexer::new(&mut gate, &mut tables);
-        let RecordScan::Record { end } = scanner.scan(pos, &mut sink).ok()? else {
-            return None;
-        };
-        let meta = sink.finish(scanner.name(), pos, end, scanner.header_len())?;
-        metas.push(meta);
-        pos = end;
-    }
-    Some(PrefixChunk {
-        tables,
-        metas,
-        end_pos: pos,
-        max_depth: gate.max_depth,
-    })
+    let result = (|| {
+        let mut tables = Tables::default();
+        let mut metas = Vec::new();
+        let mut pos = span.start;
+        while pos < span.end {
+            let mut sink = ChunkIndexer::new(&mut gate, &mut tables);
+            let RecordScan::Record { end } = scanner.scan(pos, &mut sink).ok()? else {
+                return None;
+            };
+            let meta = sink.finish(scanner.name(), pos, end, scanner.header_len())?;
+            metas.push(meta);
+            gate.admit(metas.len()).ok()?;
+            pos = end;
+        }
+        Some(PrefixChunk {
+            tables,
+            metas,
+            end_pos: pos,
+            max_depth: gate.max_depth,
+        })
+    })();
+    remaining.fetch_add(gate.quota, std::sync::atomic::Ordering::Relaxed);
+    result
 }
 
 type Resolved = (
@@ -2013,4 +2184,30 @@ fn resolve(
         refs,
         keyed,
     ))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::Span;
+
+    #[test]
+    fn span_shift_advances_both_bounds_and_rejects_end_overflow() {
+        let span = Span::between(3, 8).expect("valid span");
+        assert_eq!(span.range(), 3..8);
+        let shifted = span.shift(10).expect("shift fits in u32");
+        assert_eq!(shifted.range(), 13..18);
+
+        let start = usize::try_from(u32::MAX - 4).expect("u32 fits in usize");
+        let end = usize::try_from(u32::MAX - 1).expect("u32 fits in usize");
+        let near_max = Span::between(start, end).expect("valid span near u32::MAX");
+        let shifted_start = usize::try_from(u32::MAX - 3).expect("u32 fits in usize");
+        let shifted_end = usize::try_from(u32::MAX).expect("u32 fits in usize");
+        assert_eq!(
+            near_max.shift(1).map(Span::range),
+            Some(shifted_start..shifted_end)
+        );
+        // `start + 2` still fits in u32, while `end + 2` overflows u32.
+        assert!(near_max.shift(2).is_none());
+        assert!(Span::between(8, 3).is_none());
+    }
 }

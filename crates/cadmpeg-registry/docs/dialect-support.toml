@@ -1839,8 +1839,14 @@ decode returns UnsupportedDialect"""
 # --------------------------------------------------------------------------
 
 [format.dwg]
-level = 0
+level = 3
 scored = [
+  "dwg:ac1.40",
+  "dwg:ac2.10",
+  "dwg:ac1003",
+  "dwg:ac1004",
+  "dwg:ac1006",
+  "dwg:ac1009",
   "dwg:ac1012",
   "dwg:ac1014",
   "dwg:ac1015",
@@ -1852,52 +1858,88 @@ scored = [
 ]
 
 [[support]]
+dialect = "dwg:ac1.40"
+read = "detected"
+write = "none"
+reason = "Content detection, container inspection, early fixed header variables, and 2-byte-type entity decoding into the shared drawing database and neutral CADIR. Code-built synthetic goldens cover inspect and decode without committed binary fixtures, so the dialect row remains detected."
+
+[[support]]
+dialect = "dwg:ac2.10"
+read = "detected"
+write = "none"
+reason = "Content detection, container inspection, five-table directory, header variables, framed entity decoding including REPEAT/ENDREP, and mapping into the shared drawing database and neutral CADIR. No committed binary fixtures exist, so the dialect row remains detected."
+
+[[support]]
+dialect = "dwg:ac1003"
+read = "detected"
+write = "none"
+reason = "Content detection, container inspection, five-table directory, 122 header variables, 3DLINE, 3DFACE, and DIMENSION decoding into the shared drawing database and neutral CADIR. No committed binary fixtures exist, so the dialect row remains detected."
+
+[[support]]
+dialect = "dwg:ac1004"
+read = "detected"
+write = "none"
+reason = "Content detection, container inspection, five-table directory, 129 header variables, JUMP transitions into EXTRAS, and mapping into the shared drawing database and neutral CADIR. No committed binary fixtures exist, so the dialect row remains detected."
+
+[[support]]
+dialect = "dwg:ac1006"
+read = "detected"
+write = "none"
+reason = "Content detection, container inspection, table directory including UCS, VPORT, and APPID, R10 3D entity coordinates, and mapping into the shared drawing database and neutral CADIR. No committed binary fixtures exist, so the dialect row remains detected."
+
+[[support]]
+dialect = "dwg:ac1009"
+read = "detected"
+write = "none"
+reason = "Content detection, container inspection, ten-table directory with 16-byte sentinels and CRC-16 checks, VIEWPORT, EED, auxiliary header verification, and mapping into the shared drawing database and neutral CADIR. Code-built synthetic goldens cover inspect and decode without committed binary fixtures, so the dialect row remains detected."
+
+[[support]]
 dialect = "dwg:ac1012"
 read = "detected"
 write = "none"
-reason = "Content detection, R13 flat section-locator header parsing, CRC-16 validation, AcDb:Preview inventory, and explicit pending object-database losses. No committed binary fixtures exist, so the dialect row remains detected."
+reason = "Content detection, R13 flat section-locator parsing, CRC-16 validation, AcDb:Header, AcDb:Classes, AcDb:Handles with second-header fallback, AcDb:AcDbObjects, curves, meshes, hatches, inline ACIS B-rep solids/regions/surfaces, blocks, inserts, layers, layouts, annotations, appearances, and proxy records. Code-built synthetic goldens cover inspect and decode without committed binary fixtures, so the dialect row remains detected."
 
 [[support]]
 dialect = "dwg:ac1014"
 read = "detected"
 write = "none"
-reason = "Content detection, R14 flat section-locator header parsing, CRC-16 validation, AcDb:Preview inventory, and explicit pending object-database losses. No committed binary fixtures exist, so the dialect row remains detected."
+reason = "Content detection, R14 flat section-locator parsing, CRC-16 validation, AcDb:Header, AcDb:Classes, AcDb:Handles with second-header fallback, AcDb:AcDbObjects, curves, meshes, hatches, inline ACIS B-rep solids/regions/surfaces, blocks, inserts, layers, layouts, annotations, appearances, and proxy records. No committed binary fixtures exist, so the dialect row remains detected."
 
 [[support]]
 dialect = "dwg:ac1015"
 read = "detected"
 write = "none"
-reason = "Content detection, R2000 flat section-locator header parsing, CRC-16 validation, AcDb:Preview inventory, and explicit pending object-database losses. No committed binary fixtures exist, so the dialect row remains detected."
+reason = "Content detection, R2000 flat section-locator parsing, CRC-16 validation, AcDb:Header (incl. INSUNITS), AcDb:Classes, AcDb:Handles with second-header fallback, AcDb:AcDbObjects, curves, meshes, hatches, inline ACIS B-rep solids/regions/surfaces, blocks, inserts, layers, layouts, viewports, annotations, appearances, and proxy records. Code-built synthetic goldens cover inspect and decode without committed binary fixtures, so the dialect row remains detected."
 
 [[support]]
 dialect = "dwg:ac1018"
 read = "detected"
 write = "none"
-reason = "Content detection, AcFssFcAJMB masked header decryption and CRC-32 validation, R2004 LZ77 system page-map and section-map decoding, masked data page reading, AcDb:Preview, AcDb:SummaryInfo, and AcDb:AppInfo extraction, and explicit pending losses. No committed binary fixtures exist, so the dialect row remains detected."
+reason = "Content detection, AcFssFcAJMB masked header decryption and CRC-32 validation, R2004 LZ77 system maps, masked data pages, metadata, AcDb:Header, AcDb:Classes, AcDb:Handles, AcDb:AcDbObjects, curves, meshes, hatches, inline ACIS B-rep solids/regions/surfaces, blocks, inserts, layers, layouts, viewports, annotations, appearances, media, and proxy records. Code-built synthetic goldens cover inspect and decode without committed binary fixtures, so the dialect row remains detected."
 
 [[support]]
 dialect = "dwg:ac1021"
 read = "detected"
 write = "none"
-reason = "Content detection, Reed-Solomon(255,239) deinterleaving and R2007 LZ77 decompression of the file header, page map, and UTF-16LE section map, AcDb:Preview, AcDb:SummaryInfo, and AcDb:AppInfo extraction, and explicit pending losses. No committed binary fixtures exist, so the dialect row remains detected."
+reason = "Content detection, Reed-Solomon(255,239) deinterleaving and R2007 LZ77 decompression, UTF-16LE section map and metadata, string-stream framing, AcDb:Header, AcDb:Classes, AcDb:Handles, AcDb:AcDbObjects, curves, meshes, hatches, inline ACIS/SAB B-rep solids/regions/surfaces, blocks, inserts, layers, layouts, viewports, annotations, appearances, media, and proxy records. Code-built synthetic goldens cover inspect and decode without committed binary fixtures, so the dialect row remains detected."
 
 [[support]]
 dialect = "dwg:ac1024"
 read = "detected"
 write = "none"
-reason = "Content detection, AcFssFcAJMB masked header decryption and CRC-32 validation, R2004 LZ77 system page-map and section-map decoding, masked data page reading, UTF-16LE AcDb:SummaryInfo and AcDb:AppInfo extraction, AcDb:Preview inventory, and explicit pending losses. No committed binary fixtures exist, so the dialect row remains detected."
+reason = "Content detection, AcFssFcAJMB masked header decryption and CRC-32 validation, R2004 LZ77 system maps, UTF-16LE metadata, BOT object-type framing, AcDb:Header, AcDb:Classes, AcDb:Handles, AcDb:AcDbObjects, curves, meshes, hatches, inline ACIS/SAB B-rep solids/regions/surfaces, blocks, inserts, layers, layouts, viewports, annotations, appearances, media, and proxy records. No committed binary fixtures exist, so the dialect row remains detected."
 
 [[support]]
 dialect = "dwg:ac1027"
 read = "detected"
 write = "none"
-reason = "Content detection, AcFssFcAJMB masked header decryption and CRC-32 validation, R2004 LZ77 system page-map and section-map decoding, AcDb:AcDsPrototype_1b inventory, UTF-16LE metadata and preview extraction, and explicit pending losses. No committed binary fixtures exist, so the dialect row remains detected."
+reason = "Content detection, AcFssFcAJMB masked header decryption and CRC-32 validation, R2004 LZ77 system maps, UTF-16LE metadata, AcDb:AcDsPrototype_1b ASM/blob01 storage, AcDb:Header, AcDb:Classes, AcDb:Handles, AcDb:AcDbObjects, curves, meshes, hatches, B-rep solids/regions/surfaces, blocks, inserts, layers, layouts, viewports, annotations, appearances, media, and proxy records. No committed binary fixtures exist, so the dialect row remains detected."
 
 [[support]]
 dialect = "dwg:ac1032"
 read = "detected"
 write = "none"
-reason = "Content detection, AcFssFcAJMB masked header decryption and CRC-32 validation, R2004 LZ77 system page-map and section-map decoding, AcDb:AcDsPrototype_1b inventory, UTF-16LE metadata and preview extraction, and explicit pending losses. No committed binary fixtures exist, so the dialect row remains detected."
+reason = "Content detection, AcFssFcAJMB masked header decryption and CRC-32 validation, R2004 LZ77 system maps, UTF-16LE metadata, AcDb:AcDsPrototype_1b ASM/blob01 storage, AcDb:Header, AcDb:Classes, AcDb:Handles, AcDb:AcDbObjects, curves, meshes, hatches, B-rep solids/regions/surfaces, blocks, inserts, layers, layouts, viewports, annotations, appearances, media, and proxy records. Code-built synthetic goldens cover inspect and decode without committed binary fixtures, so the dialect row remains detected."
 
 [[support]]
 dialect = "dwg:unknown"
@@ -1905,7 +1947,7 @@ read = "refused"
 write = "none"
 refusal = "no-framing-grammar"
 reason = """
-`dwg:unknown` means no AutoCAD R13-R2018+ DWG header identity matched.
+`dwg:unknown` means no recognized AutoCAD DWG header identity matched.
 Detection returns Confidence::No and the forced codec path returns WrongFormat"""
 
 # --------------------------------------------------------------------------
@@ -2673,8 +2715,8 @@ scored = [
 [[support]]
 dialect = "qif:3.0"
 read = "detected"
-write = "none"
-reason = "Content detection, Header/FileUnits metadata extraction, Product hierarchy and transforms, ASCII SurfaceMesh/FaceMesh tessellations, point clouds, PMI/GD&T and metrology inventories, and explicit pending losses for QIF 3.0. No committed fixtures exist, so the dialect row remains detected."
+write = "emitted"
+reason = "Content detection, Header/FileUnits metadata extraction, Product hierarchy/assembly paths/transforms, ASCII SurfaceMesh/FaceMesh tessellations, point clouds, typed QIF 3.0 inspection exchange arenas (datums, DRFs, features, characteristics, resources, rules, plans, results, statistics, external refs, signature metadata), offline validation diagnostics, and QIF 3.0 XML emission. No committed fixtures exist, so the dialect row remains detected."
 
 [[support]]
 dialect = "qif:2.1"

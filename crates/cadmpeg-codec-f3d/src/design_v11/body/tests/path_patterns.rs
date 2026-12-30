@@ -332,6 +332,47 @@ fn a_path_pattern_from_a_start_point_of_a_curved_path_settles_its_step() {
     }
 }
 
+/// With distance type `1` the first distance of one instance is divided by zero
+/// and has no finite value.
+#[test]
+fn a_path_pattern_of_one_instance_places_none_from_its_start_point() {
+    for (total, first) in [(true, None), (false, Some(0.45))] {
+        let mut document = start_document(Start {
+            first,
+            total: Some(total),
+            follow: Follow::Unread,
+            ..ONE_SIDED
+        });
+        document.parameters[0].value = Some(ParameterValue::Integer(1));
+        let stated = document.stated();
+        assert!(!stated.lost(START_POINT));
+        assert!(!stated.noted(F3dLossCode::FeaturePathPatternStartPlacementAssumed));
+        let FeatureOperation::Pattern(pattern) = &stated.operation else {
+            panic!("expected a pattern")
+        };
+        let PatternLayout::Path { run, .. } = &pattern.layout else {
+            panic!("expected a path layout")
+        };
+        let parameters = match &run.spacing {
+            Spacing::Span {
+                count: Some(Dimension::Parameter(_)),
+                span: Some(Dimension::Parameter(_)),
+            } => total,
+            Spacing::Pitch {
+                count: Some(Dimension::Parameter(_)),
+                pitch: Some(Dimension::Parameter(_)),
+            } => !total,
+            _ => false,
+        };
+        assert!(parameters, "{:?}", run.spacing);
+        assert_eq!(run.sides, Some(RunSides::One));
+        assert_eq!(
+            option_names(&pattern.native_options),
+            ["f3d:path_start", "f3d:path_start_fraction"]
+        );
+    }
+}
+
 fn option_names(options: &NativeOptions) -> Vec<String> {
     options.keys().map(ToString::to_string).collect()
 }

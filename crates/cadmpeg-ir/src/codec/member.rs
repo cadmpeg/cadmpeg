@@ -202,12 +202,7 @@ impl Decoded {
         ir.design.names = std::mem::take(&mut ir.design.names)
             .into_entries()
             .into_iter()
-            .map(|(entity, entry)| {
-                Ok((
-                    rescoped_def(ctx, &entity, "EntityRef", identity)?,
-                    rescoped_def(ctx, &entry, "NameEntry", identity)?,
-                ))
-            })
+            .map(|(entity, entry)| Ok((scope.rewrite(entity)?, scope.rewrite(entry)?)))
             .collect::<Result<std::collections::BTreeMap<_, _>, CodecError>>()?
             .into();
         for namespace in ir.native.0.values_mut() {

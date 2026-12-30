@@ -128,6 +128,18 @@ const NAMED_EDGE: historical::EdgeKey = historical::EdgeKey {
     source: 150,
 };
 
+fn edge_names(
+    records: &[Record],
+    selectors: &[Selector],
+    schema: u32,
+) -> (HashMap<historical::EdgeKey, Option<EdgeName>>, usize, usize) {
+    let by_index = records_by_index(records);
+    let matches = MatchedOwners::of(records, schema, 0, |owner| {
+        by_index.get(&owner).is_some_and(|record| is_edge(record))
+    });
+    names(records, &matches, selectors, schema).expect("valid edge names")
+}
+
 #[test]
 fn a_selector_without_a_match_takes_no_edge_of_another_item_with_its_source_index() {
     let mut records = line_edge_records();
@@ -154,15 +166,28 @@ fn a_selector_without_a_match_takes_no_edge_of_another_item_with_its_source_inde
         ..joined.clone()
     };
     let selectors = [joined, unmatched];
-    let (names, _, _) = names(&records, &selectors, 44);
+    let by_index = records_by_index(&records);
+    let matches = MatchedOwners::of(&records, 44, 0, |owner| {
+        by_index.get(&owner).is_some_and(|record| is_edge(record))
+    });
+    let subtypes = SubtypeTable::from_records(&records);
+    let (names, _, _) = names(&records, &matches, &selectors, 44).expect("valid edge names");
     assert_eq!(names.keys().collect::<Vec<_>>(), [&NAMED_EDGE]);
-    let sampled = geometry::selected(&records, &selectors, &names, 44);
+    let sampled = geometry::selected(
+        &crate::native::test_ctx(),
+        &by_index,
+        &matches,
+        &subtypes,
+        &selectors,
+        &names,
+    )
+    .expect("no resource refusal");
     assert_eq!(sampled.keys().collect::<Vec<_>>(), [&NAMED_EDGE]);
 }
 
 #[test]
 fn matched_source_and_key_select_an_archived_generated_edge() {
-    let (names, _, _) = names(
+    let (names, _, _) = edge_names(
         &records(),
         &[Selector {
             edge: NAMED_EDGE,
@@ -447,7 +472,7 @@ const LEGACY_SELECTOR: Selector = Selector {
 fn legacy_carriers_join_a_selector_to_the_same_name_as_a_schema_44_carrier() {
     for schema in [38, 40, 41, 42] {
         assert!(legacy_schema(schema));
-        let (names, _, _) = names(
+        let (names, _, _) = edge_names(
             &legacy_records(i64::from(schema)),
             &[LEGACY_SELECTOR],
             schema,
@@ -532,12 +557,12 @@ fn legacy_selectors_need_the_matching_key_generator_and_edge_owner() {
             ..LEGACY_SELECTOR
         },
     ] {
-        assert!(names(&records, &[selector], 38).0.is_empty());
+        assert!(edge_names(&records, &[selector], 38).0.is_empty());
     }
     let mut face_owner = legacy_records(38);
     face_owner[0].name = "face".into();
-    assert!(names(&face_owner, &[LEGACY_SELECTOR], 38).0.is_empty());
-    assert!(names(&records, &[LEGACY_SELECTOR], 44).0.is_empty());
+    assert!(edge_names(&face_owner, &[LEGACY_SELECTOR], 38).0.is_empty());
+    assert!(edge_names(&records, &[LEGACY_SELECTOR], 44).0.is_empty());
     let mut conflicting = legacy_records(38);
     conflicting.push(legacy_attribute(
         200,
@@ -546,7 +571,9 @@ fn legacy_selectors_need_the_matching_key_generator_and_edge_owner() {
         38,
         &[1, 115, -1, 8, 0, 2],
     ));
-    assert!(names(&conflicting, &[LEGACY_SELECTOR], 38).0.is_empty());
+    assert!(edge_names(&conflicting, &[LEGACY_SELECTOR], 38)
+        .0
+        .is_empty());
 }
 
 fn selector_bytes_without_qualifier() -> Vec<u8> {

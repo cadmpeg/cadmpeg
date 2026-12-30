@@ -15,7 +15,9 @@
 //! unresolved ring, and an unresolved group keep the frame native.
 
 use super::cap_regions::spatial::profiles_agree;
-use super::{coincident_spatial_profile_geometry, sole_member_curve, sole_named_curve};
+use super::{
+    coincident_spatial_profile_geometry, sole_member_curve_indexed, sole_named_curve_indexed,
+};
 use crate::design::sketch_curves::CurveName;
 use crate::design::sketches::{SpatialSketch, SpatialSketchEntity, SpatialSketchGeometry};
 use cadmpeg_f3d_native::records::sketch_geometry::SketchCurveIdentity;
@@ -144,6 +146,7 @@ pub(super) fn curve_selection_profiles(
     owner: u32,
     selections: &[&DesignProfileCurveSelection],
 ) -> Option<Vec<u32>> {
+    let index = crate::design::sketch_curves::SketchCurveIndex::for_slice(frame.curve_identities);
     let mut resolved = Vec::new();
     for selection in selections {
         if !selection.valid_layout()
@@ -166,7 +169,7 @@ pub(super) fn curve_selection_profiles(
                         entry.primary_id,
                         entry.secondary_id,
                     );
-                    sole_named_curve(name, frame.sketch, frame.curve_identities, frame.entities)
+                    sole_named_curve_indexed(name, frame.sketch, &index, frame.entities)
                 })
                 .collect::<Option<Vec<_>>>()?;
             let index = boundary_profile(frame, &named)?;
@@ -211,14 +214,15 @@ fn ring_profile(
     owner: u32,
     ring: &DesignSketchProfileRegion,
 ) -> Option<u32> {
+    let index = crate::design::sketch_curves::SketchCurveIndex::for_slice(frame.curve_identities);
     let mut named: Vec<&SpatialSketchEntity> = Vec::new();
     for member in &ring.members {
-        named.push(sole_member_curve(
+        named.push(sole_member_curve_indexed(
             frame.stream,
             owner,
             member,
             frame.sketch,
-            frame.curve_identities,
+            &index,
             frame.entities,
         )?);
     }

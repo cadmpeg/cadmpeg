@@ -1037,6 +1037,76 @@ fn a_tilted_patch_clears_a_point_whose_nearest_parameters_run_out_of_work() {
 }
 
 #[test]
+fn a_point_in_the_middle_of_a_max_width_surface_has_parameters() {
+    let half = f64::MAX / 2.0;
+    let axis = NurbsSurfaceAxis::new(1, vec![0.0, 0.0, 1.0, 1.0], false);
+    let surface = NurbsSurface::from_lanes(
+        axis.clone(),
+        axis,
+        NurbsSurfaceLanes::new(
+            vec![
+                vec![
+                    Point3::new(-half, -half, 0.0),
+                    Point3::new(-half, half, 0.0),
+                ],
+                vec![Point3::new(half, -half, 0.0), Point3::new(half, half, 0.0)],
+            ],
+            None,
+        ),
+        false,
+    )
+    .expect("max-width surface");
+    let ctx = cadmpeg_core::decode::test_support::service_decode_context();
+    let nearest = crate::eval::nurbs_surface_closest_parameter_with_budget(
+        &ctx,
+        &surface,
+        Point3::new(0.0, 0.0, 0.0),
+        None,
+        &WorkBudget::new(100_000),
+    )
+    .expect("no resource limit")
+    .expect("closest parameter exists for max-width surface");
+    assert!((nearest.u - 0.5).abs() < 1.0e-9, "u={}", nearest.u);
+    assert!((nearest.v - 0.5).abs() < 1.0e-9, "v={}", nearest.v);
+}
+
+#[test]
+fn a_max_width_plane_finds_a_third_point_with_and_without_a_seed() {
+    let max = f64::MAX;
+    let axis = NurbsSurfaceAxis::new(1, vec![0.0, 0.0, 1.0, 1.0], false);
+    let surface = NurbsSurface::from_lanes(
+        axis.clone(),
+        axis,
+        NurbsSurfaceLanes::new(
+            vec![
+                vec![Point3::new(-max, -max, 0.0), Point3::new(-max, max, 0.0)],
+                vec![Point3::new(max, -max, 0.0), Point3::new(max, max, 0.0)],
+            ],
+            None,
+        ),
+        false,
+    )
+    .expect("full-range max-width plane");
+    let ctx = cadmpeg_core::decode::test_support::service_decode_context();
+    let target = Point3::new(-max / 3.0, -max / 3.0, 0.0);
+    for seed in [None, Some(Point2::new(0.5, 0.5))] {
+        let (uv, _) = crate::eval::near_point::nurbs_surface_parameter_and_point_near_point(
+            crate::eval::admission::EvaluationAdmission::Decode(&ctx),
+            &surface,
+            target,
+            seed,
+            None,
+        )
+        .expect("no resource limit")
+        .expect("max-width plane finds a third point");
+        assert!(
+            (uv.u - 1.0 / 3.0).abs() < 1.0e-9 && (uv.v - 1.0 / 3.0).abs() < 1.0e-9,
+            "seed={seed:?} uv={uv:?}"
+        );
+    }
+}
+
+#[test]
 fn a_restart_that_runs_out_of_work_keeps_the_initial_foot() {
     let u_count = 33usize;
     let mut u_knots = vec![0.0; 4];

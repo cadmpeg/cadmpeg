@@ -1,7 +1,6 @@
 // SPDX-License-Identifier: Apache-2.0
 //! Count-selected physical LIMIT storage (PS-17).
 
-use cadmpeg_core::decode::View;
 use cadmpeg_ir::scalar::FiniteReal;
 use cadmpeg_ir::scalar::FiniteVector;
 use serde::{Deserialize, Serialize};
@@ -42,8 +41,7 @@ pub(crate) struct LimitTangent(FiniteVector<3>);
 impl TryFrom<FiniteVector<3>> for LimitTangent {
     type Error = &'static str;
     fn try_from(value: FiniteVector<3>) -> Result<Self, Self::Error> {
-        let [x, y, z] = value.get();
-        ((x.hypot(y).hypot(z) - 1.0).abs() < super::EPS_INTERSECTION_CHART_POINTS_E9)
+        super::is_unit_tangent(value.get())
             .then_some(Self(value))
             .ok_or("LIMIT tangent must have unit length")
     }
@@ -71,24 +69,11 @@ pub struct Hvec {
 
 impl Hvec {
     fn read(stream: &[u8], at: usize) -> Option<Self> {
-        let point = super::point_m(stream, at)?;
-        let mut view =
-            View::over_retained(stream).child(at.checked_add(24)?, at.checked_add(88)?)?;
-        let u = [
-            FiniteReal::new(view.f64_be()?)?,
-            FiniteReal::new(view.f64_be()?)?,
-        ];
-        let v = [
-            FiniteReal::new(view.f64_be()?)?,
-            FiniteReal::new(view.f64_be()?)?,
-        ];
-        let tangent = LimitTangent::try_from(FiniteVector::new([
-            view.f64_be()?,
-            view.f64_be()?,
-            view.f64_be()?,
-        ])?)
-        .ok()?;
-        let parameter = FiniteReal::new(view.f64_be()?)?;
+        let (point, [u0, u1, v0, v1], tangent, parameter) = super::read_ext11_row(stream, at)?;
+        let u = [FiniteReal::new(u0)?, FiniteReal::new(u1)?];
+        let v = [FiniteReal::new(v0)?, FiniteReal::new(v1)?];
+        let tangent = LimitTangent::try_from(FiniteVector::new(tangent)?).ok()?;
+        let parameter = FiniteReal::new(parameter)?;
         Some(Self {
             point,
             u,
@@ -141,10 +126,7 @@ impl LimitState {
         layout: ChartPointLayout,
     ) -> Option<(Self, usize)> {
         let count = form.count();
-        let width = match layout {
-            ChartPointLayout::Xyz3 => 24,
-            ChartPointLayout::Ext11 => 88,
-        };
+        let width = layout.row_width();
         let end = at.checked_add(width * usize::try_from(count).ok()?)?;
         stream.get(at..end)?;
         let state = match layout {

@@ -59,13 +59,30 @@ pub(super) fn apply(
             let Ok(proven) = rails.prove_chain(&blends, &chain, LINEAR_RESOLUTION_MM)? else {
                 continue;
             };
-            if !has_radii(stations, proven.ends, parameters) {
+            let Some(reversed) = has_radii(stations, proven.ends, parameters) else {
+                continue;
+            };
+            if reversed && stations.chain_start.is_some() {
                 continue;
             }
             let path = format!("definition.operation.value.sets.{index}.section.size.value.law");
             if let Ok(field) = FieldName::try_from(path) {
                 stations.law = Some(proven.law);
                 stated.push((feature.id.clone(), field));
+                if reversed {
+                    let first = stations.points[0].value.take();
+                    let last = stations.points[1].value.take();
+                    stations.points[0].value = last;
+                    stations.points[1].value = first;
+                    for point in 0..=1 {
+                        let path = format!(
+                            "definition.operation.value.sets.{index}.section.size.value.points.{point}.value"
+                        );
+                        if let Ok(field) = FieldName::try_from(path) {
+                            stated.push((feature.id.clone(), field));
+                        }
+                    }
+                }
             }
         }
     }
@@ -93,20 +110,26 @@ fn has_radii(
     stations: &Stations<NonNegativeLength>,
     shown: Option<[f64; 2]>,
     parameters: &[DesignParameter],
-) -> bool {
+) -> Option<bool> {
     let stored = |station: &ValueStation<NonNegativeLength>| match station.value.as_ref()? {
         Dimension::Literal(radius) => Some(radius.get()),
         Dimension::Parameter(parameter) => length_of(parameters, parameter),
         Dimension::Negated(_) => None,
     };
     let [first, last] = stations.points.as_slice() else {
-        return false;
+        return None;
     };
     let (Some(first), Some(last), Some([start, end])) = (stored(first), stored(last), shown) else {
-        return true;
+        return Some(false);
     };
     let same = |one: f64, other: f64| (one - other).abs() <= LINEAR_RESOLUTION_MM;
-    crate::sole::same_ends([first, last], [start, end], same)
+    if same(first, start) && same(last, end) {
+        Some(false)
+    } else if same(first, end) && same(last, start) {
+        Some(true)
+    } else {
+        None
+    }
 }
 
 fn chain(edges: &OrderedSelection) -> Option<Vec<BlendEdge>> {

@@ -276,3 +276,46 @@ fn implicit_interior_knots_follow_the_degree_in_both_widths() {
         );
     }
 }
+
+#[test]
+fn degree_four_compact_spline_with_implied_multiplicities_reads() {
+    // Compact ints use 4*n+1 encoding: degree 4 -> 0x11, 3 knots -> 0x0d, 0 -> 0x01.
+    let mut payload = vec![0x11, 0x0d, 0x0c];
+    for knot in [0.0_f64, 1.0, 2.0] {
+        payload.extend(knot.to_le_bytes());
+    }
+    payload.push(0x01);
+    // degree 4, 3 knots (1 interior with implied multiplicity 2, ends 5+5): 12 - 5 = 7 poles
+    for i in 0..7 {
+        for c in [f64::from(i), 0.0_f64, 0.0] {
+            payload.extend(c.to_le_bytes());
+        }
+    }
+    payload.extend([0x05, 0x09]);
+    for scalar in [0.0_f64, 2.0, 1.0, 0.0] {
+        payload.extend(scalar.to_le_bytes());
+    }
+    payload.extend([0x00, 0x07]);
+    assert!(
+        space_spline(&payload).is_some(),
+        "inferred degree-4 class-16 spline must decode"
+    );
+}
+
+#[test]
+fn unreferenced_refused_b2_class_16_is_reported() {
+    let payload = polyline(&[0x04], &[0x05, 0x09, 0x05, 0x09], [1, 3], [0.0, 3.0]);
+    let length = u8::try_from(payload.len()).expect("short payload");
+    let frame = [&[0xb2, 0x03, 0x16, length, 0x05][..], &payload].concat();
+    let records = consolidated_records(&frame);
+    let mut refusal = LaneRefusals::new();
+    super::report_unreferenced_refusals(&frame, &[], &records, ConsolidatedFamily::B, &mut refusal);
+    let given_up =
+        crate::test_support::with_service_context(|ctx| refusal.take_given_up(ctx, None))
+            .expect("take given up");
+    assert_eq!(
+        given_up.len(),
+        1,
+        "refused class-16 record must be reported"
+    );
+}

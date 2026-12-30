@@ -2338,11 +2338,18 @@ fn attach_feature_operations(
                         neutral: d.neutral.clone(),
                     })
                     .unwrap_or_default();
+                let pattern_record = pattern_records.remove(label.id.as_str());
+                let (pattern_record, mirror_repeats) = if label.value == "Mirror Feature" {
+                    (None, pattern_record)
+                } else {
+                    (pattern_record, None)
+                };
                 let resolved_mirror = MirrorFeatureRecord {
                     plane: model_projection
                         .mirrors
                         .get(&label.source_offset)
                         .map(|m| m.plane.clone()),
+                    repeats: mirror_repeats,
                 };
                 let resolved_cylinder = model_projection
                     .cylinders
@@ -2402,7 +2409,7 @@ fn attach_feature_operations(
                         mirror: resolved_mirror,
                         cylinder: resolved_cylinder,
                         pattern: model_projection.patterns.get(&label.source_offset).cloned(),
-                        pattern_record: pattern_records.remove(label.id.as_str()),
+                        pattern_record,
                         thicken: model_projection.thickens.get(&label.source_offset).cloned(),
                     },
                 )

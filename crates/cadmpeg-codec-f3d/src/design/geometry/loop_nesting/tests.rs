@@ -264,3 +264,59 @@ fn unrelated_text_and_exterior_touching_curve_do_not_block_division() {
         LoopDivision::Divided(vec![loops(0, &[1]), loops(1, &[])])
     );
 }
+
+/// The ends of a line.
+type Ends = ((f64, f64), (f64, f64));
+
+fn with_lines(entities: &[SketchEntity], sketch: &Sketch, lines: &[Ends]) -> Vec<SketchEntity> {
+    let drawn = lines.iter().enumerate().map(|(ordinal, (start, end))| {
+        SketchEntity::new(
+            SketchEntityId::mint(format!("synthetic:test:id#free-{ordinal}")).unwrap(),
+            sketch.id.clone(),
+            SketchGeometry::line(Point2::new(start.0, start.1), Point2::new(end.0, end.1)).unwrap(),
+        )
+    });
+    entities.iter().cloned().chain(drawn).collect()
+}
+
+#[test]
+fn free_lines_that_meet_no_curve_do_not_block_division() {
+    let (sketch, entities) = circles(&[(0.0, 4.0), (0.0, 1.0)]);
+    let entities = with_lines(
+        &entities,
+        &sketch,
+        &[((-1.0, 2.0), (1.0, 2.0)), ((-1.0, 3.0), (1.0, 3.0))],
+    );
+    assert_eq!(
+        divide(&sketch, &entities, &[loops(0, &[])]),
+        LoopDivision::Divided(vec![loops(0, &[1]), loops(1, &[])])
+    );
+}
+
+#[test]
+fn free_lines_that_meet_another_curve_block_division() {
+    let (sketch, entities) = circles(&[(0.0, 4.0), (0.0, 1.0)]);
+    for lines in [
+        vec![((-1.0, 2.0), (1.0, 2.0)), ((0.0, 1.5), (0.0, 3.0))],
+        vec![((-1.0, 2.0), (1.0, 2.0)), ((1.0, 2.0), (1.0, 3.0))],
+        vec![((0.0, 1.0), (0.0, 3.0))],
+        vec![((-2.0, 0.5), (2.0, 0.5))],
+    ] {
+        let entities = with_lines(&entities, &sketch, &lines);
+        assert_eq!(
+            divide(&sketch, &entities, &[loops(0, &[])]),
+            LoopDivision::Refused,
+            "{lines:?}"
+        );
+    }
+}
+
+#[test]
+fn an_unlooped_circle_inside_the_outer_loop_blocks_division() {
+    let (mut sketch, entities) = circles(&[(0.0, 4.0), (0.0, 1.0), (2.5, 0.5)]);
+    sketch.profiles.truncate(2);
+    assert_eq!(
+        divide(&sketch, &entities, &[loops(0, &[])]),
+        LoopDivision::Refused
+    );
+}

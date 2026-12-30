@@ -21,6 +21,8 @@ use cadmpeg_ir::design::selection::{BoundaryUse, PickTarget, Picked, SketchRegio
 
 use super::sketch::selection;
 
+pub(super) mod contours;
+
 #[cfg(test)]
 mod tests;
 
@@ -137,16 +139,30 @@ pub(crate) fn arrange(
     curves: &Curves<'_>,
     first: impl Fn(&SketchEntityId) -> bool,
 ) -> Result<Arrangement, Unchecked> {
+    let round = |curve: &PlanarCurve| {
+        matches!(
+            curve,
+            PlanarCurve::Line { .. } | PlanarCurve::Circle { .. } | PlanarCurve::Arc { .. }
+        )
+    };
+    if !curves.values().all(|curve| round(curve)) {
+        return Err(Unchecked::CurveKind);
+    }
+    arrange_all(sketch, curves, first)
+}
+
+/// The arrangement of `curves`, of which some can be ellipses and splines.
+fn arrange_all(
+    sketch: &SketchId,
+    curves: &Curves<'_>,
+    first: impl Fn(&SketchEntityId) -> bool,
+) -> Result<Arrangement, Unchecked> {
     let mut drawn = Vec::with_capacity(curves.len());
     for (&id, &curve) in curves {
-        match curve {
-            PlanarCurve::Line { .. } | PlanarCurve::Circle { .. } => {}
-            PlanarCurve::Arc { start, end, .. } => {
-                if (end.get() - start.get()).rem_euclid(TAU) == 0.0 {
-                    return Err(Unchecked::Unplaced);
-                }
+        if let PlanarCurve::Arc { start, end, .. } = curve {
+            if (end.get() - start.get()).rem_euclid(TAU) == 0.0 {
+                return Err(Unchecked::Unplaced);
             }
-            _ => return Err(Unchecked::CurveKind),
         }
         drawn.push(Drawn { id, sketch, curve });
     }
@@ -361,6 +377,22 @@ pub(super) fn stored_regions(
     Some(regions.collect())
 }
 
+fn face_region(face: &Face) -> SketchRegion {
+    let uses = |ring: &Vec<FaceUse>| {
+        let uses = ring.iter().map(|usage| BoundaryUse {
+            fragment: usage.fragment,
+            reversed: Some(usage.reversed),
+            ..BoundaryUse::new(usage.entity.clone())
+        });
+        uses.collect::<Vec<_>>()
+    };
+    SketchRegion {
+        outer: uses(&face.outer),
+        holes: face.holes.iter().map(uses).collect(),
+        ..SketchRegion::new()
+    }
+}
+
 pub(super) fn bounded_regions(
     sketch: &SketchId,
     loops: &[Vec<SketchEntityId>],
@@ -380,27 +412,10 @@ pub(super) fn bounded_regions(
     if bounded.is_empty() {
         return None;
     }
-    let uses = |ring: &Vec<FaceUse>| {
-        ring.iter()
-            .map(|usage| BoundaryUse {
-                fragment: usage.fragment,
-                reversed: Some(usage.reversed),
-                ..BoundaryUse::new(usage.entity.clone())
-            })
-            .collect::<Vec<_>>()
-    };
-    let regions = bounded
-        .into_iter()
-        .map(|face| {
-            let face = faces.get(face)?;
-            Some(SketchRegion {
-                outer: uses(&face.outer),
-                holes: face.holes.iter().map(uses).collect(),
-                ..SketchRegion::new()
-            })
-        })
-        .collect::<Option<Vec<_>>>()?;
-    Some(regions)
+    let regions = bounded.into_iter();
+    regions
+        .map(|face| faces.get(face).map(face_region))
+        .collect()
 }
 
 pub(super) fn needed<'a>(

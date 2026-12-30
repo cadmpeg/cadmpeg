@@ -6,6 +6,7 @@
 //! parameterization in the carrier's own frame. [`SupportChart`] adds the
 //! frame the decoder gives the neutral surface and converts a decoded pcurve to
 //! the neutral chart of [`cadmpeg_ir::geometry::SurfaceGeometry`].
+#![cfg_attr(not(test), deny(clippy::arithmetic_side_effects))]
 
 use crate::analytic::cone_axis_reversed;
 use crate::nurbs::toks::Cur;
@@ -155,7 +156,12 @@ impl FrameMap {
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub(crate) enum SupportChart {
     Canonical,
-    Native { chart: NativeChart, map: FrameMap },
+    /// Transpose native `(u, v)` pcurve coordinates into neutral `(v, u)` order.
+    Swapped,
+    Native {
+        chart: NativeChart,
+        map: FrameMap,
+    },
 }
 
 impl SupportChart {
@@ -223,6 +229,7 @@ impl SupportChart {
     fn neutral_point(self, native: Point2) -> Point2 {
         match self {
             Self::Canonical => native,
+            Self::Swapped => Point2::new(native.v, native.u),
             Self::Native { chart, map } => map.apply(chart.frame_point(native)),
         }
     }
@@ -259,7 +266,7 @@ impl SupportChart {
     }
 
     pub(crate) fn normalize(self, pcurve: &mut PcurveNurbs) -> Option<()> {
-        if let Self::Native { .. } = self {
+        if matches!(self, Self::Swapped | Self::Native { .. }) {
             pcurve
                 .try_map_control_points(|_, point| {
                     cadmpeg_ir::scalar::FinitePoint2::new(self.neutral_point(point.get())).ok_or(())

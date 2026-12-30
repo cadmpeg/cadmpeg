@@ -564,9 +564,8 @@ impl<'a> Graph<'a, '_> {
             return Some(());
         };
         let (entity, _) = self.record(id)?;
-        let (_, keys) = entity.definition_class_and_keys()?;
-        let matches = keys.iter().filter(|key| **key == Some(expected));
-        (matches.count() == 1).then_some(())
+        let (_, key) = entity.definition_class_and_key()?;
+        (key == expected).then_some(())
     }
 
     fn members_key(&self, groups: &[Group<'_>], expected: Option<u32>) -> bool {

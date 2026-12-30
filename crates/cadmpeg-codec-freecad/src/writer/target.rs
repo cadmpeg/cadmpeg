@@ -462,7 +462,7 @@ pub(super) fn retained_baseline<'a>(
     };
     let mut omitted = Omissions::default();
     let (records, unreadable) = read_entries(ctx, namespace)?;
-    let omitted_members = entry_names(ctx, namespace, &unreadable);
+    let omitted_members = entry_names(ctx, namespace, &unreadable)?;
     for id in unreadable {
         omitted.push(super::UNREADABLE_ENTRY, id);
     }
@@ -565,22 +565,7 @@ fn read_entries(
             Vec::new(),
         ));
     }
-    let ids = namespace
-        .arenas()
-        .get("entries")
-        .into_iter()
-        .flatten()
-        .map(cadmpeg_ir::native::NativeRecord::id);
-    let mut read = Vec::new();
-    for (id, record) in ids.zip(namespace.arena_iter_as_for_decode::<StoredEntry>(ctx, "entries")) {
-        match record {
-            Ok(record) => read.push((id, Some(record))),
-            Err(error) => {
-                super::recover(error.into())?;
-                read.push((id, None));
-            }
-        }
-    }
+    let read = super::read_arena_each::<StoredEntry>(ctx, namespace, "entries")?;
     let checked = Schedule::default().map(read.len(), |at| {
         read[at].1.as_ref().and_then(StoredEntry::check)
     });
@@ -599,22 +584,20 @@ fn entry_names(
     ctx: &DecodeContext<'_>,
     namespace: &cadmpeg_ir::native::NativeNamespace,
     ids: &[String],
-) -> HashSet<String> {
+) -> Result<HashSet<String>, CodecError> {
     #[derive(serde::Deserialize)]
     struct Named {
         name: String,
     }
+    if ids.is_empty() {
+        return Ok(HashSet::new());
+    }
     let ids = ids.iter().map(String::as_str).collect::<HashSet<_>>();
-    namespace
-        .arenas()
-        .get("entries")
+    Ok(super::read_arena_each::<Named>(ctx, namespace, "entries")?
         .into_iter()
-        .flatten()
-        .map(cadmpeg_ir::native::NativeRecord::id)
-        .zip(namespace.arena_iter_as_for_decode::<Named>(ctx, "entries"))
         .filter(|(id, _)| ids.contains(id))
-        .filter_map(|(_, named)| named.ok().map(|named| named.name))
-        .collect()
+        .filter_map(|(_, named)| named.map(|named| named.name))
+        .collect())
 }
 
 fn read_declaration(

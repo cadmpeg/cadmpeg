@@ -56,7 +56,7 @@ fn a_mirrored_placement_turns_the_corners_with_the_normal() {
         if turns {
             corners.swap(1, 2);
         }
-        let [a, b, c] = corners.map(|corner| Vector3::from(placement.apply(corner)));
+        let [a, b, c] = corners.map(|corner| Vector3::from(placement.apply(corner).unwrap()));
         let normal = Vector3::from(placement.orient([0.0, 0.0, 1.0]).unwrap());
         assert!((b - a).cross(c - a).dot(normal) > 0.0);
     }
@@ -78,4 +78,28 @@ fn non_uniform_scale_transforms_normals_by_normalized_cofactors() {
     }
     assert_eq!(placement.orient([0.0; 3]), Some([0.0; 3]));
     assert!(Placement::new([0.0, 0.0, 0.0, 0.0, 1.0, 0.0, 0.0, 0.0, 1.0], [0.0; 3], 1.0).is_err());
+}
+
+#[test]
+fn mesh_and_assembly_share_transform_fact_with_their_translation_rules() {
+    let rotation = [1.0, 0.0, 0.0, 0.0, 1.0, 0.0, 0.0, 0.0, 1.0];
+    let translation = [1.0, 2.0, 3.0];
+    let scale = 2.0;
+    let mesh = Placement::new(rotation, translation, scale).unwrap();
+    // parasolid.md §6.6: mesh places as scale * (R * p + t).
+    assert_eq!(mesh.apply([1.0, 0.0, 0.0]), Some([4.0, 4.0, 6.0]));
+    let fact = crate::xt::transfer::assembly::TransformFact {
+        rotation,
+        translation,
+        scale,
+        perspective: None,
+    };
+    // parasolid.md §5.4: assembly INSTANCE places as scale * R * p + t (mm).
+    let placed = fact
+        .placement()
+        .unwrap()
+        .apply_point(cadmpeg_ir::math::Point3::new(1.0, 0.0, 0.0))
+        .unwrap()
+        .get();
+    assert_eq!([placed.x, placed.y, placed.z], [1002.0, 2000.0, 3000.0]);
 }

@@ -215,13 +215,11 @@ pub(super) fn readings<'a>(index: &DesignIndex<'a>, member: MemberKey<'a>) -> Ve
 }
 
 fn effect<'a>(index: &DesignIndex<'_>, operation: &'a FeatureOperation) -> Effect<'a> {
+    if operation.cannot_change_state() {
+        return Effect::Keeps;
+    }
     match operation {
-        FeatureOperation::Sketch(_)
-        | FeatureOperation::SpatialSketch(_)
-        | FeatureOperation::Spreadsheet(_)
-        | FeatureOperation::Datum(_)
-        | FeatureOperation::Curve(_)
-        | FeatureOperation::ReverseBodies(_) => Effect::Keeps,
+        FeatureOperation::Curve(_) | FeatureOperation::ReverseBodies(_) => Effect::Keeps,
         FeatureOperation::DeleteBodies(delete) => Effect::Deletes(delete),
         FeatureOperation::Extrude(_)
         | FeatureOperation::Revolve(_)
@@ -236,7 +234,6 @@ fn effect<'a>(index: &DesignIndex<'_>, operation: &'a FeatureOperation) -> Effec
         | FeatureOperation::Thread(_)
         | FeatureOperation::Emboss(_)
         | FeatureOperation::Dome(_)
-        | FeatureOperation::Decal(_)
         | FeatureOperation::Pattern(_)
         | FeatureOperation::Combine(_)
         | FeatureOperation::Split(_)

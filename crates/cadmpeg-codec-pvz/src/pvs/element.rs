@@ -1,6 +1,8 @@
 // SPDX-License-Identifier: Apache-2.0
 //! The element grammar of every expanded PVS stream (§3.4).
 
+#![cfg_attr(not(test), deny(clippy::arithmetic_side_effects))]
+
 use cadmpeg_core::decode::{DecodeContext, View};
 use cadmpeg_core::CodecError;
 

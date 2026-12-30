@@ -80,6 +80,7 @@ use crate::records::{FeatureHistory, FeatureInputLane};
 use crate::resolved_features::assembly::configuration_lane_assignments;
 use crate::resolved_features::assembly::ConfigurationMaps;
 use crate::resolved_features::datums::Datums;
+use crate::resolved_features::profiles::ExactProfiles;
 use crate::resolved_features::stream_votes::StreamVotes;
 use crate::resolved_features::walked_patterns::WalkedPatterns;
 use crate::rollback::{Reading, StoredMarks, Unread};
@@ -90,7 +91,7 @@ pub(crate) use configurations::values::state_samples;
 pub(crate) use equations::{managers as equation_managers, Managers as EquationManagers};
 pub(crate) use names::{faces_of, Persistent};
 pub(crate) use parameters::{displayed_length, DisplayedLength};
-pub(crate) use units::{length_places, length_unit};
+pub(crate) use units::{length_places, length_settings, length_unit};
 
 #[derive(Clone, Copy)]
 pub(crate) struct Witnessed<'a> {
@@ -142,7 +143,7 @@ pub(crate) struct Projection {
     /// geometry (§5.5).
     pub(crate) retired: BTreeMap<String, ConfigurationId>,
     pub(crate) annotations: Annotations,
-    pub(crate) left_out_relations: Vec<cadmpeg_ir::design::ids::SketchConstraintId>,
+    pub(crate) left_out_relations: Vec<String>,
 }
 
 fn sketch_helper_left_out_note(left: &sketch::LeftOut) -> Option<LossNote> {
@@ -673,7 +674,7 @@ pub(crate) fn project(
     let names = typed.names;
     let fixed = |feature: &Feature| {
         let record = operands.record(feature)?;
-        operands.flat_face(record).cloned()
+        operands.named(record, ExactProfiles::flat_face).cloned()
     };
     losses.extend(sheet_metal::fix_faces(&mut timeline, fixed, &names));
     let mut inferred = typed.inferred;
@@ -740,7 +741,11 @@ pub(crate) fn project(
             stated: read,
         },
     );
-    losses.extend(edge_flange::note(&flanges.unprojected));
+    losses.extend(sheet_metal::note(
+        SldprtLossCode::DesignSheetFlangeUnread,
+        "edge flanges stay native",
+        &flanges.unprojected,
+    ));
     losses.extend(edge_flange::child_list_note(
         &edge_flanges,
         &timeline.features,
@@ -1091,6 +1096,7 @@ pub(crate) fn project(
         &sketches.entities,
         &mut inferred,
     ));
+    losses.extend(typed::unmatched_contours(&typed.unmatched_contours));
     losses.extend(typed::extrude_profiles_differ(
         &typed.extrude_profiles_differ,
         &timeline.features,
@@ -1226,7 +1232,7 @@ pub(crate) fn project(
         .filter(|entity| sketches.helpers.selector_zero.contains(&entity.id))
         .map(|entity| (entity.id.clone(), entity.sketch.clone()))
         .collect::<HashMap<SketchEntityId, SketchId>>();
-    let left_out = sketch::leave_out(&mut design, &sketches.helpers);
+    let left_out = sketch::leave_out(ctx, &mut design, &sketches.helpers);
     let lost_sketches = left_out
         .records
         .iter()
@@ -1320,6 +1326,7 @@ pub(crate) fn project(
     for (feature, path) in &inferred {
         annotations.field_exactness(feature, *path, Exactness::Inferred)?;
     }
+    let spatial_not_applied = sketches.spatial_not_applied.into_iter();
     Ok(Projection {
         added,
         design,
@@ -1331,6 +1338,8 @@ pub(crate) fn project(
             .into_iter()
             .chain(sketches.not_applied)
             .chain(sketches.stated_rows)
+            .map(|relation| relation.to_string())
+            .chain(spatial_not_applied.map(|relation| relation.to_string()))
             .collect(),
         annotations: annotations.build(),
     })
@@ -1383,7 +1392,7 @@ pub(crate) fn state_current_model(
     has_sketch: bool,
     mut bodies: Vec<BodyId>,
 ) -> Result<CurrentModel, CodecError> {
-    let length = length_unit(scan);
+    let (length, places) = length_settings(scan);
     let histories = &native.feature_histories;
     let listed = tree::has_members(histories);
     let mut timeline = tree::Timeline::default();
@@ -1439,7 +1448,7 @@ pub(crate) fn state_current_model(
                     &ConfigurationMaps::new(),
                 ),
                 length,
-                length_places(scan),
+                places,
                 std::collections::HashMap::new(),
             );
             let (globals, notes, bare) = entries.parameters(&definition, &readings);

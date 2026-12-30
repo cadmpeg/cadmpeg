@@ -260,17 +260,26 @@ pub(super) fn revolve_operation(
         feature_id,
         full_turn,
     )?;
-    let angle = full_turn.or_else(|| {
-        if axis.is_some() {
-            return None;
-        }
-        crate::feature::rows::partial_revolution_degrees(
-            &scan.features.rows,
-            &scan.features.dimensions,
-            feature_id,
-        )
-        .and_then(|degrees| PositiveAngle::new(degrees.to_radians()))
-    });
+    let angle = full_turn
+        .map(crate::decode::operation::RevolveAngle::OneSided)
+        .or_else(|| {
+            let partial = crate::feature::rows::partial_revolution_angle(
+                &scan.features.rows,
+                &scan.features.dimensions,
+                feature_id,
+            )?;
+            match partial {
+                crate::feature::rows::RevolutionAngle::Symmetric(degrees) => {
+                    PositiveAngle::new(degrees.to_radians())
+                        .map(crate::decode::operation::RevolveAngle::Symmetric)
+                }
+                crate::feature::rows::RevolutionAngle::OneSided(degrees) if axis.is_none() => {
+                    PositiveAngle::new(degrees.to_radians())
+                        .map(crate::decode::operation::RevolveAngle::OneSided)
+                }
+                crate::feature::rows::RevolutionAngle::OneSided(_) => None,
+            }
+        });
     Ok(Operation::Revolve(Revolve {
         profile: unique_feature_profile_ref(scan, source_carriers, feature_id),
         axis,
