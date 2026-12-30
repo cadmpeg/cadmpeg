@@ -852,12 +852,13 @@ fn build_plan(
                         parameter_range: None,
                         cache_fit_tolerance: None,
                     });
-                    merge_curve_plan(
+                    admitted!(merge_curve_plan(
+                        ctx,
                         &mut edge_curve_plan,
                         &mut conflicting_edge_curves,
                         edge_id,
                         plan,
-                    );
+                    ));
                     if conflicting_edge_curves.contains(&edge_id) {
                         edge_helix_plan.remove(&edge_id);
                     }
@@ -894,7 +895,8 @@ fn build_plan(
                         edge_ids.insert(edge_id);
                         continue;
                     }
-                    merge_curve_plan(
+                    admitted!(merge_curve_plan(
+                        ctx,
                         &mut edge_curve_plan,
                         &mut conflicting_edge_curves,
                         edge_id,
@@ -905,7 +907,7 @@ fn build_plan(
                             parameter_range: Some(helix.parameter_range),
                             cache_fit_tolerance: Some(helix.fit_tolerance),
                         },
-                    );
+                    ));
                     if conflicting_edge_curves.contains(&edge_id) {
                         edge_helix_plan.remove(&edge_id);
                     } else {

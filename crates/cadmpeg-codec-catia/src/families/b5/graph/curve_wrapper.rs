@@ -88,11 +88,12 @@ impl SecondParameter {
             scale: NonZeroReal::new(scale)?,
             offset: FiniteReal::new(offset)?,
         };
+        const WRAPPER_MAP_REL_TOL: f64 = 1.0e-9;
         let tolerance = tolerance.abs();
         let agrees = |mapped: f64, end: f64| {
             mapped.is_finite()
                 && (mapped - end).abs()
-                    <= tolerance.max(1.0e-9 * (1.0 + mapped.abs().max(end.abs())))
+                    <= tolerance.max(WRAPPER_MAP_REL_TOL * (1.0 + mapped.abs().max(end.abs())))
         };
         (lower < upper
             && second_lower < second_upper
