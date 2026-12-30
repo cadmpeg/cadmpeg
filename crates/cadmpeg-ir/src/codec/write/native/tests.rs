@@ -2,42 +2,31 @@
 
 use super::{NativeDisposition, NativeDispositions};
 use crate::codec::write::target::{DialectFree, TargetRequest};
+use crate::codec::write::tests::synthesized_backend;
 use crate::codec::write::{
     ArenaCoverage, EditSupport, EncodeInput, Encoder, EncoderBackend, ExportBody,
 };
 use crate::ids::FormatId;
 use crate::report::loss::LossNote;
 use crate::CadIr;
-use cadmpeg_core::decode::{DecodeDemand, DecodeDepth};
+use cadmpeg_core::decode::{DecodeContext, DecodeDemand, DecodeDepth};
 use cadmpeg_core::text::NonBlankString;
 use cadmpeg_core::CodecError;
 
-struct NativeEncoder(NativeDispositions);
-
-impl EncoderBackend for NativeEncoder {
-    const FORMAT: FormatId = crate::format_id!("test");
-    const NAME: &'static str = "test";
-    const DEMAND: DecodeDemand = DecodeDemand::at(DecodeDepth::Design);
-    const REUSES_SOURCE: bool = false;
-    const EDIT_SUPPORT: EditSupport = EditSupport::EvaluatedOnly;
-    type Target = DialectFree;
-    const TARGET: DialectFree = DialectFree;
-
-    fn plan_resolved(
-        &self,
-        _: &cadmpeg_core::decode::DecodeContext<'_>,
-        _token: crate::native::NativeToken,
-        input: EncodeInput<'_>,
-        (): (),
-    ) -> Result<ExportBody, CodecError> {
-        Ok(ExportBody::synthesized(
-            Vec::new(),
-            input.ir,
-            ArenaCoverage::Complete,
-            self.0.clone(),
-        ))
-    }
-}
+synthesized_backend!(
+    NativeEncoder(NativeDispositions);
+    format = "test",
+    name = "test",
+    demand = DecodeDemand::at(DecodeDepth::Design),
+    edit = EditSupport::EvaluatedOnly,
+    per_file = false,
+    body = |self, input| Ok(ExportBody::synthesized(
+        Vec::new(),
+        input.ir,
+        ArenaCoverage::Complete,
+        self.0.clone(),
+    ))
+);
 
 fn document() -> CadIr {
     let record = |id: &str| {
