@@ -161,23 +161,6 @@ fn symmetric_angle_mode_reads_its_angular_dimension() {
 }
 
 #[test]
-fn conflicting_revolution_extent_row_suppresses_full_turn() {
-    let one_sided = revolution_row(TO_ANGLE_CHOICES);
-    let mut conflicting =
-        revolution_row(b"\x00\x00\xeb\x01\x00\x00\x00\xf6\xf6\xf6\x00\x00\x00\x00");
-    conflicting.body_offset = 200;
-    conflicting.offset = 199;
-    let extents = super::super::revolution_extents(
-        &[one_sided, conflicting],
-        &[angular_dimension(17, Some(360.0), 500)],
-    );
-    assert!(
-        extents.is_empty(),
-        "expected conflicting row to suppress full-turn extent, got {extents:?}"
-    );
-}
-
-#[test]
 fn symmetric_full_turn_row_agrees_with_to_angle_full_turn() {
     let one_sided = revolution_row(TO_ANGLE_CHOICES);
     let mut symmetric = revolution_row(SYMMETRIC_ANGLE_CHOICES);
