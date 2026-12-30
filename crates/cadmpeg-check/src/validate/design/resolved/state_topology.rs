@@ -16,7 +16,7 @@ use std::collections::{HashSet, VecDeque};
 use std::panic::AssertUnwindSafe;
 use std::sync::{Condvar, Mutex, PoisonError};
 
-use cadmpeg_core::decode::{DecodeArena, DecodeContext, DecodeTrace};
+use cadmpeg_core::decode::{DecodeContext, DecodeTrace};
 use cadmpeg_core::CodecError;
 
 use crate::validate::nested_finding;
@@ -130,39 +130,45 @@ fn run_job(
     document: NativeView<'_>,
     job: &Job<'_>,
 ) -> Done {
-    let arena = DecodeArena::new();
-    let ctx = checkpoint.resume(&arena);
     let serial_schedule = cadmpeg_core::parallelism::Schedule {
         workers: 1,
         ..cadmpeg_core::parallelism::Schedule::default()
     };
-    let compared = std::panic::catch_unwind(AssertUnwindSafe(|| {
-        Compared::of_region(
-            &ctx,
-            document,
-            || job.region.base_topology(),
-            job.region.state_topology(),
-            job.caches,
-            Some(serial_schedule),
-        )
-    }));
-    let outcome = match compared {
-        Ok(Ok(compared)) => {
-            if compared.limited() {
-                DoneOutcome::Limited
-            } else {
-                let mut reported = Vec::new();
-                compared.report(job.holder, &mut reported);
-                DoneOutcome::Ok(reported)
+    let mut limited = false;
+    let (result, reported, trace) = crate::validate::run_detached(checkpoint, |ctx, reported| {
+        let compared = std::panic::catch_unwind(AssertUnwindSafe(|| {
+            Compared::of_region(
+                ctx,
+                document,
+                || job.region.base_topology(),
+                job.region.state_topology(),
+                job.caches,
+                Some(serial_schedule),
+            )
+        }));
+        match compared {
+            Ok(Ok(compared)) => {
+                if compared.limited() {
+                    limited = true;
+                } else {
+                    compared.report(job.holder, reported);
+                }
+                Ok(())
             }
+            Ok(Err(error)) => Err(error),
+            Err(_) => Err(CodecError::malformed("state topology worker panicked")),
         }
-        Ok(Err(_)) | Err(_) => DoneOutcome::Failed,
+    });
+    let outcome = match result {
+        Ok(()) if limited => DoneOutcome::Limited,
+        Ok(()) => DoneOutcome::Ok(reported),
+        Err(_) => DoneOutcome::Failed,
     };
     Done {
         sent: job.sent,
         at: job.at,
         outcome,
-        trace: ctx.take_trace(),
+        trace,
     }
 }
 
