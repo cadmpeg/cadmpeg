@@ -597,7 +597,9 @@ fn append_mesh_body_losses(
 fn append_no_body_note(ir: &CadIr, report: &mut DecodeBody) {
     let mesh_body = SldprtLossCode::GeometryMeshBodyNotTransferred.kind();
     if ir.geometry.bodies.is_empty() && report.losses.iter().all(|loss| loss.code != mesh_body) {
-        report.losses.push(SldprtLossCode::GeometryNoBodyStated.note(
+        report
+            .losses
+            .push(SldprtLossCode::GeometryNoBodyStated.note(
             "The body section of the active configuration was read to its end and holds no body.",
         ));
     }

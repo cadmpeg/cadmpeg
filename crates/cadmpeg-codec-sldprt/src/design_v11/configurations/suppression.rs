@@ -98,7 +98,10 @@ impl Suppression {
     ) {
         let Some(active) = &configurations.active else {
             if self.configured {
-                for feature in features.iter().filter(|feature| feature.suppressed.is_some()) {
+                for feature in features
+                    .iter()
+                    .filter(|feature| feature.suppressed.is_some())
+                {
                     self.without_active.push(feature.id.as_str());
                 }
             }
