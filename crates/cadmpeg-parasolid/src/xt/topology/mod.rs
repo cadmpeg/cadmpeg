@@ -496,7 +496,7 @@ impl Node {
             at += 1;
             pointer::read_at(bytes, &mut at)?;
             let body_type = *bytes.get(at)?;
-            crate::xt::driver::stored_body_kind(body_type)
+            crate::records::stored_body_kind(body_type)
                 .is_some()
                 .then_some(())?;
             at += 2;

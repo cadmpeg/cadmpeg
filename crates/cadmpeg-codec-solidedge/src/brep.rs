@@ -34,12 +34,12 @@ use cadmpeg_ir::topology::{
 use cadmpeg_ir::{CadIr, SourceProvenance, StreamName};
 use cadmpeg_parasolid::precision;
 use cadmpeg_parasolid::records::primary::Node;
+use cadmpeg_parasolid::records::stored_body_kind;
 use cadmpeg_parasolid::records::{node_type as kind, PrimaryRecords};
 use cadmpeg_parasolid::xt::carrier::geometry_work::{
     GeometryWorkBudget, MAX_FIN_PCURVE_CHECK_GEOMETRY_WORK,
 };
 use cadmpeg_parasolid::xt::carrier::pcurves::pcurve_matches_edge_range_with_index_and_budget;
-use cadmpeg_parasolid::xt::driver::stored_body_kind;
 use cadmpeg_parasolid::xt::project::{
     classify_body_kinds, ends_along_curve, snap_pcurve_use_range, traverses_closed_curve_once,
 };

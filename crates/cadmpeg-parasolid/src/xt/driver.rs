@@ -377,8 +377,6 @@ pub(crate) fn spun_frame_assumption(
     )
 }
 
-pub use crate::records::{body_type_code, stored_body_kind};
-
 fn derived_body_kind(graph: &Graph) -> DerivedBodyKind {
     let mut kinds = graph
         .region_named_bodies()
