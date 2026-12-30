@@ -451,7 +451,7 @@ fn a_full_turn_keeps_the_axis_of_its_record() {
 mod stored_lines;
 
 #[test]
-fn a_face_profile_is_read_from_its_readable_members() {
+fn a_partly_read_face_profile_gives_its_side_and_no_profile() {
     let mut scope = scope(
         DesignExtrudeOperation::NewBody,
         PositiveAngle::new(std::f64::consts::FRAC_PI_2).unwrap(),
@@ -488,6 +488,7 @@ fn a_face_profile_is_read_from_its_readable_members() {
         axis: None,
         axis_sense: None,
         face_against: None,
+        side_faces: None,
         elsewhere: false,
     }];
     bind_face_profiles(
@@ -496,6 +497,6 @@ fn a_face_profile_is_read_from_its_readable_members() {
         &[face(101, 0, &[7]), face(102, 1, &[])],
     );
     let [revolution] = &revolutions;
-    let held = PlanarProfileRef::historical_faces(6, vec![7], vec![groups[0].id.clone()]).unwrap();
-    assert_eq!(revolution.profile, Some(ProfileRef::Planar(held)));
+    assert_eq!(revolution.side_faces, Some((6, vec![7])));
+    assert_eq!(revolution.profile, None);
 }

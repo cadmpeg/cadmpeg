@@ -79,6 +79,7 @@ fn bind(
         axis: None,
         axis_sense: None,
         face_against: None,
+        side_faces: None,
         elsewhere: false,
     }];
     let resolution = SketchProfileResolution {

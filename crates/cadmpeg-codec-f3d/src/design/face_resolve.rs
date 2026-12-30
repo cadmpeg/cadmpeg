@@ -228,8 +228,9 @@ pub(crate) fn group_faces(
     scope: &DesignParameterScope,
     group: &DesignConstructionOperandGroup,
     operands: &Operands<'_, DesignFaceOperand>,
+    members: FaceGroupMembers,
 ) -> Option<(i64, Vec<i64>)> {
-    let slots = historical_face_group_slots(group, operands, FaceGroupMembers::Resolved)?;
+    let slots = historical_face_group_slots(group, operands, members)?;
     Some((scope.previous_history_state_id()?, slots))
 }
 
@@ -675,6 +676,8 @@ fn split_face_updated_target_slots(
 #[derive(Clone, Copy)]
 pub(crate) enum FaceGroupMembers {
     Resolved,
+    /// The members that resolve; the others are left out.
+    Readable,
     SplitFaceContext,
 }
 
@@ -693,9 +696,17 @@ pub(crate) fn historical_face_group_slots(
         .enumerate()
     {
         let ordinal = u32::try_from(ordinal).ok()?;
-        let operand = operands.sole_member(group, ordinal, *record_index)?;
+        let Some(operand) = operands.sole_member(group, ordinal, *record_index) else {
+            if matches!(members, FaceGroupMembers::Readable) {
+                continue;
+            }
+            return None;
+        };
         let mut candidate_slots = None;
         if operand.resolved_face_slots.is_empty() {
+            if matches!(members, FaceGroupMembers::Readable) {
+                continue;
+            }
             if matches!(members, FaceGroupMembers::SplitFaceContext) {
                 if let Some(slots) = split_face_complete_candidate_slots(operand) {
                     candidate_slots = Some(slots);
