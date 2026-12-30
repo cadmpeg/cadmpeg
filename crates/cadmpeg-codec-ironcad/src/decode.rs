@@ -968,7 +968,7 @@ fn decode_legacy<'a>(
     let mut bodies = Bodies::default();
     let (parts, placements, stream_name) =
         if let (Some(access), Some(contents), Some(shape_data)) = (access, contents, shape_data) {
-            let resolved = match legacy::resolve_parts(access, contents, shape_data, brep) {
+            let resolved = match legacy::resolve_parts(access, contents, shape_data, brep, losses) {
                 Ok(parts) => parts,
                 Err(error) => {
                     losses.push(IronCadLossCode::FrameUnreadable.note(format!(
@@ -993,7 +993,8 @@ fn decode_legacy<'a>(
                     .filter_map(|part| part.brep_end)
                     .max()
                     .unwrap_or(0);
-                let features = legacy::feature_records_in_range(brep_view, max_end, &part_offsets);
+                let features =
+                    legacy::feature_records_in_range(brep_view, max_end, &part_offsets, losses);
                 for (index, (offset, sat)) in features.into_iter().enumerate() {
                     bodies.features.push(FeatureRecord {
                         ordinal: resolved.len() + index,
@@ -1017,7 +1018,7 @@ fn decode_legacy<'a>(
             let sats: Vec<Vec<View<'a>>> = resolved.into_iter().map(|part| part.sats).collect();
             (sats, Some(placements), source_stream)
         } else if let Some(brep_view) = brep {
-            let walked = legacy::fallback_brep_records(brep_view);
+            let walked = legacy::fallback_brep_records(brep_view, losses);
             let mut result_sats = Vec::new();
             let mut feature_ordinal = 0usize;
             for (is_result, sats) in walked {
