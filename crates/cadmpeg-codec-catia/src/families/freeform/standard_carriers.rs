@@ -3370,30 +3370,27 @@ fn u32_rolling_ball_sites(
         _ => return None,
     }
     let mut knots = Vec::with_capacity(count);
-    let mut prev: Option<f64> = None;
     for _ in 0..count {
-        let knot = cadmpeg_ir::scalar::FiniteReal::new(view.f64_le()?)?;
-        if prev.is_some_and(|p| knot.get() <= p) {
-            return None;
-        }
-        prev = Some(knot.get());
-        knots.push(knot);
+        knots.push(cadmpeg_ir::scalar::FiniteReal::new(view.f64_le()?)?);
     }
     match view.u8()? {
-        0x01 => {}
+        0x01 => {
+            let values: Vec<f64> = knots.iter().map(|knot| knot.get()).collect();
+            if !cadmpeg_ir::geometry::nurbs::knots_strictly_increasing(&values) {
+                return None;
+            }
+        }
         0x00 => {
             let mut multiplicities = Vec::with_capacity(count);
             for _ in 0..count {
                 multiplicities.push(view.u32_le()?);
             }
-            let last_index = count.checked_sub(1)?;
-            if multiplicities[0] != 6
-                || multiplicities[last_index] != 6
-                || multiplicities.get(1..last_index).is_none_or(|mid| {
-                    mid.iter()
-                        .any(|&multiplicity| multiplicity != 1 && multiplicity != 3)
-                })
-            {
+            if !crate::nurbs::is_quintic_jet(
+                knots.iter().map(|knot| knot.get()),
+                &multiplicities,
+                false,
+                &[1, 3],
+            ) {
                 return None;
             }
         }
