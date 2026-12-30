@@ -337,6 +337,44 @@ fn structure_list_states_shown_hidden_and_suppressed() {
 }
 
 #[test]
+fn structure_entries_with_a_word_and_a_placement_read() {
+    let mut node = structure_node(
+        20,
+        Some(7),
+        &[
+            structure_entry(SHOWN | 0x8_0000, 7, Some(7)),
+            structure_entry(SHOWN | 0x8000, 8, Some(7)),
+        ],
+    );
+    node[..4].copy_from_slice(&0x8000_0002_u32.to_le_bytes());
+    let entry = structure_entry(SHOWN | 0x8_8000, 22, Some(7));
+    let result = pair(Some(structure_items(&[node, entry.clone()])));
+    let [first, second] = occurrences(&result) else {
+        panic!("two occurrences")
+    };
+    assert_eq!(
+        (first.suppressed, first.visible),
+        (Some(false), Some(false))
+    );
+    assert_eq!(
+        (second.suppressed, second.visible),
+        (Some(false), Some(true))
+    );
+    assert_eq!(count(&result, "assembly.visibility-unread"), 0);
+
+    let mut other = entry;
+    other[24..28].copy_from_slice(&9_u32.to_le_bytes());
+    let result = pair(Some(structure_items(&[
+        structure_node(20, None, &[]),
+        other,
+    ])));
+    for occurrence in occurrences(&result) {
+        assert_eq!(occurrence.suppressed, None);
+    }
+    assert_eq!(count(&result, "assembly.visibility-unread"), 1);
+}
+
+#[test]
 fn structure_list_with_a_truncated_node_states_nothing() {
     let node = structure_node(20, None, &[structure_entry(SHOWN, 7, Some(7))]);
     let mut stream = structure_items(&[node, structure_entry(SHOWN, 22, None)]);
