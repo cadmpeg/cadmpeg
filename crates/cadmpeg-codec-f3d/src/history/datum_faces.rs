@@ -5,6 +5,8 @@
 //! The face recipe of a work plane or work axis that stores no history state
 //! of its own is read in the state that the feature before it leaves.
 
+#![cfg_attr(not(test), deny(clippy::arithmetic_side_effects))]
+
 use super::brep_source::{
     active_brep_face_matches_source, face_in_brep_source, historical_brep_source,
 };
@@ -167,7 +169,7 @@ pub(crate) fn bind_datum_face_history(
     let mut resolved = HashMap::<usize, Option<RecipeCandidates>>::new();
     for (position, candidates) in batches.into_iter().flatten() {
         let (faces, unreferenced) = candidates?;
-        if faces.len() == unreferenced.len() + 1 {
+        if Some(faces.len()) == unreferenced.len().checked_add(1) {
             cadmpeg_core::decode::insert_unique(&mut resolved, position, (faces, unreferenced));
         }
     }

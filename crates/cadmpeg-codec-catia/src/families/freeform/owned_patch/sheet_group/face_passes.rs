@@ -2,6 +2,8 @@
 //! The passes that fit the listed faces of one group, each on what the passes
 //! before it found.
 
+#![cfg_attr(not(test), deny(clippy::arithmetic_side_effects))]
+
 use std::collections::{btree_map::Entry, BTreeMap};
 
 use cadmpeg_core::CodecError;

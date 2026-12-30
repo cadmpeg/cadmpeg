@@ -4,6 +4,8 @@
 //! give the flag of a block whose inputs are references; the archive walk of
 //! the lane gives the flag of a block whose inputs are written in place.
 
+#![cfg_attr(not(test), deny(clippy::arithmetic_side_effects))]
+
 use crate::carchive::WalkedFields;
 use std::collections::BTreeMap;
 
@@ -74,8 +76,8 @@ fn header_end(payload: &[u8], name: &FeatureInputName, id: u32) -> Option<usize>
     let marker = usize::try_from(name.offset).ok()?;
     let end = name_end(payload, marker)?;
     if View::u32_le_at(payload, end)? != 0
-        || View::u32_le_at(payload, end + header::OBJECT_ID)? != id
-        || View::u32_le_at(payload, end + header::WORD_12)? != 0
+        || View::u32_le_at(payload, end.checked_add(header::OBJECT_ID)?)? != id
+        || View::u32_le_at(payload, end.checked_add(header::WORD_12)?)? != 0
     {
         return None;
     }
@@ -83,18 +85,23 @@ fn header_end(payload: &[u8], name: &FeatureInputName, id: u32) -> Option<usize>
 }
 
 fn flag_field(payload: &[u8], end: usize) -> Option<usize> {
-    let after = end + header::LEN;
+    let after = end.checked_add(header::LEN)?;
     let starts = match string_end(payload, after) {
         Some(string) => vec![string],
         // A header without its string: the block opens after the header, or
         // at the header's u32 at +12, which is then the block's u32 `0`. The
         // form after which the block's +55 string and tail marker follow is
         // the one read.
-        None => vec![after, end + header::WORD_12],
+        None => vec![after, end.checked_add(header::WORD_12)?],
     };
     starts
         .into_iter()
-        .filter(|&start| View::u32_le_at(payload, start + block::INPUT_ZERO) == Some(0))
+        .filter(|&start| {
+            start
+                .checked_add(block::INPUT_ZERO)
+                .and_then(|at| View::u32_le_at(payload, at))
+                == Some(0)
+        })
         .find_map(|start| block_field(payload, start))
 }
 
@@ -103,23 +110,24 @@ fn flag_field(payload: &[u8], end: usize) -> Option<usize> {
 /// the fixed bytes, and the flag is `0` or `1` with a zero u16 after it.
 fn block_field(payload: &[u8], start: usize) -> Option<usize> {
     let inputs = inputs_end(payload, start)?;
-    let string = inputs + (block::LEN - block::INPUT_WORD);
+    let string = inputs.checked_add(block::LEN.checked_sub(block::INPUT_WORD)?)?;
     let tail = string_end(payload, string)?;
     if !opens_with_tail_marker(payload.get(tail..)?) {
         return None;
     }
-    let at = |offset: usize| inputs + (offset - block::INPUT_WORD);
-    let flag = View::u16_le_at(payload, at(block::SUPPRESSED))?;
-    let zero = View::u16_le_at(payload, at(block::ZERO_14))?;
-    (flag <= 1 && zero == 0).then(|| at(block::SUPPRESSED))
+    let at = |offset: usize| inputs.checked_add(offset.checked_sub(block::INPUT_WORD)?);
+    let suppressed = at(block::SUPPRESSED)?;
+    let flag = View::u16_le_at(payload, suppressed)?;
+    let zero = View::u16_le_at(payload, at(block::ZERO_14)?)?;
+    (flag <= 1 && zero == 0).then_some(suppressed)
 }
 
 fn inputs_end(payload: &[u8], start: usize) -> Option<usize> {
-    let count = View::u16_le_at(payload, start + block::INPUT_COUNT)?;
-    let mut at = start + block::INPUT_WORD;
+    let count = View::u16_le_at(payload, start.checked_add(block::INPUT_COUNT)?)?;
+    let mut at = start.checked_add(block::INPUT_WORD)?;
     for _ in 0..count {
         at = match View::u16_le_at(payload, at)? {
-            0 => at + NULL_POINTER_LEN,
+            0 => at.checked_add(NULL_POINTER_LEN)?,
             _ => back_ref_at(payload, at)?.1,
         };
     }

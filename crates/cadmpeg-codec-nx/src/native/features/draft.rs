@@ -1,6 +1,8 @@
 // SPDX-License-Identifier: Apache-2.0
 //! Draft construction records and extraction.
 
+#![cfg_attr(not(test), deny(clippy::arithmetic_side_effects))]
+
 use cadmpeg_ir::native::bytes::NativeBytes;
 
 use super::payload_content::FeaturePayloadBlock;
@@ -153,7 +155,7 @@ impl TryFrom<FeatureDraftConstructionIndexLaneWire> for FeatureDraftConstruction
 
     fn try_from(wire: FeatureDraftConstructionIndexLaneWire) -> Result<Self, Self::Error> {
         let count = wire.indices.len();
-        if wire.declared_count != count + 1 {
+        if count.checked_add(1) != Some(wire.declared_count) {
             return Err(
                 "declared_count must equal the reference count plus the implicit owner".into(),
             );

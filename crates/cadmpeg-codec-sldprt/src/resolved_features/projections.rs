@@ -1,4 +1,5 @@
 //! Parameter scalar and compact selection projection.
+#![cfg_attr(not(test), deny(clippy::arithmetic_side_effects))]
 
 use super::parameters::{
     thin_revolve_scalar_unit, value_only_scalar_offset, ScalarUnit, ScalarUnits,
@@ -439,10 +440,9 @@ pub(crate) fn synthesize_display_relation_parameters<'a>(
             continue;
         };
         names.insert(owner, parameter.name.clone());
-        let next = if parameter.ordinal == u32::MAX {
-            parameter.ordinal
-        } else {
-            parameter.ordinal + 1
+        let next = match parameter.ordinal.checked_add(1) {
+            Some(next) => next,
+            None => parameter.ordinal,
         };
         if let Some(current) = next_ordinals.get_mut(owner) {
             *current = (*current).max(next);
@@ -1366,7 +1366,7 @@ fn roster_endpoints<'a>(
     }
     let retaining = |omitted| {
         sole(controls.iter().enumerate().filter(|(_, (_, references))| {
-            references.len() + 1 == selected.len()
+            references.len().checked_add(1) == Some(selected.len())
                 && unique(references)
                 && !references.contains(omitted)
                 && references
@@ -1402,7 +1402,10 @@ mod projections_tests;
 fn summarize_generator_reasons(reasons: &[String]) -> String {
     let mut counts = std::collections::BTreeMap::new();
     for reason in reasons {
-        *counts.entry(reason.as_str()).or_insert(0usize) += 1;
+        let count = counts.entry(reason.as_str()).or_insert(0usize);
+        if let Some(next) = count.checked_add(1) {
+            *count = next;
+        }
     }
     NamedCount::of(counts.iter().map(|(reason, count)| {
         format!("{} ({count})", reason.chars().take(160).collect::<String>())

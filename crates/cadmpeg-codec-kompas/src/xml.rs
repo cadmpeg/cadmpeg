@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: Apache-2.0
 //! Bounded XML prefix sniffers and parsers for ASCON KOMPAS-3D `MetaInfo` and
 //! `MetaProductInfo` manifests.
+#![cfg_attr(not(test), deny(clippy::arithmetic_side_effects))]
 
 use std::borrow::Cow;
 
@@ -626,22 +627,21 @@ fn decode_prefix_text(bytes: &[u8]) -> Option<String> {
 }
 
 fn decode_utf16(bytes: &[u8], little_endian: bool, label: &str) -> Result<String, CodecError> {
-    if !bytes.len().is_multiple_of(2) {
+    let chunks = bytes.chunks_exact(2);
+    if !chunks.remainder().is_empty() {
         return Err(CodecError::malformed(format!(
             "{label} UTF-16 stream has odd byte length"
         )));
     }
-    let mut units = Vec::with_capacity(bytes.len() / 2);
-    let mut at = 0usize;
-    while at + 1 < bytes.len() {
+    let mut units = Vec::with_capacity(chunks.len());
+    for pair in chunks {
         let code_unit = if little_endian {
-            View::u16_le_at(bytes, at)
+            View::u16_le_at(pair, 0)
         } else {
-            View::u16_be_at(bytes, at)
+            View::u16_be_at(pair, 0)
         }
         .ok_or_else(|| CodecError::malformed(format!("{label} UTF-16 stream truncated")))?;
         units.push(code_unit);
-        at += 2;
     }
     String::from_utf16(&units)
         .map_err(|_| CodecError::malformed(format!("{label} contains invalid UTF-16 surrogates")))

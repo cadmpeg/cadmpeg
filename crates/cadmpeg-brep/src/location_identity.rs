@@ -1,6 +1,8 @@
 // SPDX-License-Identifier: Apache-2.0
 //! Exact location identity independent of affine arithmetic.
 
+#![cfg_attr(not(test), deny(clippy::arithmetic_side_effects))]
+
 use cadmpeg_core::decode::{DecodeContext, WorkBudget};
 use cadmpeg_core::CodecError;
 use cadmpeg_ir::transform::Transform;
@@ -111,24 +113,29 @@ impl LocationIdentity {
             .ok_or(LocationIdentityError::Bounded)?;
         charge(work, count)?;
         let mut terms = ctx.alloc_filled(count, (0_usize, 0_i64), "freecad_location_identity")?;
-        let mut used = 0;
+        let mut used: usize = 0;
         for &(datum, power) in self.0.iter().chain(&other.0) {
-            if used > 0 && terms[used - 1].0 == datum {
-                let sum = terms[used - 1]
+            if let Some(last) = used
+                .checked_sub(1)
+                .and_then(|index| terms.get_mut(index))
+                .filter(|last| last.0 == datum)
+            {
+                let sum = last
                     .1
                     .checked_add(power)
                     .ok_or(LocationIdentityError::Bounded)?;
                 if sum == 0 {
-                    used -= 1;
+                    used = used.checked_sub(1).ok_or(LocationIdentityError::Bounded)?;
                 } else {
-                    terms[used - 1].1 = sum;
+                    last.1 = sum;
                 }
             } else {
                 if used == MAX_LOCATION_TERMS {
                     return Err(LocationIdentityError::Bounded);
                 }
-                terms[used] = (datum, power);
-                used += 1;
+                let slot = terms.get_mut(used).ok_or(LocationIdentityError::Bounded)?;
+                *slot = (datum, power);
+                used = used.checked_add(1).ok_or(LocationIdentityError::Bounded)?;
             }
         }
         terms.truncate(used);
@@ -215,7 +222,9 @@ fn identities(
     charge(&work, count)?;
     let mut result = ctx.alloc_filled(count, LocationIdentity::identity(), "freecad_locations")?;
     for (position, location) in locations.iter().enumerate() {
-        let index = position + 1;
+        let index = position
+            .checked_add(1)
+            .ok_or(LocationIdentityError::Bounded)?;
         if location.factors.is_empty() {
             result[index] =
                 LocationIdentity(ctx.alloc_filled(1, (index, 1), "freecad_location_datum")?);

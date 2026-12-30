@@ -2,6 +2,8 @@
 //! Records 47 to 160 of a Base Feature design: the six unit systems and
 //! their members (f3d.md §3.1, "Unit systems").
 
+#![cfg_attr(not(test), deny(clippy::arithmetic_side_effects))]
+
 use cadmpeg_core::CodecError;
 
 use super::super::frames::DesignRecords;
@@ -102,9 +104,13 @@ const NAMESPACE: &str = "NsCommonData";
 
 pub(super) fn write(ctx: &Context<'_>, out: &mut DesignRecords) -> Result<(), CodecError> {
     for (group, system) in GROUPS.iter().zip(UNIT_SYSTEMS) {
-        let members = (system + 1..)
-            .take(2 + group.types.len())
-            .collect::<Vec<_>>();
+        let first_member = system.checked_add(1).ok_or_else(|| {
+            CodecError::NotImplemented("unit system record index overflow".into())
+        })?;
+        let member_count = group.types.len().checked_add(2).ok_or_else(|| {
+            CodecError::NotImplemented("unit system member count overflow".into())
+        })?;
+        let members = (first_member..).take(member_count).collect::<Vec<_>>();
         out.record(&ctx.class_of(system)?, system)
             .zeros(10)
             .lp_ascii(group.name)?

@@ -11,6 +11,8 @@
 //! parent-indexed [`EnclosingScopeNode`], so `D` nested definitions cost
 //! `O(D)` nodes in total rather than one ancestor array per checkpoint.
 
+#![cfg_attr(not(test), deny(clippy::arithmetic_side_effects))]
+
 use std::collections::VecDeque;
 use std::ops::Range;
 use std::sync::{Arc, Mutex};
@@ -344,7 +346,10 @@ struct Counter(usize);
 
 impl DefVisitor for Counter {
     fn open(&mut self, _start: u64) -> bool {
-        self.0 += 1;
+        let Some(next) = self.0.checked_add(1) else {
+            return false;
+        };
+        self.0 = next;
         true
     }
 
@@ -475,11 +480,15 @@ impl DefVisitor for CheckpointBuilder {
             self.defs_since = 0;
             self.bytes_before_record = 0;
             self.last = Some((self.table_pos, start));
-            Some(self.checkpoints.len() - 1)
+            self.checkpoints.len().checked_sub(1)
         } else {
             None
         };
-        self.defs_since += 1;
+        let Some(defs_since) = self.defs_since.checked_add(1) else {
+            self.overflow = true;
+            return false;
+        };
+        self.defs_since = defs_since;
         self.open.push(OpenDef {
             ordinal,
             start,
@@ -530,7 +539,10 @@ impl DefVisitor for Seek {
             return false;
         };
         self.next = next;
-        self.open += 1;
+        let Some(open) = self.open.checked_add(1) else {
+            return false;
+        };
+        self.open = open;
         if ordinal == self.target {
             self.start = Some(start);
             self.depth_at_target = self.open;
@@ -670,10 +682,21 @@ impl ByteSubtypeTable {
                     cadmpeg_core::CodecError::malformed("subtype definition count exceeds u32"),
                 ));
             }
-            let bytes_held = std::mem::size_of_val(builder.checkpoints.as_slice())
-                + std::mem::size_of_val(builder.nodes.as_slice())
-                + builder.oversized.capacity()
-                    * (std::mem::size_of::<u32>() + std::mem::size_of::<ByteSubtypeDef>());
+            let bytes_held = (|| -> Option<u64> {
+                let entry_bytes =
+                    std::mem::size_of::<u32>().checked_add(std::mem::size_of::<ByteSubtypeDef>())?;
+                let extra = builder.oversized.capacity().checked_mul(entry_bytes)?;
+                u64_from_index(std::mem::size_of_val(builder.checkpoints.as_slice()))
+                    .checked_add(u64_from_index(std::mem::size_of_val(
+                        builder.nodes.as_slice(),
+                    )))?
+                    .checked_add(u64_from_index(extra))
+            })()
+            .ok_or_else(|| {
+                MaterializeError::Malformed(cadmpeg_core::CodecError::malformed(
+                    "subtype index size overflows u64",
+                ))
+            })?;
             (
                 SubtypeIndexStorage::RestartableCheckpoints {
                     max_stride_defs: builder.max_stride_defs,
@@ -683,7 +706,7 @@ impl ByteSubtypeTable {
                     oversized_spans: builder.oversized,
                     total_defs: total,
                 },
-                ledger.reserve_mandatory(u64_from_index(bytes_held)),
+                ledger.reserve_mandatory(bytes_held),
             )
         };
         Ok(Self {
@@ -915,22 +938,32 @@ impl ByteSubtypeTable {
     #[must_use]
     pub fn resident_bytes(&self) -> u64 {
         let bytes = match &self.storage {
-            SubtypeIndexStorage::Dense(defs) => std::mem::size_of_val(&**defs),
+            SubtypeIndexStorage::Dense(defs) => {
+                Some(u64_from_index(std::mem::size_of_val(&**defs)))
+            }
             SubtypeIndexStorage::RestartableCheckpoints {
                 checkpoints,
                 scope_nodes,
                 oversized_spans,
                 ..
             } => {
-                std::mem::size_of_val(&**checkpoints)
-                    + std::mem::size_of_val(&**scope_nodes)
-                    + oversized_spans.len()
-                        * (std::mem::size_of::<u32>() + std::mem::size_of::<ByteSubtypeDef>())
+                let entry_bytes =
+                    std::mem::size_of::<u32>().checked_add(std::mem::size_of::<ByteSubtypeDef>());
+                entry_bytes
+                    .and_then(|entry| oversized_spans.len().checked_mul(entry))
+                    .and_then(|extra| {
+                        u64_from_index(std::mem::size_of_val(&**checkpoints))
+                            .checked_add(u64_from_index(std::mem::size_of_val(&**scope_nodes)))?
+                            .checked_add(u64_from_index(extra))
+                    })
             }
         };
-        u64_from_index(bytes)
+        let Some(bytes) = bytes else {
+            return u64::MAX;
+        };
+        bytes
             .checked_add(self.revisions.resident_bytes())
-            .unwrap_or_else(|| u64_from_index(bytes))
+            .unwrap_or(bytes)
     }
 }
 
@@ -1120,9 +1153,12 @@ impl ReferenceReach {
         local_idx: usize,
         stack: &mut Vec<usize>,
     ) {
+        let Some(next_order) = self.next_order.checked_add(1) else {
+            return;
+        };
         self.order[local_idx] = self.next_order;
         self.low[local_idx] = self.next_order;
-        self.next_order += 1;
+        self.next_order = next_order;
         stack.push(local_idx);
         self.on_stack[local_idx] = true;
         let global_idx = self.global[local_idx];
@@ -1141,7 +1177,10 @@ impl ReferenceReach {
                 .reservation
                 .bytes()
                 .checked_add(u64_from_index(std::mem::size_of::<usize>()));
-            if self.stored_edges + targets.len() >= self.edge_budget
+            if self
+                .stored_edges
+                .checked_add(targets.len())
+                .is_none_or(|total| total >= self.edge_budget)
                 || !held.is_some_and(|bytes| self.reservation.resize(bytes))
             {
                 lazy = true;
@@ -1150,15 +1189,24 @@ impl ReferenceReach {
             targets.push(target);
         }
         if lazy {
-            let drop_bytes = u64_from_index(targets.len() * std::mem::size_of::<usize>());
-            if let Some(held) = self.reservation.bytes().checked_sub(drop_bytes) {
-                self.reservation.shrink(held);
+            if let Some(drop_bytes) = targets.len().checked_mul(std::mem::size_of::<usize>()) {
+                if let Some(held) = self
+                    .reservation
+                    .bytes()
+                    .checked_sub(u64_from_index(drop_bytes))
+                {
+                    self.reservation.shrink(held);
+                }
             }
-            self.lazy_vertices += 1;
+            if let Some(next_lazy) = self.lazy_vertices.checked_add(1) {
+                self.lazy_vertices = next_lazy;
+            }
             self.edges[local_idx] = Edges::Lazy(def);
             return;
         }
-        self.stored_edges += targets.len();
+        if let Some(next_stored) = self.stored_edges.checked_add(targets.len()) {
+            self.stored_edges = next_stored;
+        }
         let targets = targets
             .into_iter()
             .map(|target| self.intern(target))
@@ -1173,7 +1221,7 @@ impl ReferenceReach {
                     return None;
                 };
                 let target = *edges.get(*position)?;
-                *position += 1;
+                *position = position.checked_add(1)?;
                 Some(target)
             }
             EdgeCursor::Lazy(refs) => {
@@ -1238,10 +1286,12 @@ impl ReferenceReach {
                 break;
             }
         }
-        let mut below = 0;
-        let mut followed = 0;
+        let mut below = 0_usize;
+        let followed = members
+            .iter()
+            .filter(|&&member| self.followed[member])
+            .count();
         for &member in &members {
-            followed += usize::from(self.followed[member]);
             let mut cursor = self.cursor_of(lease, member);
             while let Some(target) = self.next_target(member, &mut cursor) {
                 let other = self.component[target];
@@ -1250,6 +1300,10 @@ impl ReferenceReach {
                 }
             }
         }
-        self.reach.push(followed + below);
+        let reach = match followed.checked_add(below) {
+            Some(total) => total,
+            None => usize::MAX,
+        };
+        self.reach.push(reach);
     }
 }

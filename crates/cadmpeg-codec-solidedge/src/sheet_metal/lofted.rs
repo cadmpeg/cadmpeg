@@ -7,6 +7,7 @@
 //! A feature with fewer than two stated sections, or without a readable
 //! thickness, stays unresolved and adds `sheet-metal.lofted-flange-unread`.
 //! Stored lengths are metres; the design states millimetres.
+#![cfg_attr(not(test), deny(clippy::arithmetic_side_effects))]
 
 use cadmpeg_ir::design::dimension::Dimension;
 use cadmpeg_ir::design::feature::FeatureOperation;

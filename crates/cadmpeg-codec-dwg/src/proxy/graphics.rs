@@ -2,6 +2,8 @@
 //! Proxy-graphics vector stream decoder (`CommonEntityData.preview`) emitting
 //! neutral CADIR wire bodies, tessellated meshes/shells, and presentation text.
 
+#![cfg_attr(not(test), deny(clippy::arithmetic_side_effects))]
+
 use std::collections::BTreeMap;
 
 use cadmpeg_ir::geometry::analytic::{CircleCurve, EllipseCurve, LineCurve};
@@ -37,6 +39,15 @@ const MAX_XFORM_DEPTH: usize = 32;
 /// Maximum vertices admitted in one proxy-graphics polyline, polygon, mesh, or shell.
 // resource-cap: MAX_PG_VERTS = 1
 const MAX_PG_VERTS: usize = 65_536;
+
+/// Maximum face-list entries admitted in one proxy-graphics shell chunk.
+// resource-cap: MAX_PG_FACE_LIST = 1
+const MAX_PG_FACE_LIST: usize = MAX_PG_VERTS * 4;
+
+/// Segment count used when sampling fallback arcs and ellipses.
+const CURVE_SAMPLE_SEGS: usize = 24;
+/// Vertex count for a sampled fallback arc or ellipse (`CURVE_SAMPLE_SEGS + 1`).
+const CURVE_SAMPLE_PTS: usize = CURVE_SAMPLE_SEGS + 1;
 
 /// Maximum segments generated when tessellating a single `LWPOLYLINE` bulge arc.
 // resource-cap: MAX_BULGE_SEGS = 1
@@ -108,13 +119,15 @@ const IDENTITY_4X4: [f64; 16] = [
 
 fn mul_4x4(a: &[f64; 16], b: &[f64; 16]) -> [f64; 16] {
     let mut out = [0.0; 16];
-    for r in 0..4 {
-        for c in 0..4 {
+    for (a_row, out_row) in a.chunks_exact(4).zip(out.chunks_exact_mut(4)) {
+        for (c, slot) in out_row.iter_mut().enumerate() {
             let mut sum = 0.0;
-            for k in 0..4 {
-                sum += a[r * 4 + k] * b[k * 4 + c];
+            for (a_val, b_row) in a_row.iter().zip(b.chunks_exact(4)) {
+                if let Some(b_val) = b_row.get(c) {
+                    sum += a_val * b_val;
+                }
             }
-            out[r * 4 + c] = sum;
+            *slot = sum;
         }
     }
     out
@@ -272,7 +285,7 @@ pub(crate) fn decode_proxy_graphics(
     for _ in 0..chunk_count {
         let (Some(chunk_size_u32), Some(opcode)) = (
             read_u32_le(preview, offset),
-            read_u32_le(preview, offset + 4),
+            offset.checked_add(4).and_then(|o| read_u32_le(preview, o)),
         ) else {
             emit.summary.malformed = true;
             break;
@@ -289,12 +302,20 @@ pub(crate) fn decode_proxy_graphics(
             emit.summary.malformed = true;
             break;
         };
-        let Some(payload) = preview.get(offset + 8..chunk_end) else {
+        let Some(payload_start) = offset.checked_add(8) else {
+            emit.summary.malformed = true;
+            break;
+        };
+        let Some(payload) = preview.get(payload_start..chunk_end) else {
             emit.summary.malformed = true;
             break;
         };
         offset = chunk_end;
-        emit.summary.chunk_count += 1;
+        let Some(next_chunks) = emit.summary.chunk_count.checked_add(1) else {
+            emit.summary.malformed = true;
+            break;
+        };
+        emit.summary.chunk_count = next_chunks;
 
         let cur_xform = xform_stack.last().copied().unwrap_or(IDENTITY_4X4);
         match opcode {
@@ -438,7 +459,11 @@ pub(crate) fn decode_proxy_graphics(
                 }
             }
             12 | 13 => {
-                emit.summary.rays_seen += 1;
+                let Some(next_rays) = emit.summary.rays_seen.checked_add(1) else {
+                    emit.summary.malformed = true;
+                    break;
+                };
+                emit.summary.rays_seen = next_rays;
             }
             14 => {
                 if let Some(code) = read_u32_le(payload, 0) {
@@ -474,8 +499,8 @@ pub(crate) fn decode_proxy_graphics(
                 if payload.len() >= 128 && xform_stack.len() < MAX_XFORM_DEPTH {
                     let mut m = [0.0; 16];
                     let mut ok = true;
-                    for (i, slot) in m.iter_mut().enumerate() {
-                        match read_f64_le(payload, i * 8) {
+                    for (chunk, slot) in payload.chunks_exact(8).zip(m.iter_mut()) {
+                        match read_f64_le(chunk, 0) {
                             Some(v) => *slot = v,
                             None => {
                                 ok = false;
@@ -551,7 +576,12 @@ pub(crate) fn decode_proxy_graphics(
                 }
             }
             other => {
-                *emit.summary.unsupported_opcodes.entry(other).or_insert(0) += 1;
+                let count = emit.summary.unsupported_opcodes.entry(other).or_insert(0);
+                let Some(next_count) = count.checked_add(1) else {
+                    emit.summary.malformed = true;
+                    break;
+                };
+                *count = next_count;
             }
         }
     }
@@ -622,7 +652,10 @@ fn sample_arc_3pt(p1: [f64; 3], p2: [f64; 3], p3: [f64; 3], segs: usize) -> Vec<
     } else {
         a3 - core::f64::consts::TAU
     };
-    let mut pts = Vec::with_capacity(segs + 1);
+    let Some(cap) = segs.checked_add(1) else {
+        return vec![p1, p2, p3];
+    };
+    let mut pts = Vec::with_capacity(cap);
     for i in 0..=segs {
         let param =
             f64::from(u32::try_from(i).unwrap_or(0)) / f64::from(u32::try_from(segs).unwrap_or(1));
@@ -692,7 +725,13 @@ fn emit_circle_or_arc(
             return;
         };
         let ord = emit.wire_ord;
-        emit.wire_ord += 1;
+        let (Some(next_ord), Some(v_s_ord)) = (ord.checked_add(1), ord.checked_mul(2)) else {
+            return;
+        };
+        let Some(v_e_ord) = v_s_ord.checked_add(1) else {
+            return;
+        };
+        emit.wire_ord = next_ord;
         let curve_id = ids::curve_id(emit.entity_key, ord);
         ir.geometry.curves.push(Curve::new(
             curve_id.clone(),
@@ -720,8 +759,8 @@ fn emit_circle_or_arc(
                     wc[1] + world_rad * (libm::cos(e) * ux[1] + libm::sin(e) * uy[1]),
                     wc[2] + world_rad * (libm::cos(e) * ux[2] + libm::sin(e) * uy[2]),
                 ];
-                let v_s = push_vertex(emit.entity_key, ord * 2, p_start, ir);
-                let v_e = push_vertex(emit.entity_key, ord * 2 + 1, p_end, ir);
+                let v_s = push_vertex(emit.entity_key, v_s_ord, p_start, ir);
+                let v_e = push_vertex(emit.entity_key, v_e_ord, p_end, ir);
                 (
                     Some([s, e]),
                     v_s.zip(v_e).map(|(start, end)| EdgeEnds { start, end }),
@@ -742,17 +781,20 @@ fn emit_circle_or_arc(
             },
             ir,
         ) {
-            emit.summary.wires_emitted += 1;
+            if let Some(next_wires) = emit.summary.wires_emitted.checked_add(1) {
+                emit.summary.wires_emitted = next_wires;
+            } else {
+                emit.summary.malformed = true;
+            }
         }
         return;
     }
 
     let sweep = arc.map_or(core::f64::consts::TAU, |(_, sw)| sw);
-    let segs = 24_usize;
-    let mut pts = Vec::with_capacity(segs + 1);
-    for i in 0..=segs {
-        let t =
-            f64::from(u32::try_from(i).unwrap_or(0)) / f64::from(u32::try_from(segs).unwrap_or(1));
+    let mut pts = Vec::with_capacity(CURVE_SAMPLE_PTS);
+    for i in 0..=CURVE_SAMPLE_SEGS {
+        let t = f64::from(u32::try_from(i).unwrap_or(0))
+            / f64::from(u32::try_from(CURVE_SAMPLE_SEGS).unwrap_or(1));
         let ang = sweep * t;
         let (s, c) = (libm::sin(ang), libm::cos(ang));
         let lp = [
@@ -817,7 +859,10 @@ fn emit_ellipse_wire(
                 min * su * emit.unit_scale,
             ) {
                 let ord = emit.wire_ord;
-                emit.wire_ord += 1;
+                let Some(next_ord) = ord.checked_add(1) else {
+                    return;
+                };
+                emit.wire_ord = next_ord;
                 let curve_id = ids::curve_id(emit.entity_key, ord);
                 ir.geometry.curves.push(Curve::new(
                     curve_id.clone(),
@@ -841,19 +886,22 @@ fn emit_ellipse_wire(
                     },
                     ir,
                 ) {
-                    emit.summary.wires_emitted += 1;
+                    if let Some(next_wires) = emit.summary.wires_emitted.checked_add(1) {
+                        emit.summary.wires_emitted = next_wires;
+                    } else {
+                        emit.summary.malformed = true;
+                    }
                 }
                 return;
             }
         }
     }
 
-    let segs = 24_usize;
     let span = end_angle - start_angle;
-    let mut pts = Vec::with_capacity(segs + 1);
-    for i in 0..=segs {
-        let t =
-            f64::from(u32::try_from(i).unwrap_or(0)) / f64::from(u32::try_from(segs).unwrap_or(1));
+    let mut pts = Vec::with_capacity(CURVE_SAMPLE_PTS);
+    for i in 0..=CURVE_SAMPLE_SEGS {
+        let t = f64::from(u32::try_from(i).unwrap_or(0))
+            / f64::from(u32::try_from(CURVE_SAMPLE_SEGS).unwrap_or(1));
         let ang = start_angle + span * t;
         let (s, c) = (libm::sin(ang), libm::cos(ang));
         let lp = [
@@ -884,7 +932,13 @@ fn emit_polyline_wire(
         return;
     }
     let ord = emit.wire_ord;
-    emit.wire_ord += 1;
+    let (Some(next_ord), Some(v_s_ord)) = (ord.checked_add(1), ord.checked_mul(2)) else {
+        return;
+    };
+    let Some(v_e_ord) = v_s_ord.checked_add(1) else {
+        return;
+    };
+    emit.wire_ord = next_ord;
     let curve_id: CurveId = ids::curve_id(emit.entity_key, ord);
     let geometry = if pts.len() == 2 {
         let d = sub(pts[1], pts[0]);
@@ -902,8 +956,8 @@ fn emit_polyline_wire(
             curve_id.clone(),
             CurveGeometry::Solved(SolvedCurveGeometry::Line(line)),
         ));
-        let vs = push_vertex(emit.entity_key, ord * 2, pts[0], ir);
-        let ve = push_vertex(emit.entity_key, ord * 2 + 1, pts[1], ir);
+        let vs = push_vertex(emit.entity_key, v_s_ord, pts[0], ir);
+        let ve = push_vertex(emit.entity_key, v_e_ord, pts[1], ir);
         let ends = vs.zip(ve).map(|(start, end)| EdgeEnds { start, end });
         if push_wire_edge(
             &emit.entity_key,
@@ -918,7 +972,11 @@ fn emit_polyline_wire(
             },
             ir,
         ) {
-            emit.summary.wires_emitted += 1;
+            if let Some(next_wires) = emit.summary.wires_emitted.checked_add(1) {
+                emit.summary.wires_emitted = next_wires;
+            } else {
+                emit.summary.malformed = true;
+            }
         }
         return;
     } else {
@@ -947,8 +1005,11 @@ fn emit_polyline_wire(
     let ends = if closed {
         None
     } else {
-        let vs = push_vertex(emit.entity_key, ord * 2, pts[0], ir);
-        let ve = push_vertex(emit.entity_key, ord * 2 + 1, pts[pts.len() - 1], ir);
+        let vs = push_vertex(emit.entity_key, v_s_ord, pts[0], ir);
+        let ve = pts
+            .last()
+            .copied()
+            .and_then(|last_pt| push_vertex(emit.entity_key, v_e_ord, last_pt, ir));
         vs.zip(ve).map(|(start, end)| EdgeEnds { start, end })
     };
     if push_wire_edge(
@@ -964,7 +1025,11 @@ fn emit_polyline_wire(
         },
         ir,
     ) {
-        emit.summary.wires_emitted += 1;
+        if let Some(next_wires) = emit.summary.wires_emitted.checked_add(1) {
+            emit.summary.wires_emitted = next_wires;
+        } else {
+            emit.summary.malformed = true;
+        }
     }
 }
 
@@ -1069,14 +1134,35 @@ fn emit_grid_mesh(
         let wp = xform_pt(m, p, emit.unit_scale);
         vertices.push(Point3::new(wp[0], wp[1], wp[2]));
     }
+    let (Some(row_pairs), Some(col_pairs)) = (rows.checked_sub(1), cols.checked_sub(1)) else {
+        return;
+    };
     let mut triangles = Vec::new();
-    for r in 0..rows - 1 {
-        for c in 0..cols - 1 {
+    for r in 0..row_pairs {
+        let Some(r_base) = r.checked_mul(cols) else {
+            return;
+        };
+        let Some(r_next_base) = r_base.checked_add(cols) else {
+            return;
+        };
+        for c in 0..col_pairs {
+            let Some(v0) = r_base.checked_add(c) else {
+                return;
+            };
+            let Some(v1) = v0.checked_add(1) else {
+                return;
+            };
+            let Some(v3) = r_next_base.checked_add(c) else {
+                return;
+            };
+            let Some(v2) = v3.checked_add(1) else {
+                return;
+            };
             let (Ok(i0), Ok(i1), Ok(i2), Ok(i3)) = (
-                u32::try_from(r * cols + c),
-                u32::try_from(r * cols + c + 1),
-                u32::try_from((r + 1) * cols + c + 1),
-                u32::try_from((r + 1) * cols + c),
+                u32::try_from(v0),
+                u32::try_from(v1),
+                u32::try_from(v2),
+                u32::try_from(v3),
             ) else {
                 return;
             };
@@ -1110,18 +1196,24 @@ fn emit_shell_mesh(
         let Some(p) = read_pt3(payload, off) else {
             return;
         };
-        off += 24;
+        let Some(next_off) = off.checked_add(24) else {
+            return;
+        };
+        off = next_off;
         let wp = xform_pt(m, p, emit.unit_scale);
         vertices.push(Point3::new(wp[0], wp[1], wp[2]));
     }
     let Some(nf_u32) = read_u32_le(payload, off) else {
         return;
     };
-    off += 4;
+    let Some(next_off) = off.checked_add(4) else {
+        return;
+    };
+    off = next_off;
     let Ok(nf) = usize::try_from(nf_u32) else {
         return;
     };
-    if nf == 0 || nf > MAX_PG_VERTS * 4 {
+    if nf == 0 || nf > MAX_PG_FACE_LIST {
         return;
     }
     let mut face_list = Vec::with_capacity(nf.min(256));
@@ -1129,31 +1221,51 @@ fn emit_shell_mesh(
         let Some(val) = read_i32_le(payload, off) else {
             return;
         };
-        off += 4;
+        let Some(next_off) = off.checked_add(4) else {
+            return;
+        };
+        off = next_off;
         face_list.push(val);
     }
 
     let mut triangles = Vec::new();
     let mut pos = 0_usize;
-    while pos < face_list.len() {
-        let raw_count = face_list[pos];
-        pos += 1;
+    while let Some(&raw_count) = face_list.get(pos) {
+        let Some(next_pos) = pos.checked_add(1) else {
+            emit.summary.malformed = true;
+            break;
+        };
+        pos = next_pos;
         if raw_count < 3 {
-            let skip = usize::try_from(raw_count.unsigned_abs()).unwrap_or(0);
-            pos = pos.checked_add(skip).unwrap_or(face_list.len());
+            let Ok(skip) = usize::try_from(raw_count.unsigned_abs()) else {
+                emit.summary.malformed = true;
+                break;
+            };
+            let Some(skip_end) = pos.checked_add(skip) else {
+                emit.summary.malformed = true;
+                break;
+            };
+            if skip_end > face_list.len() {
+                emit.summary.malformed = true;
+                break;
+            }
+            pos = skip_end;
             continue;
         }
         let Ok(n) = usize::try_from(raw_count) else {
+            emit.summary.malformed = true;
             break;
         };
         let Some(face_end) = pos.checked_add(n) else {
+            emit.summary.malformed = true;
             break;
         };
-        if face_end > face_list.len() {
+        let Some(outer_slice) = face_list.get(pos..face_end) else {
+            emit.summary.malformed = true;
             break;
-        }
+        };
         let mut outer = Vec::with_capacity(n);
-        for &idx in &face_list[pos..face_end] {
+        for &idx in outer_slice {
             if let Ok(u) = u32::try_from(idx) {
                 if usize::try_from(u).is_ok_and(|ui| ui < nv) {
                     outer.push(u);
@@ -1162,19 +1274,34 @@ fn emit_shell_mesh(
         }
         pos = face_end;
         let mut holes: Vec<Vec<u32>> = Vec::new();
-        while pos < face_list.len() && face_list[pos] < 0 {
-            let hlen = usize::try_from(face_list[pos].unsigned_abs()).unwrap_or(0);
-            pos += 1;
-            let Some(hole_end) = pos.checked_add(hlen) else {
-                pos = face_list.len();
-                break;
-            };
-            if hole_end > face_list.len() {
-                pos = face_list.len();
+        let mut truncated = false;
+        while let Some(&raw_hole) = face_list.get(pos) {
+            if raw_hole >= 0 {
                 break;
             }
+            let Ok(hlen) = usize::try_from(raw_hole.unsigned_abs()) else {
+                emit.summary.malformed = true;
+                truncated = true;
+                break;
+            };
+            let Some(next_pos) = pos.checked_add(1) else {
+                emit.summary.malformed = true;
+                truncated = true;
+                break;
+            };
+            pos = next_pos;
+            let Some(hole_end) = pos.checked_add(hlen) else {
+                emit.summary.malformed = true;
+                truncated = true;
+                break;
+            };
+            let Some(hole_slice) = face_list.get(pos..hole_end) else {
+                emit.summary.malformed = true;
+                truncated = true;
+                break;
+            };
             let mut hole = Vec::with_capacity(hlen);
-            for &idx in &face_list[pos..hole_end] {
+            for &idx in hole_slice {
                 if let Ok(u) = u32::try_from(idx) {
                     if usize::try_from(u).is_ok_and(|ui| ui < nv) {
                         hole.push(u);
@@ -1189,6 +1316,9 @@ fn emit_shell_mesh(
         if outer.len() >= 3 {
             triangulate_face_with_holes(&vertices, &outer, &holes, work, &mut triangles);
         }
+        if truncated {
+            break;
+        }
     }
 
     push_tessellation(emit, vertices, triangles, color, ir);
@@ -1199,11 +1329,16 @@ fn pt_arr(p: Point3) -> [f64; 3] {
 }
 
 fn signed_area_2d(pts: &[[f64; 2]]) -> f64 {
+    let Some((&first, _)) = pts.split_first() else {
+        return 0.0;
+    };
     let mut sum = 0.0;
-    for i in 0..pts.len() {
-        let a = pts[i];
-        let b = pts[(i + 1) % pts.len()];
+    for pair in pts.windows(2) {
+        let (a, b) = (pair[0], pair[1]);
         sum += a[0] * b[1] - b[0] * a[1];
+    }
+    if let Some(&last) = pts.last() {
+        sum += last[0] * first[1] - first[0] * last[1];
     }
     0.5 * sum
 }
@@ -1220,6 +1355,15 @@ fn point_in_triangle_2d(p: [f64; 2], a: [f64; 2], b: [f64; 2], c: [f64; 2]) -> b
 }
 
 type HoleEntry = (f64, usize, Vec<u32>, Vec<[f64; 2]>);
+
+fn push_fan(outer: &[u32], out: &mut Vec<[u32; 3]>) {
+    let Some((&first, rest)) = outer.split_first() else {
+        return;
+    };
+    for pair in rest.windows(2) {
+        out.push([first, pair[0], pair[1]]);
+    }
+}
 
 fn triangulate_face_with_holes(
     vertices: &[Point3],
@@ -1247,11 +1391,18 @@ fn triangulate_face_with_holes(
     }
     // Newell normal on outer loop to choose a stable projection plane.
     let mut normal = [0.0; 3];
-    for i in 0..outer.len() {
-        let Ok(ia) = usize::try_from(outer[i]) else {
-            return;
-        };
-        let Ok(ib) = usize::try_from(outer[(i + 1) % outer.len()]) else {
+    let Some((&first_outer, _)) = outer.split_first() else {
+        return;
+    };
+    let Some(&last_outer) = outer.last() else {
+        return;
+    };
+    for (raw_a, raw_b) in outer
+        .windows(2)
+        .map(|w| (w[0], w[1]))
+        .chain(core::iter::once((last_outer, first_outer)))
+    {
+        let (Ok(ia), Ok(ib)) = (usize::try_from(raw_a), usize::try_from(raw_b)) else {
             return;
         };
         let a = pt_arr(vertices[ia]);
@@ -1261,15 +1412,11 @@ fn triangulate_face_with_holes(
         normal[2] += (a[0] - b[0]) * (a[1] + b[1]);
     }
     let Some(n) = normalize(normal) else {
-        for i in 1..outer.len() - 1 {
-            out.push([outer[0], outer[i], outer[i + 1]]);
-        }
+        push_fan(outer, out);
         return;
     };
     let Some(ax_u) = arbitrary_x_axis(n) else {
-        for i in 1..outer.len() - 1 {
-            out.push([outer[0], outer[i], outer[i + 1]]);
-        }
+        push_fan(outer, out);
         return;
     };
     let ax_v = cross(n, ax_u);
@@ -1330,16 +1477,25 @@ fn triangulate_face_with_holes(
         {
             return;
         }
-        let mut tail_idx = Vec::with_capacity(h_idx.len() + 2);
-        let mut tail_2d = Vec::with_capacity(h_2d.len() + 2);
-        for step in 0..=h_idx.len() {
-            let k = (hk + step) % h_idx.len();
-            tail_idx.push(h_idx[k]);
-            tail_2d.push(h_2d[k]);
+        let Some(cap) = h_idx.len().checked_add(2) else {
+            return;
+        };
+        let mut tail_idx = Vec::with_capacity(cap);
+        let mut tail_2d = Vec::with_capacity(cap);
+        for (&hi, &hp) in h_idx[hk..]
+            .iter()
+            .zip(h_2d[hk..].iter())
+            .chain(h_idx[..hk].iter().zip(h_2d[..hk].iter()))
+            .chain(h_idx.get(hk).zip(h_2d.get(hk)))
+        {
+            tail_idx.push(hi);
+            tail_2d.push(hp);
         }
         tail_idx.push(poly_idx[bridge_i]);
         tail_2d.push(poly_2d[bridge_i]);
-        let ins = bridge_i + 1;
+        let Some(ins) = bridge_i.checked_add(1) else {
+            return;
+        };
         poly_idx.splice(ins..ins, tail_idx);
         poly_2d.splice(ins..ins, tail_2d);
     }
@@ -1347,9 +1503,7 @@ fn triangulate_face_with_holes(
     let start_len = out.len();
     ear_clip_2d(&poly_idx, &poly_2d, work, out);
     if out.len() == start_len {
-        for i in 1..outer.len() - 1 {
-            out.push([outer[0], outer[i], outer[i + 1]]);
-        }
+        push_fan(outer, out);
     }
 }
 
@@ -1359,14 +1513,15 @@ fn find_bridge_vertex(
     work: &cadmpeg_core::decode::WorkBudget,
 ) -> Option<usize> {
     // Cast horizontal ray +X from hole rightmost vertex `m` to closest outer edge.
+    let len = outer.len();
     let mut best_x = f64::INFINITY;
     let mut best_edge_v = None;
-    for i in 0..outer.len() {
+    for (i, &a) in outer.iter().enumerate() {
         if !work.charge() {
             return None;
         }
-        let a = outer[i];
-        let b = outer[(i + 1) % outer.len()];
+        let next_i = i.checked_add(1).map(|n| if n == len { 0 } else { n })?;
+        let b = outer[next_i];
         let (lo, hi) = if a[1] <= b[1] { (a, b) } else { (b, a) };
         if m[1] < lo[1] - POLY_EPS || m[1] > hi[1] + POLY_EPS {
             continue;
@@ -1379,11 +1534,7 @@ fn find_bridge_vertex(
         let ix = lo[0] + t * (hi[0] - lo[0]);
         if ix + POLY_EPS >= m[0] && ix < best_x {
             best_x = ix;
-            let end_idx = if a[0] >= b[0] {
-                i
-            } else {
-                (i + 1) % outer.len()
-            };
+            let end_idx = if a[0] >= b[0] { i } else { next_i };
             best_edge_v = Some(end_idx);
         }
     }
@@ -1391,13 +1542,18 @@ fn find_bridge_vertex(
     let hit = [best_x, m[1]];
     let mut min_angle = f64::INFINITY;
     let mut reflex_pick = None;
-    for i in 0..outer.len() {
-        let v = outer[i];
+    for (i, &v) in outer.iter().enumerate() {
         if v[0] < m[0] - POLY_EPS {
             continue;
         }
-        let prev = outer[(i + outer.len() - 1) % outer.len()];
-        let next = outer[(i + 1) % outer.len()];
+        let prev_i = if i == 0 {
+            len.checked_sub(1)?
+        } else {
+            i.checked_sub(1)?
+        };
+        let next_i = i.checked_add(1).map(|n| if n == len { 0 } else { n })?;
+        let prev = outer[prev_i];
+        let next = outer[next_i];
         let is_reflex = orient_2d(prev, v, next) < 0.0;
         let in_tri = if hit[1] >= outer[p_idx][1] {
             point_in_triangle_2d(v, m, outer[p_idx], hit)
@@ -1428,10 +1584,25 @@ fn ear_clip_2d(
     if !(3..=MAX_EAR_CLIP_VERTS).contains(&total) {
         return;
     }
-    let mut prev: Vec<usize> = (0..total)
-        .map(|i| if i == 0 { total - 1 } else { i - 1 })
-        .collect();
-    let mut next: Vec<usize> = (0..total).map(|i| (i + 1) % total).collect();
+    let Some(last_i) = total.checked_sub(1) else {
+        return;
+    };
+    let mut prev = Vec::with_capacity(total);
+    let mut next = Vec::with_capacity(total);
+    for i in 0..total {
+        prev.push(if i == 0 {
+            last_i
+        } else {
+            let Some(p) = i.checked_sub(1) else {
+                return;
+            };
+            p
+        });
+        let Some(n) = i.checked_add(1) else {
+            return;
+        };
+        next.push(if n == total { 0 } else { n });
+    }
     let mut alive = total;
     let mut cur = 0_usize;
     let mut skipped = 0_usize;
@@ -1466,13 +1637,19 @@ fn ear_clip_2d(
                 next[ia] = ic;
                 prev[ic] = ia;
                 cur = ic;
-                alive -= 1;
+                let Some(next_alive) = alive.checked_sub(1) else {
+                    return;
+                };
+                alive = next_alive;
                 skipped = 0;
                 continue;
             }
         }
         cur = ic;
-        skipped += 1;
+        let Some(next_skipped) = skipped.checked_add(1) else {
+            return;
+        };
+        skipped = next_skipped;
     }
     if alive == 3 {
         out.push([indices[prev[cur]], indices[cur], indices[next[cur]]]);
@@ -1490,7 +1667,10 @@ fn push_tessellation(
         return;
     }
     let ord = emit.mesh_ord;
-    emit.mesh_ord += 1;
+    let Some(next_ord) = ord.checked_add(1) else {
+        return;
+    };
+    emit.mesh_ord = next_ord;
     let tid = ids::pg_tess_id(emit.entity_key, ord);
     let mesh = TessellationMesh::List {
         vertices,
@@ -1506,7 +1686,11 @@ fn push_tessellation(
             visible: None,
         };
         ir.model.tessellations.push(tess.with_of(of));
-        emit.summary.meshes_emitted += 1;
+        if let Some(next_meshes) = emit.summary.meshes_emitted.checked_add(1) {
+            emit.summary.meshes_emitted = next_meshes;
+        } else {
+            emit.summary.malformed = true;
+        }
     }
 }
 
@@ -1525,25 +1709,29 @@ fn decode_text_chunk(
     let text = if is_utf16 {
         let tail = payload.get(off..)?;
         let mut end = 0_usize;
-        while let Some([lo, hi]) = tail
-            .get(end..end + 2)
-            .and_then(|s| <[u8; 2]>::try_from(s).ok())
-        {
-            if lo == 0 && hi == 0 {
+        let mut units = 0_usize;
+        let mut saw_nul = false;
+        for chunk in tail.chunks_exact(2) {
+            if chunk[0] == 0 && chunk[1] == 0 {
+                saw_nul = true;
                 break;
             }
-            end += 2;
+            end = end.checked_add(2)?;
+            units = units.checked_add(1)?;
         }
-        let s = cadmpeg_core::decode::utf16le_lossy_text(&tail[..end], end / 2, true).ok()?;
-        let padded = (end + 2 + 3) & !3;
+        if !saw_nul {
+            return None;
+        }
+        let s = cadmpeg_core::decode::utf16le_lossy_text(tail.get(..end)?, units, true).ok()?;
+        let padded = end.checked_add(2)?.checked_add(3)? & !3;
         off = off.checked_add(padded)?;
         s
     } else {
         let tail = payload.get(off..)?;
-        let end = tail.iter().position(|&b| b == 0).unwrap_or(tail.len());
-        let s = crate::bits::decode_codepage_bytes(&tail[..end], codepage);
-        let raw_len = (end + 1).min(tail.len());
-        let padded = (raw_len + 3) & !3;
+        let end = tail.iter().position(|&b| b == 0)?;
+        let s = crate::bits::decode_codepage_bytes(tail.get(..end)?, codepage);
+        let raw_len = end.checked_add(1)?.min(tail.len());
+        let padded = raw_len.checked_add(3)? & !3;
         off = off.checked_add(padded)?;
         s
     };
@@ -1565,7 +1753,10 @@ fn emit_text_annotation(
     ir: &mut CadIr,
 ) {
     let ord = emit.text_ord;
-    emit.text_ord += 1;
+    let Some(next_ord) = ord.checked_add(1) else {
+        return;
+    };
+    emit.text_ord = next_ord;
     let id = ids::pmi_id(&format!("pg-text-{ord}"), emit.entity_key);
     let placement = match (normal, dir) {
         (Some(n), Some(d)) => {
@@ -1608,7 +1799,11 @@ fn emit_text_annotation(
         )],
         PmiDefinition::Presentation(pres),
     ));
-    emit.summary.texts_emitted += 1;
+    if let Some(next_texts) = emit.summary.texts_emitted.checked_add(1) {
+        emit.summary.texts_emitted = next_texts;
+    } else {
+        emit.summary.malformed = true;
+    }
 }
 
 /// Decodes an embedded `LWPOLYLINE` bit-stream (`opcode 33`), expanding bulge
@@ -1618,7 +1813,7 @@ fn decode_embedded_lwpolyline(
     version: DwgVersion,
     codepage: u16,
 ) -> Option<(Vec<[f64; 3]>, bool)> {
-    let mut r = BitReader::new(stream, version, codepage);
+    let mut r = BitReader::new(stream, version, codepage).ok()?;
     let flags = r.read_bs().ok()?;
     let _const_width = if (flags & 4) != 0 {
         r.read_bd().ok()?
@@ -1691,11 +1886,16 @@ fn decode_embedded_lwpolyline(
         ]
     };
 
-    let seg_count = if closed { num_pts } else { num_pts - 1 };
+    let seg_count = if closed {
+        num_pts
+    } else {
+        num_pts.checked_sub(1)?
+    };
     let mut out = Vec::with_capacity(num_pts);
     for i in 0..seg_count {
         let p0 = pts_2d[i];
-        let p1 = pts_2d[(i + 1) % num_pts];
+        let next_i = i.checked_add(1).map(|n| if n == num_pts { 0 } else { n })?;
+        let p1 = pts_2d[next_i];
         let bulge = bulges.get(i).copied().unwrap_or(0.0);
         if i == 0 {
             out.push(to_3d(p0));
@@ -1718,7 +1918,10 @@ fn decode_embedded_lwpolyline(
                     .clamp(2.0, f64::from(u32::try_from(MAX_BULGE_SEGS).unwrap_or(24)));
                 let mut n = 2_usize;
                 while f64::from(u32::try_from(n).unwrap_or(2)) < segs && n < MAX_BULGE_SEGS {
-                    n += 1;
+                    let Some(next_n) = n.checked_add(1) else {
+                        break;
+                    };
+                    n = next_n;
                 }
                 for step in 1..=n {
                     let t = f64::from(u32::try_from(step).unwrap_or(0))
@@ -1905,5 +2108,43 @@ mod tests {
             &mut ir,
         );
         assert_eq!(sum.wires_emitted, 0);
+    }
+
+    #[test]
+    fn shell_face_list_flags_malformed_on_i32_min_or_truncated_counts() {
+        for face_counts in [
+            vec![i32::MIN],
+            vec![3_i32, 0, 1],
+            vec![3_i32, 0, 1, 2, i32::MIN],
+        ] {
+            let mut shell = Vec::new();
+            shell.extend_from_slice(&3_u32.to_le_bytes());
+            push_pt(&mut shell, [0.0, 0.0, 0.0]);
+            push_pt(&mut shell, [1.0, 0.0, 0.0]);
+            push_pt(&mut shell, [0.0, 1.0, 0.0]);
+            let nf = u32::try_from(face_counts.len()).expect("len fits u32");
+            shell.extend_from_slice(&nf.to_le_bytes());
+            for v in face_counts {
+                shell.extend_from_slice(&v.to_le_bytes());
+            }
+            let stream = build_stream(&[(9, shell)]);
+            let mut ir = CadIr::empty();
+            let work = cadmpeg_core::decode::WorkBudget::new(1000);
+            let sum = decode_proxy_graphics(
+                ProxyGraphicsInput {
+                    entity_key: ObjectKey::Handle(0xA1),
+                    preview: &stream,
+                    version: DwgVersion::Ac1027,
+                    codepage: 30,
+                    unit_scale: 1.0,
+                    owner_def: ids::root_definition_id(),
+                    label: None,
+                    default_color: None,
+                    work: &work,
+                },
+                &mut ir,
+            );
+            assert!(sum.malformed);
+        }
     }
 }

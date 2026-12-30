@@ -1,5 +1,6 @@
 // SPDX-License-Identifier: Apache-2.0
 //! STEP boundary-representation ownership and orientation decoding.
+#![cfg_attr(not(test), deny(clippy::arithmetic_side_effects))]
 
 use crate::ids::{key_word, kind};
 use cadmpeg_core::text::write_separated;
@@ -432,13 +433,15 @@ pub(super) fn decode(
             )?;
             let (built, failures) = outcome.into_parts();
             let label = format!("EDGE_BASED_WIREFRAME_MODEL #{model}");
-            let mut committed = 0;
+            let mut committed: usize = 0;
             let mut rejected = Rejected::default();
             for mut built in built {
                 if let Err(error) = commit_session.commit_model(built.draft)? {
                     rejected.push(built.shell_sources, topology_commit_error(&label, &error)?);
                 } else {
-                    committed += 1;
+                    committed = committed.checked_add(1).ok_or_else(|| {
+                        CodecError::malformed("committed wireframe count overflow")
+                    })?;
                     built_wire_models.insert(model);
                     built_wire_sets.extend(built.shell_sources.iter().copied());
                     built.typed.insert(representation);
@@ -488,13 +491,15 @@ pub(super) fn decode(
         )?;
         let (built, failures) = outcome.into_parts();
         let label = format!("SHELL_BASED_WIREFRAME_MODEL #{model}");
-        let mut committed = 0;
+        let mut committed: usize = 0;
         let mut rejected = Rejected::default();
         for mut built in built {
             if let Err(error) = commit_session.commit_model(built.draft)? {
                 rejected.push(built.shell_sources, topology_commit_error(&label, &error)?);
             } else {
-                committed += 1;
+                committed = committed
+                    .checked_add(1)
+                    .ok_or_else(|| CodecError::malformed("committed wireframe count overflow"))?;
                 for shell in &built.shell_sources {
                     result
                         .body_by_shell
@@ -2120,7 +2125,11 @@ fn stage_boundary_loop(
     };
     let mut vertex_ids = Vec::new();
     for (index, segment) in segments.iter().enumerate() {
-        let previous = &segments[(index + segments.len() - 1) % segments.len()];
+        let previous_index = match index.checked_sub(1) {
+            Some(prev) => prev,
+            None => segments.len().checked_sub(1)?,
+        };
+        let previous = segments.get(previous_index)?;
         let start = traversal(segment)[0];
         if start.distance(traversal(previous)[1]) > tolerance {
             return None;
@@ -2145,7 +2154,8 @@ fn stage_boundary_loop(
         let edge_id = EdgeId::from(ids::data(kind!("edge"), segment_key.clone()));
         let coedge_id = CoedgeId::from(ids::data(kind!("coedge"), segment_key));
         let first = vertex_ids[index].clone();
-        let second = vertex_ids[(index + 1) % vertex_ids.len()].clone();
+        let second_index = index.checked_add(1)?.checked_rem(vertex_ids.len())?;
+        let second = vertex_ids.get(second_index)?.clone();
         let (start, end) = if segment.same_sense {
             (first, second)
         } else {
@@ -2799,7 +2809,7 @@ fn root_key(
         ],
     )?;
     let mut shell_keys = Vec::new();
-    let mut resolved = 0;
+    let mut resolved: usize = 0;
     let shell_steps = root_shell_steps(root, exchange, shell_definitions)?;
     for shell in shell_steps {
         let key = if root.partial("FACE_BASED_SURFACE_MODEL").is_some() {
@@ -2812,7 +2822,7 @@ fn root_key(
                 })
         };
         if key.1.is_some() {
-            resolved += 1;
+            resolved = resolved.checked_add(1)?;
         }
         shell_keys.push(key);
     }
@@ -3376,7 +3386,11 @@ fn build_one(
                         let mut pending_points = Vec::new();
                         let mut pending_coedges = Vec::new();
                         for (index, &start_point) in points.iter().enumerate() {
-                            let end_point = points[(index + 1) % points.len()];
+                            let end_point =
+                                match index.checked_add(1).and_then(|next| points.get(next)) {
+                                    Some(&next) => next,
+                                    None => *points.first().ok_or(BuildError::Absent)?,
+                                };
                             let (canonical_start, canonical_end) =
                                 (start_point.min(end_point), start_point.max(end_point));
                             let scope = IdScope {
@@ -3890,7 +3904,11 @@ fn build_one(
                 ))
             };
             for face_index in component {
-                faces[first_face + face_index].shell = component_shell.clone();
+                let face = first_face
+                    .checked_add(face_index)
+                    .and_then(|index| faces.get_mut(index))
+                    .ok_or(BuildError::Absent)?;
+                face.shell = component_shell.clone();
             }
             let mut shell = Shell::new(component_shell.clone(), rid.clone());
             if shell_unstated {
@@ -4029,7 +4047,13 @@ fn build_one(
         }
         let loop_source = source_numeric_id(loop_.id.as_str(), "loop").unwrap_or(0);
         for (index, current_id) in loop_.coedges().iter().enumerate() {
-            let next_id = &loop_.coedges()[(index + 1) % loop_.coedges().len()];
+            let next_id = match index
+                .checked_add(1)
+                .and_then(|next| loop_.coedges().get(next))
+            {
+                Some(next) => next,
+                None => loop_.coedges().first().ok_or(BuildError::Absent)?,
+            };
             let current = require_carrier(
                 coedge_by_id.get(current_id),
                 failure,
@@ -4322,10 +4346,14 @@ fn implicit_face_plane(
             .zip(loop_points.iter().cycle().skip(1))
             .take(loop_points.len())
         {
-            area_normal = area_normal
-                + current
-                    .vector_from(loop_origin)
-                    .cross(next.vector_from(loop_origin));
+            let cross = current
+                .vector_from(loop_origin)
+                .cross(next.vector_from(loop_origin));
+            area_normal = Vector3::new(
+                area_normal.x + cross.x,
+                area_normal.y + cross.y,
+                area_normal.z + cross.z,
+            );
         }
         let area = area_normal.norm();
         if !area.is_finite() || area <= IMPLICIT_FACE_AREA_RELATIVE_TOLERANCE * scale * scale {

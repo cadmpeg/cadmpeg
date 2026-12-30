@@ -1,5 +1,6 @@
 // SPDX-License-Identifier: Apache-2.0
 //! End-to-end JT 9 tri-strip shape-LOD mesh decoding on raw byte slices.
+#![cfg_attr(not(test), deny(clippy::arithmetic_side_effects))]
 
 use cadmpeg_core::bytes::{assemble_f32_le, assemble_u32_le, assemble_u64_le};
 use cadmpeg_core::decode::{DecodeContext, View};
@@ -93,7 +94,13 @@ pub fn decode_jt9_tri_strip_mesh(
     else {
         return Ok(None);
     };
-    let high_degree_lane_count = frames.len() - PREFIX_PACKET_COUNT - SPLIT_PACKET_COUNT;
+    let Some(high_degree_lane_count) = frames
+        .len()
+        .checked_sub(PREFIX_PACKET_COUNT)
+        .and_then(|rest| rest.checked_sub(SPLIT_PACKET_COUNT))
+    else {
+        return Ok(None);
+    };
     let roles = TopologyContext::ALL
         .map(TopologyPacketRole::FaceDegrees)
         .into_iter()
@@ -327,9 +334,13 @@ pub fn decode_jt9_tri_strip_mesh(
     };
 
     let mut texture_channels = Vec::new();
-    for channel in 0..8_u8 {
-        let nibble =
-            u8::try_from((vertex_bindings >> (8 + 4 * usize::from(channel))) & 0xf).unwrap_or(0);
+    for (channel, shift) in (0..8_u8).zip([8_u32, 12, 16, 20, 24, 28, 32, 36]) {
+        let Some(shifted) = vertex_bindings.checked_shr(shift) else {
+            return Ok(None);
+        };
+        let Ok(nibble) = u8::try_from(shifted & 0xf) else {
+            return Ok(None);
+        };
         if nibble == 0 {
             continue;
         }

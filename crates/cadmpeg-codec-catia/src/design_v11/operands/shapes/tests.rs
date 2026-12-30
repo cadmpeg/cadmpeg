@@ -740,6 +740,66 @@ fn a_translation_along_world_components_has_no_assumed_sense() {
 }
 
 #[test]
+fn a_translation_along_a_settled_axis_system_axis_has_no_assumed_sense() {
+    const SYSTEM: u8 = 40;
+    let translate_along = |with_coords: bool, with_ref_axis_system: bool| {
+        let mut system = NamedEntity::new(SYSTEM, "AxisSystem");
+        let mut extra = vec![
+            length(31, "Length", 25.0),
+            NamedEntity::new(30, "GSMDirection")
+                .property("DirType", Property::Integer(0))
+                .one("ElementDir", 32),
+            NamedEntity::new(32, "FeatureREDGE").one("Label", 33),
+            NamedEntity::new(33, "BrpIRedge").list("_Supports", &[34, 35]),
+            NamedEntity::new(34, "BrpRsur").one("_Support", 36),
+            NamedEntity::new(35, "BrpRsur").one("_Support", 37),
+            NamedEntity::new(36, "ShortBrpLocation")
+                .list("_SpecList", &[SYSTEM])
+                .property("_Label", Property::Octets(b"2(E,1)".to_vec()))
+                .property("_SpecList", Property::NoFields),
+            NamedEntity::new(37, "ShortBrpLocation")
+                .list("_SpecList", &[SYSTEM])
+                .property("_Label", Property::Octets(b"2(E,3)".to_vec()))
+                .property("_SpecList", Property::NoFields),
+        ];
+        if with_coords {
+            let coords: [f64; 12] = [
+                0.0, 0.0, 0.0, // origin
+                1.0, 0.0, 0.0, // x
+                0.0, 1.0, 0.0, // y
+                0.0, 0.0, 1.0, // z
+            ];
+            let mut ids = Vec::new();
+            for (idx, val) in coords.iter().enumerate() {
+                let id = 50_u8.checked_add(u8::try_from(idx).unwrap()).unwrap();
+                ids.push(id);
+                extra.push(number(id, "Coord", *val));
+            }
+            system = system.list("_Coord", &ids);
+        }
+        if with_ref_axis_system {
+            system = system.one("RefAxisSystem", 65);
+            extra.push(NamedEntity::new(65, "AxisSystem"));
+        }
+        let mut records = vec![
+            NamedEntity::new(SURFACE, "GSMFill"),
+            NamedEntity::new(OTHER, "GSMFill"),
+            system,
+            feature("GSMTranslate")
+                .one("ToTransfor", SURFACE)
+                .one("Direction", 30)
+                .one("Distance", 31)
+                .property("Type", Property::Integer(0)),
+        ];
+        records.extend(extra);
+        admit(&named_part(&[SURFACE, OTHER, SYSTEM, USER], records))
+    };
+    assert_eq!(losses(&translate_along(true, false)), [false, false, false]);
+    assert_eq!(losses(&translate_along(false, false)), [false, false, true]);
+    assert_eq!(losses(&translate_along(true, true)), [false, false, true]);
+}
+
+#[test]
 fn a_loft_with_a_missing_section_record_keeps_no_shape() {
     let result = after_surfaces(
         feature("GSMLoft").list("Sections", &[SURFACE, 40, OTHER]),
@@ -923,6 +983,26 @@ fn a_circle_sweep_with_an_unknown_mode_keeps_it_as_an_option() {
     let op = operation(result.ir(), USER);
     assert_eq!(
         op["native_options"]["catia:Mode"]["value"]["value"], 9,
+        "{op}"
+    );
+}
+
+#[test]
+fn a_loft_with_i32_min_section_orientation_does_not_panic() {
+    let result = after_surfaces(
+        feature("GSMLoft")
+            .list("Sections", &[SURFACE, OTHER])
+            .property(
+                "SectionOrientations",
+                Property::SignedIntegers(vec![i32::MIN, 1]),
+            ),
+        Vec::new(),
+    );
+    let op = operation(result.ir(), USER);
+    let sections = op["sections"].as_array().expect("loft sections");
+    assert_eq!(sections.len(), 2, "{op}");
+    assert!(
+        sections.iter().all(|section| section.get("flip").is_none()),
         "{op}"
     );
 }

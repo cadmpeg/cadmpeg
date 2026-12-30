@@ -2,6 +2,7 @@
 //! The tables of a Design segment that join other records to its scopes
 //! (f3d.md §3.1): the persistent-id table, the linked-scope table, and the
 //! result owners that list sketches.
+#![cfg_attr(not(test), deny(clippy::arithmetic_side_effects))]
 
 use crate::design::decode::scopes::shared_frames::zero_run_end;
 use cadmpeg_f3d_native::bytes::skip_empty_prologue;
@@ -223,7 +224,7 @@ fn result_sketches(
         return None;
     }
     fields.empty_prologue()?;
-    fields.zeros(4 * usize::try_from(version).ok()?)?;
+    fields.zeros(4_usize.checked_mul(usize::try_from(version).ok()?)?)?;
     let scope = fields.scope()?;
     let mut sketches = Vec::new();
     for run in 0..RESULT_RUNS {
@@ -380,8 +381,13 @@ pub(crate) fn attach(
         let meta = scan.parsed_metastream(&entry.name)?;
         let bytes = scan.entry_bytes(&bulk.name)?;
         let tables = segment_tables(&meta, bytes, &bulk.name, &mut unread)?;
+        let entry_count = tables
+            .linked
+            .len()
+            .checked_add(tables.sketches.len())
+            .ok_or_else(|| CodecError::malformed("F3D scope table entry count overflow"))?;
         ctx.charge_entities(
-            cadmpeg_core::decode::u64_from_index(tables.linked.len() + tables.sketches.len()),
+            cadmpeg_core::decode::u64_from_index(entry_count),
             "F3D scope tables",
         )?;
         streams.insert(cadmpeg_f3d_native::ids::native_scope(&bulk.name), tables);

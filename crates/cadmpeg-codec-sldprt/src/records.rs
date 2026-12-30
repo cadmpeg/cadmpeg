@@ -1,5 +1,6 @@
 // SPDX-License-Identifier: Apache-2.0
 //! `SolidWorks` parametric construction-history records.
+#![cfg_attr(not(test), deny(clippy::arithmetic_side_effects))]
 #![deny(clippy::disallowed_methods)]
 
 use crate::classification::classify_type_token;
@@ -2044,9 +2045,11 @@ pub(crate) fn principal_plane_with_siblings(
             && candidate.properties.is_empty()
     };
     let complete_triplet = |start: u32| {
-        (start..start + 3).all(|source| {
-            siblings.iter().any(|candidate| {
-                candidate.source_value() == Some(source) && is_builtin_plane(candidate)
+        start.checked_add(3).is_some_and(|end| {
+            (start..end).all(|source| {
+                siblings.iter().any(|candidate| {
+                    candidate.source_value() == Some(source) && is_builtin_plane(candidate)
+                })
             })
         })
     };

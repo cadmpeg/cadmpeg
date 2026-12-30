@@ -2,6 +2,8 @@
 //! Rules of a stored map between the parameters of two curves. A record states
 //! the map as an affine equation or as paired sites.
 
+#![cfg_attr(not(test), deny(clippy::arithmetic_side_effects))]
+
 use cadmpeg_ir::scalar::{FiniteReal, NonZeroReal};
 
 /// `image = scale · parameter + offset`.
@@ -113,7 +115,7 @@ pub(in crate::families) fn constant_shift(
         }
         scale = scale.max(from.abs()).max(to.abs());
         max_err = max_err.max((diff - shift).abs());
-        count += 1;
+        count = count.checked_add(1_usize)?;
     }
     let bound = SHIFT_ROUNDING_ULPS * f64::EPSILON * scale;
     (count >= 3 && fit_tolerance <= bound && max_err <= bound).then_some(shift)

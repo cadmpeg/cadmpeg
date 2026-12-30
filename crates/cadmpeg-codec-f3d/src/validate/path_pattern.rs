@@ -1,5 +1,6 @@
 // SPDX-License-Identifier: Apache-2.0
 //! Validate the record links of decoded `PathPattern` settings.
+#![cfg_attr(not(test), deny(clippy::arithmetic_side_effects))]
 
 use super::{design_stream, Ctx};
 use crate::design::decode::scopes::path_pattern::{settings_field, settings_reference_len};
@@ -47,7 +48,9 @@ pub(super) fn validate(ctx: &Ctx<'_, '_>, findings: &mut Vec<Finding>) {
                     [false, true].into_iter().any(|typed| {
                         let field = |offset| settings_field(typed, offset);
                         let control = |offset: u64, control: usize| {
-                            at(base, field(settings_layout::LEN) + control)
+                            field(settings_layout::LEN)
+                                .checked_add(control)
+                                .and_then(|delta| at(base, delta))
                                 .and_then(|first| offset.checked_sub(first))
                                 .is_some_and(|listed| {
                                     listed.is_multiple_of(u64_from_index(settings_reference_len(

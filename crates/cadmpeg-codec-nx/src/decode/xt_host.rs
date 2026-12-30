@@ -5,6 +5,8 @@
 //! selection policy, and loss vocabulary. This module holds the state those
 //! phases share across one driver decode and implements [`XtHostHooks`] over it.
 
+#![cfg_attr(not(test), deny(clippy::arithmetic_side_effects))]
+
 use std::collections::{BTreeMap, BTreeSet};
 
 use cadmpeg_core::decode::DecodeContext;
@@ -170,10 +172,13 @@ impl<'a, 'scan> NxXtHost<'a, 'scan> {
             }
         }
         // The records whose face no stream holds.
-        unresolved += faces
+        let unplaced = faces
             .iter()
             .filter(|(name, color)| color.is_some() && !placed.contains(*name))
             .count();
+        unresolved = unresolved
+            .checked_add(unplaced)
+            .ok_or_else(|| CodecError::malformed("NX unresolved display color count overflow"))?;
         if unresolved != 0 {
             self.attach_losses
                 .push(NxLossCode::DisplayColorUnresolved.note(format!(

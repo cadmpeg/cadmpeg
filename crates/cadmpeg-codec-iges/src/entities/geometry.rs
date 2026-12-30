@@ -1,6 +1,8 @@
 // SPDX-License-Identifier: Apache-2.0
 //! Point and analytic curve entity projection.
 
+#![cfg_attr(not(test), deny(clippy::arithmetic_side_effects))]
+
 use super::curve_conversion::angularly_equal;
 use super::free_edge::{FreeEdge, FreeSpan};
 use super::spline_extension::extended_curve;
@@ -56,7 +58,9 @@ pub(super) fn planar_polyline_has_self_intersection(points: &[[f64; 2]]) -> bool
     if points.len() < 3 {
         return false;
     }
-    let last = points.len() - 1;
+    let Some(last) = points.len().checked_sub(1) else {
+        return false;
+    };
     let point_at = |index: usize| {
         if index == last {
             points[0]
@@ -65,17 +69,23 @@ pub(super) fn planar_polyline_has_self_intersection(points: &[[f64; 2]]) -> bool
         }
     };
     for first_index in 0..last {
-        for second_index in first_index + 1..last {
-            let allowed_endpoint = if second_index == first_index + 1 {
+        let Some(first_next) = first_index.checked_add(1) else {
+            return false;
+        };
+        for second_index in first_next..last {
+            let Some(second_next) = second_index.checked_add(1) else {
+                return false;
+            };
+            let allowed_endpoint = if second_index == first_next {
                 Some(point_at(second_index))
-            } else if first_index == 0 && second_index + 1 == last {
+            } else if first_index == 0 && second_next == last {
                 Some(points[0])
             } else {
                 None
             };
             if planar_segments_intersect_beyond_endpoint(
-                [point_at(first_index), point_at(first_index + 1)],
-                [point_at(second_index), point_at(second_index + 1)],
+                [point_at(first_index), point_at(first_next)],
+                [point_at(second_index), point_at(second_next)],
                 allowed_endpoint,
             ) {
                 return true;
@@ -108,7 +118,8 @@ pub(super) fn closed_polyline_has_duplicate<T>(
     if points.len() == 2 {
         return true;
     }
-    let allowed_endpoint_pair = |left: usize, right: usize| left == 0 && right + 1 == points.len();
+    let allowed_endpoint_pair =
+        |left: usize, right: usize| left == 0 && right.checked_add(1) == Some(points.len());
     let exact_key = |point: Point3| {
         let key = |value: f64| {
             if value == 0.0 {
@@ -183,12 +194,11 @@ pub(super) fn closed_polyline_is_simple<T>(
     resolution: f64,
     point_of: impl Fn(&T) -> Point3,
 ) -> bool {
+    let (Some(first), Some(last)) = (points.first(), points.last()) else {
+        return false;
+    };
     points.len() >= 3
-        && points_coincide(
-            point_of(&points[0]),
-            point_of(&points[points.len() - 1]),
-            resolution,
-        )
+        && points_coincide(point_of(first), point_of(last), resolution)
         && !closed_polyline_has_duplicate(points, resolution, point_of)
         && !planar_polyline_has_self_intersection(planar)
 }
@@ -402,7 +412,8 @@ fn planar_segments_intersect_beyond_endpoint(
         }
     };
     let orientations = [sign(a, b, c), sign(a, b, d), sign(c, d, a), sign(c, d, b)];
-    if orientations[0] * orientations[1] < 0 && orientations[2] * orientations[3] < 0 {
+    let straddles = |first: i8, second: i8| first != 0 && second != 0 && first != second;
+    if straddles(orientations[0], orientations[1]) && straddles(orientations[2], orientations[3]) {
         return true;
     }
 
@@ -488,8 +499,8 @@ fn parameter_point(
 ) -> Option<[f64; 3]> {
     let point = [
         record.number(first)?,
-        record.number(first + 1)?,
-        planar.map_or_else(|| record.number(first + 2), Some)?,
+        record.number(first.checked_add(1)?)?,
+        planar.map_or_else(|| record.number(first.checked_add(2)?), Some)?,
     ];
     point.iter().all(|value| value.is_finite()).then_some(point)
 }
@@ -501,18 +512,19 @@ fn parameter_index(record: &ParameterRecord, index: usize) -> Option<usize> {
 fn clamped_spline_ends(record: &ParameterRecord) -> Option<CurveEnds> {
     let layout = SplineLayout::<1>::declared(record)?;
     let ([knots], [degree]) = (layout.knots, layout.degrees);
+    let last_knot_index = knots.end.checked_sub(1)?;
     let first_knot = record.number(knots.start)?;
-    let last_knot = record.number(knots.end - 1)?;
+    let last_knot = record.number(last_knot_index)?;
     for offset in 0..=degree {
-        if record.number(knots.start + offset)? != first_knot
-            || record.number(knots.end - 1 - offset)? != last_knot
+        if record.number(knots.start.checked_add(offset)?)? != first_knot
+            || record.number(last_knot_index.checked_sub(offset)?)? != last_knot
         {
             return None;
         }
     }
     Some((
         parameter_point(record, layout.poles.start, None)?,
-        parameter_point(record, layout.poles.end - 3, None)?,
+        parameter_point(record, layout.poles.end.checked_sub(3)?, None)?,
     ))
 }
 
@@ -559,12 +571,16 @@ fn curve_ends(
             let count = parameter_index(record, 2).filter(|count| *count > 0)?;
             let point = |index: usize| {
                 if planar {
-                    parameter_point(record, 4 + 2 * index, Some(record.number(3)?))
+                    parameter_point(
+                        record,
+                        index.checked_mul(2)?.checked_add(4)?,
+                        Some(record.number(3)?),
+                    )
                 } else {
-                    parameter_point(record, 3 + 3 * index, None)
+                    parameter_point(record, index.checked_mul(3)?.checked_add(3)?, None)
                 }
             };
-            Some((point(0)?, point(count - 1)?))
+            Some((point(0)?, point(count.checked_sub(1)?)?))
         }
         (112, 0) => {
             let segments = parameter_index(record, 4).filter(|count| *count > 0)?;
@@ -572,13 +588,13 @@ fn curve_ends(
             let terminal = coefficients.checked_add(segments.checked_mul(12)?)?;
             let start = [
                 record.number(coefficients)?,
-                record.number(coefficients + 4)?,
-                record.number(coefficients + 8)?,
+                record.number(coefficients.checked_add(4)?)?,
+                record.number(coefficients.checked_add(8)?)?,
             ];
             let end = [
                 record.number(terminal)?,
-                record.number(terminal + 4)?,
-                record.number(terminal + 8)?,
+                record.number(terminal.checked_add(4)?)?,
+                record.number(terminal.checked_add(8)?)?,
             ];
             start
                 .iter()
@@ -589,13 +605,14 @@ fn curve_ends(
         (126, 0..=5) => clamped_spline_ends(record),
         (102, 0) => {
             let count = parameter_index(record, 1).filter(|count| *count > 0)?;
+            let next_depth = depth.checked_add(1)?;
             let mut member = |index: usize| {
                 let pointer = super::pointer(record, index)?;
-                let key = (pointer, depth + 1);
+                let key = (pointer, next_depth);
                 if let Some(ends) = members.get(&key) {
                     return *ends;
                 }
-                let ends = curve_ends(pointer, entries, records, depth + 1, members);
+                let ends = curve_ends(pointer, entries, records, next_depth, members);
                 members.insert(key, ends);
                 ends
             };
@@ -887,9 +904,10 @@ pub(super) fn check_spline_weight_claim(
     };
     let equal_weights = native_weights.first().is_some_and(|first| {
         native_weights.iter().enumerate().all(|(offset, weight)| {
-            (first.get() - weight.get()).abs()
-                <= uncertainty(weight_start, first.get())
-                    + uncertainty(weight_start + offset, weight.get())
+            weight_start.checked_add(offset).is_some_and(|index| {
+                (first.get() - weight.get()).abs()
+                    <= uncertainty(weight_start, first.get()) + uncertainty(index, weight.get())
+            })
         })
     });
     if declared_polynomial && !equal_weights {
@@ -925,13 +943,17 @@ pub(super) fn type126_declared_control_points(
     record: &ParameterRecord,
     precision: RealPrecision,
 ) -> Option<Vec<[DeclaredInterval; 3]>> {
-    let layout = SplineLayout::<1>::declared(record)
-        .filter(|layout| record.parameter_end() >= layout.range_start + 2)?;
+    let layout = SplineLayout::<1>::declared(record).filter(|layout| {
+        layout
+            .range_start
+            .checked_add(2)
+            .is_some_and(|min_end| record.parameter_end() >= min_end)
+    })?;
     let mut controls = Vec::new();
     for start in layout.poles.step_by(3) {
         let mut coordinates = [DeclaredInterval::around(0.0, 0.0); 3];
         for (coordinate, value) in coordinates.iter_mut().enumerate() {
-            let index = start + coordinate;
+            let index = start.checked_add(coordinate)?;
             let number = record.number(index)?;
             *value = DeclaredInterval::around(
                 number,
@@ -953,7 +975,10 @@ pub(super) fn type110_declared_endpoints(
     let mut endpoints = [[DeclaredInterval::around(0.0, 0.0); 3]; 2];
     for (point, endpoint) in endpoints.iter_mut().enumerate() {
         for (coordinate, value) in endpoint.iter_mut().enumerate() {
-            let index = 1 + point * 3 + coordinate;
+            let index = point
+                .checked_mul(3)?
+                .checked_add(1)?
+                .checked_add(coordinate)?;
             let number = record.number(index)?;
             *value = DeclaredInterval::around(
                 number,
@@ -995,9 +1020,15 @@ pub(super) fn declared_affine_progression(values: &[f64], uncertainties: &[f64])
     let mut upper = f64::INFINITY;
     for first in 0..values.len() {
         let first_interval = DeclaredInterval::around(values[first], uncertainties[first]);
-        for second in first + 1..values.len() {
+        let Some(second_start) = first.checked_add(1) else {
+            return false;
+        };
+        for second in second_start..values.len() {
             let second_interval = DeclaredInterval::around(values[second], uncertainties[second]);
-            let Some(span) = cadmpeg_core::convert::f64_from_index(second - first) else {
+            let Some(delta) = second.checked_sub(first) else {
+                return false;
+            };
+            let Some(span) = cadmpeg_core::convert::f64_from_index(delta) else {
                 return false;
             };
             let pair_lower = (second_interval.lower - first_interval.upper) / span;
@@ -1039,12 +1070,20 @@ pub(super) fn declared_unit_vector(
 ) -> Option<Vector3> {
     let normalized = unit_vector(vector)?;
     let values = [vector.x, vector.y, vector.z];
-    let components = std::array::from_fn::<_, 3, _>(|offset| {
+    let components = [
         DeclaredInterval::around(
-            values[offset],
-            record.number_uncertainty(start + offset, values[offset], precision),
-        )
-    });
+            values[0],
+            record.number_uncertainty(start, values[0], precision),
+        ),
+        DeclaredInterval::around(
+            values[1],
+            record.number_uncertainty(start.checked_add(1)?, values[1], precision),
+        ),
+        DeclaredInterval::around(
+            values[2],
+            record.number_uncertainty(start.checked_add(2)?, values[2], precision),
+        ),
+    ];
     interval_squared_norm(components)
         .contains(1.0)
         .then_some(normalized)
@@ -1058,20 +1097,27 @@ pub(super) fn declared_orthogonal_vectors(
     right: Vector3,
     precision: RealPrecision,
 ) -> bool {
-    let left_values = [left.x, left.y, left.z];
-    let right_values = [right.x, right.y, right.z];
-    let left = std::array::from_fn::<_, 3, _>(|offset| {
-        DeclaredInterval::around(
-            left_values[offset],
-            record.number_uncertainty(left_start + offset, left_values[offset], precision),
-        )
-    });
-    let right = std::array::from_fn::<_, 3, _>(|offset| {
-        DeclaredInterval::around(
-            right_values[offset],
-            record.number_uncertainty(right_start + offset, right_values[offset], precision),
-        )
-    });
+    let intervals = |start: usize, vector: Vector3| -> Option<[DeclaredInterval; 3]> {
+        let values = [vector.x, vector.y, vector.z];
+        Some([
+            DeclaredInterval::around(
+                values[0],
+                record.number_uncertainty(start, values[0], precision),
+            ),
+            DeclaredInterval::around(
+                values[1],
+                record.number_uncertainty(start.checked_add(1)?, values[1], precision),
+            ),
+            DeclaredInterval::around(
+                values[2],
+                record.number_uncertainty(start.checked_add(2)?, values[2], precision),
+            ),
+        ])
+    };
+    let (Some(left), Some(right)) = (intervals(left_start, left), intervals(right_start, right))
+    else {
+        return false;
+    };
     interval_dot(left, right).contains(0.0)
 }
 
@@ -1085,13 +1131,8 @@ fn validate_declared_transform_frame(
     coefficient_intervals: [DeclaredInterval; 9],
     expected_determinant: f64,
 ) -> Result<(), DeclaredTransformFrameError> {
-    let columns = std::array::from_fn::<_, 3, _>(|column| {
-        [
-            coefficient_intervals[column],
-            coefficient_intervals[3 + column],
-            coefficient_intervals[6 + column],
-        ]
-    });
+    let [c00, c01, c02, c10, c11, c12, c20, c21, c22] = coefficient_intervals;
+    let columns = [[c00, c10, c20], [c01, c11, c21], [c02, c12, c22]];
     if columns
         .into_iter()
         .any(|column| !interval_squared_norm(column).contains(1.0))
@@ -1102,27 +1143,10 @@ fn validate_declared_transform_frame(
         return Err(DeclaredTransformFrameError::NotOrthonormal);
     }
 
-    let interval = |row: usize, column: usize| coefficient_intervals[row * 3 + column];
-    let determinant_interval = interval(0, 0)
-        .multiply(
-            interval(1, 1)
-                .multiply(interval(2, 2))
-                .subtract(interval(1, 2).multiply(interval(2, 1))),
-        )
-        .subtract(
-            interval(0, 1).multiply(
-                interval(1, 0)
-                    .multiply(interval(2, 2))
-                    .subtract(interval(1, 2).multiply(interval(2, 0))),
-            ),
-        )
-        .add(
-            interval(0, 2).multiply(
-                interval(1, 0)
-                    .multiply(interval(2, 1))
-                    .subtract(interval(1, 1).multiply(interval(2, 0))),
-            ),
-        );
+    let determinant_interval = c00
+        .multiply(c11.multiply(c22).subtract(c12.multiply(c21)))
+        .subtract(c01.multiply(c10.multiply(c22).subtract(c12.multiply(c20))))
+        .add(c02.multiply(c10.multiply(c21).subtract(c11.multiply(c20))));
     determinant_interval
         .contains(expected_determinant)
         .then_some(())
@@ -1132,7 +1156,12 @@ fn validate_declared_transform_frame(
 /// The unit part of the second matrix column that is orthogonal to the first
 /// axis.
 fn second_axis(first: Vector3, column: Vector3) -> Option<Vector3> {
-    unit_vector(column - first.scale(first.dot(column)))
+    let projection = first.scale(first.dot(column));
+    unit_vector(Vector3::new(
+        column.x - projection.x,
+        column.y - projection.y,
+        column.z - projection.z,
+    ))
 }
 
 /// The determinant sign of a linear part that places every point of the model
@@ -1160,7 +1189,9 @@ fn handedness_within_resolution(
     let deviation = [first, second, perpendicular.scale(handedness)]
         .into_iter()
         .zip(columns)
-        .map(|(axis, column)| (column - axis).norm())
+        .map(|(axis, column)| {
+            Vector3::new(column.x - axis.x, column.y - axis.y, column.z - axis.z).norm()
+        })
         .fold(0.0_f64, f64::hypot);
     (deviation * reach < matrices.minimum_resolution_mm).then_some(handedness)
 }
@@ -1389,13 +1420,13 @@ pub(crate) fn resolve_transform(
             .copied()
             .ok_or(TransformFailure::MissingParameters(sequence))?;
         let mut values = [FiniteReal::ZERO; 12];
-        for (index, value) in values.iter_mut().enumerate() {
+        for (field_index, value) in (1_usize..=12).zip(values.iter_mut()) {
             let number =
                 record
-                    .number(index + 1)
+                    .number(field_index)
                     .ok_or(TransformFailure::NonNumericCoefficient {
                         sequence,
-                        index: index + 1,
+                        index: field_index,
                     })?;
             *value =
                 FiniteReal::new(number).ok_or(TransformFailure::NonFiniteCoefficient(sequence))?;
@@ -1404,19 +1435,27 @@ pub(crate) fn resolve_transform(
         for index in [3, 7, 11] {
             values[index] *= matrices.length_factor_mm;
         }
-        let coefficient_intervals = std::array::from_fn::<_, 9, _>(|offset| {
-            let row = offset / 3;
-            let column = offset % 3;
-            let value_index = row * 4 + column;
+        let interval_at = |value_index: usize, field_index: usize| {
             DeclaredInterval::around(
                 values[value_index],
                 record.unit_component_uncertainty(
-                    value_index + 1,
+                    field_index,
                     values[value_index],
                     matrices.precision,
                 ),
             )
-        });
+        };
+        let coefficient_intervals = [
+            interval_at(0, 1),
+            interval_at(1, 2),
+            interval_at(2, 3),
+            interval_at(4, 5),
+            interval_at(5, 6),
+            interval_at(6, 7),
+            interval_at(8, 9),
+            interval_at(9, 10),
+            interval_at(10, 11),
+        ];
         let expected_determinant = if entry.form == 0 { 1.0 } else { -1.0 };
         let raw_columns = [
             Vector3::new(values[0], values[4], values[8]),
@@ -1648,9 +1687,15 @@ fn consumed_support_sequences(
         let Some(count) = record.count(1) else {
             continue;
         };
+        let Some(base) = 2_usize.checked_add(count) else {
+            continue;
+        };
         for index in 0..count.min(record.parameter_end()) {
+            let Some(field_index) = base.checked_add(index) else {
+                break;
+            };
             if let Some(sequence) = record
-                .integer(2 + count + index)
+                .integer(field_index)
                 .and_then(stated_sequence)
                 .filter(|sequence| {
                     entries
@@ -1874,8 +1919,13 @@ impl CoplanarCheck<'_, '_, '_> {
                         .as_ref()
                         .and_then(|placed| self.proven.get(placed))
                         .is_some_and(|proven| depth <= *proven);
-                    let segment_valid =
-                        known || self.holds(geometry, transform, active, depth + 1)?;
+                    let segment_valid = if known {
+                        true
+                    } else if let Some(next_depth) = depth.checked_add(1) {
+                        self.holds(geometry, transform, active, next_depth)?
+                    } else {
+                        false
+                    };
                     active.remove(&segment.curve);
                     if let Some(placed) = placed.filter(|_| segment_valid && !known) {
                         self.proven.insert(placed, depth);
@@ -1888,9 +1938,11 @@ impl CoplanarCheck<'_, '_, '_> {
                 valid
             }
             SolvedCurveGeometry::Transformed(placed) => {
-                match transform.compose(*placed.transform()) {
-                    Ok(transform) => self.holds(placed.basis(), transform, active, depth + 1)?,
-                    Err(_) => false,
+                match (transform.compose(*placed.transform()), depth.checked_add(1)) {
+                    (Ok(transform), Some(next_depth)) => {
+                        self.holds(placed.basis(), transform, active, next_depth)?
+                    }
+                    _ => false,
                 }
             }
             SolvedCurveGeometry::Unknown { .. } => false,
@@ -2198,7 +2250,18 @@ fn stage_type126_entry(
         );
         return Ok((losses, None));
     };
-    let Some(mut parameter_range) = collect_numbers(range_start..range_start + 2) else {
+    let (Some(range_end), Some(range_end_index)) =
+        (range_start.checked_add(2), range_start.checked_add(1))
+    else {
+        super::push_geometry_loss(
+            &mut losses,
+            entry,
+            Cause::Unreadable,
+            format_args!("parameter range field index overflows"),
+        );
+        return Ok((losses, None));
+    };
+    let Some(mut parameter_range) = collect_numbers(range_start..range_end) else {
         super::push_geometry_loss(
             &mut losses,
             entry,
@@ -2207,11 +2270,23 @@ fn stage_type126_entry(
         );
         return Ok((losses, None));
     };
+    let (Some(domain_start_index), Some(domain_end_index)) = (
+        knot_start.checked_add(degree_usize),
+        knot_start.checked_add(control_count),
+    ) else {
+        super::push_geometry_loss(
+            &mut losses,
+            entry,
+            Cause::Unreadable,
+            format_args!("knot domain field index overflows"),
+        );
+        return Ok((losses, None));
+    };
     if parameter_range[0].get() < domain_start.get()
         && equal_within_significance(
             range_start,
             parameter_range[0].get(),
-            knot_start + degree_usize,
+            domain_start_index,
             domain_start.get(),
         )
     {
@@ -2219,9 +2294,9 @@ fn stage_type126_entry(
     }
     if parameter_range[1].get() > domain_end.get()
         && equal_within_significance(
-            range_start + 1,
+            range_end_index,
             parameter_range[1].get(),
-            knot_start + control_count,
+            domain_end_index,
             domain_end.get(),
         )
     {
@@ -2270,11 +2345,19 @@ fn stage_type126_entry(
     }));
     let plane_tolerance =
         spline_plane_tolerance(&raw_control_points, global.minimum_resolution_mm());
-    let largest_uncertainty = native_poles
-        .iter()
-        .enumerate()
-        .map(|(offset, value)| uncertainty(pole_start + offset, value.get()))
-        .fold(0.0_f64, f64::max);
+    let mut largest_uncertainty = 0.0_f64;
+    for (offset, value) in native_poles.iter().enumerate() {
+        let Some(index) = pole_start.checked_add(offset) else {
+            super::push_geometry_loss(
+                &mut losses,
+                entry,
+                Cause::Unreadable,
+                format_args!("control-point field index overflows"),
+            );
+            return Ok((losses, None));
+        };
+        largest_uncertainty = largest_uncertainty.max(uncertainty(index, value.get()));
+    }
     let stored_tolerance = spline_plane_tolerance(
         &raw_control_points,
         4.0 * 3.0_f64.sqrt() * largest_uncertainty * factor,
@@ -2287,11 +2370,16 @@ fn stage_type126_entry(
     let plane = plane_under(plane_tolerance);
     let planar = flags[0] == Some(1);
     let plane_claim_valid = if planar {
-        let normal_start = range_start + 2;
-        let normal = record
-            .number(normal_start)
-            .zip(record.number(normal_start + 1))
-            .zip(record.number(normal_start + 2))
+        let normal_start = range_end;
+        let normal = normal_start
+            .checked_add(1)
+            .zip(normal_start.checked_add(2))
+            .and_then(|(normal_y, normal_z)| {
+                record
+                    .number(normal_start)
+                    .zip(record.number(normal_y))
+                    .zip(record.number(normal_z))
+            })
             .map(|((x, y), z)| Vector3::new(x, y, z))
             .filter(|normal| {
                 declared_unit_vector(record, normal_start, *normal, precision).is_some()
@@ -2600,10 +2688,10 @@ pub(crate) fn project_geometry(
         };
         let mut values = [FiniteReal::ZERO; 7];
         let mut malformed = None;
-        for (index, value) in values.iter_mut().enumerate() {
-            match record.number(index + 1).and_then(FiniteReal::new) {
+        for (field_index, value) in (1_usize..=7).zip(values.iter_mut()) {
+            match record.number(field_index).and_then(FiniteReal::new) {
                 Some(number) => *value = number,
-                None => malformed = Some(index + 1),
+                None => malformed = Some(field_index),
             }
         }
         if let Some(index) = malformed {
@@ -2763,10 +2851,12 @@ pub(crate) fn project_geometry(
         };
         let end_direction = UnitVector3::normalized_by_reciprocal(end_delta);
         let end_raw = end_direction.map_or(end_raw, |direction| *direction.as_raw());
-        let mut angle = axis_raw
-            .dot(ref_raw.cross(end_raw))
-            .atan2(ref_raw.dot(end_raw))
-            .rem_euclid(std::f64::consts::TAU);
+        let mut angle = f64::rem_euclid(
+            axis_raw
+                .dot(ref_raw.cross(end_raw))
+                .atan2(ref_raw.dot(end_raw)),
+            std::f64::consts::TAU,
+        );
         if angularly_equal(angle, 0.0)
             || (points_coincide(start.get(), end.get(), global.minimum_resolution_mm())
                 && owners.closes(entry.sequence, angle))
@@ -2948,10 +3038,10 @@ pub(crate) fn project_geometry(
         };
         let mut coordinates = [FiniteReal::ZERO; 6];
         let mut malformed = None;
-        for (index, coordinate) in coordinates.iter_mut().enumerate() {
-            match record.number(index + 1).and_then(FiniteReal::new) {
+        for (field_index, coordinate) in (1_usize..=6).zip(coordinates.iter_mut()) {
+            match record.number(field_index).and_then(FiniteReal::new) {
                 Some(value) => *coordinate = value,
-                None => malformed = Some(index + 1),
+                None => malformed = Some(field_index),
             }
         }
         if let Some(index) = malformed {
@@ -3253,3 +3343,30 @@ mod free_geometry;
 
 #[cfg(test)]
 mod tests;
+
+#[cfg(test)]
+mod curve_ends_overflow_tests {
+    use crate::loss::IgesLossCode;
+    use crate::test_support::test_owned::{owned_test_file, OwnedTestEntity};
+    use crate::test_support::{code_count, decode};
+
+    #[test]
+    fn type125_form0_copious_target_count_overflow_does_not_panic_or_wrap() {
+        for (form, params) in [
+            (11, "106,1,9223372036854775807,0,0,0;"),
+            (12, "106,2,6148914691236517206,0,0,0;"),
+            (63, "106,1,9223372036854775807,0,0,0;"),
+        ] {
+            let result = decode(owned_test_file(&[
+                OwnedTestEntity::new(125, 0, "FLASH", "00000000", "125,1,2,0,0,0,3;"),
+                OwnedTestEntity::new(106, form, "TARGET", "00000000", params),
+            ]));
+            assert_eq!(
+                code_count(result.report(), IgesLossCode::DisplayDataNotProjected),
+                1,
+                "form {form}: {:?}",
+                result.report().losses
+            );
+        }
+    }
+}

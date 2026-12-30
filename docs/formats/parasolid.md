@@ -6,6 +6,12 @@
 
 A Parasolid transmit stream serializes one modelling-kernel partition as a binary transmit header and a node sequence. Siemens NX `.prt` files carry these streams as described in [`siemens_nx.md`](siemens_nx.md) §3. SolidWorks `.sldprt` files carry them as described in [`sldprt.md`](sldprt.md) §3. Solid Edge documents carry these streams as described in [`solidedge.md`](solidedge.md) §2. This document gives the stream grammar, record framing, topology, and carrier semantics that the hosts share.
 
+A transmit file carries `GUISE=transmit;`. A preamble declaring
+`GUISE=journal;` (body description `: JOURNAL FILE created ...`) or
+`GUISE=schema;` (body description `: SCHEMA FILE created ...`) identifies a
+session journal or schema definition file rather than a transmit model and
+carries no geometry.
+
 ## 1. Neutral-binary encoding
 
 The binary transmit header begins with `PS`, a big-endian u32 description
@@ -1316,11 +1322,13 @@ A topology-referenced record with a non-null chart reference that does not resol
 
 When the chart is absent, two resolved distinct serialized supports and one
 unique carrying EDGE establish a bounded tolerant-intersection relation. The
-EDGE supplies its ordered endpoint positions and positive finite tolerance.
-The carrier retains no parameterization or parameter range until both support
-charts are established. Missing, repeated, or equal supports, multiple carrying
-edges, unresolved endpoint positions, and absent or invalid EDGE tolerance do
-not establish this bounded relation.
+EDGE supplies its ordered endpoint positions and positive finite tolerance;
+when the EDGE tolerance is the missing-tolerance sentinel (as in pre-11004
+schemas that omit `EDGE.tolerance`), the linear resolution `1e-5` mm supplies
+it. The carrier retains no parameterization or parameter range until both
+support charts are established. Missing, repeated, or equal supports, multiple
+carrying edges, unresolved endpoint positions, and invalid non-sentinel EDGE
+tolerance do not establish this bounded relation.
 
 For a planar support, inverse mapping of the two distinct EDGE endpoints defines
 one affine line pcurve candidate over the neutral interval `[0,1]`. The
@@ -1534,7 +1542,7 @@ and periodicity.
 
 ### 6.4 TRIMMED_CURVE (133) and SP_CURVE (137)
 
-**TRIMMED_CURVE (133):** basis_curve ref `+19` (large-index capable → shifts later fields +2), `point_1 +21`, `point_2 +45`, `parm_1:f64 +69`, `parm_2:f64 +77`. The curve is `basis(t)` restricted to the unordered interval bounded by `parm_1` and `parm_2`. The `sense` of the basis applies before the `sense` of the TRIMMED_CURVE: each `-` in the chain of basis curves reverses the direction in which an EDGE or a FIN runs along the carrier once. `point_1` and `point_2` are the basis evaluated at `parm_1` and `parm_2` within the linear resolution `1e-8` m; on an INTERSECTION basis they are points of the intersection beside the chords of its chart, and the parameter is that of the foot of the point on its chord; for an SP_CURVE basis, that evaluation maps the `b_curve` point through the support surface. A point whose three components are the null real `-31415800000000.0` is not stated. Parameters are in the basis's native units: LINE uses meters of arc length from the stored point (×1000 for mm), CIRCLE uses radians, and B_CURVE uses knot units. When the basis is a surface pcurve, the interval belongs to the coedge's pcurve occurrence; the shared pcurve carrier retains its intrinsic parameter domain. A FIN whose `curve` is a TRIMMED_CURVE runs from `parm_1` to `parm_2`: `parm_1` is the parameter at the start of the FIN, and the coedge's pcurve use is the directed interval from `parm_1` to `parm_2`. An SP_CURVE basis with sense `-` runs against its `b_curve` parameter, so a FIN trim on it has `parm_1 > parm_2`. On a periodic pcurve basis, the interval spans at most one period plus `1e-6 · max(|domain width|, 1.0)` and can cross the seam. On a non-periodic pcurve basis, endpoints outside the knot domain by at most `1e-6 · max(|domain width|, 1.0)` snap onto the domain ends; larger overshoots drop the interval unless a clamped non-rational degree-1 `b_curve` is extended. The interval of a TRIMMED_CURVE on an SP_CURVE can also lie whole widths of the knot domain outside a `b_curve` that is not periodic but closes on its surface. On a ring EDGE it then states the interval that those widths move into the domain: `point_1` and `point_2` are the points of the moved ends. Where they are not, within the linear resolution, or the support gives no point there, the interval keeps its place outside the domain. It also keeps it on an EDGE with vertices, because the parameters of the neighbouring FINs follow on from there. The decoder continues a clamped, non-rational `b_curve` of degree 1 to an interval outside its domain. On any other `b_curve`, and where `parm_1` equals `parm_2`, the coedge keeps the pcurve without the interval, and the loss `topology.pcurve-interval-dropped` counts it. A TRIMMED_CURVE that bounds an EDGE without a vertex has one point as `point_1` and `point_2`, and the EDGE starts there.
+**TRIMMED_CURVE (133):** basis_curve ref `+19` (large-index capable → shifts later fields +2), `point_1 +21`, `point_2 +45`, `parm_1:f64 +69`, `parm_2:f64 +77`. The curve is `basis(t)` restricted to the unordered interval bounded by `parm_1` and `parm_2`. The `sense` of the basis applies before the `sense` of the TRIMMED_CURVE: each `-` in the chain of basis curves reverses the direction in which an EDGE or a FIN runs along the carrier once. `point_1` and `point_2` are the basis evaluated at `parm_1` and `parm_2` within the linear resolution `1e-8` m; on an INTERSECTION basis they are points of the intersection beside the chords of its chart, and the parameter is that of the foot of the point on its chord; for an SP_CURVE basis, that evaluation maps the `b_curve` point through the support surface. A point whose three components are the null real `-31415800000000.0` is not stated. Parameters are in the basis's native units: LINE uses meters of arc length from the stored point (×1000 for mm), CIRCLE uses radians, and B_CURVE uses knot units. When the basis is a surface pcurve, the interval belongs to the coedge's pcurve occurrence; the shared pcurve carrier retains its intrinsic parameter domain. A FIN whose `curve` is a TRIMMED_CURVE runs from `parm_1` to `parm_2`: `parm_1` is the parameter at the start of the FIN, and the coedge's pcurve use is the directed interval from `parm_1` to `parm_2`. An SP_CURVE basis with sense `-` runs against its `b_curve` parameter, so a FIN trim on it has `parm_1 > parm_2`. On a periodic pcurve basis, the interval spans at most one period plus `1e-6 · max(|domain width|, 1.0)` and can cross the seam. On a non-periodic pcurve basis, endpoints outside the knot domain by at most `1e-6 · max(|domain width|, 1.0)` snap onto the domain ends; larger overshoots drop the interval unless a closed clamped `b_curve` is continued across its seam or a clamped non-rational degree-1 `b_curve` is extended. The interval of a TRIMMED_CURVE on an SP_CURVE can also lie whole widths of the knot domain outside a `b_curve` that is not periodic but closes on its surface. On a ring EDGE it then states the interval that those widths move into the domain: `point_1` and `point_2` are the points of the moved ends. Where they are not, within the linear resolution, or the support gives no point there, the interval keeps its place outside the domain. It also keeps it on an EDGE with vertices, because the parameters of the neighbouring FINs follow on from there. The decoder continues a clamped `b_curve` whose ends close on its support surface (modulo the support's parameter periods, with matching endpoint weights when rational) by concatenating C0 shifted copies across the seam for a trim interval crossing the domain boundary, and continues any other clamped, non-rational `b_curve` of degree 1 linearly to an interval outside its domain. On any other `b_curve`, and where `parm_1` equals `parm_2`, the coedge keeps the pcurve without the interval, and the loss `topology.pcurve-interval-dropped` counts it. A TRIMMED_CURVE that bounds an EDGE without a vertex has one point as `point_1` and `point_2`, and the EDGE starts there.
 
 The typed source record retains the basis reference, both stored model-space points in millimetres, both parameters in basis units, and the inflated-stream offset. Topological transfer aliases the wrapper to its terminal basis carrier and applies the validated parameter range to the owning edge.
 
@@ -1906,7 +1914,10 @@ XMT and reference fields use the compact or extended XMT encoding. A reference
 value `1` is the null token.
 
 A type-79 record is an independent node. `name` is non-empty printable ASCII,
-and the record carries no other field.
+and the record carries no other field. A type-84 `CHAR_VALUES` payload may
+carry non-ASCII printable bytes (without control characters); the transmit
+header declares no character encoding, so valid UTF-8 is kept verbatim and
+invalid byte sequences are decoded with U+FFFD replacement.
 
 In a type-80 declaration, `field_count` is the declared field count and `xmt`
 is the declaration identity. `next` and `field_names` admit the null token;

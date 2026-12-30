@@ -4,6 +4,8 @@
 //! Feature records name persistent PMARK IDs. The linked main line supplies
 //! their regeneration order and the deltas to replay from the partition.
 
+#![cfg_attr(not(test), deny(clippy::arithmetic_side_effects))]
+
 mod caps;
 pub(in crate::design_v11) use caps::edge_samples;
 mod hole_start;
@@ -354,7 +356,7 @@ pub(in crate::design_v11) fn blend_edge_geometry_losses(
         if missing == 0 {
             continue;
         }
-        total_edges += missing;
+        total_edges = total_edges.checked_add(missing)?;
         let mut reasons = Vec::new();
         for &reason in by_feature.get(&feature.id).copied().unwrap_or(&[]) {
             if !reasons.contains(&reason) {
@@ -620,12 +622,18 @@ pub(in crate::design_v11) fn states(
         inputs.extend(stored_inputs(scope.timeline, &features, &states).cloned());
     }
     between.settle(scope.active, latest.evaluations, &inputs);
-    between.records += between
+    let added = between
         .evaluations
         .iter()
         .filter_map(|evaluation| evaluation.content.as_ref())
-        .map(|content| content.delta.names.len())
-        .sum::<usize>();
+        .try_fold(0_usize, |acc, content| {
+            acc.checked_add(content.delta.names.len())
+        })
+        .ok_or_else(|| CodecError::malformed("state record count overflow"))?;
+    between.records = between
+        .records
+        .checked_add(added)
+        .ok_or_else(|| CodecError::malformed("state record count overflow"))?;
     Ok(between)
 }
 
@@ -947,7 +955,9 @@ impl Reader<'_, '_> {
         } else {
             (
                 self.workers,
-                (self.workers + LOOKAHEAD_STATES).min(MAX_PENDING_STATES),
+                self.workers
+                    .checked_add(LOOKAHEAD_STATES)
+                    .map_or(MAX_PENDING_STATES, |n| n.min(MAX_PENDING_STATES)),
                 64,
             )
         };
@@ -1197,8 +1207,13 @@ impl Reader<'_, '_> {
                 .annotations
                 .append(annotations.in_delta(&id, |record| held.contains(record)))
                 .map_err(CodecError::from)?;
+            let records_len = topology_len(&content.delta.records)
+                .ok_or_else(|| CodecError::malformed("state record count overflow"))?;
+            let total_len = records_len
+                .checked_add(content.delta.removed.len())
+                .ok_or_else(|| CodecError::malformed("state record count overflow"))?;
             self.ctx.charge_entities(
-                u64_from_index(topology_len(&content.delta.records) + content.delta.removed.len()),
+                u64_from_index(total_len),
                 "admit SLDPRT stored state records",
             )?;
             output.between.evaluations.push(Evaluation {
@@ -1532,7 +1547,11 @@ impl Ahead<'_, '_, '_> {
             return Some((err_index, error));
         }
         let index = self.next;
-        self.next += 1;
+        let Some(next_idx) = self.next.checked_add(1) else {
+            self.scout = None;
+            return None;
+        };
+        self.next = next_idx;
         self.changed |= !delta.is_empty();
         let mark = delta.target().identifier();
         if !self.pending.remove(&mark) || !self.changed {
@@ -1605,8 +1624,12 @@ impl Ahead<'_, '_, '_> {
             shared.jobs.retain(|job| {
                 let keep = job.index >= index;
                 if !keep {
-                    dropped_bytes += job.written_bytes;
-                    dropped_jobs += 1;
+                    if let Some(next) = dropped_bytes.checked_add(job.written_bytes) {
+                        dropped_bytes = next;
+                    }
+                    if let Some(next) = dropped_jobs.checked_add(1) {
+                        dropped_jobs = next;
+                    }
                 }
                 keep
             });
@@ -1621,10 +1644,17 @@ impl Ahead<'_, '_, '_> {
                     .fetch_sub(dropped_jobs, Ordering::Relaxed);
             }
             let mut kept = shared.done.split_off(&index);
-            let mut dropped_done_bytes: usize = shared.done.values().map(|(_, bytes)| *bytes).sum();
+            let mut dropped_done_bytes = 0_usize;
+            for (_, bytes) in shared.done.values() {
+                if let Some(next) = dropped_done_bytes.checked_add(*bytes) {
+                    dropped_done_bytes = next;
+                }
+            }
             let ready = if self.issued.contains(&index) {
                 kept.remove(&index).map(|(outcome, bytes)| {
-                    dropped_done_bytes += bytes;
+                    if let Some(next) = dropped_done_bytes.checked_add(bytes) {
+                        dropped_done_bytes = next;
+                    }
                     outcome
                 })
             } else {
@@ -1702,14 +1732,16 @@ enum WaitStep {
     RunLocal,
 }
 
-fn outcome_approx_bytes(outcome: &Outcome) -> usize {
+fn outcome_approx_bytes(outcome: &Outcome) -> Option<usize> {
     let Some((Ok(Ok(read)), _)) = outcome else {
-        return 0;
+        return Some(0);
     };
-    topology_len(&read.held.records) * 256
-        + read.held.names.len() * 128
-        + read.annotations.provenance.len() * 128
-        + read.losses.len() * 128
+    let records = topology_len(&read.held.records)?;
+    records
+        .checked_mul(256)?
+        .checked_add(read.held.names.len().checked_mul(128)?)?
+        .checked_add(read.annotations.provenance.len().checked_mul(128)?)?
+        .checked_add(read.losses.len().checked_mul(128)?)
 }
 
 #[derive(Default)]
@@ -1775,7 +1807,10 @@ impl Queue {
             {
                 shared.pending_workers = shared.pending_workers.saturating_sub(1);
             }
-            shared.active_workers += 1;
+            let Some(next) = shared.active_workers.checked_add(1) else {
+                return;
+            };
+            shared.active_workers = next;
         }
         let _active = ActiveWorker(self);
         let _failing = Failing(self);
@@ -1815,7 +1850,7 @@ impl Queue {
                     .ok()
                     .map(|result| (result, local.take_trace()))
             };
-            let approx_bytes = outcome_approx_bytes(&outcome);
+            let approx_bytes = outcome_approx_bytes(&outcome).unwrap_or(DONE_RESULTS_BYTES_CAP);
             {
                 let mut shared = lock(&self.shared);
                 if approx_bytes > 0 {

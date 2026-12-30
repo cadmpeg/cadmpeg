@@ -412,6 +412,20 @@ impl Default for CompactInputKey {
 }
 
 impl CompactInputKey {
+    /// A compact key for one NURBS surface, reusing the thread-local digest cache.
+    pub(crate) fn from_nurbs_surface(surface: &NurbsSurface) -> Option<Self> {
+        let mut key = Self::default();
+        key.nurbs_surface(surface)?;
+        Some(key)
+    }
+
+    #[cfg(test)]
+    pub(crate) fn from_word_for_test(word: u64) -> Self {
+        let mut key = Self::default();
+        let _ = key.add([word].into_iter());
+        key
+    }
+
     const SEEDS: [(u64, u32); 4] = [
         (0x9e37_79b9_7f4a_7c15, 29),
         (0xc2b2_ae3d_27d4_eb4f, 31),
@@ -533,7 +547,9 @@ impl<K, V: Copy> Default for CompactMemo<K, V> {
 impl<K: Eq + std::hash::Hash, V: Copy> CompactMemo<K, V> {
     fn get(&self, key: &K, state: u64) -> Option<V> {
         self.entries.get(key).map(|entry| {
-            entry.used.store(state, Ordering::Relaxed);
+            if entry.used.load(Ordering::Relaxed) < state {
+                entry.used.fetch_max(state, Ordering::Relaxed);
+            }
             entry.value
         })
     }
@@ -1611,16 +1627,20 @@ impl Budget {
             return None;
         }
         let state = self.state.load(Ordering::Relaxed);
-        let hit = read_lock(memo)
-            .entries
-            .get(key)
-            .map(|entry| (entry.result.clone(), Arc::clone(&entry.trace)));
-        let (result, trace) = hit?;
+        let hit = read_lock(memo).entries.get(key).map(|entry| {
+            let stale = entry.used.load(Ordering::Relaxed) < state;
+            (entry.result.clone(), Arc::clone(&entry.trace), stale)
+        });
+        let (result, trace, stale) = hit?;
         if !admits(&result) || !ctx.accept_trace(&trace) {
             return None;
         }
-        if let Some(entry) = read_lock(memo).entries.get(key) {
-            entry.used.store(state, Ordering::Relaxed);
+        if stale {
+            if let Some(entry) = read_lock(memo).entries.get(key) {
+                if entry.used.load(Ordering::Relaxed) < state {
+                    entry.used.fetch_max(state, Ordering::Relaxed);
+                }
+            }
         }
         Some(result)
     }
@@ -1727,14 +1747,18 @@ impl Budget {
             return run();
         };
         let state = self.state.load(Ordering::Relaxed);
-        let hit = read_lock(memo)
-            .entries
-            .get(&key)
-            .map(|entry| (entry.result.clone(), Arc::clone(&entry.trace)));
-        if let Some((result, trace)) = hit {
+        let hit = read_lock(memo).entries.get(&key).map(|entry| {
+            let stale = entry.used.load(Ordering::Relaxed) < state;
+            (entry.result.clone(), Arc::clone(&entry.trace), stale)
+        });
+        if let Some((result, trace, stale)) = hit {
             if accept(&result, &trace) {
-                if let Some(entry) = read_lock(memo).entries.get(&key) {
-                    entry.used.store(state, Ordering::Relaxed);
+                if stale {
+                    if let Some(entry) = read_lock(memo).entries.get(&key) {
+                        if entry.used.load(Ordering::Relaxed) < state {
+                            entry.used.fetch_max(state, Ordering::Relaxed);
+                        }
+                    }
                 }
                 return Ok(result);
             }
@@ -1751,7 +1775,9 @@ impl Budget {
         let accept_shared = |(result, trace): Shared<T>| {
             accept(&result, &trace).then(|| {
                 if let Some(entry) = read_lock(memo).entries.get(&key) {
-                    entry.used.store(state, Ordering::Relaxed);
+                    if entry.used.load(Ordering::Relaxed) < state {
+                        entry.used.fetch_max(state, Ordering::Relaxed);
+                    }
                 }
                 result
             })

@@ -1,5 +1,6 @@
 // SPDX-License-Identifier: Apache-2.0
 //! AP242 indexed tessellation decoding.
+#![cfg_attr(not(test), deny(clippy::arithmetic_side_effects))]
 
 use crate::ids::kind;
 use std::collections::{BTreeMap, BTreeSet, HashSet};
@@ -114,7 +115,9 @@ pub(super) fn decode(
             associator.visit(item, None)?;
         }
         if invalid_containers.len() == errors_before {
-            valid_containers += 1;
+            valid_containers = valid_containers.checked_add(1).ok_or_else(|| {
+                CodecError::malformed("valid tessellation container count overflow")
+            })?;
             if !body_repositioned_records.contains(&id) {
                 typed.insert(id);
             }
@@ -351,8 +354,19 @@ pub(super) fn decode(
             }
             let local_vertices = coordinate_indices
                 .iter()
-                .map(|index| vertices[cadmpeg_core::decode::index_from_u32(*index) - 1])
-                .collect::<Vec<_>>();
+                .map(|index| {
+                    let slot = cadmpeg_core::decode::index_from_u32(*index)
+                        .checked_sub(1)
+                        .and_then(|idx| vertices.get(idx))
+                        .copied()
+                        .ok_or_else(|| {
+                            CodecError::malformed(format_args!(
+                                "{kind} #{id} has an out-of-range coordinate index"
+                            ))
+                        })?;
+                    Ok(slot)
+                })
+                .collect::<Result<Vec<_>, CodecError>>()?;
             let local_triangles = triangles
                 .iter()
                 .map(|triangle| triangle.map(|index| local_index[&index]))
@@ -380,11 +394,22 @@ pub(super) fn decode(
             (
                 pnindex
                     .iter()
-                    .map(|index| vertices[cadmpeg_core::decode::index_from_u32(*index) - 1])
-                    .collect::<Vec<_>>(),
+                    .map(|index| {
+                        let slot = cadmpeg_core::decode::index_from_u32(*index)
+                            .checked_sub(1)
+                            .and_then(|idx| vertices.get(idx))
+                            .copied()
+                            .ok_or_else(|| {
+                                CodecError::malformed(format_args!(
+                                    "{kind} #{id} has an out-of-range pnindex"
+                                ))
+                            })?;
+                        Ok(slot)
+                    })
+                    .collect::<Result<Vec<_>, CodecError>>()?,
                 triangles
                     .iter()
-                    .map(|triangle| triangle.map(|index| index - 1))
+                    .map(|triangle| triangle.map(|index| index.abs_diff(1)))
                     .collect::<Vec<_>>(),
                 CoordinateAddressing::PnIndex,
             )
@@ -418,9 +443,18 @@ pub(super) fn decode(
                         coordinate_indices
                             .iter()
                             .map(|index| {
-                                source_normals[cadmpeg_core::decode::index_from_u32(*index) - 1]
+                                let normal = cadmpeg_core::decode::index_from_u32(*index)
+                                    .checked_sub(1)
+                                    .and_then(|idx| source_normals.get(idx))
+                                    .copied()
+                                    .ok_or_else(|| {
+                                        CodecError::malformed(format_args!(
+                                            "{kind} #{id} has an out-of-range normal index"
+                                        ))
+                                    })?;
+                                Ok(normal)
                             })
-                            .collect::<Vec<_>>(),
+                            .collect::<Result<Vec<_>, CodecError>>()?,
                     )
                 }
                 CoordinateAddressing::PnIndex | CoordinateAddressing::TriangleIndices(_) => {
@@ -1048,7 +1082,7 @@ fn container_item_ids(items: &[Value], kind: &str, id: u64) -> Result<Vec<u64>, 
             item.reference().ok_or_else(|| {
                 CodecError::malformed(format_args!(
                     "{kind} #{id} item {} is not a reference",
-                    index + 1
+                    index.checked_add(1).unwrap_or(index)
                 ))
             })
         })
@@ -1093,7 +1127,7 @@ fn entity_parameter<'a>(
     } else {
         0
     };
-    partial.parameters.get(index + offset)
+    partial.parameters.get(index.checked_add(offset)?)
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -1143,7 +1177,7 @@ impl TriangulatedEntity {
 
 fn inherited_parameter<'a>(record: &'a RawRecord, entity: &str, index: usize) -> Option<&'a Value> {
     if record.partials.len() == 1 {
-        record.parameter(index + 1)
+        record.parameter(index.checked_add(1)?)
     } else {
         entity_parameter(record, entity, index, 0)
     }
@@ -1183,7 +1217,7 @@ fn complex_triangles(
         if valid.len() < rows.len() {
             losses.push(StepLossCode::TessellationRowInvalid.note(format!(
                 "{kind} #{id}: {} of {} {lane} rows state no triangle and are skipped",
-                rows.len() - valid.len(),
+                rows.len().abs_diff(valid.len()),
                 rows.len()
             )));
         }
@@ -1193,17 +1227,19 @@ fn complex_triangles(
     let fans = index_rows(fans, "fan");
     let mut triangles = Vec::new();
     for strip in strips {
-        for index in 0..strip.len() - 2 {
+        for (index, window) in strip.windows(3).enumerate() {
             triangles.push(if index % 2 == 0 {
-                [strip[index], strip[index + 1], strip[index + 2]]
+                [window[0], window[1], window[2]]
             } else {
-                [strip[index + 1], strip[index], strip[index + 2]]
+                [window[1], window[0], window[2]]
             });
         }
     }
     for fan in fans {
-        for index in 1..fan.len() - 1 {
-            triangles.push([fan[0], fan[index], fan[index + 1]]);
+        if let Some((&hub, rest)) = fan.split_first() {
+            for pair in rest.windows(2) {
+                triangles.push([hub, pair[0], pair[1]]);
+            }
         }
     }
     (!triangles.is_empty()).then_some(triangles)

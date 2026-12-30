@@ -176,7 +176,7 @@ impl Curve {
             radii: [radius.get(); 2],
             major: 0.0,
             start,
-            sweep: (end - start).rem_euclid(std::f64::consts::TAU),
+            sweep: f64::rem_euclid(end - start, std::f64::consts::TAU),
         }
     }
 
@@ -187,7 +187,7 @@ impl Curve {
         ends: Option<[Angle; 2]>,
     ) -> Self {
         let [start, end] = ends.map_or([0.0, std::f64::consts::TAU], |ends| ends.map(Angle::get));
-        let sweep = (end - start).rem_euclid(std::f64::consts::TAU);
+        let sweep = f64::rem_euclid(end - start, std::f64::consts::TAU);
         Self::Round {
             center: center.get(),
             radii: radii.map(PositiveLength::get),

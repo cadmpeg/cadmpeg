@@ -1,5 +1,6 @@
 // SPDX-License-Identifier: Apache-2.0
 //! Complete operation-state tagged integer tokens.
+#![cfg_attr(not(test), deny(clippy::arithmetic_side_effects))]
 
 use cadmpeg_ir::native::bytes::NativeBytes;
 
@@ -46,10 +47,10 @@ impl StateTaggedValue {
     pub(crate) fn value(self) -> u32 {
         match self.0 {
             TokenBytes::Short([marker, a, b]) => {
-                (u32::from(marker - 0xa0) << 16) | (u32::from(a) << 8) | u32::from(b)
+                (u32::from(marker & 0x1f) << 16) | (u32::from(a) << 8) | u32::from(b)
             }
             TokenBytes::Medium([marker, a, b, c]) => {
-                (u32::from(marker - 0xc0) << 24)
+                (u32::from(marker & 0x1f) << 24)
                     | (u32::from(a) << 16)
                     | (u32::from(b) << 8)
                     | u32::from(c)

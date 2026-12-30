@@ -1,6 +1,8 @@
 // SPDX-License-Identifier: Apache-2.0
 //! Datum-plane common headers and exact construction forms.
 
+#![cfg_attr(not(test), deny(clippy::arithmetic_side_effects))]
+
 use std::num::NonZeroU8;
 
 use super::compact::CompactIndexAtom;
@@ -118,44 +120,68 @@ pub(crate) enum DatumPlaneBranch<B> {
 }
 
 impl<B> DatumPlaneBranch<B> {
-    fn byte_len(&self) -> u64 {
-        let length = match self {
+    fn byte_len(&self) -> Option<u64> {
+        let (first_len, separator_len, second_len, suffix) = match self {
             Self::Single {
                 form,
                 descriptor,
                 object,
-            } => {
-                descriptor.0.raw().len()
-                    + form.separator().len()
-                    + object.0.raw().len()
-                    + form.suffix_parts().0.len()
-                    + form.suffix_parts().1.len()
-            }
+            } => (
+                descriptor.0.raw().len(),
+                form.separator().len(),
+                object.0.raw().len(),
+                form.suffix_parts(),
+            ),
             Self::Double {
                 form,
                 objects: [first, second],
-            } => {
-                first.0.raw().len()
-                    + form.separator().len()
-                    + second.0.raw().len()
-                    + form.suffix_parts().0.len()
-                    + form.suffix_parts().1.len()
-            }
+            } => (
+                first.0.raw().len(),
+                form.separator().len(),
+                second.0.raw().len(),
+                form.suffix_parts(),
+            ),
         };
-        10 + cadmpeg_core::decode::u64_from_index(length)
+        let length = first_len
+            .checked_add(separator_len)?
+            .checked_add(second_len)?
+            .checked_add(suffix.0.len())?
+            .checked_add(suffix.1.len())?;
+        10_u64.checked_add(cadmpeg_core::decode::u64_from_index(length))
     }
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub(crate) struct DatumPlaneFrame<B> {
     origin: u64,
+    first_offset: u64,
+    second_offset: u64,
     branch: DatumPlaneBranch<B>,
 }
 
 impl<B> DatumPlaneFrame<B> {
     pub(crate) fn new(origin: u64, branch: DatumPlaneBranch<B>) -> Option<Self> {
-        origin.checked_add(branch.byte_len())?;
-        Some(Self { origin, branch })
+        let byte_len = branch.byte_len()?;
+        origin.checked_add(byte_len)?;
+        let first_offset = origin.checked_add(10_u64)?;
+        let (first_len, separator_len) = match &branch {
+            DatumPlaneBranch::Single {
+                form, descriptor, ..
+            } => (descriptor.0.raw().len(), form.separator().len()),
+            DatumPlaneBranch::Double {
+                form,
+                objects: [first, _],
+            } => (first.0.raw().len(), form.separator().len()),
+        };
+        let second_offset = first_offset
+            .checked_add(cadmpeg_core::decode::u64_from_index(first_len))?
+            .checked_add(cadmpeg_core::decode::u64_from_index(separator_len))?;
+        Some(Self {
+            origin,
+            first_offset,
+            second_offset,
+            branch,
+        })
     }
 
     pub(crate) fn origin(&self) -> u64 {
@@ -172,7 +198,7 @@ impl<B> DatumPlaneFrame<B> {
     pub(crate) fn descriptor(&self) -> Option<(&CompactIndexAtom, &B, u64)> {
         match &self.branch {
             DatumPlaneBranch::Single { descriptor, .. } => {
-                Some((&descriptor.0, &descriptor.1, self.origin + 10))
+                Some((&descriptor.0, &descriptor.1, self.first_offset))
             }
             DatumPlaneBranch::Double { .. } => None,
         }
@@ -180,34 +206,15 @@ impl<B> DatumPlaneFrame<B> {
 
     pub(crate) fn objects(&self) -> impl Iterator<Item = (&PayloadIndexToken, &B, u64)> {
         let references = match &self.branch {
-            DatumPlaneBranch::Single {
-                form,
-                descriptor,
-                object,
-            } => [
-                Some((
-                    &object.0,
-                    &object.1,
-                    self.origin
-                        + 10
-                        + cadmpeg_core::decode::u64_from_index(descriptor.0.raw().len())
-                        + cadmpeg_core::decode::u64_from_index(form.separator().len()),
-                )),
-                None,
-            ],
+            DatumPlaneBranch::Single { object, .. } => {
+                [Some((&object.0, &object.1, self.second_offset)), None]
+            }
             DatumPlaneBranch::Double {
-                form,
                 objects: [first, second],
+                ..
             } => [
-                Some((&first.0, &first.1, self.origin + 10)),
-                Some((
-                    &second.0,
-                    &second.1,
-                    self.origin
-                        + 10
-                        + cadmpeg_core::decode::u64_from_index(first.0.raw().len())
-                        + cadmpeg_core::decode::u64_from_index(form.separator().len()),
-                )),
+                Some((&first.0, &first.1, self.first_offset)),
+                Some((&second.0, &second.1, self.second_offset)),
             ],
         };
         references.into_iter().flatten()
@@ -246,6 +253,8 @@ impl DatumPlaneFrame<()> {
         };
         Some(DatumPlaneFrame {
             origin: self.origin,
+            first_offset: self.first_offset,
+            second_offset: self.second_offset,
             branch,
         })
     }
@@ -278,11 +287,12 @@ fn read_datum_plane_branch<A>(
 ) -> Option<DatumPlaneFrame<()>> {
     let payload = record.payload();
     let (first, first_width) = read_first(payload.get(10..)?)?;
-    let mut at = 10 + first_width;
-    (payload.get(at..at + separator.len()) == Some(separator)).then_some(())?;
-    at += separator.len();
+    let mut at = 10_usize.checked_add(first_width)?;
+    let sep_end = at.checked_add(separator.len())?;
+    (payload.get(at..sep_end) == Some(separator)).then_some(())?;
+    at = sep_end;
     let second = PayloadIndexToken::read(payload.get(at..)?)?;
-    let rest = payload.get(at + second.raw().len()..)?;
+    let rest = payload.get(at.checked_add(second.raw().len())?..)?;
     rest.strip_prefix(suffix.0)?.strip_prefix(suffix.1)?;
     DatumPlaneFrame::new(
         cadmpeg_core::decode::u64_from_index(record.payload_offset()),

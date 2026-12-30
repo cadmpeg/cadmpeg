@@ -1,5 +1,6 @@
 // SPDX-License-Identifier: Apache-2.0
 //! Feature-scan access to selected ZIP members.
+#![cfg_attr(not(test), deny(clippy::arithmetic_side_effects))]
 
 use std::borrow::Cow;
 use std::collections::BTreeSet;
@@ -74,8 +75,11 @@ impl<'a, 'b> ScanBytes<'a, 'b> {
     fn extend_tail(&mut self, new_start: u64) -> Result<(u64, &'a [u8]), StopReason> {
         let new_start = new_start.min(self.length);
         if new_start < self.tail_start {
-            let need = usize::try_from(self.tail_start - new_start)
-                .map_err(|_| StopReason::SourceBytes)?;
+            let need = self
+                .tail_start
+                .checked_sub(new_start)
+                .and_then(|delta| usize::try_from(delta).ok())
+                .ok_or(StopReason::SourceBytes)?;
             self.take(new_start, need)?;
             self.tail_start = new_start;
         }
@@ -90,7 +94,11 @@ impl<'a, 'b> ScanBytes<'a, 'b> {
     /// The last `length` bytes, or all of a shorter ZIP, charging only unread bytes.
     fn tail(&mut self, length: usize) -> Result<(u64, &'a [u8]), StopReason> {
         let length = usize::try_from(self.length).map_or(length, |whole| whole.min(length));
-        self.extend_tail(self.length - u64_from_index(length))
+        let start = self
+            .length
+            .checked_sub(u64_from_index(length))
+            .ok_or(StopReason::SourceBytes)?;
+        self.extend_tail(start)
     }
 }
 
@@ -103,11 +111,16 @@ impl ZipBytes for ScanBytes<'_, '_> {
             .ok_or(StopReason::SourceBytes)?;
         if end >= self.tail_start
             && start <= self.length
-            && self.tail_start <= start + u64_from_index(FOOTER_WINDOW)
+            && self
+                .tail_start
+                .checked_sub(start)
+                .is_none_or(|gap| gap <= u64_from_index(FOOTER_WINDOW))
         {
             let (tail_start, tail) = self.extend_tail(start)?;
-            let offset =
-                usize::try_from(start - tail_start).map_err(|_| StopReason::SourceBytes)?;
+            let offset = start
+                .checked_sub(tail_start)
+                .and_then(|delta| usize::try_from(delta).ok())
+                .ok_or(StopReason::SourceBytes)?;
             let slice = offset
                 .checked_add(length)
                 .and_then(|stop| tail.get(offset..stop))
@@ -147,12 +160,14 @@ impl<'a, 'b> ScanZip<'a, 'b> {
         let mut bytes = ScanBytes::new(source, budget, physical);
         let (eof_start, eof_tail) = bytes.tail(end_record::LEN)?;
         let (mut ends, mut records) = if eof_tail.starts_with(b"PK\x05\x06") {
-            let (start, tail) = bytes.tail(zip64_locator::LEN + end_record::LEN)?;
+            let (start, tail) = bytes.tail(const { zip64_locator::LEN + end_record::LEN })?;
             candidates(tail, start)
         } else {
             candidates(eof_tail, eof_start)
         };
-        ends.retain(|end| end.end + u64_from_index(end_record::LEN) == bytes.length);
+        ends.retain(|end| {
+            end.end.checked_add(u64_from_index(end_record::LEN)) == Some(bytes.length)
+        });
         let mut directory = if ends.is_empty() {
             Sole::Absent(None)
         } else {
@@ -162,7 +177,9 @@ impl<'a, 'b> ScanZip<'a, 'b> {
             directory = if bytes.tail_start > 0 {
                 let (tail_start, tail) = bytes.tail(FOOTER_WINDOW)?;
                 (ends, records) = candidates(tail, tail_start);
-                ends.retain(|end| end.end + u64_from_index(end_record::LEN) != bytes.length);
+                ends.retain(|end| {
+                    end.end.checked_add(u64_from_index(end_record::LEN)) != Some(bytes.length)
+                });
                 match Self::read_candidates(&mut bytes, budget, &ends, &mut records)? {
                     Sole::Absent(None) => Sole::Absent(eof_reason),
                     other => other,
@@ -171,7 +188,11 @@ impl<'a, 'b> ScanZip<'a, 'b> {
                 Sole::Absent(eof_reason)
             };
         } else if let Sole::One(ref dir) = directory {
-            if bytes.tail_start <= dir.start + u64_from_index(FOOTER_WINDOW) {
+            if bytes
+                .tail_start
+                .checked_sub(dir.start)
+                .is_none_or(|gap| gap <= u64_from_index(FOOTER_WINDOW))
+            {
                 match bytes.extend_tail(dir.start) {
                     Ok(_) => {}
                     Err(reason @ (StopReason::Cancelled | StopReason::ElapsedTime)) => {
@@ -183,7 +204,7 @@ impl<'a, 'b> ScanZip<'a, 'b> {
             let (tail_start, tail) = bytes.tail_slice();
             let (all_ends, mut all_records) = candidates(tail, tail_start);
             for other in all_ends {
-                if other.end + u64_from_index(end_record::LEN) == bytes.length {
+                if other.end.checked_add(u64_from_index(end_record::LEN)) == Some(bytes.length) {
                     continue;
                 }
                 match other.claim(&mut bytes, &mut all_records) {
@@ -272,7 +293,9 @@ impl<'a, 'b> ScanZip<'a, 'b> {
             .ok_or_else(|| malformed("ZIP local header position"))?;
         let header = LocalHeader::read(self.bytes.take(at, local_header::LEN)?)
             .ok_or_else(|| malformed("ZIP local header"))?;
-        let mut data = at + u64_from_index(header.len());
+        let mut data = at
+            .checked_add(u64_from_index(header.len()))
+            .ok_or_else(|| malformed("ZIP local header position"))?;
         let end = data
             .checked_add(member.extent.compressed)
             .filter(|end| *end <= self.directory.start)
@@ -280,14 +303,19 @@ impl<'a, 'b> ScanZip<'a, 'b> {
         let mut stored = Vec::new();
         while data < end {
             self.budget.check()?;
-            let size = usize::try_from(end - data).map_or(4096, |left| left.min(4096));
+            let left = end
+                .checked_sub(data)
+                .ok_or_else(|| malformed("ZIP payload extent"))?;
+            let size = usize::try_from(left).map_or(4096, |left| left.min(4096));
             self.budget.retain(u64_from_index(size))?;
             stored
                 .try_reserve(size)
                 .or_else(|_| stored.try_reserve_exact(size))
                 .map_err(|_| StopReason::RetainedBytes)?;
             stored.extend_from_slice(self.bytes.take(data, size)?);
-            data += u64_from_index(size);
+            data = data
+                .checked_add(u64_from_index(size))
+                .ok_or_else(|| malformed("ZIP payload extent"))?;
         }
         let output = match ZipCompression::of(member.header.method) {
             ZipCompression::Stored => stored,
@@ -358,9 +386,16 @@ impl Directory {
             if index == 0 {
                 members.clear();
             }
-            let names_at = at + u64_from_index(central_header::LEN);
+            let names_at = at
+                .checked_add(u64_from_index(central_header::LEN))
+                .ok_or_else(|| malformed("ZIP central extent"))?;
+            let names_len = header
+                .extra()
+                .end
+                .checked_sub(central_header::LEN)
+                .ok_or_else(|| malformed("ZIP central extent"))?;
             let (name, extra) = bytes
-                .take(names_at, header.extra().end - central_header::LEN)?
+                .take(names_at, names_len)?
                 .split_at_checked(header.name().len())
                 .ok_or_else(|| malformed("ZIP central extent"))?;
             members.push(Member {

@@ -1,5 +1,6 @@
 // SPDX-License-Identifier: Apache-2.0
 //! The Inventor compound container and the streams that it opens.
+#![cfg_attr(not(test), deny(clippy::arithmetic_side_effects))]
 
 use std::collections::BTreeSet;
 
@@ -363,10 +364,8 @@ fn extract_model_filenames(bytes: &[u8]) -> Vec<String> {
     // 1. Scan NUL-separated or length-bounded UTF-16LE runs.
     for alignment in [0_usize, 1] {
         let mut units = Vec::new();
-        let mut index = alignment;
-        while index + 1 < bytes.len() {
-            let unit = u16::from(bytes[index]) | (u16::from(bytes[index + 1]) << 8);
-            index += 2;
+        for pair in bytes.get(alignment..).unwrap_or(&[]).chunks_exact(2) {
+            let unit = u16::from(pair[0]) | (u16::from(pair[1]) << 8);
             if let Some(ch) = char::from_u32(u32::from(unit)).filter(|ch| is_valid_path_char(*ch)) {
                 units.push(ch);
             } else {

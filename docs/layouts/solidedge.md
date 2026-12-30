@@ -954,7 +954,7 @@ Parsed by:
 | 36 | 8 | `sink_angle` | `f64` | little | spec | \| 36 \| `f64` countersink angle, in degrees \| |
 | 72 | 8 | `depth` | `f64` | little | spec | \| 72 \| `f64` hole depth in metres, even in inch documents \| |
 | 80 | 4 | `threaded` | `u32` | little | spec | \| 80 \| `u32` threaded flag: `1` for a tapped hole, `0` otherwise \| |
-| 92 | 8 | `thread_depth` | `f64` | little | spec | \| 92 \| `f64` thread depth: in millimetres for hole type `3`, and in the thread standard's unit (`mm` for `DIN Metric`, `in` for `ANSI Inch`) for inline threaded holes \| |
+| 92 | 8 | `thread_depth` | `f64` | little | spec | \| 92 \| `f64` thread depth: in millimetres for fixed-offset threads, and in the thread standard's unit (`mm` for `DIN Metric`, `in` for `ANSI Inch`) for inline threaded holes \| |
 
 Unstated regions:
 
@@ -989,13 +989,14 @@ Parsed by:
 
 | Offset | Size | Field | Type | Endian | Src | Meaning |
 | -----: | ---: | ----- | ---- | ------ | --- | ------- |
+| 1045 | 8 | `nominal_diameter` | `f64` | little | spec | \| 1045 \| `f64` nominal thread diameter, in millimetres \| |
 | 1053 | 8 | `minor_diameter` | `f64` | little | spec | \| 1053 \| `f64` thread minor diameter, in millimetres \| |
 | 1061 | 8 | `major_diameter` | `f64` | little | spec | \| 1061 \| `f64` thread major diameter, in millimetres \| |
 | 1069 | 4 | `designation_length` | `u32` | little | spec | \| 1069 \| `u32` thread designation length `k`, in UTF-16 code units \| |
 
 Unstated regions:
 
-- `0..1053` (1053 B): §7.2 states the fields before the thread in the hole_prop_data record.
+- `0..1045` (1045 B): §7.2 states the fields before the thread in the hole_prop_data record.
 
 ## `ref_axis`
 
@@ -1250,23 +1251,6 @@ Parsed by:
 Unstated regions:
 
 - `0..16` (16 B): §9.4 states no field before the entry count.
-
-## `occurrence_structure_entry`
-
-Spec §9.4 · layout: byte offsets · size: 20 B
-
-Parsed by:
-- `crates/cadmpeg-codec-solidedge/src/assembly.rs`
-
-| Offset | Size | Field | Type | Endian | Src | Meaning |
-| -----: | ---: | ----- | ---- | ------ | --- | ------- |
-| 0 | 4 | `flags` | `u32` | little | spec | \| 0 \| `u32` flags: `0x40000001` for a shown occurrence; bit `0x2` is set for a hidden occurrence \| |
-| 4 | 4 | `detail` | `u32` | little | spec | \| 4 \| `u32` detail; bit `0x10000` is set where a property list follows the entry \| |
-| 8 | 4 | `object` | `u32` | little | spec | \| 8 \| `u32` identifier of the `CLSID_JAsmReference` object (§9.2) \| |
-
-Unstated regions:
-
-- `12..20` (8 B): The word at offset 12 and the word at offset 16 do not affect the occurrence.
 
 ## `file_moniker`
 
@@ -1947,7 +1931,7 @@ Unstated regions:
 - `0..50` (50 B): View prefix.
 - `58..365` (307 B): Numeric prefix and unresolved view fields.
 
-## `occurrence_structure_node`
+## `occurrence_structure_head`
 
 Spec §9.4 · layout: byte offsets · size: 12 B
 
@@ -1956,9 +1940,25 @@ Parsed by:
 
 | Offset | Size | Field | Type | Endian | Src | Meaning |
 | -----: | ---: | ----- | ---- | ------ | --- | ------- |
-| 0 | 4 | `marker` | `u32` | little | spec | \| 0 \| `u32` `0x80000000` \| · value `2147483648` |
-| 4 | 4 | `detail` | `u32` | little | spec | \| 4 \| `u32` detail; bit `0x10000` is set where a property list follows the head \| |
+| 0 | 4 | `flags` | `u32` | little | spec | \| 0 \| `u32` flags \| |
+| 4 | 4 | `detail` | `u32` | little | spec | \| 4 \| `u32` detail \| |
 | 8 | 4 | `object` | `u32` | little | spec | \| 8 \| `u32` identifier of the `CLSID_JAsmReference` object (§9.2) \| |
+
+## `occurrence_structure_placement`
+
+Spec §9.4 · layout: byte offsets · size: 160 B
+
+The placement block of a structure entry. It states no visibility.
+
+Parsed by:
+- `crates/cadmpeg-codec-solidedge/src/assembly.rs`
+
+| Offset | Size | Field | Type | Endian | Src | Meaning |
+| -----: | ---: | ----- | ---- | ------ | --- | ------- |
+| 0 | 8 | `head` | `u32[2]` | little | spec | A structure placement block has 160 bytes |
+| 8 | 20 | `words` | `u32[5]` | little | spec | A structure placement block has 160 bytes |
+| 28 | 128 | `values` | `f64[16]` | little | spec | A structure placement block has 160 bytes |
+| 156 | 4 | `last` | `u32` | little | spec | A structure placement block has 160 bytes |
 
 ## `occurrence_structure_property`
 
@@ -3580,7 +3580,7 @@ Unstated regions:
 
 ## `extent_slots`
 
-Spec §6.1 · layout: byte offsets · size: 188 B
+Spec §6.1 · layout: byte offsets · size: 412 B
 
 Offsets are relative to the end of the function name.
 
@@ -3593,6 +3593,9 @@ Parsed by:
 | 100 | 4 | `kind` | `u32` | little | spec | \| 100 \| the extent kind \| |
 | 128 | 4 | `side` | `u32` | little | spec | \| 128 \| the side \| |
 | 184 | 4 | `depth` | `u32` | little | spec | \| 184 \| the depth of an extruded feature, or the axis of a revolved feature \| |
+| 352 | 4 | `second_kind` | `u32` | little | spec | \| 352 \| the second extent kind of an extruded feature \| |
+| 380 | 4 | `second_side` | `u32` | little | spec | \| 380 \| the second side \| |
+| 408 | 4 | `second_depth` | `u32` | little | spec | \| 408 \| the second depth \| |
 
 Unstated regions:
 
@@ -3600,6 +3603,9 @@ Unstated regions:
 - `76..100` (24 B): Other feature fields.
 - `104..128` (24 B): Other feature fields.
 - `132..184` (52 B): Other feature fields.
+- `188..352` (164 B): Other feature fields.
+- `356..380` (24 B): Other feature fields.
+- `384..408` (24 B): Other feature fields.
 
 ## `revolve_slots`
 
@@ -3639,6 +3645,8 @@ Parsed by:
 | 208 | 4 | `kind` | `u32` | little | spec | \| 208 \| the extent kind (§6.2) \| |
 | 236 | 4 | `side` | `u32` | little | spec | \| 236 \| the side (§6.2) \| |
 | 264 | 4 | `depth` | `u32` | little | spec | \| 264 \| the depth of a finite hole, a `CLSID_JDim` or `Double Value Object`, or `0` \| |
+| 292 | 4 | `from_plane` | `u32` | little | spec | \| 292 \| the first plane of a hole between two planes \| |
+| 320 | 4 | `to_plane` | `u32` | little | spec | \| 320 \| the second plane of a hole between two planes \| |
 | 460 | 4 | `thread_depth` | `u32` | little | spec | \| 460 \| the thread depth, a `Double Value Object`, or `0` \| |
 | 488 | 4 | `diameter` | `u32` | little | spec | \| 488 \| the hole diameter, a `Double Value Object`, or `0` \| |
 | 516 | 4 | `head_diameter` | `u32` | little | spec | \| 516 \| the counterbore or countersink diameter, a `Double Value Object`, or `0` \| |
@@ -3652,7 +3660,9 @@ Unstated regions:
 - `156..208` (52 B): Other feature fields.
 - `212..236` (24 B): Other feature fields.
 - `240..264` (24 B): Other feature fields.
-- `268..460` (192 B): Other feature fields.
+- `268..292` (24 B): Other feature fields.
+- `296..320` (24 B): Other feature fields.
+- `324..460` (136 B): Other feature fields.
 - `464..488` (24 B): Other feature fields.
 - `492..516` (24 B): Other feature fields.
 
@@ -5143,6 +5153,40 @@ Parsed by:
 | 8 | 24 | `point` | `f64[3]` | little | spec | \| 8 \| Point on the plane, in metres. \| |
 | 32 | 24 | `normal` | `f64[3]` | little | spec | \| 32 \| Unit plane normal. \| |
 | 56 | 24 | `x_axis` | `f64[3]` | little | spec | \| 56 \| Orthogonal unit local X-axis. \| |
+
+## `hole_thread_names`
+
+Spec §7.2 · layout: byte offsets · size: 102 B
+
+Offsets are relative to the designation end.
+
+Parsed by:
+- `crates/cadmpeg-codec-solidedge/src/dressup.rs`
+
+| Offset | Size | Field | Type | Endian | Src | Meaning |
+| -----: | ---: | ----- | ---- | ------ | --- | ------- |
+| 98 | 4 | `first_name_length` | `u32` | little | spec | The first starts 98 bytes |
+
+Unstated regions:
+
+- `0..98` (98 B): Uninterpreted thread fields.
+
+## `hole_thread_drill`
+
+Spec §7.2 · layout: byte offsets · size: 72 B
+
+Offsets are relative to the third name end.
+
+Parsed by:
+- `crates/cadmpeg-codec-solidedge/src/dressup.rs`
+
+| Offset | Size | Field | Type | Endian | Src | Meaning |
+| -----: | ---: | ----- | ---- | ------ | --- | ------- |
+| 64 | 8 | `tap_drill` | `f64` | little | spec | starts 64 bytes after the third name end |
+
+Unstated regions:
+
+- `0..64` (64 B): Uninterpreted thread fields.
 
 ## Not tabulated
 

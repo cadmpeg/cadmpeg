@@ -1,6 +1,8 @@
 // SPDX-License-Identifier: Apache-2.0
 //! The corner of a saved section at which trimmed segments meet.
 
+#![cfg_attr(not(test), deny(clippy::arithmetic_side_effects))]
+
 use cadmpeg_ir::math::Point2;
 use cadmpeg_ir::numeric::planar::{
     circle_touch, line_circle_intersections, line_crossing, point_segment_distance,
@@ -47,7 +49,9 @@ pub(crate) fn corner(carriers: &[Carrier]) -> Option<FinitePoint2> {
     let mut scale = 1.0_f64;
     let mut spread = 0.0_f64;
     for (index, left) in carriers.iter().enumerate() {
-        for right in &carriers[index + 1..] {
+        let rest_start = index.checked_add(1)?;
+        let rest = carriers.get(rest_start..)?;
+        for right in rest {
             let point = crossing(left, right)?;
             let start = *first.get_or_insert(point);
             scale = scale.max(point.u.abs()).max(point.v.abs());

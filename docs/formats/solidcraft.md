@@ -163,6 +163,7 @@ changes after format `N` that the writing build applied.
 | `features` | The feature timeline, in order. Each record has `id`, `name`, `suppressed`, and a `type` tag. CADIR decision: the first record with an `id` keeps it, and `solidcraft/history.features-undecoded` names each later record that repeats it. |
 | `next_id` | An identifier counter. Readers compute it from the records. |
 | `next_component_color_index` | A color-index counter for new components. Readers compute it from the component records. |
+| `reserved_body_names` | Body names reserved from implicit `BodyN` numbering. Explicit `body_names` remain allowed, and the section stays retained for rewrites. |
 | `timeline_groups` | Display groupings of timeline feature ids; contiguous unparented non-crossing groups decode as timeline folders. |
 | `links` | The linked designs, by component id. `path` names each design file. |
 
@@ -482,11 +483,17 @@ millimetres. A part that does not read stays in the retained section, and
 The sections `metadata`, `plugin_data`, `render`, `favorites`,
 `browser_groups`, `browser_order`, `plastic`,
 `sheet`, `parts`, `text_params`, `param_comments`, `print_faces`,
-`body_components`, `body_offsets`, `reserved_body_names`,
+`body_components`, `body_offsets`,
 `deleted_feature_names`, `notes`, `canvases`, and `point_clouds`
 are application data that a rewrite keeps as the section. Unrepresented
 `timeline_groups` entries (empty, parented, non-contiguous, or crossing)
-stay in the retained `timeline_groups` section.
+stay in the retained `timeline_groups` section. A `reserved_body_names` value
+that is not a list of strings stays in the retained `reserved_body_names`
+section. When a design carries no model cache, readable `appearances.bodies`
+entries still decode as `Appearance` records with unresolved
+`AppearanceBinding` targets carrying `source_entity_id`; they remain in the
+retained `appearances` section and are still reported by
+`solidcraft/appearance.look-unplaced`.
 
 A note is `{id, anchor, text, hidden}`: its text callout anchors at a design
 point. A canvas is a reference image placed on a plane: its bytes are the
@@ -536,10 +543,20 @@ of value are not stated, and each is noted in the source fidelity:
   `inferred`.
 
 A default that the migration of an earlier format supplies is an inference
-of the migration, not a value of the document. Its records carry no
-note; the migrated XZ frame, `participants`, format-3 look defaults,
-format-52 `through_all_by_direction`, and unapplied stored-name upgrade steps
-are tracked in [`solidcraft-open-items.md`](solidcraft-open-items.md) (SC-08).
+of the migration, not a value of the document, and is noted in the source
+fidelity:
+
+- A pre-format-6 XZ origin plane frame rewritten to `+X`, `+Z` is `derived`
+  on the sketch's `plane`.
+- Pre-format-3 body look records whose `name` (`"Custom"`) and `opacity`
+  (`1.0`) were synthesized mark `name` and `base_color` as `inferred` on the
+  resulting appearance when no unmigrated look shares that appearance.
+- Pre-format-5 features given synthesized `participants: ["*"]` and
+  pre-format-52 extrudes given synthesized `through_all_by_direction: true`
+  mark `definition` as `inferred` on the feature.
+
+Unapplied stored-name upgrade steps and migration loss codes are tracked in
+[`solidcraft-open-items.md`](solidcraft-open-items.md) (SC-08).
 
 ### 3.12 Plastic features
 
@@ -559,7 +576,8 @@ change to the shared feature schema and is not made by this codec.
 A `body_transfer` records that the named `bodies` change owner from the
 component `from` to the component `to`, with a `transform` that converts
 their geometry into the destination frame. The cache holds each body in its
-final component.
+final component. When `transform` is the exact 4×4 identity matrix, the
+native operation states `geometry: none`.
 
 ### 3.14 Pending changes
 

@@ -1,6 +1,8 @@
 // SPDX-License-Identifier: Apache-2.0
 //! Parasolid source-record extractors and their record types.
 
+#![cfg_attr(not(test), deny(clippy::arithmetic_side_effects))]
+
 use cadmpeg_ir::native::bytes::NativeBytes;
 
 use crate::parasolid::{Stream, StreamKind};
@@ -182,6 +184,10 @@ pub(super) fn parasolid_groups_with_parsed(
             continue;
         };
         for record in primary.groups() {
+            let span_len = record
+                .end
+                .checked_sub(record.offset)
+                .ok_or_else(|| CodecError::malformed("NX Parasolid GROUP record span inverted"))?;
             groups.push(ParasolidGroupRecord {
                 id: deltas_event_id(
                     stream_ordinal,
@@ -202,7 +208,7 @@ pub(super) fn parasolid_groups_with_parsed(
                 node_id: record.node_id,
                 references: record.references,
                 selector: record.selector,
-                byte_len: cadmpeg_core::decode::u64_from_index(record.end - record.offset),
+                byte_len: cadmpeg_core::decode::u64_from_index(span_len),
                 inflated_offset: cadmpeg_core::decode::u64_from_index(record.offset),
             });
         }
@@ -296,12 +302,14 @@ impl Serialize for ParasolidDeltasRecord {
             } => (Some(*selector), Some(*linked_reference_status)),
             RecordFamily::Region { .. } => (None, None),
         };
-        let mut wire = serializer.serialize_struct(
-            "ParasolidDeltasRecordWire",
-            9 + usize::from(group_selector.is_some())
-                + usize::from(group_linked_reference_status.is_some())
-                + usize::from(region_type.is_some()),
-        )?;
+        let field_count = 9_usize
+            .checked_add(usize::from(group_selector.is_some()))
+            .and_then(|count| {
+                count.checked_add(usize::from(group_linked_reference_status.is_some()))
+            })
+            .and_then(|count| count.checked_add(usize::from(region_type.is_some())))
+            .ok_or_else(|| serde::ser::Error::custom("Deltas record field count overflows"))?;
+        let mut wire = serializer.serialize_struct("ParasolidDeltasRecordWire", field_count)?;
         wire.serialize_field("id", &self.id)?;
         wire.serialize_field("stream_ordinal", &self.stream_ordinal)?;
         wire.serialize_field("family", self.family.family_name())?;

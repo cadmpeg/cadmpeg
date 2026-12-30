@@ -361,8 +361,8 @@ pub(super) fn stated_rows(
                         .configurations
                         .iter()
                         .any(|record| record.id == row.id));
-            let edited = !source.is_some_and(|source| {
-                source.parameters.get(&parameter) == row.parameters.get(&parameter)
+            let edited = source.is_none_or(|source| {
+                source.parameters.get(&parameter) != row.parameters.get(&parameter)
             });
             if rebased.contains(&parameter) || !(design || edited) {
                 if !(stays && !edited && !rewritten.contains(&parameter)) {

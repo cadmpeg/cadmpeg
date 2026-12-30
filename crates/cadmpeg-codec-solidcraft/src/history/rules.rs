@@ -1,6 +1,8 @@
 // SPDX-License-Identifier: Apache-2.0
 //! The conditional rules of the configurations.
 
+#![cfg_attr(not(test), deny(clippy::arithmetic_side_effects))]
+
 use cadmpeg_ir::design::configuration_rules::{
     ConfigurationRule, ConfigurationRules, RuleCondition, RuleEffect, RuleEnforcement,
 };
@@ -48,12 +50,13 @@ fn condition(reader: &Reader<'_>, record: &Value, depth: usize) -> Option<RuleCo
     if depth > MOST_DEPTH {
         return None;
     }
+    let next_depth = depth.checked_add(1)?;
     let conditions = || {
         record
             .get("conditions")?
             .as_array()?
             .iter()
-            .map(|record| condition(reader, record, depth + 1))
+            .map(|record| condition(reader, record, next_depth))
             .collect::<Option<Vec<_>>>()
     };
     Some(match record.get("type")?.as_str()? {
@@ -65,7 +68,7 @@ fn condition(reader: &Reader<'_>, record: &Value, depth: usize) -> Option<RuleCo
             conditions: conditions()?,
         },
         "not" => RuleCondition::Not {
-            condition: Box::new(condition(reader, record.get("condition")?, depth + 1)?),
+            condition: Box::new(condition(reader, record.get("condition")?, next_depth)?),
         },
         "parameter" => {
             let (parameter, kind) = parameter(reader.records, record)?;

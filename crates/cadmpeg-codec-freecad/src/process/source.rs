@@ -219,27 +219,19 @@ fn elements<'p>(property: &'p PropertyRecord, tag: &str, attribute: &str) -> Vec
 }
 
 pub(super) fn component(property: &PropertyRecord, axis: &str) -> Option<f64> {
-    let attribute = match axis {
-        "x" => "valueX",
-        "y" => "valueY",
-        "z" => "valueZ",
-        _ => return None,
-    };
-    coordinate(property, attribute)
+    axis_coordinate(property, axis, ["valueX", "valueY", "valueZ"])
 }
 
 pub(super) fn base(property: &PropertyRecord, axis: &str) -> Option<f64> {
-    let attribute = match axis {
-        "x" => "Px",
-        "y" => "Py",
-        "z" => "Pz",
-        _ => return None,
-    };
-    coordinate(property, attribute)
+    axis_coordinate(property, axis, ["Px", "Py", "Pz"])
 }
 
-fn coordinate(property: &PropertyRecord, attribute: &str) -> Option<f64> {
-    parse_finite(property.values().first()?.attributes.get(attribute)?)
+fn axis_coordinate(property: &PropertyRecord, axis: &str, attrs: [&str; 3]) -> Option<f64> {
+    parse_finite(crate::facts::axis_text(
+        property.values().first()?,
+        axis,
+        attrs,
+    )?)
 }
 
 pub(super) fn vector(property: &PropertyRecord) -> Option<[f64; 3]> {

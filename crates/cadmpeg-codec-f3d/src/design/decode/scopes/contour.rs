@@ -1,3 +1,5 @@
+#![cfg_attr(not(test), deny(clippy::arithmetic_side_effects))]
+
 use super::parameter_scope::ParameterScopeSources;
 use super::sheet_metal_rule::{linked_settings_rule, local, rule_values, typed};
 use crate::design::decode::meta::StreamTypes;

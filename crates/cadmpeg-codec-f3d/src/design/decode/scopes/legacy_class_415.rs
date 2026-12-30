@@ -1,6 +1,8 @@
 // SPDX-License-Identifier: Apache-2.0
 //! Parse the legacy class-415 Extrude grammar variants.
 
+#![cfg_attr(not(test), deny(clippy::arithmetic_side_effects))]
+
 use super::extrude::frame_layouts::{ScopeFrame, CLASS_415_DISTANCE, CLASS_415_TO_FACE};
 use super::prologue_fields::unit_normal_at;
 use super::shared_frames::marked_record_reference;

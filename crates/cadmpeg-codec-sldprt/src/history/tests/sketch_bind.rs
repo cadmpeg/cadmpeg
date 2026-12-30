@@ -525,6 +525,12 @@ fn matching_numbered_sketch_alias_binds_the_base_geometry() {
             Role::Sketch(None),
         ),
         node(
+            "synthetic:test:id#stated",
+            "Renamed<5>",
+            "native-stated",
+            Role::Sketch(None),
+        ),
+        node(
             "synthetic:test:id#consumer",
             "Boss",
             "native-consumer",
@@ -558,16 +564,24 @@ fn matching_numbered_sketch_alias_binds_the_base_geometry() {
             native("native-base", "Profile", "2mm"),
             native("native-alias", "Profile<3>", "2mm"),
             native("native-different", "Profile<4>", "3mm"),
+            native("native-stated", "Renamed<5>", "3mm"),
         ],
     };
 
-    crate::history::bind::bind_unique_sketch_feature(&mut features, &[sketch], &[history]);
+    crate::history::bind::bind_unique_sketch_feature(
+        &mut features,
+        &[sketch],
+        &[history],
+        |name| (name == "Renamed<5>").then_some("Profile"),
+    );
     assert_eq!(features[0].sketch(), Some(&sketch_id));
     assert_eq!(features[1].repeats.as_ref(), Some(&features[0].id));
     assert_eq!(features[1].references, [features[0].id.clone()]);
     assert!(features[2].repeats.is_none());
+    // The object of the reuse names its base, whatever its name and its dimensions are.
+    assert_eq!(features[3].repeats.as_ref(), Some(&features[0].id));
     assert_eq!(
-        features[3].role,
+        features[4].role,
         Role::Extrude(Profile::Record("native-alias".into()))
     );
 }
@@ -837,7 +851,9 @@ fn a_numbered_sketch_alias_whose_own_sketch_closes_no_profile_repeats_its_base()
         node("synthetic:test:id#drawn", "Profile<4>", "native-drawn"),
     ];
 
-    crate::history::bind::bind_unique_sketch_feature(&mut features, &sketches, &[history]);
+    crate::history::bind::bind_unique_sketch_feature(&mut features, &sketches, &[history], |_| {
+        None
+    });
 
     assert_eq!(features[1].repeats.as_ref(), Some(&features[0].id));
     assert!(features[2].repeats.is_none());

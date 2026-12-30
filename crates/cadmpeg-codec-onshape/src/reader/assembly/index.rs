@@ -1,5 +1,8 @@
 // SPDX-License-Identifier: Apache-2.0
 //! Source definition and placement indexes.
+
+#![cfg_attr(not(test), deny(clippy::arithmetic_side_effects))]
+
 use super::super::external::{sole_microversion, Reference};
 use super::{key, optional_rows, split_rows, text, Error, Report, Rows};
 use crate::archive::Bundle;
@@ -328,10 +331,11 @@ impl<'a> Index<'a> {
             key[state].clear();
             return records.get(&key).copied();
         }
+        let tail = state.checked_add(1)?;
         let mut others = records
             .range::<[String; N], _>(&key..)
             .take_while(|(other, _)| other[..state] == key[..state])
-            .filter(|(other, _)| other[state + 1..] == key[state + 1..])
+            .filter(|(other, _)| other.get(tail..) == key.get(tail..))
             .map(|(_, record)| *record);
         others.next().filter(|_| others.next().is_none())
     }

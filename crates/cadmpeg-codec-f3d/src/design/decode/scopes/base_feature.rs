@@ -1,3 +1,5 @@
+#![cfg_attr(not(test), deny(clippy::arithmetic_side_effects))]
+
 use crate::design::decode::text::{fixed_guid_end, fixed_relaxed_guid_text, fixed_utf16_ascii_eq};
 use crate::layout::base_feature_class_377_prefix as class_377;
 use crate::layout::base_feature_class_452_262_compact as class_452_compact;
@@ -31,7 +33,7 @@ fn marked_u64_reference(bytes: &[u8], marker_offset: usize, marker_value: u8) ->
     if bytes.get(marker_offset) != Some(&marker_value) {
         return None;
     }
-    View::u64_le_at(bytes, marker_offset + 1)
+    View::u64_le_at(bytes, marker_offset.checked_add(1)?)
 }
 
 fn is_body_based_on_faces(bytes: &[u8], at: usize) -> bool {
@@ -67,38 +69,50 @@ fn exact_base_feature_scope_tail(
     start: usize,
     layout: BaseFeatureScopeTailLayout,
 ) -> Option<()> {
+    let base = scope.byte_offset();
     if scope.reference_members().len() != 1
-        || scope.byte_offset().checked_add(scope.frame_length()) != Some(scope.paired_byte_offset())
+        || base.checked_add(scope.frame_length()) != Some(scope.paired_byte_offset())
         || scope.frame_length() != u64::try_from(layout.frame_length).ok()?
         || scope.reference_count_offset()
-            != scope.byte_offset() + u64::try_from(layout.reference_count).ok()?
-        || !scope.reference_members().offsets().copied().eq([
-            scope.byte_offset() + u64::try_from(layout.generic_scope_reference_record).ok()?
-        ])
-        || scope.kind_offset() != scope.byte_offset() + u64::try_from(layout.kind).ok()?
+            != base.checked_add(u64::try_from(layout.reference_count).ok()?)?
+        || !scope
+            .reference_members()
+            .offsets()
+            .copied()
+            .eq([base.checked_add(u64::try_from(layout.generic_scope_reference_record).ok()?)?])
+        || scope.kind_offset() != base.checked_add(u64::try_from(layout.kind).ok()?)?
         || scope.feature_ordinal_offset()
-            != scope.byte_offset() + u64::try_from(layout.feature_ordinal).ok()?
+            != base.checked_add(u64::try_from(layout.feature_ordinal).ok()?)?
         || scope.previous_history_state_id_offset()
-            != Some(scope.byte_offset() + u64::try_from(layout.previous_history_state_id).ok()?)
-        || View::u32_le_at(bytes, start + layout.reference_count)?
+            != Some(base.checked_add(u64::try_from(layout.previous_history_state_id).ok()?)?)
+        || View::u32_le_at(bytes, start.checked_add(layout.reference_count)?)?
             != class_377::REFERENCE_COUNT_VALUE
-        || marked_record_reference(bytes, start + layout.generic_scope_reference_marker)
-            != Some(*scope.reference_members().values().next()?)
-        || View::u32_le_at(bytes, start + layout.history_state_id)?
+        || marked_record_reference(
+            bytes,
+            start.checked_add(layout.generic_scope_reference_marker)?,
+        ) != Some(*scope.reference_members().values().next()?)
+        || View::u32_le_at(bytes, start.checked_add(layout.history_state_id)?)?
             != scope
                 .history_state_id()
                 .and_then(|id| u32::try_from(id).ok())?
-        || View::u32_le_at(bytes, start + layout.kind_length)? != class_377::KIND_LENGTH_VALUE
+        || View::u32_le_at(bytes, start.checked_add(layout.kind_length)?)?
+            != class_377::KIND_LENGTH_VALUE
     {
         return None;
     }
-    let kind_end = fixed_utf16_ascii_eq(bytes, start + layout.kind_length, "Base Feature")?;
-    if kind_end != start + layout.feature_ordinal
-        || View::u32_le_at(bytes, start + layout.feature_ordinal)? != scope.feature_ordinal.get()
+    let kind_end = fixed_utf16_ascii_eq(
+        bytes,
+        start.checked_add(layout.kind_length)?,
+        "Base Feature",
+    )?;
+    if kind_end != start.checked_add(layout.feature_ordinal)?
+        || View::u32_le_at(bytes, start.checked_add(layout.feature_ordinal)?)?
+            != scope.feature_ordinal.get()
     {
         return None;
     }
-    let previous_state = View::u32_le_at(bytes, start + layout.previous_history_state_id)?;
+    let previous_state =
+        View::u32_le_at(bytes, start.checked_add(layout.previous_history_state_id)?)?;
     let previous_matches = match scope.previous_history_state_id() {
         Some(id) => u32::try_from(id).ok() == Some(previous_state),
         None => previous_state == u32::MAX,
@@ -114,7 +128,7 @@ fn exact_base_feature_legacy_body_based_on_faces(
         return None;
     }
     let start = usize::try_from(scope.byte_offset()).ok()?;
-    match View::u32_le_at(bytes, start + class_452_compact::BODY_COUNT)? {
+    match View::u32_le_at(bytes, start.checked_add(class_452_compact::BODY_COUNT)?)? {
         1 => exact_base_feature_legacy_compact(bytes, scope, start),
         2 => exact_base_feature_legacy_expanded(bytes, scope, start),
         _ => None,
@@ -129,80 +143,81 @@ fn exact_base_feature_legacy_compact(
     if scope.frame_length() != u64::try_from(class_452_compact::LEN).ok()? {
         return None;
     }
-    if bytes
-        .get(start + class_452_compact::ZERO_RUN_8..start + class_452_compact::BODY_COUNT_MARKER)?
+    let at = |offset: usize| start.checked_add(offset);
+    let scope_at = |offset: usize| scope.byte_offset().checked_add(u64::try_from(offset).ok()?);
+    if bytes.get(at(class_452_compact::ZERO_RUN_8)?..at(class_452_compact::BODY_COUNT_MARKER)?)?
         != [0; 8]
-        || bytes.get(start + class_452_compact::BODY_COUNT_MARKER)
+        || bytes.get(at(class_452_compact::BODY_COUNT_MARKER)?)
             != Some(&class_452_compact::BODY_COUNT_MARKER_VALUE)
-        || View::u32_le_at(bytes, start + class_452_compact::BODY_COUNT)?
+        || View::u32_le_at(bytes, at(class_452_compact::BODY_COUNT)?)?
             != class_452_compact::BODY_COUNT_VALUE
     {
         return None;
     }
     let body_entity_suffix = marked_u64_reference(
         bytes,
-        start + class_452_compact::BODY_ENTITY_REFERENCE_MARKER,
+        at(class_452_compact::BODY_ENTITY_REFERENCE_MARKER)?,
         class_452_compact::BODY_ENTITY_REFERENCE_MARKER_VALUE,
     )?;
     if body_entity_suffix == 0 {
         return None;
     }
     let body_entity_field = local_reference_field(bytes.get(
-        start + class_452_compact::BODY_ENTITY_REFERENCE_FIELD
-            ..start + class_452_compact::TAG_BODY_BASED_ON_FACES_MARKER,
+        at(class_452_compact::BODY_ENTITY_REFERENCE_FIELD)?
+            ..at(class_452_compact::TAG_BODY_BASED_ON_FACES_MARKER)?,
     )?)?;
     if !is_body_based_on_faces(
         bytes,
-        start + class_452_compact::TAG_BODY_BASED_ON_FACES_MARKER,
+        at(class_452_compact::TAG_BODY_BASED_ON_FACES_MARKER)?,
     ) {
         return None;
     }
     let mode =
         cadmpeg_f3d_native::records::feature::base_feature::DesignBaseFeatureCompactMode::try_from(
-            *bytes.get(start + class_452_compact::MODE)?,
+            *bytes.get(at(class_452_compact::MODE)?)?,
         )
         .ok()?;
     let parameter_body_record = marked_u64_reference(
         bytes,
-        start + class_452_compact::PARAMETER_BODY_REFERENCE_MARKER,
+        at(class_452_compact::PARAMETER_BODY_REFERENCE_MARKER)?,
         class_452_compact::PARAMETER_BODY_REFERENCE_MARKER_VALUE,
     )?;
     let scope_reference = marked_u64_reference(
         bytes,
-        start + class_452_compact::SCOPE_REFERENCE_MARKER,
+        at(class_452_compact::SCOPE_REFERENCE_MARKER)?,
         class_452_compact::SCOPE_REFERENCE_MARKER_VALUE,
     )?;
     let auxiliary_record = marked_u64_reference(
         bytes,
-        start + class_452_compact::AUXILIARY_REFERENCE_MARKER,
+        at(class_452_compact::AUXILIARY_REFERENCE_MARKER)?,
         class_452_compact::AUXILIARY_REFERENCE_MARKER_VALUE,
     )?;
-    if bytes.get(start + class_452_compact::PARAMETER_BODY_COUNT)
+    if bytes.get(at(class_452_compact::PARAMETER_BODY_COUNT)?)
         != Some(&class_452_compact::PARAMETER_BODY_COUNT_VALUE)
         || bytes.get(
-            start + class_452_compact::PARAMETER_BODY_ZERO_RUN
-                ..start + class_452_compact::PARAMETER_BODY_REFERENCE_MARKER,
+            at(class_452_compact::PARAMETER_BODY_ZERO_RUN)?
+                ..at(class_452_compact::PARAMETER_BODY_REFERENCE_MARKER)?,
         )? != [0; 3]
         || parameter_body_record == 0
         || bytes.get(
-            start + class_452_compact::PARAMETER_BODY_REFERENCE_FIELD
-                ..start + class_452_compact::SCOPE_REFERENCE_MARKER,
+            at(class_452_compact::PARAMETER_BODY_REFERENCE_FIELD)?
+                ..at(class_452_compact::SCOPE_REFERENCE_MARKER)?,
         )? != [0; 3]
         || scope_reference == 0
         || bytes.get(
-            start + class_452_compact::SCOPE_REFERENCE_FIELD
-                ..start + class_452_compact::AUXILIARY_GROUP_MARKER,
+            at(class_452_compact::SCOPE_REFERENCE_FIELD)?
+                ..at(class_452_compact::AUXILIARY_GROUP_MARKER)?,
         )? != [0; 2]
-        || bytes.get(start + class_452_compact::AUXILIARY_GROUP_MARKER)
+        || bytes.get(at(class_452_compact::AUXILIARY_GROUP_MARKER)?)
             != Some(&class_452_compact::AUXILIARY_GROUP_MARKER_VALUE)
         || bytes.get(
-            start + class_452_compact::AUXILIARY_GROUP_ZERO_RUN
-                ..start + class_452_compact::AUXILIARY_REFERENCE_MARKER,
+            at(class_452_compact::AUXILIARY_GROUP_ZERO_RUN)?
+                ..at(class_452_compact::AUXILIARY_REFERENCE_MARKER)?,
         )? != [0; 3]
         || auxiliary_record == 0
         || bytes.get(
-            start + class_452_compact::AUXILIARY_REFERENCE_FIELD
-                ..start + class_452_compact::ENVELOPE_GUID_CODE_UNIT_COUNT,
+            at(class_452_compact::AUXILIARY_REFERENCE_FIELD)?
+                ..at(class_452_compact::ENVELOPE_GUID_CODE_UNIT_COUNT)?,
         )? != [0; 10]
         || !scope
             .reference_members()
@@ -212,14 +227,11 @@ fn exact_base_feature_legacy_compact(
     {
         return None;
     }
-    let (envelope_guid, guid_end) = fixed_relaxed_guid_text(
-        bytes,
-        start + class_452_compact::ENVELOPE_GUID_CODE_UNIT_COUNT,
-    )?;
-    if guid_end != start + class_452_compact::ZERO_RUN_AFTER_GUID
+    let (envelope_guid, guid_end) =
+        fixed_relaxed_guid_text(bytes, at(class_452_compact::ENVELOPE_GUID_CODE_UNIT_COUNT)?)?;
+    if guid_end != at(class_452_compact::ZERO_RUN_AFTER_GUID)?
         || bytes.get(
-            start + class_452_compact::ZERO_RUN_AFTER_GUID
-                ..start + class_452_compact::REFERENCE_COUNT,
+            at(class_452_compact::ZERO_RUN_AFTER_GUID)?..at(class_452_compact::REFERENCE_COUNT)?,
         )? != [0; 3]
     {
         return None;
@@ -244,35 +256,29 @@ fn exact_base_feature_legacy_compact(
         form: DesignBaseFeatureBodyReferenceForm::CompactOneBody {
             mode: Located {
                 value: mode,
-                offset: scope.byte_offset() + u64::try_from(class_452_compact::MODE).ok()?,
+                offset: scope_at(class_452_compact::MODE)?,
             },
             body: DesignLegacyBaseFeatureBody {
                 entity: DesignBaseFeatureEntry {
                     value: u32::try_from(body_entity_suffix).ok()?,
-                    offset: scope.byte_offset()
-                        + u64::try_from(class_452_compact::BODY_ENTITY_SUFFIX).ok()?,
+                    offset: scope_at(class_452_compact::BODY_ENTITY_SUFFIX)?,
                     field: body_entity_field,
                 },
                 parameter_body: Located {
                     value: parameter_body_record,
-                    offset: scope.byte_offset()
-                        + u64::try_from(class_452_compact::PARAMETER_BODY_RECORD).ok()?,
+                    offset: scope_at(class_452_compact::PARAMETER_BODY_RECORD)?,
                 },
                 auxiliary: Located {
                     value: auxiliary_record,
-                    offset: scope.byte_offset()
-                        + u64::try_from(class_452_compact::AUXILIARY_RECORD).ok()?,
+                    offset: scope_at(class_452_compact::AUXILIARY_RECORD)?,
                 },
             },
         },
         scope_reference,
-        scope_reference_offset: scope.byte_offset()
-            + u64::try_from(class_452_compact::SCOPE_REFERENCE).ok()?,
+        scope_reference_offset: scope_at(class_452_compact::SCOPE_REFERENCE)?,
         envelope_guid,
-        envelope_guid_offset: scope.byte_offset()
-            + u64::try_from(class_452_compact::ENVELOPE_GUID).ok()?,
-        tag_body_based_on_faces_offset: scope.byte_offset()
-            + u64::try_from(class_452_compact::TAG_BODY_BASED_ON_FACES_VALUE).ok()?,
+        envelope_guid_offset: scope_at(class_452_compact::ENVELOPE_GUID)?,
+        tag_body_based_on_faces_offset: scope_at(class_452_compact::TAG_BODY_BASED_ON_FACES_VALUE)?,
     })
 }
 
@@ -284,12 +290,13 @@ fn exact_base_feature_legacy_expanded(
     if scope.frame_length() != u64::try_from(class_452_expanded::LEN).ok()? {
         return None;
     }
-    if bytes.get(
-        start + class_452_expanded::ZERO_RUN_8..start + class_452_expanded::BODY_COUNT_MARKER,
-    )? != [0; 8]
-        || bytes.get(start + class_452_expanded::BODY_COUNT_MARKER)
+    let at = |offset: usize| start.checked_add(offset);
+    let scope_at = |offset: usize| scope.byte_offset().checked_add(u64::try_from(offset).ok()?);
+    if bytes.get(at(class_452_expanded::ZERO_RUN_8)?..at(class_452_expanded::BODY_COUNT_MARKER)?)?
+        != [0; 8]
+        || bytes.get(at(class_452_expanded::BODY_COUNT_MARKER)?)
             != Some(&class_452_expanded::BODY_COUNT_MARKER_VALUE)
-        || View::u32_le_at(bytes, start + class_452_expanded::BODY_COUNT)?
+        || View::u32_le_at(bytes, at(class_452_expanded::BODY_COUNT)?)?
             != class_452_expanded::BODY_COUNT_VALUE
     {
         return None;
@@ -297,12 +304,12 @@ fn exact_base_feature_legacy_expanded(
     let body_entity_suffixes = [
         marked_u64_reference(
             bytes,
-            start + class_452_expanded::BODY_ENTITY_ONE_MARKER,
+            at(class_452_expanded::BODY_ENTITY_ONE_MARKER)?,
             class_452_expanded::BODY_ENTITY_ONE_MARKER_VALUE,
         )?,
         marked_u64_reference(
             bytes,
-            start + class_452_expanded::BODY_ENTITY_TWO_MARKER,
+            at(class_452_expanded::BODY_ENTITY_TWO_MARKER)?,
             class_452_expanded::BODY_ENTITY_TWO_MARKER_VALUE,
         )?,
     ];
@@ -311,76 +318,75 @@ fn exact_base_feature_legacy_expanded(
     }
     let body_entity_fields = [
         local_reference_field(bytes.get(
-            start + class_452_expanded::BODY_ENTITY_ONE_FIELD
-                ..start + class_452_expanded::BODY_ENTITY_TWO_MARKER,
+            at(class_452_expanded::BODY_ENTITY_ONE_FIELD)?
+                ..at(class_452_expanded::BODY_ENTITY_TWO_MARKER)?,
         )?)?,
         local_reference_field(bytes.get(
-            start + class_452_expanded::BODY_ENTITY_TWO_FIELD
-                ..start + class_452_expanded::TAG_BODY_BASED_ON_FACES_MARKER,
+            at(class_452_expanded::BODY_ENTITY_TWO_FIELD)?
+                ..at(class_452_expanded::TAG_BODY_BASED_ON_FACES_MARKER)?,
         )?)?,
     ];
     if !is_body_based_on_faces(
         bytes,
-        start + class_452_expanded::TAG_BODY_BASED_ON_FACES_MARKER,
+        at(class_452_expanded::TAG_BODY_BASED_ON_FACES_MARKER)?,
     ) {
         return None;
     }
     let parameter_body_records = [
-        marked_record_reference(bytes, start + class_452_expanded::PARAMETER_BODY_ONE_MARKER)?,
-        marked_record_reference(bytes, start + class_452_expanded::PARAMETER_BODY_TWO_MARKER)?,
+        marked_record_reference(bytes, at(class_452_expanded::PARAMETER_BODY_ONE_MARKER)?)?,
+        marked_record_reference(bytes, at(class_452_expanded::PARAMETER_BODY_TWO_MARKER)?)?,
     ];
     let scope_reference =
-        marked_record_reference(bytes, start + class_452_expanded::SCOPE_REFERENCE_MARKER)?;
+        marked_record_reference(bytes, at(class_452_expanded::SCOPE_REFERENCE_MARKER)?)?;
     let auxiliary_records = [
-        marked_record_reference(bytes, start + class_452_expanded::AUXILIARY_BODY_ONE_MARKER)?,
-        marked_record_reference(bytes, start + class_452_expanded::AUXILIARY_BODY_TWO_MARKER)?,
+        marked_record_reference(bytes, at(class_452_expanded::AUXILIARY_BODY_ONE_MARKER)?)?,
+        marked_record_reference(bytes, at(class_452_expanded::AUXILIARY_BODY_TWO_MARKER)?)?,
     ];
     if parameter_body_records.contains(&0)
         || auxiliary_records.contains(&0)
-        || bytes.get(start + class_452_expanded::PARAMETER_BODY_GROUP_MARKER)
+        || bytes.get(at(class_452_expanded::PARAMETER_BODY_GROUP_MARKER)?)
             != Some(&class_452_expanded::PARAMETER_BODY_GROUP_MARKER_VALUE)
-        || View::u32_le_at(bytes, start + class_452_expanded::PARAMETER_BODY_COUNT)?
+        || View::u32_le_at(bytes, at(class_452_expanded::PARAMETER_BODY_COUNT)?)?
             != class_452_expanded::PARAMETER_BODY_COUNT_VALUE
         || bytes.get(
-            start + class_452_expanded::PARAMETER_BODY_ONE_FIELD
-                ..start + class_452_expanded::PARAMETER_BODY_TWO_MARKER,
+            at(class_452_expanded::PARAMETER_BODY_ONE_FIELD)?
+                ..at(class_452_expanded::PARAMETER_BODY_TWO_MARKER)?,
         )? != [0; 6]
         || bytes.get(
-            start + class_452_expanded::PARAMETER_BODY_TWO_FIELD
-                ..start + class_452_expanded::PARAMETER_BODY_SEPARATOR,
+            at(class_452_expanded::PARAMETER_BODY_TWO_FIELD)?
+                ..at(class_452_expanded::PARAMETER_BODY_SEPARATOR)?,
         )? != [0; 6]
-        || bytes.get(start + class_452_expanded::PARAMETER_BODY_SEPARATOR)
+        || bytes.get(at(class_452_expanded::PARAMETER_BODY_SEPARATOR)?)
             != Some(&class_452_expanded::PARAMETER_BODY_SEPARATOR_VALUE)
         || scope_reference != scope.reference_members().values().next().copied()?
         || bytes.get(
-            start + class_452_expanded::SCOPE_REFERENCE_FIELD
-                ..start + class_452_expanded::AUXILIARY_BODY_COUNT,
+            at(class_452_expanded::SCOPE_REFERENCE_FIELD)?
+                ..at(class_452_expanded::AUXILIARY_BODY_COUNT)?,
         )? != [0; 6]
-        || View::u32_le_at(bytes, start + class_452_expanded::AUXILIARY_BODY_COUNT)?
+        || View::u32_le_at(bytes, at(class_452_expanded::AUXILIARY_BODY_COUNT)?)?
             != class_452_expanded::AUXILIARY_BODY_COUNT_VALUE
         || bytes.get(
-            start + class_452_expanded::AUXILIARY_BODY_ONE_FIELD
-                ..start + class_452_expanded::AUXILIARY_BODY_TWO_MARKER,
+            at(class_452_expanded::AUXILIARY_BODY_ONE_FIELD)?
+                ..at(class_452_expanded::AUXILIARY_BODY_TWO_MARKER)?,
         )? != [0; 6]
         || bytes.get(
-            start + class_452_expanded::AUXILIARY_BODY_TWO_FIELD
-                ..start + class_452_expanded::AUXILIARY_BODY_ZERO_RUN,
+            at(class_452_expanded::AUXILIARY_BODY_TWO_FIELD)?
+                ..at(class_452_expanded::AUXILIARY_BODY_ZERO_RUN)?,
         )? != [0; 6]
         || bytes.get(
-            start + class_452_expanded::AUXILIARY_BODY_ZERO_RUN
-                ..start + class_452_expanded::ENVELOPE_GUID_CODE_UNIT_COUNT,
+            at(class_452_expanded::AUXILIARY_BODY_ZERO_RUN)?
+                ..at(class_452_expanded::ENVELOPE_GUID_CODE_UNIT_COUNT)?,
         )? != [0; 8]
     {
         return None;
     }
     let (envelope_guid, guid_end) = fixed_relaxed_guid_text(
         bytes,
-        start + class_452_expanded::ENVELOPE_GUID_CODE_UNIT_COUNT,
+        at(class_452_expanded::ENVELOPE_GUID_CODE_UNIT_COUNT)?,
     )?;
-    if guid_end != start + class_452_expanded::ZERO_RUN_AFTER_GUID
+    if guid_end != at(class_452_expanded::ZERO_RUN_AFTER_GUID)?
         || bytes.get(
-            start + class_452_expanded::ZERO_RUN_AFTER_GUID
-                ..start + class_452_expanded::REFERENCE_COUNT,
+            at(class_452_expanded::ZERO_RUN_AFTER_GUID)?..at(class_452_expanded::REFERENCE_COUNT)?,
         )? != [0; 3]
     {
         return None;
@@ -407,49 +413,42 @@ fn exact_base_feature_legacy_expanded(
                 DesignLegacyBaseFeatureBody {
                     entity: DesignBaseFeatureEntry {
                         value: u32::try_from(body_entity_suffixes[0]).ok()?,
-                        offset: scope.byte_offset()
-                            + u64::try_from(class_452_expanded::BODY_ENTITY_ONE_SUFFIX).ok()?,
+                        offset: scope_at(class_452_expanded::BODY_ENTITY_ONE_SUFFIX)?,
                         field: body_entity_fields[0],
                     },
                     parameter_body: Located {
                         value: u64::from(parameter_body_records[0]),
-                        offset: scope.byte_offset()
-                            + u64::try_from(class_452_expanded::PARAMETER_BODY_ONE_RECORD).ok()?,
+                        offset: scope_at(class_452_expanded::PARAMETER_BODY_ONE_RECORD)?,
                     },
                     auxiliary: Located {
                         value: u64::from(auxiliary_records[0]),
-                        offset: scope.byte_offset()
-                            + u64::try_from(class_452_expanded::AUXILIARY_BODY_ONE_RECORD).ok()?,
+                        offset: scope_at(class_452_expanded::AUXILIARY_BODY_ONE_RECORD)?,
                     },
                 },
                 DesignLegacyBaseFeatureBody {
                     entity: DesignBaseFeatureEntry {
                         value: u32::try_from(body_entity_suffixes[1]).ok()?,
-                        offset: scope.byte_offset()
-                            + u64::try_from(class_452_expanded::BODY_ENTITY_TWO_SUFFIX).ok()?,
+                        offset: scope_at(class_452_expanded::BODY_ENTITY_TWO_SUFFIX)?,
                         field: body_entity_fields[1],
                     },
                     parameter_body: Located {
                         value: u64::from(parameter_body_records[1]),
-                        offset: scope.byte_offset()
-                            + u64::try_from(class_452_expanded::PARAMETER_BODY_TWO_RECORD).ok()?,
+                        offset: scope_at(class_452_expanded::PARAMETER_BODY_TWO_RECORD)?,
                     },
                     auxiliary: Located {
                         value: u64::from(auxiliary_records[1]),
-                        offset: scope.byte_offset()
-                            + u64::try_from(class_452_expanded::AUXILIARY_BODY_TWO_RECORD).ok()?,
+                        offset: scope_at(class_452_expanded::AUXILIARY_BODY_TWO_RECORD)?,
                     },
                 },
             ],
         },
         scope_reference: u64::from(scope_reference),
-        scope_reference_offset: scope.byte_offset()
-            + u64::try_from(class_452_expanded::SCOPE_REFERENCE).ok()?,
+        scope_reference_offset: scope_at(class_452_expanded::SCOPE_REFERENCE)?,
         envelope_guid,
-        envelope_guid_offset: scope.byte_offset()
-            + u64::try_from(class_452_expanded::ENVELOPE_GUID).ok()?,
-        tag_body_based_on_faces_offset: scope.byte_offset()
-            + u64::try_from(class_452_expanded::TAG_BODY_BASED_ON_FACES_VALUE).ok()?,
+        envelope_guid_offset: scope_at(class_452_expanded::ENVELOPE_GUID)?,
+        tag_body_based_on_faces_offset: scope_at(
+            class_452_expanded::TAG_BODY_BASED_ON_FACES_VALUE,
+        )?,
     })
 }
 
@@ -464,79 +463,77 @@ fn exact_base_feature_direct_body_based_on_faces(
         return None;
     }
     let start = usize::try_from(scope.byte_offset()).ok()?;
-    if bytes.get(start + class_377::ZERO_RUN_8..start + class_377::BODY_REFERENCE_COUNT_MARKER)?
-        != [0; 8]
-        || bytes.get(start + class_377::BODY_REFERENCE_COUNT_MARKER)
+    let at = |offset: usize| start.checked_add(offset);
+    let scope_at = |offset: usize| scope.byte_offset().checked_add(u64::try_from(offset).ok()?);
+    if bytes.get(at(class_377::ZERO_RUN_8)?..at(class_377::BODY_REFERENCE_COUNT_MARKER)?)? != [0; 8]
+        || bytes.get(at(class_377::BODY_REFERENCE_COUNT_MARKER)?)
             != Some(&class_377::BODY_REFERENCE_COUNT_MARKER_VALUE)
-        || View::u32_le_at(bytes, start + class_377::BODY_REFERENCE_COUNT)?
+        || View::u32_le_at(bytes, at(class_377::BODY_REFERENCE_COUNT)?)?
             != class_377::BODY_REFERENCE_COUNT_VALUE
     {
         return None;
     }
     let parameter_body_record =
-        marked_record_reference(bytes, start + class_377::PARAMETER_BODY_REFERENCE_MARKER)?;
+        marked_record_reference(bytes, at(class_377::PARAMETER_BODY_REFERENCE_MARKER)?)?;
     let body_entity_suffix =
-        marked_record_reference(bytes, start + class_377::BODY_ENTITY_REFERENCE_MARKER)?;
+        marked_record_reference(bytes, at(class_377::BODY_ENTITY_REFERENCE_MARKER)?)?;
     if parameter_body_record == 0
         || body_entity_suffix == 0
-        || View::u32_le_at(bytes, start + class_377::PARAMETER_BODY_RECORD)?
-            != parameter_body_record
-        || View::u32_le_at(bytes, start + class_377::BODY_ENTITY_SUFFIX)? != body_entity_suffix
+        || View::u32_le_at(bytes, at(class_377::PARAMETER_BODY_RECORD)?)? != parameter_body_record
+        || View::u32_le_at(bytes, at(class_377::BODY_ENTITY_SUFFIX)?)? != body_entity_suffix
         || bytes.get(
-            start + class_377::PARAMETER_BODY_REFERENCE_FIELD
-                ..start + class_377::BODY_ENTITY_REFERENCE_MARKER,
+            at(class_377::PARAMETER_BODY_REFERENCE_FIELD)?
+                ..at(class_377::BODY_ENTITY_REFERENCE_MARKER)?,
         )? != [0; 10]
         || bytes.get(
-            start + class_377::BODY_ENTITY_REFERENCE_FIELD
-                ..start + class_377::TAG_BODY_BASED_ON_FACES_MARKER,
+            at(class_377::BODY_ENTITY_REFERENCE_FIELD)?
+                ..at(class_377::TAG_BODY_BASED_ON_FACES_MARKER)?,
         )? != [0; 10]
     {
         return None;
     }
-    if !is_body_based_on_faces(bytes, start + class_377::TAG_BODY_BASED_ON_FACES_MARKER) {
+    if !is_body_based_on_faces(bytes, at(class_377::TAG_BODY_BASED_ON_FACES_MARKER)?) {
         return None;
     }
-    if bytes.get(start + class_377::PARAMETER_REFERENCE_GROUP_MARKER)
+    if bytes.get(at(class_377::PARAMETER_REFERENCE_GROUP_MARKER)?)
         != Some(&class_377::PARAMETER_REFERENCE_GROUP_MARKER_VALUE)
-        || View::u32_le_at(bytes, start + class_377::PARAMETER_REFERENCE_GROUP_COUNT)?
+        || View::u32_le_at(bytes, at(class_377::PARAMETER_REFERENCE_GROUP_COUNT)?)?
             != class_377::PARAMETER_REFERENCE_GROUP_COUNT_VALUE
-        || marked_record_reference(bytes, start + class_377::PARAMETER_REFERENCE_MARKER)?
+        || marked_record_reference(bytes, at(class_377::PARAMETER_REFERENCE_MARKER)?)?
             != parameter_body_record
         || bytes.get(
-            start + class_377::PARAMETER_REFERENCE_FIELD
-                ..start + class_377::SCOPE_REFERENCE_MEMBER_MARKER,
+            at(class_377::PARAMETER_REFERENCE_FIELD)?
+                ..at(class_377::SCOPE_REFERENCE_MEMBER_MARKER)?,
         )? != [0; 7]
-        || marked_record_reference(bytes, start + class_377::SCOPE_REFERENCE_MEMBER_MARKER)?
+        || marked_record_reference(bytes, at(class_377::SCOPE_REFERENCE_MEMBER_MARKER)?)?
             != *scope.reference_members().values().next()?
         || bytes.get(
-            start + class_377::SCOPE_REFERENCE_MEMBER_FIELD
-                ..start + class_377::AUXILIARY_GROUP_MARKER,
+            at(class_377::SCOPE_REFERENCE_MEMBER_FIELD)?..at(class_377::AUXILIARY_GROUP_MARKER)?,
         )? != [0; 6]
-        || bytes.get(start + class_377::AUXILIARY_GROUP_MARKER)
+        || bytes.get(at(class_377::AUXILIARY_GROUP_MARKER)?)
             != Some(&class_377::AUXILIARY_GROUP_MARKER_VALUE)
         || bytes.get(
-            start + class_377::AUXILIARY_GROUP_ZERO_RUN
-                ..start + class_377::AUXILIARY_REFERENCE_MARKER,
+            at(class_377::AUXILIARY_GROUP_ZERO_RUN)?..at(class_377::AUXILIARY_REFERENCE_MARKER)?,
         )? != [0; 3]
     {
         return None;
     }
     let auxiliary_record =
-        marked_record_reference(bytes, start + class_377::AUXILIARY_REFERENCE_MARKER)?;
+        marked_record_reference(bytes, at(class_377::AUXILIARY_REFERENCE_MARKER)?)?;
     if auxiliary_record == 0
         || bytes.get(
-            start + class_377::AUXILIARY_REFERENCE_FIELD
-                ..start + class_377::ENVELOPE_GUID_CODE_UNIT_COUNT,
+            at(class_377::AUXILIARY_REFERENCE_FIELD)?
+                ..at(class_377::ENVELOPE_GUID_CODE_UNIT_COUNT)?,
         )? != [0; 14]
-        || View::u32_le_at(bytes, start + class_377::ENVELOPE_GUID_CODE_UNIT_COUNT)?
+        || View::u32_le_at(bytes, at(class_377::ENVELOPE_GUID_CODE_UNIT_COUNT)?)?
             != class_377::ENVELOPE_GUID_CODE_UNIT_COUNT_VALUE
     {
         return None;
     }
     let (envelope_guid, guid_end) =
-        fixed_relaxed_guid_text(bytes, start + class_377::ENVELOPE_GUID_CODE_UNIT_COUNT)?;
-    if guid_end != start + class_377::ZERO_RUN_3
-        || bytes.get(start + class_377::ZERO_RUN_3..start + class_377::REFERENCE_COUNT)? != [0; 3]
+        fixed_relaxed_guid_text(bytes, at(class_377::ENVELOPE_GUID_CODE_UNIT_COUNT)?)?;
+    if guid_end != at(class_377::ZERO_RUN_3)?
+        || bytes.get(at(class_377::ZERO_RUN_3)?..at(class_377::REFERENCE_COUNT)?)? != [0; 3]
     {
         return None;
     }
@@ -559,18 +556,15 @@ fn exact_base_feature_direct_body_based_on_faces(
     Some(DesignBaseFeatureConstruction::BodyBasedOnFaces {
         body: cadmpeg_f3d_native::records::identity::Located {
             value: body_entity_suffix,
-            offset: scope.byte_offset() + u64::try_from(class_377::BODY_ENTITY_SUFFIX).ok()?,
+            offset: scope_at(class_377::BODY_ENTITY_SUFFIX)?,
         },
         parameter_body_record,
-        parameter_body_record_offset: scope.byte_offset()
-            + u64::try_from(class_377::PARAMETER_BODY_RECORD).ok()?,
+        parameter_body_record_offset: scope_at(class_377::PARAMETER_BODY_RECORD)?,
         auxiliary_record,
-        auxiliary_record_offset: scope.byte_offset()
-            + u64::try_from(class_377::AUXILIARY_RECORD).ok()?,
+        auxiliary_record_offset: scope_at(class_377::AUXILIARY_RECORD)?,
         envelope_guid,
-        envelope_guid_offset: scope.byte_offset() + u64::try_from(class_377::ENVELOPE_GUID).ok()?,
-        tag_body_based_on_faces_offset: scope.byte_offset()
-            + u64::try_from(class_377::TAG_BODY_BASED_ON_FACES_VALUE).ok()?,
+        envelope_guid_offset: scope_at(class_377::ENVELOPE_GUID)?,
+        tag_body_based_on_faces_offset: scope_at(class_377::TAG_BODY_BASED_ON_FACES_VALUE)?,
     })
 }
 
@@ -619,14 +613,16 @@ fn read_base_feature_entry_at(
 }
 
 fn marked_null_reference_flag(bytes: &[u8], at: usize) -> Option<bool> {
-    if bytes.get(at + null_count::NULL_REFERENCE_MARKER) != Some(&1)
-        || bytes.get(at + null_count::NULL_REFERENCE..at + null_count::NULL_REFERENCE_FLAG)
-            != Some(&[0; 8])
-        || bytes.get(at + null_count::NULL_REFERENCE_TERMINAL) != Some(&0)
+    if bytes.get(at.checked_add(null_count::NULL_REFERENCE_MARKER)?) != Some(&1)
+        || bytes.get(
+            at.checked_add(null_count::NULL_REFERENCE)?
+                ..at.checked_add(null_count::NULL_REFERENCE_FLAG)?,
+        ) != Some(&[0; 8])
+        || bytes.get(at.checked_add(null_count::NULL_REFERENCE_TERMINAL)?) != Some(&0)
     {
         return None;
     }
-    match bytes.get(at + null_count::NULL_REFERENCE_FLAG)? {
+    match bytes.get(at.checked_add(null_count::NULL_REFERENCE_FLAG)?)? {
         0 => Some(false),
         1 => Some(true),
         _ => None,
@@ -646,20 +642,21 @@ fn unclassed_result_body_count(
     count_field: usize,
     body_count: usize,
 ) -> Option<UnclassedResultBodyCount> {
-    if bytes.get(count_field + compact_count::COUNT_MARKER) != Some(&1)
+    if bytes.get(count_field.checked_add(compact_count::COUNT_MARKER)?) != Some(&1)
         || bytes.get(
-            count_field + compact_count::ZERO_RUN_5..count_field + compact_count::REPEAT_MARKER,
+            count_field.checked_add(compact_count::ZERO_RUN_5)?
+                ..count_field.checked_add(compact_count::REPEAT_MARKER)?,
         ) != Some(&[0; 5])
         || usize::try_from(View::u32_le_at(
             bytes,
-            count_field + compact_count::BODY_COUNT,
+            count_field.checked_add(compact_count::BODY_COUNT)?,
         )?)
         .ok()?
             != body_count
     {
         return None;
     }
-    match bytes.get(count_field + compact_count::REPEAT_MARKER)? {
+    match bytes.get(count_field.checked_add(compact_count::REPEAT_MARKER)?)? {
         0 => Some(UnclassedResultBodyCount::Passive),
         1 => Some(UnclassedResultBodyCount::BodySuffix),
         _ => None,
@@ -676,7 +673,7 @@ fn kind_length(bytes: &[u8], scope: &DesignParameterScope) -> u64 {
     usize::try_from(scope.kind_offset())
         .ok()
         .and_then(|offset| View::u32_le_at(bytes, offset.checked_sub(4)?))
-        .map(|units| u64::from(units) * 2)
+        .and_then(|units| u64::from(units).checked_mul(2))
         .filter(|length| {
             scope.kind_offset().checked_add(*length) == Some(scope.feature_ordinal_offset())
         })
@@ -691,9 +688,9 @@ fn length_without_kind(bytes: &[u8], scope: &DesignParameterScope) -> Option<u64
 /// a 76-byte scope tail.
 fn has_short_tail(bytes: &[u8], scope: &DesignParameterScope) -> bool {
     scope.previous_history_state_id_offset()
-        == scope
-            .kind_offset()
-            .checked_add(kind_length(bytes, scope) + SHORT_TAIL_PREVIOUS_STATE)
+        == kind_length(bytes, scope)
+            .checked_add(SHORT_TAIL_PREVIOUS_STATE)
+            .and_then(|offset| scope.kind_offset().checked_add(offset))
 }
 
 /// A Base Feature without result bodies, whose shared-metadata reference to
@@ -722,19 +719,18 @@ fn exact_typed_zero_body_base_feature(
     scope: &DesignParameterScope,
     start: usize,
 ) -> Option<DesignBaseFeatureConstruction> {
-    let reference_at = start + typed_zero_body::SHARED_METADATA_MARKER;
+    let at = |offset: usize| start.checked_add(offset);
+    let reference_at = at(typed_zero_body::SHARED_METADATA_MARKER)?;
     let metadata_record =
         cadmpeg_f3d_native::bytes::typed_local_reference_target(bytes, reference_at)?;
-    let reference_end = start + typed_zero_body::LEN;
+    let reference_end = at(typed_zero_body::LEN)?;
     let guid_count_at = usize::try_from(scope.kind_offset())
         .ok()?
         .checked_sub(TYPED_ZERO_BODY_GUID_COUNT_BEFORE_KIND)?;
-    if bytes.get(start + typed_zero_body::ZERO_RUN_9..start + typed_zero_body::ZERO_BODY_MARKER)?
+    if bytes.get(at(typed_zero_body::ZERO_RUN_9)?..at(typed_zero_body::ZERO_BODY_MARKER)?)?
         != [0; 9]
-        || bytes.get(start + typed_zero_body::ZERO_BODY_MARKER) != Some(&1)
-        || bytes.get(
-            start + typed_zero_body::ZERO_RUN_11..start + typed_zero_body::SHARED_METADATA_MARKER,
-        )? != [0; 11]
+        || bytes.get(at(typed_zero_body::ZERO_BODY_MARKER)?) != Some(&1)
+        || bytes.get(at(typed_zero_body::ZERO_RUN_11)?..reference_at)? != [0; 11]
         || !scope
             .reference_members()
             .values()
@@ -748,8 +744,8 @@ fn exact_typed_zero_body_base_feature(
     zero_body_construction(
         bytes,
         metadata_record,
-        start + typed_zero_body::SHARED_METADATA_RECORD,
-        start + typed_zero_body::SHARED_METADATA_FIELD..reference_end,
+        at(typed_zero_body::SHARED_METADATA_RECORD)?,
+        at(typed_zero_body::SHARED_METADATA_FIELD)?..reference_end,
     )
 }
 
@@ -792,7 +788,7 @@ fn names_null_removal_key(envelope: &[u8], at: usize) -> bool {
         .and_then(|key_at| {
             cadmpeg_f3d_native::bytes::lp_utf16_bounded(
                 envelope,
-                at + key_at,
+                at.checked_add(key_at)?,
                 GUID_CODE_UNITS..=GUID_CODE_UNITS,
             )
         })
@@ -823,16 +819,18 @@ fn name_after_key(
     bytes: &[u8],
     after_key: usize,
 ) -> Option<cadmpeg_f3d_native::records::feature::base_feature::DesignTimelineName> {
-    if bytes.get(after_key + name_prefix::ZERO_RUN_3..after_key + name_prefix::REFERENCE_COUNT)?
-        != [0; 3]
+    if bytes.get(
+        after_key.checked_add(name_prefix::ZERO_RUN_3)?
+            ..after_key.checked_add(name_prefix::REFERENCE_COUNT)?,
+    )? != [0; 3]
     {
         return None;
     }
-    let mut cursor = after_key + name_prefix::LEN;
+    let mut cursor = after_key.checked_add(name_prefix::LEN)?;
     let references = cadmpeg_core::decode::bounded_len(
         u64::from(View::u32_le_at(
             bytes,
-            after_key + name_prefix::REFERENCE_COUNT,
+            after_key.checked_add(name_prefix::REFERENCE_COUNT)?,
         )?),
         1,
         bytes.len().checked_sub(cursor)?,
@@ -843,7 +841,7 @@ fn name_after_key(
     if View::u32_le_at(bytes, cursor)? != u32::MAX {
         return None;
     }
-    let kind_at = cursor + 4;
+    let kind_at = cursor.checked_add(4)?;
     let (kind, after_kind) = cadmpeg_f3d_native::bytes::lp_utf16_bounded(bytes, kind_at, 1..=64)?;
     let ordinal = View::u32_le_at(bytes, after_kind)?;
     Some(
@@ -858,8 +856,11 @@ fn name_after_key(
             },
             label: tail_label(bytes, after_kind).and_then(|(value, end)| {
                 let units = value.encode_utf16().count();
+                let label_at = after_kind
+                    .checked_add(end)?
+                    .checked_sub(2_usize.checked_mul(units)?)?;
                 Some(Located {
-                    offset: u64::try_from(after_kind + end - 2 * units).ok()?,
+                    offset: u64::try_from(label_at).ok()?,
                     value,
                 })
             }),
@@ -910,7 +911,7 @@ fn parse_timeline_body_owner(
     if body_count == 0 {
         return None;
     }
-    let groups_at = count_at + 4;
+    let groups_at = count_at.checked_add(4)?;
     let mut cursor = groups_at;
     for _ in 0..body_count {
         cadmpeg_f3d_native::bytes::take_reference(bytes, &mut cursor)?.into_local()?;
@@ -934,14 +935,20 @@ fn parse_timeline_body_owner(
 }
 
 fn paste_source_pairs(bytes: &[u8], at: usize, body_count: usize) -> Option<Vec<PasteGuidPair>> {
-    if bytes.get(at + paste_pairs::MARKER) != Some(&1)
-        || bytes.get(at + paste_pairs::ZERO_RUN_4..at + paste_pairs::PAIR_COUNT)? != [0; 4]
-        || usize::try_from(View::u32_le_at(bytes, at + paste_pairs::PAIR_COUNT)?).ok()?
+    if bytes.get(at.checked_add(paste_pairs::MARKER)?) != Some(&1)
+        || bytes.get(
+            at.checked_add(paste_pairs::ZERO_RUN_4)?..at.checked_add(paste_pairs::PAIR_COUNT)?,
+        )? != [0; 4]
+        || usize::try_from(View::u32_le_at(
+            bytes,
+            at.checked_add(paste_pairs::PAIR_COUNT)?,
+        )?)
+        .ok()?
             != body_count
     {
         return None;
     }
-    let mut cursor = at + paste_pairs::LEN;
+    let mut cursor = at.checked_add(paste_pairs::LEN)?;
     let mut guid = || {
         let (guid, after) = cadmpeg_f3d_native::bytes::lp_utf16_bounded(
             bytes,
@@ -949,7 +956,8 @@ fn paste_source_pairs(bytes: &[u8], at: usize, body_count: usize) -> Option<Vec<
             GUID_CODE_UNITS..=GUID_CODE_UNITS,
         )
         .filter(|(guid, _)| cadmpeg_f3d_native::bytes::is_guid_prefix(guid))?;
-        let code_units = u64::try_from(after - 2 * GUID_CODE_UNITS).ok()?;
+        let code_units =
+            u64::try_from(after.checked_sub(2_usize.checked_mul(GUID_CODE_UNITS)?)?).ok()?;
         cursor = after;
         Some((guid, code_units))
     };
@@ -1207,25 +1215,25 @@ fn exact_wide_zero_body_base_feature(
     scope: &DesignParameterScope,
     start: usize,
 ) -> Option<DesignBaseFeatureConstruction> {
+    let at = |offset: usize| start.checked_add(offset);
     if scope.byte_offset().checked_add(scope.frame_length()) != Some(scope.paired_byte_offset())
-        || bytes
-            .get(start + wide_zero_body::ZERO_RUN_9..start + wide_zero_body::ZERO_BODY_MARKER)?
+        || bytes.get(at(wide_zero_body::ZERO_RUN_9)?..at(wide_zero_body::ZERO_BODY_MARKER)?)?
             != [0; 9]
-        || bytes.get(start + wide_zero_body::ZERO_BODY_MARKER) != Some(&1)
-        || bytes.get(
-            start + wide_zero_body::ZERO_RUN_15..start + wide_zero_body::SHARED_METADATA_MARKER,
-        )? != [0; 15]
-        || bytes.get(start + wide_zero_body::SHARED_METADATA_MARKER) != Some(&1)
-        || bytes.get(
-            start + wide_zero_body::ZERO_PADDING_8..start + wide_zero_body::GUID_CODE_UNIT_COUNT,
-        )? != [0; 8]
-        || View::u32_le_at(bytes, start + wide_zero_body::GUID_CODE_UNIT_COUNT)? != 36
+        || bytes.get(at(wide_zero_body::ZERO_BODY_MARKER)?) != Some(&1)
+        || bytes
+            .get(at(wide_zero_body::ZERO_RUN_15)?..at(wide_zero_body::SHARED_METADATA_MARKER)?)?
+            != [0; 15]
+        || bytes.get(at(wide_zero_body::SHARED_METADATA_MARKER)?) != Some(&1)
+        || bytes
+            .get(at(wide_zero_body::ZERO_PADDING_8)?..at(wide_zero_body::GUID_CODE_UNIT_COUNT)?)?
+            != [0; 8]
+        || View::u32_le_at(bytes, at(wide_zero_body::GUID_CODE_UNIT_COUNT)?)? != 36
     {
         return None;
     }
     let metadata_record = u32::try_from(View::u64_le_at(
         bytes,
-        start + wide_zero_body::SHARED_METADATA_RECORD,
+        at(wide_zero_body::SHARED_METADATA_RECORD)?,
     )?)
     .ok()?;
     if !scope
@@ -1239,8 +1247,8 @@ fn exact_wide_zero_body_base_feature(
     zero_body_construction(
         bytes,
         metadata_record,
-        start + wide_zero_body::SHARED_METADATA_RECORD,
-        start + wide_zero_body::SHARED_METADATA_FIELD..start + wide_zero_body::ZERO_PADDING_8,
+        at(wide_zero_body::SHARED_METADATA_RECORD)?,
+        at(wide_zero_body::SHARED_METADATA_FIELD)?..at(wide_zero_body::ZERO_PADDING_8)?,
     )
 }
 
@@ -1251,21 +1259,20 @@ fn exact_wide_shifted_zero_body_base_feature(
     scope: &DesignParameterScope,
     start: usize,
 ) -> Option<DesignBaseFeatureConstruction> {
-    if bytes
-        .get(start + shifted_zero_body::ZERO_RUN_9..start + shifted_zero_body::ZERO_BODY_MARKER)?
+    let at = |offset: usize| start.checked_add(offset);
+    if bytes.get(at(shifted_zero_body::ZERO_RUN_9)?..at(shifted_zero_body::ZERO_BODY_MARKER)?)?
         != [0; 9]
-        || bytes.get(start + shifted_zero_body::ZERO_BODY_MARKER) != Some(&1)
+        || bytes.get(at(shifted_zero_body::ZERO_BODY_MARKER)?) != Some(&1)
         || bytes.get(
-            start + shifted_zero_body::PROLOGUE_ZERO_RUN_8
-                ..start + shifted_zero_body::PROLOGUE_FLAG,
+            at(shifted_zero_body::PROLOGUE_ZERO_RUN_8)?..at(shifted_zero_body::PROLOGUE_FLAG)?,
         )? != [0; 8]
         || !matches!(
-            bytes.get(start + shifted_zero_body::PROLOGUE_FLAG),
+            bytes.get(at(shifted_zero_body::PROLOGUE_FLAG)?),
             Some(0 | 1)
         )
         || bytes.get(
-            start + shifted_zero_body::PROLOGUE_ZERO_RUN_6
-                ..start + shifted_zero_body::SHARED_METADATA_MARKER,
+            at(shifted_zero_body::PROLOGUE_ZERO_RUN_6)?
+                ..at(shifted_zero_body::SHARED_METADATA_MARKER)?,
         )? != [0; 6]
     {
         return None;
@@ -1278,17 +1285,16 @@ fn exact_property_zero_body_base_feature(
     scope: &DesignParameterScope,
     start: usize,
 ) -> Option<DesignBaseFeatureConstruction> {
-    if bytes
-        .get(start + property_zero_body::ZERO_RUN_9..start + property_zero_body::PROPERTY_BLOCK)?
+    let at = |offset: usize| start.checked_add(offset);
+    if bytes.get(at(property_zero_body::ZERO_RUN_9)?..at(property_zero_body::PROPERTY_BLOCK)?)?
         != [0; 9]
-        || !is_body_based_on_faces(bytes, start + property_zero_body::PROPERTY_BLOCK)
+        || !is_body_based_on_faces(bytes, at(property_zero_body::PROPERTY_BLOCK)?)
+        || bytes
+            .get(at(property_zero_body::ZERO_RUN_4)?..at(property_zero_body::ZERO_BODY_MARKER)?)?
+            != [0; 4]
+        || bytes.get(at(property_zero_body::ZERO_BODY_MARKER)?) != Some(&1)
         || bytes.get(
-            start + property_zero_body::ZERO_RUN_4..start + property_zero_body::ZERO_BODY_MARKER,
-        )? != [0; 4]
-        || bytes.get(start + property_zero_body::ZERO_BODY_MARKER) != Some(&1)
-        || bytes.get(
-            start + property_zero_body::ZERO_RUN_6
-                ..start + property_zero_body::SHARED_METADATA_MARKER,
+            at(property_zero_body::ZERO_RUN_6)?..at(property_zero_body::SHARED_METADATA_MARKER)?,
         )? != [0; 6]
     {
         return None;
@@ -1296,8 +1302,8 @@ fn exact_property_zero_body_base_feature(
     shifted_zero_body_construction(
         bytes,
         scope,
-        start + property_zero_body::SHARED_METADATA_MARKER
-            - shifted_zero_body::SHARED_METADATA_MARKER,
+        at(property_zero_body::SHARED_METADATA_MARKER)?
+            .checked_sub(shifted_zero_body::SHARED_METADATA_MARKER)?,
     )
 }
 
@@ -1306,19 +1312,19 @@ fn shifted_zero_body_construction(
     scope: &DesignParameterScope,
     base: usize,
 ) -> Option<DesignBaseFeatureConstruction> {
+    let at = |offset: usize| base.checked_add(offset);
     if scope.byte_offset().checked_add(scope.frame_length()) != Some(scope.paired_byte_offset())
-        || bytes.get(base + shifted_zero_body::SHARED_METADATA_MARKER) != Some(&1)
+        || bytes.get(at(shifted_zero_body::SHARED_METADATA_MARKER)?) != Some(&1)
         || bytes.get(
-            base + shifted_zero_body::ZERO_PADDING_12
-                ..base + shifted_zero_body::GUID_CODE_UNIT_COUNT,
+            at(shifted_zero_body::ZERO_PADDING_12)?..at(shifted_zero_body::GUID_CODE_UNIT_COUNT)?,
         )? != [0; 12]
-        || View::u32_le_at(bytes, base + shifted_zero_body::GUID_CODE_UNIT_COUNT)? != 36
+        || View::u32_le_at(bytes, at(shifted_zero_body::GUID_CODE_UNIT_COUNT)?)? != 36
     {
         return None;
     }
     let metadata_record = u32::try_from(View::u64_le_at(
         bytes,
-        base + shifted_zero_body::SHARED_METADATA_RECORD,
+        at(shifted_zero_body::SHARED_METADATA_RECORD)?,
     )?)
     .ok()?;
     if scope.reference_members().len() != 1
@@ -1330,31 +1336,29 @@ fn shifted_zero_body_construction(
     {
         return None;
     }
-    if bytes.get(base + shifted_zero_body::ZERO_RUN_3..base + shifted_zero_body::REFERENCE_COUNT)?
+    if bytes.get(at(shifted_zero_body::ZERO_RUN_3)?..at(shifted_zero_body::REFERENCE_COUNT)?)?
         != [0; 3]
-        || View::u32_le_at(bytes, base + shifted_zero_body::REFERENCE_COUNT)?
+        || View::u32_le_at(bytes, at(shifted_zero_body::REFERENCE_COUNT)?)?
             != shifted_zero_body::REFERENCE_COUNT_VALUE
-        || bytes.get(base + shifted_zero_body::SCOPE_REFERENCE_MARKER)
+        || bytes.get(at(shifted_zero_body::SCOPE_REFERENCE_MARKER)?)
             != Some(&shifted_zero_body::SCOPE_REFERENCE_MARKER_VALUE)
-        || View::u32_le_at(bytes, base + shifted_zero_body::SCOPE_REFERENCE_RECORD)?
+        || View::u32_le_at(bytes, at(shifted_zero_body::SCOPE_REFERENCE_RECORD)?)?
             != metadata_record
         || bytes.get(
-            base + shifted_zero_body::SCOPE_REFERENCE_FIELD
-                ..base + shifted_zero_body::HISTORY_STATE,
+            at(shifted_zero_body::SCOPE_REFERENCE_FIELD)?..at(shifted_zero_body::HISTORY_STATE)?,
         )? != [0; 6]
     {
         return None;
     }
-    let history_state = match View::u32_le_at(bytes, base + shifted_zero_body::HISTORY_STATE)? {
+    let history_state = match View::u32_le_at(bytes, at(shifted_zero_body::HISTORY_STATE)?)? {
         u32::MAX => None,
         state => Some(i64::from(state)),
     };
     if history_state != scope.history_state_id() {
         return None;
     }
-    let kind_units = View::u32_le_at(bytes, base + shifted_zero_body::KIND_LENGTH)?;
-    let ordinal_offset = base
-        .checked_add(shifted_zero_body::KIND_LENGTH)?
+    let kind_units = View::u32_le_at(bytes, at(shifted_zero_body::KIND_LENGTH)?)?;
+    let ordinal_offset = at(shifted_zero_body::KIND_LENGTH)?
         .checked_add(4)?
         .checked_add(usize::try_from(kind_units.checked_mul(2)?).ok()?)?;
     if View::u32_le_at(bytes, ordinal_offset)? != scope.feature_ordinal.get() {
@@ -1363,8 +1367,8 @@ fn shifted_zero_body_construction(
     zero_body_construction(
         bytes,
         metadata_record,
-        base + shifted_zero_body::SHARED_METADATA_RECORD,
-        base + shifted_zero_body::SHARED_METADATA_FIELD..base + shifted_zero_body::ZERO_PADDING_12,
+        at(shifted_zero_body::SHARED_METADATA_RECORD)?,
+        at(shifted_zero_body::SHARED_METADATA_FIELD)?..at(shifted_zero_body::ZERO_PADDING_12)?,
     )
 }
 
@@ -1432,6 +1436,8 @@ pub(in crate::design::decode) fn exact_base_feature_construction_flagged(
     }
     (|| {
         let start = usize::try_from(scope.byte_offset()).ok()?;
+        let at = |offset: usize| start.checked_add(offset);
+        let scope_at = |offset: usize| scope.byte_offset().checked_add(u64::try_from(offset).ok()?);
         if let Some(construction) = exact_typed_zero_body_base_feature(bytes, scope, start) {
             return Some(construction);
         }
@@ -1442,7 +1448,7 @@ pub(in crate::design::decode) fn exact_base_feature_construction_flagged(
         let legacy_444_263 =
             scope.class_tag.as_str() == "444" && scope.paired_class_tag.as_str() == "263";
         let zero_body_length = length_without_kind(bytes, scope)?;
-        let short_zero_body = zero_body_length + 1 == ZERO_BODY_LENGTH;
+        let short_zero_body = zero_body_length.checked_add(1) == Some(ZERO_BODY_LENGTH);
         if !legacy_444_263 && (short_zero_body || zero_body_length == ZERO_BODY_LENGTH) {
             if scope.byte_offset().checked_add(scope.frame_length())
                 != Some(scope.paired_byte_offset())
@@ -1455,18 +1461,18 @@ pub(in crate::design::decode) fn exact_base_feature_construction_flagged(
             }
             let metadata_record = u32::try_from(View::u64_le_at(
                 bytes,
-                start + legacy_zero_body::SHARED_METADATA_RECORD,
+                at(legacy_zero_body::SHARED_METADATA_RECORD)?,
             )?)
             .ok()?;
-            if bytes.get(
-                start + legacy_zero_body::ZERO_RUN_9..start + legacy_zero_body::ZERO_BODY_MARKER,
-            )? != [0; 9]
-                || bytes.get(start + legacy_zero_body::ZERO_BODY_MARKER) != Some(&1)
+            if bytes
+                .get(at(legacy_zero_body::ZERO_RUN_9)?..at(legacy_zero_body::ZERO_BODY_MARKER)?)?
+                != [0; 9]
+                || bytes.get(at(legacy_zero_body::ZERO_BODY_MARKER)?) != Some(&1)
                 || bytes.get(
-                    start + legacy_zero_body::ZERO_RUN_11
-                        ..start + legacy_zero_body::SHARED_METADATA_MARKER,
+                    at(legacy_zero_body::ZERO_RUN_11)?
+                        ..at(legacy_zero_body::SHARED_METADATA_MARKER)?,
                 )? != [0; 11]
-                || bytes.get(start + legacy_zero_body::SHARED_METADATA_MARKER) != Some(&1)
+                || bytes.get(at(legacy_zero_body::SHARED_METADATA_MARKER)?) != Some(&1)
                 || !scope
                     .reference_members()
                     .values()
@@ -1478,18 +1484,17 @@ pub(in crate::design::decode) fn exact_base_feature_construction_flagged(
             let uuid_offset = usize::try_from(scope.kind_offset())
                 .ok()?
                 .checked_sub(102)?;
-            if uuid_offset < start + legacy_zero_body::ZERO_PADDING_8 {
+            if uuid_offset < at(legacy_zero_body::ZERO_PADDING_8)? {
                 return None;
             }
-            if !zeros_in(bytes, start + legacy_zero_body::ZERO_PADDING_8..uuid_offset) {
+            if !zeros_in(bytes, at(legacy_zero_body::ZERO_PADDING_8)?..uuid_offset) {
                 return None;
             }
             return zero_body_construction(
                 bytes,
                 metadata_record,
-                start + legacy_zero_body::SHARED_METADATA_RECORD,
-                start + legacy_zero_body::SHARED_METADATA_FIELD
-                    ..start + legacy_zero_body::ZERO_PADDING_8,
+                at(legacy_zero_body::SHARED_METADATA_RECORD)?,
+                at(legacy_zero_body::SHARED_METADATA_FIELD)?..at(legacy_zero_body::ZERO_PADDING_8)?,
             );
         }
         if let Some(construction) = exact_wide_zero_body_base_feature(bytes, scope, start) {
@@ -1506,38 +1511,32 @@ pub(in crate::design::decode) fn exact_base_feature_construction_flagged(
                 != Some(scope.paired_byte_offset())
                 || scope.reference_members().len() != 1
                 || scope.reference_count_offset()
-                    != scope.byte_offset()
-                        + u64::try_from(legacy_444_zero_body::REFERENCE_COUNT).ok()?
+                    != scope_at(legacy_444_zero_body::REFERENCE_COUNT)?
                 || !scope
                     .reference_members()
                     .offsets()
                     .copied()
-                    .eq([scope.byte_offset()
-                        + u64::try_from(legacy_444_zero_body::SCOPE_REFERENCE_RECORD).ok()?])
-                || scope.kind_offset()
-                    != scope.byte_offset()
-                        + u64::try_from(legacy_444_zero_body::KIND_LENGTH + 4).ok()?
+                    .eq([scope_at(legacy_444_zero_body::SCOPE_REFERENCE_RECORD)?])
+                || scope.kind_offset() != scope_at(legacy_444_zero_body::KIND_LENGTH + 4)?
             {
                 return None;
             }
             let metadata_record = u32::try_from(View::u64_le_at(
                 bytes,
-                start + legacy_444_zero_body::SHARED_METADATA_RECORD,
+                at(legacy_444_zero_body::SHARED_METADATA_RECORD)?,
             )?)
             .ok()?;
-            let guid_end =
-                fixed_guid_end(bytes, start + legacy_444_zero_body::GUID_CODE_UNIT_COUNT)?;
+            let guid_end = fixed_guid_end(bytes, at(legacy_444_zero_body::GUID_CODE_UNIT_COUNT)?)?;
             if bytes.get(
-                start + legacy_444_zero_body::ZERO_RUN_9
-                    ..start + legacy_444_zero_body::ZERO_BODY_MARKER,
+                at(legacy_444_zero_body::ZERO_RUN_9)?..at(legacy_444_zero_body::ZERO_BODY_MARKER)?,
             )? != [0; 9]
-                || bytes.get(start + legacy_444_zero_body::ZERO_BODY_MARKER)
+                || bytes.get(at(legacy_444_zero_body::ZERO_BODY_MARKER)?)
                     != Some(&legacy_444_zero_body::ZERO_BODY_MARKER_VALUE)
                 || bytes.get(
-                    start + legacy_444_zero_body::ZERO_RUN_11
-                        ..start + legacy_444_zero_body::SHARED_METADATA_MARKER,
+                    at(legacy_444_zero_body::ZERO_RUN_11)?
+                        ..at(legacy_444_zero_body::SHARED_METADATA_MARKER)?,
                 )? != [0; 11]
-                || bytes.get(start + legacy_444_zero_body::SHARED_METADATA_MARKER)
+                || bytes.get(at(legacy_444_zero_body::SHARED_METADATA_MARKER)?)
                     != Some(&legacy_444_zero_body::SHARED_METADATA_MARKER_VALUE)
                 || !scope
                     .reference_members()
@@ -1545,25 +1544,25 @@ pub(in crate::design::decode) fn exact_base_feature_construction_flagged(
                     .copied()
                     .eq([metadata_record])
                 || bytes.get(
-                    start + legacy_444_zero_body::SHARED_METADATA_ZERO_TAIL
-                        ..start + legacy_444_zero_body::GUID_CODE_UNIT_COUNT,
+                    at(legacy_444_zero_body::SHARED_METADATA_ZERO_TAIL)?
+                        ..at(legacy_444_zero_body::GUID_CODE_UNIT_COUNT)?,
                 )? != [0; 14]
-                || guid_end != start + legacy_444_zero_body::ZERO_RUN_3
+                || guid_end != at(legacy_444_zero_body::ZERO_RUN_3)?
                 || bytes.get(
-                    start + legacy_444_zero_body::ZERO_RUN_3
-                        ..start + legacy_444_zero_body::REFERENCE_COUNT,
+                    at(legacy_444_zero_body::ZERO_RUN_3)?
+                        ..at(legacy_444_zero_body::REFERENCE_COUNT)?,
                 )? != [0; 3]
-                || View::u32_le_at(bytes, start + legacy_444_zero_body::REFERENCE_COUNT)?
+                || View::u32_le_at(bytes, at(legacy_444_zero_body::REFERENCE_COUNT)?)?
                     != legacy_444_zero_body::REFERENCE_COUNT_VALUE
-                || bytes.get(start + legacy_444_zero_body::SCOPE_REFERENCE_MARKER)
+                || bytes.get(at(legacy_444_zero_body::SCOPE_REFERENCE_MARKER)?)
                     != Some(&legacy_444_zero_body::SCOPE_REFERENCE_MARKER_VALUE)
-                || View::u32_le_at(bytes, start + legacy_444_zero_body::SCOPE_REFERENCE_RECORD)?
+                || View::u32_le_at(bytes, at(legacy_444_zero_body::SCOPE_REFERENCE_RECORD)?)?
                     != metadata_record
                 || bytes.get(
-                    start + legacy_444_zero_body::SCOPE_REFERENCE_FIELD
-                        ..start + legacy_444_zero_body::HISTORY_STATE_ID,
+                    at(legacy_444_zero_body::SCOPE_REFERENCE_FIELD)?
+                        ..at(legacy_444_zero_body::HISTORY_STATE_ID)?,
                 )? != [0; 6]
-                || View::u32_le_at(bytes, start + legacy_444_zero_body::KIND_LENGTH)?
+                || View::u32_le_at(bytes, at(legacy_444_zero_body::KIND_LENGTH)?)?
                     != legacy_444_zero_body::KIND_LENGTH_VALUE
             {
                 return None;
@@ -1571,30 +1570,30 @@ pub(in crate::design::decode) fn exact_base_feature_construction_flagged(
             return zero_body_construction(
                 bytes,
                 metadata_record,
-                start + legacy_444_zero_body::SHARED_METADATA_RECORD,
-                start + legacy_444_zero_body::SHARED_METADATA_ZERO_TAIL
-                    ..start + legacy_444_zero_body::GUID_CODE_UNIT_COUNT,
+                at(legacy_444_zero_body::SHARED_METADATA_RECORD)?,
+                at(legacy_444_zero_body::SHARED_METADATA_ZERO_TAIL)?
+                    ..at(legacy_444_zero_body::GUID_CODE_UNIT_COUNT)?,
             );
         }
-        if bytes.get(start + result_body::ZERO_RUN_8..start + result_body::BODY_COUNT_MARKER)?
-            != [0; 8]
-            || bytes.get(start + result_body::BODY_COUNT_MARKER) != Some(&1)
+        if bytes.get(at(result_body::ZERO_RUN_8)?..at(result_body::BODY_COUNT_MARKER)?)? != [0; 8]
+            || bytes.get(at(result_body::BODY_COUNT_MARKER)?) != Some(&1)
         {
             return None;
         }
         let combined_count = usize::try_from(View::u32_le_at(
             bytes,
-            start + result_body::COMBINED_BODY_REFERENCE_COUNT,
+            at(result_body::COMBINED_BODY_REFERENCE_COUNT)?,
         )?)
         .ok()?;
-        if combined_count > 200_000 || combined_count % 2 != 0 {
+        if combined_count > 200_000 || !combined_count.is_multiple_of(2) {
             return None;
         }
-        let body_count = combined_count / 2;
+        let body_count = combined_count.checked_div(2)?;
         let body_run_length = u64::try_from(body_count.checked_mul(52)?).ok()?;
         let ordinary = matches!(
             scope.kind_offset().checked_sub(scope.byte_offset())?,
-            kind if kind == 169 + body_run_length || kind == 165 + body_run_length
+            kind if Some(kind) == 169_u64.checked_add(body_run_length)
+                || Some(kind) == 165_u64.checked_add(body_run_length)
         );
         if body_count == 0 && !ordinary {
             return None;
@@ -1614,11 +1613,11 @@ pub(in crate::design::decode) fn exact_base_feature_construction_flagged(
                 (scope.class_tag.as_str(), scope.paired_class_tag.as_str()),
                 ("420", "258") | ("452", "266")
             );
-        let count_field = start
-            + result_body::LEN
-            + body_count
+        let count_field = at(result_body::LEN)?.checked_add(
+            body_count
                 .checked_mul(2)?
-                .checked_mul(result_body_entry::LEN)?;
+                .checked_mul(result_body_entry::LEN)?,
+        )?;
         let flagged_null_reference =
             ordinary && marked_null_reference_flag(bytes, count_field) == Some(true);
         let unclassed_count = if body_count == 0
@@ -1635,29 +1634,33 @@ pub(in crate::design::decode) fn exact_base_feature_construction_flagged(
         let compact =
             class_compact || unclassed_count == Some(UnclassedResultBodyCount::BodySuffix);
         let base_length = if legacy_290_261 {
-            Some((261, false))
+            Some((261_u64, false))
         } else if expanded || compact || legacy_444_263 {
-            Some((262, true))
+            Some((262_u64, true))
         } else {
             None
         };
         let ordinary_metadata_width = match base_length {
             Some((base_length, short_tail)) => {
                 let length = length_without_kind(bytes, scope)?;
-                let expected = base_length - ENGLISH_KIND_LENGTH + body_run_length;
-                let short = short_tail && length + 1 == expected && has_short_tail(bytes, scope);
+                let expected = base_length
+                    .checked_sub(ENGLISH_KIND_LENGTH)?
+                    .checked_add(body_run_length)?;
+                let short = short_tail
+                    && length.checked_add(1) == Some(expected)
+                    && has_short_tail(bytes, scope);
                 if length != expected && !short {
                     return None;
                 }
                 None
             }
             None => match scope.kind_offset().checked_sub(scope.byte_offset())? {
-                kind if kind == 169 + body_run_length => Some(6),
-                kind if kind == 165 + body_run_length => Some(2),
+                kind if Some(kind) == 169_u64.checked_add(body_run_length) => Some(6_usize),
+                kind if Some(kind) == 165_u64.checked_add(body_run_length) => Some(2_usize),
                 _ => return None,
             },
         };
-        let mut cursor = start + result_body::LEN;
+        let mut cursor = at(result_body::LEN)?;
         let mut entities = Vec::new();
         for _ in 0..body_count {
             entities.push(read_base_feature_entry_at(bytes, &mut cursor)?);
@@ -1674,54 +1677,69 @@ pub(in crate::design::decode) fn exact_base_feature_construction_flagged(
         }
         if expanded {
             if bytes.get(cursor) != Some(&1)
-                || bytes.get(cursor + 1..cursor + 7) != Some(&[0; 6])
-                || usize::try_from(View::u32_le_at(bytes, cursor + 7)?).ok()? != body_count
+                || bytes.get(cursor.checked_add(1)?..cursor.checked_add(7)?) != Some(&[0; 6])
+                || usize::try_from(View::u32_le_at(bytes, cursor.checked_add(7)?)?).ok()?
+                    != body_count
             {
                 return None;
             }
-            cursor += 11;
+            cursor = cursor.checked_add(11)?;
         } else if legacy_444_263 {
-            if bytes.get(cursor + compact_count::COUNT_MARKER) != Some(&1)
-                || bytes
-                    .get(cursor + compact_count::ZERO_RUN_5..cursor + compact_count::REPEAT_MARKER)
-                    != Some(&[0; 5])
-                || bytes.get(cursor + compact_count::REPEAT_MARKER) != Some(&0)
-                || usize::try_from(View::u32_le_at(bytes, cursor + compact_count::BODY_COUNT)?)
-                    .ok()?
+            if bytes.get(cursor.checked_add(compact_count::COUNT_MARKER)?) != Some(&1)
+                || bytes.get(
+                    cursor.checked_add(compact_count::ZERO_RUN_5)?
+                        ..cursor.checked_add(compact_count::REPEAT_MARKER)?,
+                ) != Some(&[0; 5])
+                || bytes.get(cursor.checked_add(compact_count::REPEAT_MARKER)?) != Some(&0)
+                || usize::try_from(View::u32_le_at(
+                    bytes,
+                    cursor.checked_add(compact_count::BODY_COUNT)?,
+                )?)
+                .ok()?
                     != body_count
             {
                 return None;
             }
-            cursor += compact_count::LEN;
+            cursor = cursor.checked_add(compact_count::LEN)?;
         } else if compact {
-            if bytes.get(cursor + compact_count::COUNT_MARKER) != Some(&1)
-                || bytes
-                    .get(cursor + compact_count::ZERO_RUN_5..cursor + compact_count::REPEAT_MARKER)
-                    != Some(&[0; 5])
-                || bytes.get(cursor + compact_count::REPEAT_MARKER) != Some(&1)
-                || usize::try_from(View::u32_le_at(bytes, cursor + compact_count::BODY_COUNT)?)
-                    .ok()?
+            if bytes.get(cursor.checked_add(compact_count::COUNT_MARKER)?) != Some(&1)
+                || bytes.get(
+                    cursor.checked_add(compact_count::ZERO_RUN_5)?
+                        ..cursor.checked_add(compact_count::REPEAT_MARKER)?,
+                ) != Some(&[0; 5])
+                || bytes.get(cursor.checked_add(compact_count::REPEAT_MARKER)?) != Some(&1)
+                || usize::try_from(View::u32_le_at(
+                    bytes,
+                    cursor.checked_add(compact_count::BODY_COUNT)?,
+                )?)
+                .ok()?
                     != body_count
             {
                 return None;
             }
-            cursor += compact_count::LEN;
+            cursor = cursor.checked_add(compact_count::LEN)?;
         } else {
             if marked_null_reference_flag(bytes, cursor)? {
                 null_reference_flag_offset =
-                    Some(u64::try_from(cursor + null_count::NULL_REFERENCE_FLAG).ok()?);
+                    Some(u64::try_from(cursor.checked_add(null_count::NULL_REFERENCE_FLAG)?).ok()?);
             }
-            if usize::try_from(View::u32_le_at(bytes, cursor + null_count::BODY_COUNT)?).ok()?
+            if usize::try_from(View::u32_le_at(
+                bytes,
+                cursor.checked_add(null_count::BODY_COUNT)?,
+            )?)
+            .ok()?
                 != body_count
             {
                 return None;
             }
-            cursor += null_count::LEN;
+            cursor = cursor.checked_add(null_count::LEN)?;
         }
         let repeated_value = |ordinal: usize| {
             View::u32_le_at(
                 bytes,
-                cursor + ordinal * compact_entry::LEN + compact_entry::BODY_ENTITY_SUFFIX,
+                cursor
+                    .checked_add(ordinal.checked_mul(compact_entry::LEN)?)?
+                    .checked_add(compact_entry::BODY_ENTITY_SUFFIX)?,
             )
         };
         let repeats_body_suffixes = ordinary_metadata_width.is_some()
@@ -1737,38 +1755,47 @@ pub(in crate::design::decode) fn exact_base_feature_construction_flagged(
             } else {
                 references[ordinal].value
             };
-            if bytes.get(cursor + compact_entry::BODY_MARKER) != Some(&1)
-                || View::u32_le_at(bytes, cursor + compact_entry::BODY_ENTITY_SUFFIX)? != expected
+            if bytes.get(cursor.checked_add(compact_entry::BODY_MARKER)?) != Some(&1)
+                || View::u32_le_at(
+                    bytes,
+                    cursor.checked_add(compact_entry::BODY_ENTITY_SUFFIX)?,
+                )? != expected
             {
                 return None;
             }
             repeated_reference_fields.push(
                 bytes
-                    .get(cursor + compact_entry::BODY_FIELD..cursor + compact_entry::LEN)?
+                    .get(
+                        cursor.checked_add(compact_entry::BODY_FIELD)?
+                            ..cursor.checked_add(compact_entry::LEN)?,
+                    )?
                     .try_into()
                     .ok()?,
             );
-            cursor += compact_entry::LEN;
+            cursor = cursor.checked_add(compact_entry::LEN)?;
         }
         let result_run_flag = *bytes.get(cursor)?;
         if result_run_flag > u8::from(ordinary_metadata_width.is_some()) {
             return None;
         }
-        cursor += 1;
+        cursor = cursor.checked_add(1)?;
         if bytes.get(cursor) != Some(&1) {
             return None;
         }
-        let metadata_record = u32::try_from(View::u64_le_at(bytes, cursor + 1)?).ok()?;
-        let metadata_record_offset = u64::try_from(cursor + 1).ok()?;
-        let metadata_field_width = ordinary_metadata_width.unwrap_or(2);
+        let metadata_at = cursor.checked_add(1)?;
+        let metadata_record = u32::try_from(View::u64_le_at(bytes, metadata_at)?).ok()?;
+        let metadata_record_offset = u64::try_from(metadata_at).ok()?;
+        let metadata_field_width = ordinary_metadata_width.unwrap_or(2_usize);
+        let metadata_field_start = cursor.checked_add(9)?;
+        let metadata_field_end = metadata_field_start.checked_add(metadata_field_width)?;
         let metadata_field = bytes
-            .get(cursor + 9..cursor + 9 + metadata_field_width)?
+            .get(metadata_field_start..metadata_field_end)?
             .to_vec();
-        cursor += 9 + metadata_field_width;
+        cursor = metadata_field_end;
         if usize::try_from(View::u32_le_at(bytes, cursor)?).ok()? != body_count {
             return None;
         }
-        cursor += 4;
+        cursor = cursor.checked_add(4)?;
         let mut first = None;
         let mut rest = Vec::new();
         for ((entity, reference), field) in entities
@@ -1779,10 +1806,14 @@ pub(in crate::design::decode) fn exact_base_feature_construction_flagged(
             if bytes.get(cursor) != Some(&1) {
                 return None;
             }
+            let result_at = cursor.checked_add(1)?;
             let result = DesignBaseFeatureEntry {
-                value: View::u32_le_at(bytes, cursor + 1)?,
-                offset: u64::try_from(cursor + 1).ok()?,
-                field: bytes.get(cursor + 5..cursor + 11)?.try_into().ok()?,
+                value: View::u32_le_at(bytes, result_at)?,
+                offset: u64::try_from(result_at).ok()?,
+                field: bytes
+                    .get(cursor.checked_add(5)?..cursor.checked_add(11)?)?
+                    .try_into()
+                    .ok()?,
             };
             let row = (
                 DesignBaseFeatureResultBody {
@@ -1797,7 +1828,7 @@ pub(in crate::design::decode) fn exact_base_feature_construction_flagged(
             } else {
                 rest.push(row);
             }
-            cursor += 11;
+            cursor = cursor.checked_add(11)?;
         }
         let uuid_offset = usize::try_from(scope.kind_offset())
             .ok()?
@@ -1916,28 +1947,28 @@ fn exact_typed_result_bodies(
     start: usize,
 ) -> Option<(DesignBaseFeatureConstruction, bool)> {
     use cadmpeg_f3d_native::records::feature::base_feature::DesignBaseFeatureResultBody;
+    let at = |offset: usize| start.checked_add(offset);
     if scope.kind() != scope::DesignFeatureKind::BaseFeature
         || scope.byte_offset().checked_add(scope.frame_length()) != Some(scope.paired_byte_offset())
         || scope
             .kind_offset()
             .checked_sub(scope.reference_count_offset())
             != Some(TYPED_RESULT_BODY_KIND_AFTER_REFERENCE_COUNT)
-        || bytes.get(start + result_body::ZERO_RUN_8..start + result_body::BODY_COUNT_MARKER)?
-            != [0; 8]
-        || bytes.get(start + result_body::BODY_COUNT_MARKER) != Some(&1)
+        || bytes.get(at(result_body::ZERO_RUN_8)?..at(result_body::BODY_COUNT_MARKER)?)? != [0; 8]
+        || bytes.get(at(result_body::BODY_COUNT_MARKER)?) != Some(&1)
     {
         return None;
     }
     let combined = usize::try_from(View::u32_le_at(
         bytes,
-        start + result_body::COMBINED_BODY_REFERENCE_COUNT,
+        at(result_body::COMBINED_BODY_REFERENCE_COUNT)?,
     )?)
     .ok()?;
-    if combined == 0 || combined > 200_000 || combined % 2 != 0 {
+    if combined == 0 || combined > 200_000 || !combined.is_multiple_of(2) {
         return None;
     }
-    let body_count = combined / 2;
-    let mut cursor = start + result_body::LEN;
+    let body_count = combined.checked_div(2)?;
+    let mut cursor = at(result_body::LEN)?;
     let mut first_run = Vec::new();
     for _ in 0..body_count {
         first_run.push(typed_body_run_entry(bytes, &mut cursor)?);
@@ -1946,41 +1977,52 @@ fn exact_typed_result_bodies(
     for _ in 0..body_count {
         second_run.push(typed_body_run_entry(bytes, &mut cursor)?);
     }
-    let property_offset = is_body_based_on_faces(bytes, cursor).then(|| {
-        cursor + class_377::TAG_BODY_BASED_ON_FACES_VALUE
-            - class_377::TAG_BODY_BASED_ON_FACES_MARKER
-    });
+    let property_offset = if is_body_based_on_faces(bytes, cursor) {
+        Some(
+            cursor
+                .checked_add(class_377::TAG_BODY_BASED_ON_FACES_VALUE)?
+                .checked_sub(class_377::TAG_BODY_BASED_ON_FACES_MARKER)?,
+        )
+    } else {
+        None
+    };
     let mut null_reference_flag_offset = None;
     if property_offset.is_some() {
-        cursor += BODY_BASED_ON_FACES_PROPERTY_LENGTH;
+        cursor = cursor.checked_add(BODY_BASED_ON_FACES_PROPERTY_LENGTH)?;
         if body_count != 1
             || bytes.get(cursor) != Some(&class_377::PARAMETER_REFERENCE_GROUP_MARKER_VALUE)
-            || View::u32_le_at(bytes, cursor + 1)?
+            || View::u32_le_at(bytes, cursor.checked_add(1)?)?
                 != class_377::PARAMETER_REFERENCE_GROUP_COUNT_VALUE
         {
             return None;
         }
-        cursor +=
-            class_377::PARAMETER_REFERENCE_MARKER - class_377::PARAMETER_REFERENCE_GROUP_MARKER;
+        cursor = cursor.checked_add(
+            class_377::PARAMETER_REFERENCE_MARKER - class_377::PARAMETER_REFERENCE_GROUP_MARKER,
+        )?;
     } else {
-        if bytes.get(cursor + compact_count::COUNT_MARKER) != Some(&1)
-            || bytes
-                .get(cursor + compact_count::ZERO_RUN_5..cursor + compact_count::REPEAT_MARKER)?
-                != [0; 5]
-            || usize::try_from(View::u32_le_at(bytes, cursor + compact_count::BODY_COUNT)?).ok()?
+        if bytes.get(cursor.checked_add(compact_count::COUNT_MARKER)?) != Some(&1)
+            || bytes.get(
+                cursor.checked_add(compact_count::ZERO_RUN_5)?
+                    ..cursor.checked_add(compact_count::REPEAT_MARKER)?,
+            )? != [0; 5]
+            || usize::try_from(View::u32_le_at(
+                bytes,
+                cursor.checked_add(compact_count::BODY_COUNT)?,
+            )?)
+            .ok()?
                 != body_count
         {
             return None;
         }
-        match bytes.get(cursor + compact_count::REPEAT_MARKER)? {
+        match bytes.get(cursor.checked_add(compact_count::REPEAT_MARKER)?)? {
             0 => {}
             1 => {
                 null_reference_flag_offset =
-                    Some(u64::try_from(cursor + compact_count::REPEAT_MARKER).ok()?);
+                    Some(u64::try_from(cursor.checked_add(compact_count::REPEAT_MARKER)?).ok()?);
             }
             _ => return None,
         }
-        cursor += compact_count::LEN;
+        cursor = cursor.checked_add(compact_count::LEN)?;
     }
     let mut repeated_run = Vec::new();
     for _ in 0..body_count {
@@ -2018,7 +2060,7 @@ fn exact_typed_result_bodies(
     if result_run_flag > 1 {
         return None;
     }
-    cursor += 1;
+    cursor = cursor.checked_add(1)?;
     let metadata_at = cursor;
     let (metadata, _) = typed_plain_entry(bytes, &mut cursor)?;
     if !scope
@@ -2029,11 +2071,11 @@ fn exact_typed_result_bodies(
     {
         return None;
     }
-    let metadata_field = bytes.get(metadata_at + 49..cursor)?.to_vec();
+    let metadata_field = bytes.get(metadata_at.checked_add(49)?..cursor)?.to_vec();
     if usize::try_from(View::u32_le_at(bytes, cursor)?).ok()? != body_count {
         return None;
     }
-    cursor += 4;
+    cursor = cursor.checked_add(4)?;
     let mut rows = Vec::new();
     for ((entity, reference), repeated) in entities.into_iter().zip(references).zip(repeated_run) {
         let (result, _) = typed_plain_entry(bytes, &mut cursor)?;
@@ -2071,7 +2113,7 @@ fn exact_typed_result_bodies(
                 auxiliary_record: row.result.value,
                 auxiliary_record_offset: row.result.offset,
                 envelope_guid,
-                envelope_guid_offset: u64::try_from(uuid_offset + 4).ok()?,
+                envelope_guid_offset: u64::try_from(uuid_offset.checked_add(4)?).ok()?,
                 tag_body_based_on_faces_offset: u64::try_from(property_offset).ok()?,
             },
             result_run_flag == 1,
@@ -2105,15 +2147,16 @@ fn exact_suffix_result_bodies(
     scope: &DesignParameterScope,
     start: usize,
 ) -> Option<DesignBaseFeatureConstruction> {
+    let at = |offset: usize| start.checked_add(offset);
     if scope.kind() != scope::DesignFeatureKind::BaseFeature
-        || bytes.get(start + suffix_layout::ZERO_RUN_8..start + suffix_layout::BODY_COUNT_MARKER)?
+        || bytes.get(at(suffix_layout::ZERO_RUN_8)?..at(suffix_layout::BODY_COUNT_MARKER)?)?
             != [0; 8]
-        || bytes.get(start + suffix_layout::BODY_COUNT_MARKER) != Some(&1)
+        || bytes.get(at(suffix_layout::BODY_COUNT_MARKER)?) != Some(&1)
     {
         return None;
     }
     let body_count =
-        usize::try_from(View::u32_le_at(bytes, start + suffix_layout::BODY_COUNT)?).ok()?;
+        usize::try_from(View::u32_le_at(bytes, at(suffix_layout::BODY_COUNT)?)?).ok()?;
     let kind_offset =
         usize::try_from(scope.kind_offset().checked_sub(scope.byte_offset())?).ok()?;
     if body_count == 0
@@ -2123,63 +2166,78 @@ fn exact_suffix_result_bodies(
     {
         return None;
     }
-    let mut cursor = start + suffix_layout::BODY_MARKER;
+    let mut cursor = at(suffix_layout::BODY_MARKER)?;
     let mut bodies = Vec::new();
     for _ in 0..body_count {
         bodies.push(read_base_feature_entry_at(bytes, &mut cursor)?);
     }
     let flagged = marked_null_reference_flag(bytes, cursor)?;
     let null_reference_flag_offset = if flagged {
-        Some(u64::try_from(cursor + null_count::NULL_REFERENCE_FLAG).ok()?)
+        Some(u64::try_from(cursor.checked_add(null_count::NULL_REFERENCE_FLAG)?).ok()?)
     } else {
         None
     };
-    if usize::try_from(View::u32_le_at(bytes, cursor + null_count::BODY_COUNT)?).ok()? != body_count
+    if usize::try_from(View::u32_le_at(
+        bytes,
+        cursor.checked_add(null_count::BODY_COUNT)?,
+    )?)
+    .ok()?
+        != body_count
     {
         return None;
     }
-    cursor += null_count::LEN;
+    cursor = cursor.checked_add(null_count::LEN)?;
     let mut repeated_fields = Vec::new();
     for body in &bodies {
         if body.value == 0
-            || bytes.get(cursor + compact_entry::BODY_MARKER) != Some(&1)
+            || bytes.get(cursor.checked_add(compact_entry::BODY_MARKER)?) != Some(&1)
             || u64::from(View::u32_le_at(
                 bytes,
-                cursor + compact_entry::BODY_ENTITY_SUFFIX,
+                cursor.checked_add(compact_entry::BODY_ENTITY_SUFFIX)?,
             )?) != body.value
         {
             return None;
         }
         let field: [u8; 6] = bytes
-            .get(cursor + compact_entry::BODY_FIELD..cursor + compact_entry::LEN)?
+            .get(
+                cursor.checked_add(compact_entry::BODY_FIELD)?
+                    ..cursor.checked_add(compact_entry::LEN)?,
+            )?
             .try_into()
             .ok()?;
         repeated_fields.push(field.into());
-        cursor += compact_entry::LEN;
+        cursor = cursor.checked_add(compact_entry::LEN)?;
     }
-    if bytes.get(cursor) != Some(&0) || bytes.get(cursor + 1) != Some(&1) {
+    if bytes.get(cursor) != Some(&0) || bytes.get(cursor.checked_add(1)?) != Some(&1) {
         return None;
     }
-    cursor += 1;
-    let metadata_record = u32::try_from(View::u64_le_at(bytes, cursor + 1)?).ok()?;
-    let metadata_record_offset = u64::try_from(cursor + 1).ok()?;
-    let metadata_field = bytes.get(cursor + 9..cursor + 15)?.to_vec();
-    cursor += 15;
+    cursor = cursor.checked_add(1)?;
+    let metadata_at = cursor.checked_add(1)?;
+    let metadata_record = u32::try_from(View::u64_le_at(bytes, metadata_at)?).ok()?;
+    let metadata_record_offset = u64::try_from(metadata_at).ok()?;
+    let metadata_field = bytes
+        .get(cursor.checked_add(9)?..cursor.checked_add(15)?)?
+        .to_vec();
+    cursor = cursor.checked_add(15)?;
     if usize::try_from(View::u32_le_at(bytes, cursor)?).ok()? != body_count {
         return None;
     }
-    cursor += 4;
+    cursor = cursor.checked_add(4)?;
     let mut results = Vec::new();
     for _ in 0..body_count {
         if bytes.get(cursor) != Some(&1) {
             return None;
         }
+        let result_at = cursor.checked_add(1)?;
         results.push(DesignBaseFeatureEntry {
-            value: View::u32_le_at(bytes, cursor + 1)?,
-            offset: u64::try_from(cursor + 1).ok()?,
-            field: bytes.get(cursor + 5..cursor + 11)?.try_into().ok()?,
+            value: View::u32_le_at(bytes, result_at)?,
+            offset: u64::try_from(result_at).ok()?,
+            field: bytes
+                .get(cursor.checked_add(5)?..cursor.checked_add(11)?)?
+                .try_into()
+                .ok()?,
         });
-        cursor += 11;
+        cursor = cursor.checked_add(11)?;
     }
     let tail_end = start
         .checked_add(kind_offset)?
@@ -2210,7 +2268,8 @@ fn exact_base_feature_body_snapshot(
         return None;
     }
     let start = usize::try_from(scope.byte_offset()).ok()?;
-    let body_count = usize::try_from(View::u32_le_at(bytes, start + snapshot::BODY_COUNT)?).ok()?;
+    let at = |offset: usize| start.checked_add(offset);
+    let body_count = usize::try_from(View::u32_le_at(bytes, at(snapshot::BODY_COUNT)?)?).ok()?;
     let kind_width = scope
         .source_kind_name()
         .encode_utf16()
@@ -2221,44 +2280,47 @@ fn exact_base_feature_body_snapshot(
         .checked_add(u64::try_from(kind_width).ok()?)?;
     if !(1..=200_000).contains(&body_count)
         || scope.frame_length() != expected_frame_length
-        || bytes.get(start + snapshot::ZERO_RUN_8..start + snapshot::BODY_COUNT_MARKER)? != [0; 8]
-        || bytes.get(start + snapshot::BODY_COUNT_MARKER) != Some(&1)
+        || bytes.get(at(snapshot::ZERO_RUN_8)?..at(snapshot::BODY_COUNT_MARKER)?)? != [0; 8]
+        || bytes.get(at(snapshot::BODY_COUNT_MARKER)?) != Some(&1)
     {
         return None;
     }
-    let mut cursor = start + snapshot::LEN;
+    let mut cursor = at(snapshot::LEN)?;
     let mut bodies = Vec::new();
     for _ in 0..body_count {
         if bytes.get(cursor) != Some(&1) {
             return None;
         }
+        let body_suffix_at = cursor.checked_add(snapshot_entry::BODY_ENTITY_SUFFIX)?;
         bodies.push(
             cadmpeg_f3d_native::records::feature::base_feature::DesignBaseFeatureEntry {
-                value: View::u64_le_at(bytes, cursor + snapshot_entry::BODY_ENTITY_SUFFIX)?,
-                offset: u64::try_from(cursor + snapshot_entry::BODY_ENTITY_SUFFIX).ok()?,
+                value: View::u64_le_at(bytes, body_suffix_at)?,
+                offset: u64::try_from(body_suffix_at).ok()?,
                 field: local_reference_field(bytes.get(
-                    cursor + snapshot_entry::BODY_ENTITY_FIELD..cursor + snapshot_entry::LEN,
+                    cursor.checked_add(snapshot_entry::BODY_ENTITY_FIELD)?
+                        ..cursor.checked_add(snapshot_entry::LEN)?,
                 )?)?,
             },
         );
-        cursor += snapshot_entry::LEN;
+        cursor = cursor.checked_add(snapshot_entry::LEN)?;
     }
-    let preamble = bytes.get(cursor..cursor + snapshot_expanded_preamble::LEN)?;
+    let preamble = bytes.get(cursor..cursor.checked_add(snapshot_expanded_preamble::LEN)?)?;
     let packed_guid_preamble = if preamble == [1, 0, 0, 0, 0, 1, 0, 0, 0] {
         true
-    } else if preamble[..snapshot_compact_preamble::LEN] == [1, 0, 0, 0, 1, 0, 0, 0] {
+    } else if preamble.get(..snapshot_compact_preamble::LEN) == Some(&[1, 0, 0, 0, 1, 0, 0, 0][..])
+    {
         false
     } else {
         return None;
     };
-    cursor += if packed_guid_preamble {
+    cursor = cursor.checked_add(if packed_guid_preamble {
         snapshot_expanded_preamble::LEN
     } else {
         snapshot_compact_preamble::LEN
-    };
-    let first_guid_offset = cursor + snapshot_guid::GUID_UTF16;
+    })?;
+    let first_guid_offset = cursor.checked_add(snapshot_guid::GUID_UTF16)?;
     let (first_guid, after_first_guid) = fixed_relaxed_guid_text(bytes, cursor)?;
-    let second_guid_offset = after_first_guid + snapshot_guid::GUID_UTF16;
+    let second_guid_offset = after_first_guid.checked_add(snapshot_guid::GUID_UTF16)?;
     let (second_guid, after_second_guid) = fixed_relaxed_guid_text(bytes, after_first_guid)?;
     // The nine-byte preamble carries the linkage anchor in the final zero
     // byte of the second GUID's UTF-16 payload. Keep the full GUID for the
@@ -2268,64 +2330,63 @@ fn exact_base_feature_body_snapshot(
     } else {
         after_second_guid
     };
-    if bytes.get(after_guids..after_guids + snapshot_tail::FIRST_BODY_MARKER)?
-        != [0, 0, 1, 1, 0, 0, 0]
-        || bytes.get(after_guids + snapshot_tail::FIRST_BODY_MARKER) != Some(&1)
-        || View::u64_le_at(bytes, after_guids + snapshot_tail::FIRST_BODY_ENTITY_SUFFIX)?
+    let tail_at = |offset: usize| after_guids.checked_add(offset);
+    if bytes.get(after_guids..tail_at(snapshot_tail::FIRST_BODY_MARKER)?)? != [0, 0, 1, 1, 0, 0, 0]
+        || bytes.get(tail_at(snapshot_tail::FIRST_BODY_MARKER)?) != Some(&1)
+        || View::u64_le_at(bytes, tail_at(snapshot_tail::FIRST_BODY_ENTITY_SUFFIX)?)?
             != bodies.first()?.value
-        || bytes.get(
-            after_guids + snapshot_tail::ZERO_RUN_3..after_guids + snapshot_tail::LINKAGE_MARKER,
-        )? != [0; 3]
-        || bytes.get(after_guids + snapshot_tail::LINKAGE_MARKER) != Some(&1)
+        || bytes
+            .get(tail_at(snapshot_tail::ZERO_RUN_3)?..tail_at(snapshot_tail::LINKAGE_MARKER)?)?
+            != [0; 3]
+        || bytes.get(tail_at(snapshot_tail::LINKAGE_MARKER)?) != Some(&1)
     {
         return None;
     }
     let linkage_record = u32::try_from(View::u64_le_at(
         bytes,
-        after_guids + snapshot_tail::LINKAGE_RECORD,
+        tail_at(snapshot_tail::LINKAGE_RECORD)?,
     )?)
     .ok()?;
     if linkage_record != *scope.reference_members().values().next()?
-        || bytes.get(
-            after_guids + snapshot_tail::ZERO_RUN_6..after_guids + snapshot_tail::RELATION_COUNT,
-        )? != [0; 6]
-        || View::u32_le_at(bytes, after_guids + snapshot_tail::RELATION_COUNT)? != 1
-        || bytes.get(after_guids + snapshot_tail::AUXILIARY_MARKER) != Some(&1)
+        || bytes
+            .get(tail_at(snapshot_tail::ZERO_RUN_6)?..tail_at(snapshot_tail::RELATION_COUNT)?)?
+            != [0; 6]
+        || View::u32_le_at(bytes, tail_at(snapshot_tail::RELATION_COUNT)?)? != 1
+        || bytes.get(tail_at(snapshot_tail::AUXILIARY_MARKER)?) != Some(&1)
     {
         return None;
     }
     let auxiliary_record = u32::try_from(View::u64_le_at(
         bytes,
-        after_guids + snapshot_tail::AUXILIARY_RECORD,
+        tail_at(snapshot_tail::AUXILIARY_RECORD)?,
     )?)
     .ok()?;
     if bytes.get(
-        after_guids + snapshot_tail::TRAILING_ZERO_RUN_6
-            ..after_guids + snapshot_tail::TRAILING_ZERO_RUN_4,
+        tail_at(snapshot_tail::TRAILING_ZERO_RUN_6)?..tail_at(snapshot_tail::TRAILING_ZERO_RUN_4)?,
     )? != [0; 6]
-        || bytes.get(
-            after_guids + snapshot_tail::TRAILING_ZERO_RUN_4..after_guids + snapshot_tail::LEN,
-        )? != [0; 4]
+        || bytes.get(tail_at(snapshot_tail::TRAILING_ZERO_RUN_4)?..tail_at(snapshot_tail::LEN)?)?
+            != [0; 4]
     {
         return None;
     }
-    let third_guid_at = after_guids + snapshot_tail::LEN;
-    let third_guid_offset = third_guid_at + snapshot_guid::GUID_UTF16;
+    let third_guid_at = tail_at(snapshot_tail::LEN)?;
+    let third_guid_offset = third_guid_at.checked_add(snapshot_guid::GUID_UTF16)?;
     let (third_guid, after_third_guid) = fixed_relaxed_guid_text(bytes, third_guid_at)?;
     let reference_count_at = after_third_guid.checked_add(snapshot_scope::REFERENCE_COUNT)?;
     let reference_marker = after_third_guid.checked_add(snapshot_scope::REFERENCE_MARKER)?;
     let state_at = after_third_guid.checked_add(snapshot_scope::HISTORY_STATE_ID)?;
     let kind_at = after_third_guid.checked_add(snapshot_scope::KIND_CODE_UNIT_COUNT)?;
+    let reference_value_at = reference_marker.checked_add(1)?;
     if bytes.get(after_third_guid..reference_count_at)? != [0; 3]
         || View::u32_le_at(bytes, reference_count_at)? != 1
         || bytes.get(reference_marker) != Some(&1)
-        || View::u32_le_at(bytes, reference_marker + 1)?
+        || View::u32_le_at(bytes, reference_value_at)?
             != *scope.reference_members().values().next()?
-        || bytes.get(reference_marker + 5..state_at)? != [0; 6]
+        || bytes.get(reference_marker.checked_add(5)?..state_at)? != [0; 6]
         || scope.reference_count_offset() != u64::try_from(reference_count_at).ok()?
         || scope.reference_members().offsets().next().copied()
-            != Some(u64::try_from(reference_marker + 1).ok()?)
-        || scope.kind_offset() != u64::try_from(kind_at + 4).ok()?
+            != Some(u64::try_from(reference_value_at).ok()?)
+        || scope.kind_offset() != u64::try_from(kind_at.checked_add(4)?).ok()?
     {
         return None;
     }
@@ -2367,10 +2428,9 @@ fn exact_base_feature_body_snapshot(
             u64::try_from(third_guid_offset).ok()?,
         ],
         linkage_record,
-        linkage_record_offset: u64::try_from(after_guids + snapshot_tail::LINKAGE_RECORD).ok()?,
+        linkage_record_offset: u64::try_from(tail_at(snapshot_tail::LINKAGE_RECORD)?).ok()?,
         auxiliary_record,
-        auxiliary_record_offset: u64::try_from(after_guids + snapshot_tail::AUXILIARY_RECORD)
-            .ok()?,
+        auxiliary_record_offset: u64::try_from(tail_at(snapshot_tail::AUXILIARY_RECORD)?).ok()?,
     })
 }
 

@@ -2,6 +2,8 @@
 //! Fixed-stride pre-R13 table section parsing (`BLOCK`, `LAYER`, `STYLE`,
 //! `LTYPE`, `VIEW`, `UCS`, `VPORT`, `APPID`, `DIMSTYLE`, `VX`).
 
+#![cfg_attr(not(test), deny(clippy::arithmetic_side_effects))]
+
 use cadmpeg_core::decode::{index_from_u32, View, WorkBudget};
 
 use crate::legacy::header::{
@@ -230,15 +232,16 @@ pub(crate) fn parse_tables(
         }
         let addr = index_from_u32(loc.address);
         let rec_size = usize::from(loc.record_size);
-        if has_r11 && addr >= 16 {
-            let (begin_sent, _) = loc.kind.sentinels();
-            let begin_bytes = begin_sent.bytes();
-            if window.get(addr - 16..addr) != Some(begin_bytes.as_slice()) {
-                warnings.push(format!(
-                    "legacy table {} missing begin sentinel at 0x{:x}",
-                    loc.kind.label(),
-                    addr - 16
-                ));
+        if has_r11 {
+            if let Some(sent_start) = addr.checked_sub(16) {
+                let (begin_sent, _) = loc.kind.sentinels();
+                let begin_bytes = begin_sent.bytes();
+                if window.get(sent_start..addr) != Some(begin_bytes.as_slice()) {
+                    warnings.push(format!(
+                        "legacy table {} missing begin sentinel at 0x{sent_start:x}",
+                        loc.kind.label()
+                    ));
+                }
             }
         }
 
@@ -318,7 +321,14 @@ pub(crate) fn parse_tables(
                 None
             };
 
-            let body_end = if has_r11 { rec_size - 2 } else { rec_size };
+            let body_end = if has_r11 {
+                let Some(end) = rec_size.checked_sub(2) else {
+                    break;
+                };
+                end
+            } else {
+                rec_size
+            };
             let mut cursor = View::over_retained(&rec_bytes[..body_end]);
             let Some(flag) = cursor.u8() else {
                 continue;

@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: Apache-2.0
 use super::*;
 use crate::design::construction::Construction;
+use crate::design::ids::FeatureId;
 use crate::design::ops::shared::JointOffset;
 use crate::scalar::{Angle, Length};
 
@@ -45,18 +46,24 @@ fn a_connector_on_an_element_reads_its_resolved_frame() {
 }
 
 #[test]
-fn a_connector_that_names_no_component_has_no_component_frame() {
-    let mut pick = Picked::component(path(&["test:model:occurrence#a"]));
-    pick.context = None;
+fn a_connector_without_a_path_is_on_the_definition_that_owns_the_joint() {
     let resolved = FrameValue::from_transform(&shifted(1.0));
-    let unnamed = JointConnector::Frame(Construction::new(
-        vec![ConstructionInput::coincident(Selection::one(
-            Anchor::Current,
-            pick,
-        ))],
-        resolved.clone(),
-    ));
-    assert_eq!(unnamed.component_frame(), None);
+    let on = |target| {
+        JointConnector::Frame(Construction::new(
+            vec![ConstructionInput::coincident(Selection::one(
+                Anchor::Current,
+                Picked::new(target),
+            ))],
+            resolved.clone(),
+        ))
+    };
+    let datum = PickTarget::Datum {
+        feature: FeatureId::mint("test:model:feature#origin").unwrap(),
+        part: None,
+    };
+    let named = PickTarget::Native { within: None };
+    assert_eq!(on(datum).component_frame(), Some((None, shifted(1.0))));
+    assert_eq!(on(named).component_frame(), None);
     let world = JointConnector::Frame(Construction::new(Vec::new(), resolved));
     assert_eq!(world.component_frame(), Some((None, shifted(1.0))));
 }
@@ -301,4 +308,138 @@ fn perpendicular_and_non_finite_frames_do_not_settle_opposed() {
         None,
         "dot product canceling inf - inf to NaN must return None"
     );
+}
+
+fn limited(motion: JointMotion, limits: Vec<AxisLimits>) -> Joint {
+    let mut joint = moving(motion, None, None);
+    let JointKind::Motion { limits: held, .. } = &mut joint.kind else {
+        panic!("a motion joint");
+    };
+    *held = limits;
+    joint
+}
+
+#[test]
+fn a_joint_about_one_axis_reverses_with_its_coordinate() {
+    let [axis, other] = [FrameAxis::Z, FrameAxis::X];
+    let limit = |axis| AxisLimits::Rotation {
+        axis,
+        limits: None,
+        rest: None,
+    };
+    for motion in [
+        JointMotion::Revolute { axis },
+        JointMotion::Slider { axis },
+        JointMotion::Cylindrical { axis },
+    ] {
+        assert!(limited(motion.clone(), vec![limit(axis)]).reverses());
+        assert!(!limited(motion, vec![limit(other)]).reverses());
+    }
+}
+
+#[test]
+fn a_joint_with_a_motion_of_its_first_frame_does_not_reverse() {
+    let [axis, slide] = [FrameAxis::Z, FrameAxis::X];
+    assert!(!limited(JointMotion::PinSlot { axis, slide }, Vec::new()).reverses());
+    assert!(limited(JointMotion::Planar { axis }, Vec::new()).reverses());
+    assert!(limited(JointMotion::Ball, Vec::new()).reverses());
+    let limit = AxisLimits::Rotation {
+        axis,
+        limits: None,
+        rest: None,
+    };
+    assert!(!limited(JointMotion::Planar { axis }, vec![limit.clone()]).reverses());
+    assert!(!limited(JointMotion::Ball, vec![limit]).reverses());
+}
+
+#[test]
+fn a_freedom_reads_its_coordinate_from_the_place_of_the_second_frame() {
+    // A quarter turn about z takes x to y, a displacement keeps its axis.
+    let placed = crate::test_support::quarter_turn_z(3.0, 4.0, 5.0);
+    let about = |axis| DriveAxis::Rotation { axis }.coordinate(&placed);
+    let along = |axis| DriveAxis::Translation { axis }.coordinate(&placed);
+    assert!((about(FrameAxis::Z) - std::f64::consts::FRAC_PI_2).abs() < 1e-12);
+    let axes = [FrameAxis::X, FrameAxis::Y, FrameAxis::Z];
+    assert_eq!(axes.map(along), [3.0, 4.0, 5.0]);
+    // The same turn about x takes y to z.
+    let turned = Transform::affine([
+        [1.0, 0.0, 0.0, 0.0],
+        [0.0, 0.0, -1.0, 0.0],
+        [0.0, 1.0, 0.0, 0.0],
+    ])
+    .unwrap();
+    let x = DriveAxis::Rotation { axis: FrameAxis::X };
+    assert!((x.coordinate(&turned) - std::f64::consts::FRAC_PI_2).abs() < 1e-12);
+}
+
+#[test]
+fn a_coupling_states_the_second_coordinate_per_unit_of_the_first() {
+    let literal = |value| Length::new(value).map(Dimension::Literal);
+    let ratio = |value| FiniteReal::new(value).map(Dimension::Literal);
+    let radii = [literal(30.0), literal(12.0)];
+    let gear = |ratio, radii| Coupling::Gear { ratio, radii };
+    let belt = |ratio, radii| Coupling::Belt { ratio, radii };
+    let rack = |ratio, pitch_radius| Coupling::RackPinion {
+        ratio,
+        pitch_radius,
+    };
+    let of = Dimension::Parameter(
+        crate::design::ids::ParameterId::mint("test:design:parameter#r").unwrap(),
+    );
+    for (coupling, expected) in [
+        (gear(ratio(-3.0), radii.clone()), Some(-3.0)),
+        (gear(None, radii.clone()), Some(-2.5)),
+        (gear(Some(of), radii.clone()), None),
+        (gear(None, [literal(30.0), None]), None),
+        (gear(None, [literal(30.0), literal(0.0)]), None),
+        (belt(None, radii), Some(2.5)),
+        (rack(ratio(0.25), literal(9.0)), Some(4.0)),
+        (rack(None, literal(9.0)), Some(9.0)),
+        (rack(ratio(0.0), None), None),
+        (
+            Coupling::Screw {
+                pitch: literal(TAU),
+            },
+            Some(1.0),
+        ),
+        (Coupling::Screw { pitch: None }, None),
+    ] {
+        assert_eq!(coupling.rate(), expected, "{coupling:?}");
+    }
+}
+
+#[test]
+fn a_motion_names_the_one_rotation_or_translation_it_leaves() {
+    let [axis, slide] = [FrameAxis::X, FrameAxis::Y];
+    let [about, along] = [
+        DriveAxis::Rotation { axis },
+        DriveAxis::Translation { axis: slide },
+    ];
+    let both = JointMotion::PinSlot { axis, slide };
+    assert_eq!(
+        [true, false].map(|turns| both.sole(turns)),
+        [Some(about), Some(along)]
+    );
+    let plane = JointMotion::Planar { axis };
+    assert_eq!(
+        [true, false].map(|turns| plane.sole(turns)),
+        [Some(about), None]
+    );
+    assert_eq!(JointMotion::Ball.sole(true), None);
+    assert_eq!(JointMotion::Rigid.sole(true), None);
+}
+
+#[test]
+fn an_angle_takes_the_turn_nearest_to_its_range() {
+    let within = |angle, low, high| turn_within(angle, [low, high], 360.0);
+    assert_eq!(within(-170.0, Some(0.0), Some(270.0)), 190.0);
+    assert_eq!(within(170.0, None, Some(-90.0)), -190.0);
+    // The range holds it, or no turn is nearer.
+    assert_eq!(within(20.0, None, None), 20.0);
+    assert_eq!(within(20.0, Some(0.0), Some(720.0)), 20.0);
+    assert_eq!(within(20.0, Some(30.0), Some(40.0)), 20.0);
+    assert_eq!(within(0.0, Some(760.0), Some(1100.0)), 1080.0);
+    assert_eq!(within(0.0, None, Some(-900.0)), -1080.0);
+    // A rounded placement at the lower bound.
+    assert_eq!(within(-1e-6, Some(0.0), Some(360.0)), -1e-6);
 }

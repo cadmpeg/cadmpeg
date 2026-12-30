@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: Apache-2.0
 //! Feature labels: the name, the class, and the participants of a feature,
 //! and the linked header that joins a label to its owner.
+#![cfg_attr(not(test), deny(clippy::arithmetic_side_effects))]
 
 use std::collections::HashMap;
 
@@ -65,11 +66,18 @@ impl TryFrom<String> for ClassId {
         }
         let mut bytes = [0; 16];
         for (byte, digits) in bytes.iter_mut().zip(value.as_bytes().chunks_exact(2)) {
-            let digit = |value: u8| match value {
-                b'0'..=b'9' => value - b'0',
-                _ => value - b'a' + 10,
+            let digit = |digit: u8| match digit {
+                b'0'..=b'9' => digit.checked_sub(b'0'),
+                b'a'..=b'f' => digit.checked_sub(b'a').and_then(|v| v.checked_add(10)),
+                _ => None,
             };
-            *byte = digit(digits[0]) * 16 + digit(digits[1]);
+            let hi = digit(digits[0]).ok_or_else(|| {
+                "class_id must contain 32 lowercase hexadecimal digits".to_owned()
+            })?;
+            let lo = digit(digits[1]).ok_or_else(|| {
+                "class_id must contain 32 lowercase hexadecimal digits".to_owned()
+            })?;
+            *byte = (hi << 4) | lo;
         }
         Ok(Self(bytes.into()))
     }

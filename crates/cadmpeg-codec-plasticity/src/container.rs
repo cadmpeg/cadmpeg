@@ -1,5 +1,6 @@
 // SPDX-License-Identifier: Apache-2.0
 //! Plasticity `.plasticity` chunked binary container framing.
+#![cfg_attr(not(test), deny(clippy::arithmetic_side_effects))]
 
 use std::collections::BTreeMap;
 
@@ -16,6 +17,9 @@ use crate::loss::PlasticityLossCode;
 pub(crate) const MAGIC: &[u8; 10] = b"plasticity";
 pub(crate) const HEADER_LEN: usize = 18;
 pub(crate) const CHUNK_HEADER_LEN: usize = 8;
+const FIRST_CHUNK_END: usize = HEADER_LEN + CHUNK_HEADER_LEN;
+const FIRST_TAG_START: usize = HEADER_LEN + 4;
+const FIRST_TAG_END: usize = HEADER_LEN + 8;
 pub(crate) const KNOWN_CONTAINER_VERSION: u32 = 1;
 
 pub(crate) const TAG_JSON: &[u8; 4] = b"JSON";
@@ -86,8 +90,8 @@ pub(crate) fn detect(prefix: View<'_>) -> Confidence {
     if version != KNOWN_CONTAINER_VERSION {
         return Confidence::Medium;
     }
-    if bytes.len() >= HEADER_LEN + CHUNK_HEADER_LEN {
-        let first_tag = &bytes[HEADER_LEN + 4..HEADER_LEN + 8];
+    if bytes.len() >= FIRST_CHUNK_END {
+        let first_tag = &bytes[FIRST_TAG_START..FIRST_TAG_END];
         if first_tag == TAG_JSON {
             return Confidence::High;
         }
@@ -141,6 +145,16 @@ pub(crate) fn open(ctx: &DecodeContext<'_>, root: View<'_>) -> Result<OpenedCont
             )));
             break;
         }
+        let Some(chunk_bytes_left) = bytes.get(offset..) else {
+            break;
+        };
+        let Some((hdr, after_hdr)) = chunk_bytes_left.split_at_checked(CHUNK_HEADER_LEN) else {
+            losses.push(PlasticityLossCode::ContainerNoncanonical.note(format!(
+                "trailing {} byte(s) after last complete chunk at offset {offset}",
+                chunk_bytes_left.len()
+            )));
+            break;
+        };
         let Some(chunk_hdr_end) = offset.checked_add(CHUNK_HEADER_LEN) else {
             losses.push(
                 PlasticityLossCode::ContainerNoncanonical
@@ -148,26 +162,14 @@ pub(crate) fn open(ctx: &DecodeContext<'_>, root: View<'_>) -> Result<OpenedCont
             );
             break;
         };
-        if chunk_hdr_end > bytes.len() {
-            losses.push(PlasticityLossCode::ContainerNoncanonical.note(format!(
-                "trailing {} byte(s) after last complete chunk at offset {offset}",
-                bytes.len() - offset
-            )));
-            break;
-        }
-        let Some(payload_len_u32) = View::u32_le_at(bytes, offset) else {
+        let Some(payload_len_u32) = View::u32_le_at(hdr, 0) else {
             losses.push(
                 PlasticityLossCode::ContainerNoncanonical
                     .note(format!("truncated chunk length at offset {offset}")),
             );
             break;
         };
-        let tag = [
-            bytes[offset + 4],
-            bytes[offset + 5],
-            bytes[offset + 6],
-            bytes[offset + 7],
-        ];
+        let tag = [hdr[4], hdr[5], hdr[6], hdr[7]];
         let Ok(payload_len) = usize::try_from(payload_len_u32) else {
             losses.push(PlasticityLossCode::ContainerNoncanonical.note(format!(
                 "chunk length {payload_len_u32} at offset {offset} does not fit usize"
@@ -180,11 +182,11 @@ pub(crate) fn open(ctx: &DecodeContext<'_>, root: View<'_>) -> Result<OpenedCont
             )));
             break;
         };
-        if payload_end > bytes.len() {
+        if payload_len > after_hdr.len() {
             losses.push(PlasticityLossCode::ContainerNoncanonical.note(format!(
                 "chunk '{}' at offset {offset} declares {payload_len_u32} bytes, exceeding remaining {} byte(s)",
                 display_tag(tag),
-                bytes.len() - chunk_hdr_end
+                after_hdr.len()
             )));
             break;
         }

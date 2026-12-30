@@ -10,6 +10,8 @@
 //! it is built from; those precede it. The origin folder is a wrapper node:
 //! its label lists the work geometry it holds.
 
+#![cfg_attr(not(test), deny(clippy::arithmetic_side_effects))]
+
 use std::collections::{HashMap, HashSet};
 
 use cadmpeg_core::decode::DecodeContext;
@@ -364,7 +366,10 @@ impl Walk<'_, '_> {
                             })
                             .unwrap_or_default();
                         let mut nested_below = *below;
-                        self.members(&consumed, depth + 1, model, &mut nested_below)?;
+                        let next_depth = depth.checked_add(1).ok_or_else(|| {
+                            CodecError::malformed("Inventor feature history depth overflows")
+                        })?;
+                        self.members(&consumed, next_depth, model, &mut nested_below)?;
                     }
                     self.place(member, kind, *below, model)?;
                 }
@@ -379,7 +384,10 @@ impl Walk<'_, '_> {
                         .filter_map(|reference| reference.record_ordinal())
                         .collect::<Vec<_>>();
                     let mut nested_below = *below;
-                    self.members(&nested, depth + 1, model, &mut nested_below)?;
+                    let next_depth = depth.checked_add(1).ok_or_else(|| {
+                        CodecError::malformed("Inventor feature history depth overflows")
+                    })?;
+                    self.members(&nested, next_depth, model, &mut nested_below)?;
                 }
             }
         }

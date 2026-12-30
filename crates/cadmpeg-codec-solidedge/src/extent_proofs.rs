@@ -6,6 +6,8 @@
 //! carries a face of its feature, or a hole wall that runs from the profile
 //! plane to one face of another feature, confirms the reading of the extent.
 
+#![cfg_attr(not(test), deny(clippy::arithmetic_side_effects))]
+
 use cadmpeg_ir::index::records::TopologyRecords;
 use std::collections::{BTreeMap, BTreeSet};
 
@@ -427,8 +429,9 @@ fn tilted_about_hinge(
     let d2 = n_n.dot(neutral.origin.get().vector_from(origin));
     let a = (d1 - cos_wn * d2) / denom;
     let b = (d2 - cos_wn * d1) / denom;
-    let hinge_pt = w_n.scale(a) + n_n.scale(b);
-    let hinge_point = Point3::new(hinge_pt.x, hinge_pt.y, hinge_pt.z);
+    let wa = w_n.scale(a);
+    let nb = n_n.scale(b);
+    let hinge_point = Point3::new(wa.x + nb.x, wa.y + nb.y, wa.z + nb.z);
     let r_n = *result.frame().axis().as_raw();
     let (_, dist) = result.project(hinge_point);
     dist.abs() <= DISTANCE_AGREEMENT

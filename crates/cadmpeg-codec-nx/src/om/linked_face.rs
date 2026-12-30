@@ -1,5 +1,6 @@
 // SPDX-License-Identifier: Apache-2.0
 //! Named WAVE cache prefix and exact bounded payload with an unassigned tail.
+#![cfg_attr(not(test), deny(clippy::arithmetic_side_effects))]
 
 use super::core_reader::Reader;
 use super::operation_record::OperationPayload;
@@ -137,8 +138,9 @@ pub(crate) fn payload_for_decode(
         .into_iter()
         .zip(CLASSES)
         .all(|(index, expected)| {
-            classes
-                .get(usize::from(index) - 1)
+            usize::from(index)
+                .checked_sub(1)
+                .and_then(|idx| classes.get(idx))
                 .is_some_and(|class| class.name == expected)
         })
     {

@@ -1,6 +1,8 @@
 // SPDX-License-Identifier: Apache-2.0
 //! Complete cone, torus, and sphere rows: limits, corners, frame, and suffix.
 
+#![cfg_attr(not(test), deny(clippy::arithmetic_side_effects))]
+
 use super::super::{
     ApexConeHalfAngle, InlineSurfaceBody, InlineSurfaceCarrier, InlineType26MinorRadius,
     PositionalConeFrame, PositionalTorusFrame, SurfaceKind, SurfaceParameterRecord,
@@ -47,9 +49,11 @@ fn token(view: &mut View<'_>, previous: Option<f64>) -> Option<(f64, usize)> {
             let (count, _) = psb::repeat_run(view.window(), at, |_, _| None)?;
             return Some((previous?, count));
         }
-        0x00..=0x02 => {
-            scalar::replace_constant_tail(constant(view.u8()?)?, view, usize::from(head) + 1)?
-        }
+        0x00..=0x02 => scalar::replace_constant_tail(
+            constant(view.u8()?)?,
+            view,
+            usize::from(head).checked_add(1_usize)?,
+        )?,
         _ => match constant(head) {
             Some(value) => value,
             None => crate::scalar::frame_scalar(head, view)?,

@@ -329,7 +329,7 @@ pub(super) fn exponentiate_parameter_value(
             return match base {
                 0 => Some(ParameterValue::Integer(0)),
                 1 => Some(ParameterValue::Integer(1)),
-                -1 => Some(ParameterValue::Integer(if exponent % 2 == 0 {
+                -1 => Some(ParameterValue::Integer(if (*exponent & 1) == 0 {
                     1
                 } else {
                     -1
@@ -381,7 +381,7 @@ fn integer_power_real(base: i64, exponent: i64) -> Option<f64> {
         if exponent & 1 != 0 {
             value *= factor;
         }
-        exponent >>= 1;
+        exponent = exponent.checked_shr(1)?;
         factor *= factor;
     }
     Some(value.recip())

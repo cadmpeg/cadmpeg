@@ -202,11 +202,10 @@ fn mirrored(tolerance: &Tolerance) -> Option<Tolerance> {
 }
 
 fn warning(findings: &mut Vec<Finding>, annotation: &str, message: Ruled<'_>) {
-    crate::validate::record_finding(
+    crate::validate::record_warning(
         findings,
         cadmpeg_ir::report::check::Check::Pmi,
-        cadmpeg_ir::report::Severity::Warning,
-        Some(annotation),
+        annotation,
         message,
     );
 }

@@ -56,7 +56,9 @@ use cadmpeg_ir::design::feature::{
     Feature, FeatureDefinition as DesignDefinition, FeatureOperation, OperationFamily,
 };
 use cadmpeg_ir::design::ids::{FeatureId, ParameterId};
-use cadmpeg_ir::design::ids::{SketchConstraintId, SketchEntityId, SketchId};
+use cadmpeg_ir::design::ids::{
+    SketchConstraintId, SketchEntityId, SketchId, SpatialSketchConstraintId,
+};
 use cadmpeg_ir::design::ops::sketch::{
     BlockInstance, DefiningRole, Derivation, EntityDefinition, EntityForm, EntityRole, Operand,
     Planar, PlanarCurve, RadialMeasure, Sketch, SketchConstraint, SketchEntity, SketchPlane,
@@ -87,7 +89,7 @@ mod curves;
 mod helpers;
 pub(super) mod points;
 pub(super) mod records;
-mod relations;
+pub(super) mod relations;
 pub(super) mod spatial;
 mod text;
 
@@ -145,6 +147,7 @@ pub(super) struct Sketches {
     pub(super) ambiguous: Vec<points::AmbiguousText>,
     pub(super) single_point: Vec<SketchConstraintId>,
     pub(super) not_applied: Vec<SketchConstraintId>,
+    pub(super) spatial_not_applied: Vec<SpatialSketchConstraintId>,
     /// The rows with an operand outside their sketch.
     pub(super) rows: Vec<super::ops::outside::Row>,
     pub(super) dimensions: Vec<super::ops::dimensions::RowDimension>,
@@ -160,6 +163,7 @@ pub(super) struct Sketches {
     pub(super) unnamed_references: Vec<SketchConstraintId>,
     /// The rows that hold a point or a tangent on an ellipse past the ends of its arc.
     pub(super) past_arcs: Vec<SketchConstraintId>,
+    pub(super) unnamed_spatial: Vec<cadmpeg_ir::design::ids::SpatialSketchConstraintId>,
     pub(super) native_relations: Vec<SketchConstraintId>,
     pub(super) helpers: Helpers,
     pub(super) repeated: Vec<Repeated>,
@@ -838,7 +842,8 @@ fn restate(
         .iter()
         .copied()
         .partition::<Vec<_>, _>(|constraint| {
-            constraint.definition.not_applied() || context.records.unapplied(constraint)
+            constraint.definition.not_applied()
+                || context.records.unapplied(constraint.native_ref.as_deref())
         });
     out.not_applied
         .extend(not_applied.iter().map(|constraint| constraint.id.clone()));
