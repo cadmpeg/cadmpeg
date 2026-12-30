@@ -427,6 +427,8 @@ pub(crate) enum SldprtLossCode {
     DesignFeatureUnresolved => ("design.feature-unresolved", Warning, RecordNotTyped),
     DesignNativeValueOmitted => ("design.native-value-omitted", Warning, ParametricRecordOmitted),
     DesignFlatPatternFixedUnread => ("design.flat-pattern-fixed-unread", Info, ParametricRecordOmitted),
+    /// An object of a flat pattern names two faces, and the first is taken as the fixed one.
+    DesignFlatPatternFixedAssumed => ("design.flat-pattern-fixed-assumed", Info, ParametricRecordOmitted),
     DesignSheetAllowanceUnread => ("design.sheet-allowance-unread", Info, ParametricRecordOmitted),
     DesignSheetTemplateFieldsUnread => ("design.sheet-template-fields-unread", Info, ParametricRecordOmitted),
     DesignSheetWallUnread => ("design.sheet-wall-unread", Info, ParametricRecordOmitted),
@@ -1061,6 +1063,7 @@ mod tests {
                 "design.feature-unresolved",
                 "design.native-value-omitted",
                 "design.flat-pattern-fixed-unread",
+                "design.flat-pattern-fixed-assumed",
                 "design.sheet-allowance-unread",
                 "design.sheet-template-fields-unread",
                 "design.sheet-wall-unread",

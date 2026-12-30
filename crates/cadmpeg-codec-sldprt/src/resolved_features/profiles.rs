@@ -899,7 +899,11 @@ impl ExactProfiles {
 
     /// The fixed face of the last object of the flat pattern `name`. A lane writes one object of it
     /// for each step that changes the sheet.
-    pub(crate) fn flat_face(&self, lane: &str, name: &str) -> Option<&Vec<u32>> {
+    pub(crate) fn flat_face(
+        &self,
+        lane: &str,
+        name: &str,
+    ) -> Option<&crate::carchive::reader::FixedFace> {
         let mut faces = self.walks.get(lane)?.flat_faces.iter().rev();
         faces.find(|(flat, _)| flat == name)?.1.as_ref()
     }
