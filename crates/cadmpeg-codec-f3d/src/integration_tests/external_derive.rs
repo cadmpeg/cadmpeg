@@ -287,15 +287,7 @@ fn a_derived_unplaced_member_keeps_its_cam_records_and_links() {
             ("Bracket.f3d", member.as_slice()),
         ],
     );
-    let result = F3dCodec
-        .decode(
-            &mut Cursor::new(archive),
-            &DecodeOptions {
-                demand: DecodeDemand::everything(),
-                ..DecodeOptions::default()
-            },
-        )
-        .unwrap();
+    let result = crate::test_support::native_fixture::decode_full(&archive);
     let namespace = result
         .ir()
         .native
@@ -310,19 +302,7 @@ fn a_derived_unplaced_member_keeps_its_cam_records_and_links() {
     let setups = arena("cam_setups");
     let tools = arena("cam_tools");
     let operations = arena("cam_operations");
-    assert_eq!(
-        setups.len(),
-        1,
-        "derived member setup missing; arenas={:?}; notes={:?}; losses={:?}",
-        namespace.arenas().keys().collect::<Vec<_>>(),
-        result.report().notes,
-        result
-            .report()
-            .losses
-            .iter()
-            .map(|loss| (loss.code.local_code(), loss.message.as_str()))
-            .collect::<Vec<_>>()
-    );
+    assert_eq!(setups.len(), 1, "derived member setup missing");
     assert_eq!(tools.len(), 1, "derived member tool missing");
     assert_eq!(operations.len(), 1, "derived member operation missing");
     let operation = &operations[0];
@@ -349,4 +329,12 @@ fn a_derived_unplaced_member_keeps_its_cam_records_and_links() {
         .filter(|finding| finding.message.contains("CAM operation"))
         .collect::<Vec<_>>();
     assert!(cam_findings.is_empty(), "{cam_findings:#?}");
+    let native_findings = crate::test_support::with_decode_context(|ctx| {
+        crate::validate::validate_native(ctx, result.ir()).unwrap()
+    });
+    let native_cam_findings = native_findings
+        .iter()
+        .filter(|finding| finding.message.contains("CAM operation"))
+        .collect::<Vec<_>>();
+    assert!(native_cam_findings.is_empty(), "{native_cam_findings:#?}");
 }
