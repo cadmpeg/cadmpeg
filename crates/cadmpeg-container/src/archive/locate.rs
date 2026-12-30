@@ -3,6 +3,7 @@
 //!
 //! The readers of a ZIP differ in what a read costs, so each gives its own
 //! [`ZipBytes`]. All offsets are from the start of that source.
+#![cfg_attr(not(test), deny(clippy::arithmetic_side_effects))]
 
 use std::borrow::Cow;
 use std::collections::{BTreeSet, HashMap, HashSet};
@@ -56,18 +57,29 @@ pub(crate) fn bytes_at(bytes: &[u8], start: u64) -> &[u8] {
 /// The last bytes of a ZIP in memory that can hold its end records, and their
 /// offset.
 pub(crate) fn footer(bytes: &[u8]) -> (u64, &[u8]) {
-    let start = bytes.len() - bytes.len().min(FOOTER_WINDOW);
-    (
-        u64_from_index(start),
-        bytes.get(start..).unwrap_or_default(),
-    )
+    match bytes.len().checked_sub(FOOTER_WINDOW) {
+        Some(start) => (
+            u64_from_index(start),
+            bytes.get(start..).unwrap_or_default(),
+        ),
+        None => (0, bytes),
+    }
+}
+
+/// Start offset and length of the trailing slice of at most `max_len` bytes
+/// ending at `end`.
+pub(super) fn tail_window(end: u64, max_len: usize) -> Option<(u64, usize)> {
+    match end.checked_sub(u64_from_index(max_len)) {
+        Some(start) => Some((start, max_len)),
+        None => usize::try_from(end).ok().map(|len| (0, len)),
+    }
 }
 
 #[derive(Debug)]
 pub(crate) struct Candidate {
     pub(crate) end: u64,
     record: EndRecord,
-    locator: Option<Zip64Locator>,
+    locator: Option<(u64, Zip64Locator)>,
 }
 
 #[derive(Debug, Clone, Copy)]
@@ -81,8 +93,7 @@ pub(crate) struct DirectoryClaim {
 
 impl Candidate {
     pub(crate) fn locator(&self) -> Option<u64> {
-        self.locator
-            .map(|_| self.end - u64_from_index(zip64_locator::LEN))
+        self.locator.map(|(at, _)| at)
     }
 
     pub(crate) fn claim<S: ZipBytes>(
@@ -92,7 +103,7 @@ impl Candidate {
     ) -> Result<Option<DirectoryClaim>, S::Error> {
         let record = &self.record;
         let on_first_disk = record.disk == 0 && record.directory_disk == 0;
-        let (Some(at), Some(locator)) = (self.locator(), self.locator) else {
+        let Some((at, locator)) = self.locator else {
             return Ok(Some(DirectoryClaim {
                 entries: u64::from(record.entries),
                 size: u64::from(record.directory_size),
@@ -131,12 +142,13 @@ pub(crate) fn candidates(tail: &[u8], start: u64) -> (Vec<Candidate>, Zip64Recor
         .filter_map(|(offset, _)| {
             let bytes = tail.get(offset..)?;
             let record = EndRecord::read(bytes).filter(|record| record.len() == bytes.len())?;
-            let locator = offset
-                .checked_sub(zip64_locator::LEN)
-                .and_then(|at| tail.get(at..offset))
-                .and_then(Zip64Locator::read);
+            let locator = offset.checked_sub(zip64_locator::LEN).and_then(|at| {
+                let record = Zip64Locator::read(tail.get(at..offset)?)?;
+                let locator_at = start.checked_add(u64_from_index(at))?;
+                Some((locator_at, record))
+            });
             Some(Candidate {
-                end: start + u64_from_index(offset),
+                end: start.checked_add(u64_from_index(offset))?,
                 record,
                 locator,
             })
@@ -224,13 +236,13 @@ fn frame_span<S: ZipBytes>(
     if claim
         .entries
         .checked_mul(prefix)
-        .is_none_or(|size| size > end - start)
+        .is_none_or(|size| end.checked_sub(start).is_none_or(|span| size > span))
     {
         return Ok(None);
     }
     let mut position = start;
     for index in 0..claim.entries {
-        if end - position < prefix {
+        if end.checked_sub(position).is_none_or(|left| left < prefix) {
             return Ok(None);
         }
         let Some((header, next)) =
@@ -260,7 +272,10 @@ fn signature_ends_at<S: ZipBytes>(
     position: u64,
     end: u64,
 ) -> Result<bool, S::Error> {
-    if end - position < u64_from_index(digital_signature::LEN) {
+    if end
+        .checked_sub(position)
+        .is_none_or(|left| left < u64_from_index(digital_signature::LEN))
+    {
         return Ok(false);
     }
     let length = directory_signature_len(&source.read(position, digital_signature::LEN)?);
@@ -273,8 +288,9 @@ pub(crate) fn before_signature<S: ZipBytes>(
     end: u64,
 ) -> Result<Vec<(u64, u64)>, S::Error> {
     const WINDOW: usize = digital_signature::LEN + 65_535;
-    let length = usize::try_from(end).map_or(WINDOW, |end| end.min(WINDOW));
-    let window_start = end - u64_from_index(length);
+    let Some((window_start, length)) = tail_window(end, WINDOW) else {
+        return Ok(Vec::new());
+    };
     let window = source.read(window_start, length)?;
     Ok(window
         .windows(4)
@@ -287,7 +303,7 @@ pub(crate) fn before_signature<S: ZipBytes>(
                     .is_some_and(|bytes| directory_signature_len(bytes) == Some(bytes.len()))
         })
         .filter_map(|(offset, _)| {
-            let entries_end = window_start + u64_from_index(offset);
+            let entries_end = window_start.checked_add(u64_from_index(offset))?;
             Some((entries_end.checked_sub(size)?, entries_end))
         })
         .collect())
@@ -331,9 +347,10 @@ impl Zip64Records {
     }
 
     fn scan_window<S: ZipBytes>(&mut self, source: &mut S, scan_end: u64) -> Result<(), S::Error> {
-        let length =
-            usize::try_from(scan_end).map_or(FOOTER_WINDOW, |scan_end| scan_end.min(FOOTER_WINDOW));
-        let start = scan_end - u64_from_index(length);
+        let Some((start, length)) = tail_window(scan_end, FOOTER_WINDOW) else {
+            self.scan_end = None;
+            return Ok(());
+        };
         let bytes = source.read(start, length)?;
         for (offset, _) in bytes
             .windows(4)
@@ -341,7 +358,9 @@ impl Zip64Records {
             .rev()
             .filter(|(_, signature)| *signature == b"PK\x06\x06")
         {
-            let position = start + u64_from_index(offset);
+            let Some(position) = start.checked_add(u64_from_index(offset)) else {
+                continue;
+            };
             if let Some(end) = bytes
                 .get(offset..)
                 .and_then(|record| stated_end(record, position))
@@ -350,8 +369,9 @@ impl Zip64Records {
                 self.found.entry(end).or_insert(position);
             }
         }
-        self.scan_end =
-            (start != 0).then_some(start + u64_from_index(zip64_end::PRODUCER_VERSION - 1));
+        self.scan_end = (start != 0)
+            .then(|| start.checked_add(u64_from_index(const { zip64_end::PRODUCER_VERSION - 1 })))
+            .flatten();
         Ok(())
     }
 }

@@ -9,6 +9,8 @@
 //! `*.markup` archive members have no neutral type and are counted in a
 //! `annotation.markups-dropped` loss.
 
+#![cfg_attr(not(test), deny(clippy::arithmetic_side_effects))]
+
 use std::collections::{BTreeMap, BTreeSet};
 
 use cadmpeg_container::{cp437_to_latin1, ArchiveSnapshot, EntryRecord};
@@ -108,7 +110,11 @@ pub(crate) fn apply_package_extras<'a>(
     let mut attachment_previews = BTreeSet::new();
     for entry in archive.entries() {
         match MemberRole::of(&entry.name) {
-            MemberRole::Markup => markup_count += 1,
+            MemberRole::Markup => {
+                markup_count = markup_count
+                    .checked_add(1)
+                    .ok_or_else(|| CodecError::malformed("markup member count overflow"))?;
+            }
             MemberRole::Preview => {
                 preview_names.insert(entry.name.as_str());
             }
@@ -239,7 +245,15 @@ pub(crate) fn apply_package_extras<'a>(
                     break 'payload;
                 };
                 let (Some(nested_zip), Some(n_idx)) = (&nested, &nested_index) else {
-                    record_decl_metadata(ir, &mut next_attr, index, path, decl, None, &mut dropped);
+                    record_decl_metadata(
+                        ir,
+                        &mut next_attr,
+                        index,
+                        path,
+                        decl,
+                        None,
+                        &mut dropped,
+                    )?;
                     dropped.push(format!("attachment {index} payload unavailable"));
                     break 'payload;
                 };
@@ -254,7 +268,7 @@ pub(crate) fn apply_package_extras<'a>(
                             decl,
                             None,
                             &mut dropped,
-                        );
+                        )?;
                         dropped.push(format!(
                             "attachment {index} matches multiple archive entries"
                         ));
@@ -269,7 +283,7 @@ pub(crate) fn apply_package_extras<'a>(
                             decl,
                             None,
                             &mut dropped,
-                        );
+                        )?;
                         dropped.push(format!("attachment {index} missing from archive"));
                         break 'payload;
                     }
@@ -287,7 +301,7 @@ pub(crate) fn apply_package_extras<'a>(
                             decl,
                             Some(size),
                             &mut dropped,
-                        );
+                        )?;
                         dropped.push(format!("attachment {index} unreadable ({error})"));
                         break 'payload;
                     }
@@ -302,7 +316,7 @@ pub(crate) fn apply_package_extras<'a>(
                             decl,
                             Some(asset_size),
                             &mut dropped,
-                        );
+                        )?;
                     }
                     PushOutcome::Empty => {
                         record_decl_metadata(
@@ -313,7 +327,7 @@ pub(crate) fn apply_package_extras<'a>(
                             decl,
                             Some(size),
                             &mut dropped,
-                        );
+                        )?;
                         dropped.push(format!("attachment {index} payload is empty"));
                     }
                     PushOutcome::Unnamed => {
@@ -325,7 +339,7 @@ pub(crate) fn apply_package_extras<'a>(
                             decl,
                             Some(size),
                             &mut dropped,
-                        );
+                        )?;
                         dropped.push(format!(
                             "attachment {index} payload rejected (asset name must not be empty)"
                         ));
@@ -445,7 +459,9 @@ fn push_asset(
     let Some(asset) = asset else {
         return Ok(PushOutcome::Empty);
     };
-    *next_asset += 1;
+    *next_asset = next_asset
+        .checked_add(1)
+        .ok_or_else(|| CodecError::malformed("attachment asset index overflow"))?;
     ir.model.assets.push(asset);
     Ok(PushOutcome::Stored(u64_from_index(raw.len())))
 }
@@ -458,34 +474,36 @@ fn record_decl_metadata(
     decl: &AttachmentDecl,
     size_bytes: Option<u64>,
     dropped: &mut Vec<String>,
-) {
+) -> Result<(), CodecError> {
     let prefix = format!("attachment-{index}");
-    let mut push = |key: &str, value: AttributeValue| {
+    let mut push = |key: &str, value: AttributeValue| -> Result<(), CodecError> {
         let id = AttributeId::compose(
             &cadmpeg_ir::identity_namespace!("edrawings", "model", "attribute"),
-            super::next_key(next_attr, &prefix),
+            super::next_key(next_attr, &prefix)?,
         );
         ir.model.attributes.push(SourceAttribute {
             values: vec![Some(value)],
             ..SourceAttribute::new(id, AttributeTarget::Document.into(), key.to_owned())
         });
+        Ok(())
     };
-    push("attachment.name", AttributeValue::String(name.to_owned()));
+    push("attachment.name", AttributeValue::String(name.to_owned()))?;
     if let Some(kind) = decl.kind.as_deref().filter(|s| !s.is_empty()) {
-        push("attachment.type", AttributeValue::String(kind.to_owned()));
+        push("attachment.type", AttributeValue::String(kind.to_owned()))?;
     }
     if let Some(config) = decl.configuration.as_deref().filter(|s| !s.is_empty()) {
         push(
             "attachment.configuration",
             AttributeValue::String(config.to_owned()),
-        );
+        )?;
     }
     if let Some(size) = size_bytes {
         match i64::try_from(size) {
-            Ok(signed) => push("attachment.size_bytes", AttributeValue::Integer(signed)),
+            Ok(signed) => push("attachment.size_bytes", AttributeValue::Integer(signed))?,
             Err(_) => dropped.push(format!("attachment {index} size exceeds i64 range")),
         }
     }
+    Ok(())
 }
 
 fn media_type_for_name(name: &str) -> Option<&'static str> {

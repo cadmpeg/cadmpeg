@@ -1,6 +1,8 @@
 // SPDX-License-Identifier: Apache-2.0
 //! Cleaned triangle soup: welded vertices, no degenerate triangles.
 
+#![cfg_attr(not(test), deny(clippy::arithmetic_side_effects))]
+
 use super::geom::{corner, to_usize, Slot, NONE, V3};
 use super::weld::Welded;
 use super::{
@@ -66,7 +68,10 @@ impl Mesh {
     fn push(&mut self, ids: [u32; 3], min_area: f64) -> Result<bool, MeshBrepError> {
         let [a, b, c] = ids;
         if a == b || b == c || a == c || a == NONE || b == NONE || c == NONE {
-            self.dropped += 1;
+            self.dropped = self
+                .dropped
+                .checked_add(1)
+                .ok_or(MeshBrepError::Internal("dropped triangle count overflow"))?;
             return Ok(false);
         }
         let (pa, pb, pc) = (
@@ -78,7 +83,10 @@ impl Mesh {
         let double_area = norm(normal_vector);
         let area = 0.5 * double_area;
         if area.is_nan() || area < min_area || area <= 0.0 {
-            self.dropped += 1;
+            self.dropped = self
+                .dropped
+                .checked_add(1)
+                .ok_or(MeshBrepError::Internal("dropped triangle count overflow"))?;
             return Ok(false);
         }
         let longest = norm(sub(pb, pa))
@@ -136,10 +144,19 @@ impl Mesh {
     }
 
     pub(super) fn to(&self, he: usize) -> Result<u32, MeshBrepError> {
-        corner(self.tris.slot(he / 3)?, (he % 3 + 1) % 3)
+        let next = match he % 3 {
+            0 => 1,
+            1 => 2,
+            _ => 0,
+        };
+        corner(self.tris.slot(he / 3)?, next)
     }
 }
 
-pub(super) const fn next_in_triangle(he: usize) -> usize {
-    3 * (he / 3) + (he % 3 + 1) % 3
+pub(super) fn next_in_triangle(he: usize) -> Result<usize, MeshBrepError> {
+    match he % 3 {
+        0 | 1 => he.checked_add(1),
+        _ => he.checked_sub(2),
+    }
+    .ok_or(MeshBrepError::Internal("half-edge index overflow"))
 }

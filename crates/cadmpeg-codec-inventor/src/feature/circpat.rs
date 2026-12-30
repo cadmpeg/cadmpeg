@@ -16,7 +16,6 @@ use super::{
     history, pattern, result_from_collection, PmDcFeatureProperty, PmDcFeaturePropertyKind,
     PmDcPatternFamily, PmDcPatternFeature, ProjectionIndex,
 };
-use crate::design::ParameterValue;
 use crate::layout::pm_dc_pattern_suppression_pair as suppression_pair;
 use crate::layout::pm_dc_pattern_suppression_prefix as suppression;
 use crate::pmdc::{content_header, PmDcReference};
@@ -117,10 +116,7 @@ fn angle_at(
     ordinal: u32,
     index: &ProjectionIndex<'_>,
 ) -> Option<Angle> {
-    match index.parameter_value(source.identity.segment_token.as_str(), ordinal)? {
-        ParameterValue::Angle(value) => Some(*value),
-        _ => None,
-    }
+    index.angle_value(source.identity.segment_token.as_str(), ordinal)
 }
 
 fn axis_line(

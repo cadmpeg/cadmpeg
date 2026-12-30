@@ -1,6 +1,8 @@
 // SPDX-License-Identifier: Apache-2.0
 //! Half-edge pairing.
 
+#![cfg_attr(not(test), deny(clippy::arithmetic_side_effects))]
+
 use super::geom::{corner, to_u32, to_usize, Slot, NONE};
 use super::mesh::Mesh;
 use super::{MeshBrepError, MIN_WEDGE_ANGLE_RAD};
@@ -15,6 +17,29 @@ pub(super) struct Adjacency {
     pub(super) non_manifold_edges: usize,
 }
 
+fn next_corner(k: usize) -> usize {
+    match k {
+        0 => 1,
+        1 => 2,
+        _ => 0,
+    }
+}
+
+fn prev_corner(k: usize) -> usize {
+    match k {
+        0 => 2,
+        1 => 0,
+        _ => 1,
+    }
+}
+
+fn next_cyclic(index: usize, len: usize) -> Result<usize, MeshBrepError> {
+    index
+        .checked_add(1)
+        .and_then(|next| next.checked_rem(len))
+        .ok_or(MeshBrepError::Internal("cyclic index overflow"))
+}
+
 pub(super) fn build(tris: &[[u32; 3]]) -> Result<Adjacency, MeshBrepError> {
     let half_edges = tris
         .len()
@@ -22,11 +47,11 @@ pub(super) fn build(tris: &[[u32; 3]]) -> Result<Adjacency, MeshBrepError> {
         .ok_or(MeshBrepError::Internal("half-edge count overflow"))?;
     to_u32(half_edges)?;
     let from = |he: usize| corner(tris.slot(he / 3)?, he % 3);
-    let to = |he: usize| corner(tris.slot(he / 3)?, (he % 3 + 1) % 3);
+    let to = |he: usize| corner(tris.slot(he / 3)?, next_corner(he % 3));
     let mut max_lo = 0_usize;
     for tri in tris {
         for k in 0..3 {
-            let (a, b) = (corner(tri, k)?, corner(tri, (k + 1) % 3)?);
+            let (a, b) = (corner(tri, k)?, corner(tri, next_corner(k))?);
             max_lo = max_lo.max(to_usize(a.min(b))?);
         }
     }
@@ -55,7 +80,9 @@ pub(super) fn build(tris: &[[u32; 3]]) -> Result<Adjacency, MeshBrepError> {
         let (lo, hi) = (to_usize(a.min(b))?, a.max(b));
         let pos = counts.slot_mut(lo)?;
         *entries.slot_mut(to_usize(*pos)?)? = (hi, to_u32(he)?);
-        *pos += 1;
+        *pos = pos
+            .checked_add(1)
+            .ok_or(MeshBrepError::Internal("bucket cursor overflow"))?;
     }
     let mut adjacency = Adjacency {
         twin: (0..half_edges).map(|_| NONE).collect(),
@@ -78,16 +105,23 @@ pub(super) fn build(tris: &[[u32; 3]]) -> Result<Adjacency, MeshBrepError> {
         let mut cursor = 0;
         while cursor < slice.len() {
             let hi = slice.slot(cursor)?.0;
-            let mut group_end = cursor + 1;
+            let mut group_end = cursor
+                .checked_add(1)
+                .ok_or(MeshBrepError::Internal("group cursor overflow"))?;
             while slice.get(group_end).is_some_and(|&(h, _)| h == hi) {
-                group_end += 1;
+                group_end = group_end
+                    .checked_add(1)
+                    .ok_or(MeshBrepError::Internal("group cursor overflow"))?;
             }
             let group = slice
                 .get(cursor..group_end)
                 .ok_or(MeshBrepError::Internal("edge group"))?;
             match group {
                 [(_, he)] => {
-                    adjacency.open_edges += 1;
+                    adjacency.open_edges = adjacency
+                        .open_edges
+                        .checked_add(1)
+                        .ok_or(MeshBrepError::Internal("open edge count overflow"))?;
                     adjacency.open_he.push(*he);
                 }
                 [(_, first), (_, second)] => {
@@ -96,10 +130,18 @@ pub(super) fn build(tris: &[[u32; 3]]) -> Result<Adjacency, MeshBrepError> {
                         *adjacency.twin.slot_mut(first_u)? = *second;
                         *adjacency.twin.slot_mut(second_u)? = *first;
                     } else {
-                        adjacency.non_manifold_edges += 1;
+                        adjacency.non_manifold_edges = adjacency
+                            .non_manifold_edges
+                            .checked_add(1)
+                            .ok_or(MeshBrepError::Internal("non-manifold count overflow"))?;
                     }
                 }
-                _ => adjacency.non_manifold_edges += 1,
+                _ => {
+                    adjacency.non_manifold_edges = adjacency
+                        .non_manifold_edges
+                        .checked_add(1)
+                        .ok_or(MeshBrepError::Internal("non-manifold count overflow"))?;
+                }
             }
             cursor = group_end;
         }
@@ -122,13 +164,17 @@ pub(super) fn pair_around_edges(
         }
     }
     entries.sort_unstable();
-    let mut paired = 0;
-    let mut start = 0;
+    let mut paired = 0_usize;
+    let mut start = 0_usize;
     while start < entries.len() {
         let key = entries.get(start).map(|&(lo, hi, _)| (lo, hi));
-        let mut end = start + 1;
+        let mut end = start
+            .checked_add(1)
+            .ok_or(MeshBrepError::Internal("edge cursor overflow"))?;
         while entries.get(end).map(|&(lo, hi, _)| (lo, hi)) == key {
-            end += 1;
+            end = end
+                .checked_add(1)
+                .ok_or(MeshBrepError::Internal("edge cursor overflow"))?;
         }
         let group = entries
             .get(start..end)
@@ -145,7 +191,7 @@ pub(super) fn pair_around_edges(
         };
         for (i, &(he, forward)) in order.iter().enumerate() {
             let (next, next_forward) = *order
-                .get((i + 1) % order.len())
+                .get(next_cyclic(i, order.len())?)
                 .ok_or(MeshBrepError::Internal("angular order"))?;
             if !forward && next_forward {
                 *twin.slot_mut(to_usize(he)?)? = next;
@@ -155,7 +201,9 @@ pub(super) fn pair_around_edges(
         *non_manifold_edges = non_manifold_edges
             .checked_sub(1)
             .ok_or(MeshBrepError::Internal("non-manifold count"))?;
-        paired += 1;
+        paired = paired
+            .checked_add(1)
+            .ok_or(MeshBrepError::Internal("paired edge count overflow"))?;
     }
     Ok(paired)
 }
@@ -178,15 +226,19 @@ fn angular_order(
     let d: [f64; 3] = (*d_unit.as_raw()).into();
     let [e1, e2]: [[f64; 3]; 2] = d_unit.derived_basis().map(|v| (*v.as_raw()).into());
     let mut items: Vec<(f64, u32, bool)> = Vec::with_capacity(group.len());
-    let mut forward_count = 0;
+    let mut forward_count = 0_usize;
     for &(_, _, he) in group {
         let he_u = to_usize(he)?;
         let forward = mesh.from(he_u)? == lo;
         if forward {
-            forward_count += 1;
+            forward_count = forward_count
+                .checked_add(1)
+                .ok_or(MeshBrepError::Internal("forward edge count overflow"))?;
         }
         let tri = mesh.tris.slot(he_u / 3)?;
-        let apex = *mesh.pos.slot(to_usize(corner(tri, (he_u % 3 + 2) % 3)?)?)?;
+        let apex = *mesh
+            .pos
+            .slot(to_usize(corner(tri, prev_corner(he_u % 3))?)?)?;
         let mut n = sub(apex, p_lo);
         let along = dot(n, d);
         n = [
@@ -199,17 +251,18 @@ fn angular_order(
         }
         items.push((dot(n, e2).atan2(dot(n, e1)), he, forward));
     }
-    if forward_count * 2 != group.len() {
+    if forward_count.checked_mul(2) != Some(group.len()) {
         return Ok(None);
     }
     items.sort_unstable_by(|a, b| a.0.total_cmp(&b.0).then(a.1.cmp(&b.1)));
     let mut ordered = items;
     if !allow_coincident {
         for (i, item) in ordered.iter().enumerate() {
+            let next_i = next_cyclic(i, ordered.len())?;
             let next = ordered
-                .get((i + 1) % ordered.len())
+                .get(next_i)
                 .ok_or(MeshBrepError::Internal("angular order"))?;
-            let gap = if i + 1 == ordered.len() {
+            let gap = if next_i == 0 {
                 next.0 - item.0 + std::f64::consts::TAU
             } else {
                 next.0 - item.0
@@ -225,8 +278,13 @@ fn angular_order(
     if !ordered_alternates(&ordered) {
         let n = ordered.len();
         for start_i in 0..n {
-            let next_i = (start_i + 1) % n;
-            let prev_i = if start_i == 0 { n - 1 } else { start_i - 1 };
+            let next_i = next_cyclic(start_i, n)?;
+            let prev_i = if start_i == 0 {
+                n.checked_sub(1)
+            } else {
+                start_i.checked_sub(1)
+            }
+            .ok_or(MeshBrepError::Internal("angular order index"))?;
             let (Some(a), Some(b), Some(prev)) = (
                 ordered.get(start_i).copied(),
                 ordered.get(next_i).copied(),
@@ -254,8 +312,9 @@ fn angular_order(
 
 fn ordered_alternates(items: &[(f64, u32, bool)]) -> bool {
     items.iter().enumerate().all(|(i, item)| {
-        items
-            .get((i + 1) % items.len())
+        i.checked_add(1)
+            .and_then(|next| next.checked_rem(items.len()))
+            .and_then(|next| items.get(next))
             .is_some_and(|next| item.2 != next.2)
     })
 }

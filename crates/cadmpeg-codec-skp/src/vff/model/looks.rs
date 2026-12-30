@@ -1,6 +1,8 @@
 // SPDX-License-Identifier: Apache-2.0
 //! VFF materials, UV placements, tags, tag folders, line styles, and display styles.
 
+#![cfg_attr(not(test), deny(clippy::arithmetic_side_effects))]
+
 use std::collections::BTreeMap;
 use std::num::NonZeroU64;
 
@@ -35,7 +37,7 @@ use super::super::tlv::{
     read_utf8_charged, read_var_le_u64, unpack_abgr_u32,
 };
 
-use super::{PendingLayerRefs, VffBuilder};
+use super::{add_depth, PendingLayerRefs, VffBuilder};
 
 impl VffBuilder {
     pub(in crate::vff) fn parse_face_uv_record(
@@ -170,7 +172,7 @@ impl VffBuilder {
                         while let Some((mt, mval)) = self.next_tlv(&mut list, "material list") {
                             if mt == TAG_MATERIAL {
                                 // discarded-value: parsed material is pushed directly into model.materials
-                                let _ = self.parse_material(ctx, mval, depth + 3)?;
+                                let _ = self.parse_material(ctx, mval, add_depth(depth, 3)?)?;
                             }
                         }
                     }
@@ -200,7 +202,8 @@ impl VffBuilder {
         while let Some((tag, val)) = self.next_tlv(&mut payload, "material") {
             match tag {
                 TAG_ENTITY_BASE => {
-                    let (id, attrs) = self.parse_entity_base(ctx, val, depth + 1, None)?;
+                    let (id, attrs) =
+                        self.parse_entity_base(ctx, val, add_depth(depth, 1)?, None)?;
                     eid = id;
                     attr_dicts = attrs;
                 }
@@ -280,7 +283,7 @@ impl VffBuilder {
                     TAG_LAYER_LIST => {
                         while let Some((et, eval)) = self.next_tlv(&mut lval, "layer list") {
                             if et == TAG_LAYER {
-                                self.parse_layer(ctx, eval, depth + 3)?;
+                                self.parse_layer(ctx, eval, add_depth(depth, 3)?)?;
                             }
                         }
                     }
@@ -289,7 +292,8 @@ impl VffBuilder {
                         while let Some((ft, fval)) = self.next_tlv(&mut lval, "layer folders") {
                             if ft == TAG_LAYER_FOLDER {
                                 // discarded-value: parsed folder is pushed directly into model.layer_folders
-                                let _ = self.parse_layer_folder(ctx, fval, None, depth + 3)?;
+                                let _ =
+                                    self.parse_layer_folder(ctx, fval, None, add_depth(depth, 3)?)?;
                             }
                         }
                     }
@@ -318,7 +322,8 @@ impl VffBuilder {
         while let Some((tag, mut val)) = self.next_tlv(&mut payload, "layer") {
             match tag {
                 TAG_ENTITY_BASE => {
-                    let (id, attrs) = self.parse_entity_base(ctx, val, depth + 1, None)?;
+                    let (id, attrs) =
+                        self.parse_entity_base(ctx, val, add_depth(depth, 1)?, None)?;
                     eid = id;
                     attr_dicts = attrs;
                 }
@@ -333,7 +338,7 @@ impl VffBuilder {
                 TAG_LAYER_MATERIAL => {
                     while let Some((mt, mval)) = self.next_tlv(&mut val, "layer material") {
                         if mt == TAG_MATERIAL {
-                            material_idx = self.parse_material(ctx, mval, depth + 2)?;
+                            material_idx = self.parse_material(ctx, mval, add_depth(depth, 2)?)?;
                         }
                     }
                 }
@@ -414,7 +419,7 @@ impl VffBuilder {
         while let Some((tag, mut val)) = self.next_tlv(&mut payload, "layer folder") {
             match tag {
                 TAG_ENTITY_BASE => {
-                    let (id, _) = self.parse_entity_base(ctx, val, depth + 1, None)?;
+                    let (id, _) = self.parse_entity_base(ctx, val, add_depth(depth, 1)?, None)?;
                     if id != 0 {
                         self.model.layer_folders[idx.index()].entity_id = id;
                         self.model.layer_folders[idx.index()].persistent_id = NonZeroU64::new(id);
@@ -436,7 +441,12 @@ impl VffBuilder {
                     while let Some((st, sval)) = self.next_tlv(&mut val, "layer folder subs") {
                         if st == TAG_LAYER_FOLDER {
                             // discarded-value: child folder records its own parent index
-                            let _ = self.parse_layer_folder(ctx, sval, Some(idx), depth + 2)?;
+                            let _ = self.parse_layer_folder(
+                                ctx,
+                                sval,
+                                Some(idx),
+                                add_depth(depth, 2)?,
+                            )?;
                         }
                     }
                 }
@@ -497,7 +507,9 @@ impl VffBuilder {
                         let bytes = fval.window();
                         match ft {
                             TAG_ENTITY_BASE => {
-                                eid = self.parse_entity_base(ctx, fval, depth + 4, None)?.0;
+                                eid = self
+                                    .parse_entity_base(ctx, fval, add_depth(depth, 4)?, None)?
+                                    .0;
                             }
                             TAG_LINESTYLE_NAME => {
                                 if let Some(s) = read_utf8_charged(
@@ -642,7 +654,7 @@ impl VffBuilder {
                         let mut list = sval;
                         while let Some((et, eval)) = self.next_tlv(&mut list, "style list") {
                             if et == TAG_STYLE {
-                                self.parse_style(ctx, eval, depth + 3)?;
+                                self.parse_style(ctx, eval, add_depth(depth, 3)?)?;
                             }
                         }
                     }
@@ -700,7 +712,11 @@ impl VffBuilder {
         while let Some((tag, val)) = self.next_tlv(&mut payload, "style") {
             let bytes = val.window();
             match tag {
-                TAG_ENTITY_BASE => eid = self.parse_entity_base(ctx, val, depth + 1, None)?.0,
+                TAG_ENTITY_BASE => {
+                    eid = self
+                        .parse_entity_base(ctx, val, add_depth(depth, 1)?, None)?
+                        .0;
+                }
                 TAG_STYLE_GUID => guid = read_guid_16(bytes),
                 TAG_STYLE_PATH => {
                     path = read_utf8_charged(ctx, bytes, &mut self.model, "skp style path")

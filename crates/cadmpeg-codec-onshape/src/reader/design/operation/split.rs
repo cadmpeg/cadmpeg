@@ -106,10 +106,12 @@ fn sheet_tool(
         .all(|index| {
             context.sources.features.get(index).is_some_and(|creator| {
                 context.seeds.contains(&creator.id)
-                    && context
-                        .topology
-                        .input_state(creator.ordinal + 1, source.record)
-                        .is_some_and(|after| absent.iter().all(|id| !lists(&after.bodies, id)))
+                    && creator.ordinal.checked_add(1).is_some_and(|after_ordinal| {
+                        context
+                            .topology
+                            .input_state(after_ordinal, source.record)
+                            .is_some_and(|after| absent.iter().all(|id| !lists(&after.bodies, id)))
+                    })
             })
         })
         .then_some(SheetTool::Omitted)

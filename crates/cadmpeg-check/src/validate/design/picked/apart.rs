@@ -107,6 +107,14 @@ fn span(start: Vector3, end: Vector3) -> (f64, f64) {
     )
 }
 
+fn point_vec(point: Point3) -> Vector3 {
+    Vector3::new(point.x, point.y, point.z)
+}
+
+fn straight(origin: Point3, direction: Vector3) -> cadmpeg_ir::design::sketch_measure::Straight {
+    cadmpeg_ir::design::sketch_measure::Straight::new(point_vec(origin), direction)
+}
+
 fn off_radius((least, greatest): (f64, f64), radius: f64) -> f64 {
     (least - radius).max(radius - greatest)
 }
@@ -118,7 +126,7 @@ enum Sheet {
     },
     Cylinder {
         origin: Point3,
-        axis: Vector3,
+        axis: cadmpeg_ir::scalar::UnitVector3,
         radius: f64,
     },
     Cone {
@@ -159,7 +167,9 @@ impl Sheet {
             },
             SolvedSurfaceGeometry::Cylinder(cylinder) => Self::Cylinder {
                 origin: point(cylinder.origin().get())?,
-                axis: vector(*cylinder.frame().axis().as_raw())?,
+                axis: cadmpeg_ir::scalar::UnitVector3::normalized(vector(
+                    *cylinder.frame().axis().as_raw(),
+                )?)?,
                 radius: cylinder.radius().get(),
             },
             SolvedSurfaceGeometry::Cone(cone) => {
@@ -203,12 +213,14 @@ impl Sheet {
 
     fn distance(&self, point: Point3) -> f64 {
         match *self {
-            Self::Plane { origin, normal } => point.vector_from(origin).dot(normal).abs(),
+            Self::Plane { origin, normal } => {
+                straight(origin, normal).along(point_vec(point)).abs()
+            }
             Self::Cylinder {
                 origin,
                 axis,
                 radius,
-            } => (point.vector_from(origin).cross(axis).norm() - radius).abs(),
+            } => (straight(origin, *axis.as_raw()).distance(point_vec(point)) - radius).abs(),
             Self::Cone {
                 origin,
                 axis,
@@ -217,9 +229,9 @@ impl Sheet {
                 inner,
                 outer,
             } => {
-                let offset = point.vector_from(origin);
-                let across = offset.cross(axis).norm();
-                let section = (radius + slope * offset.dot(axis)).abs();
+                let line = straight(origin, axis);
+                let across = line.distance(point_vec(point));
+                let section = (radius + slope * line.along(point_vec(point))).abs();
                 let to = |scale: f64| {
                     (scale * section - across).abs() / (scale * slope).portable_hypot(1.0)
                 };
@@ -251,7 +263,7 @@ impl Sheet {
 
     fn apart(&self, reach: &Reach, tolerance: f64) -> Option<bool> {
         if let Self::Plane { origin, normal } = *self {
-            let height = |point: Point3| point.vector_from(origin).dot(normal);
+            let height = |point: Point3| straight(origin, normal).along(point_vec(point));
             let one_side = |heights: &[f64]| {
                 (heights.iter().all(|&height| height > 0.0)
                     || heights.iter().all(|&height| height < 0.0))
@@ -280,10 +292,7 @@ impl Sheet {
                     axis,
                     radius,
                 } => {
-                    let across = |point: Point3| {
-                        let offset = point.vector_from(origin);
-                        offset - axis.scale(offset.dot(axis))
-                    };
+                    let across = |point: Point3| axis.perpendicular_part(point.vector_from(origin));
                     let reach = span(across(start), across(end));
                     return Some(off_radius(reach, radius) > tolerance);
                 }
@@ -405,12 +414,15 @@ impl Reach {
     fn distance(&self, point: Point3) -> Option<f64> {
         match self {
             Self::Line { origin, direction } => {
-                Some(point.vector_from(*origin).cross(*direction).norm())
+                Some(straight(*origin, *direction).distance(point_vec(point)))
             }
-            Self::Segment(start, end) => {
-                let direction = end.vector_from(*start).unit()?;
-                Some(point.vector_from(*start).cross(direction).norm())
-            }
+            Self::Segment(start, end) => Some(
+                cadmpeg_ir::design::sketch_measure::Straight::segment(
+                    point_vec(*start),
+                    point_vec(*end),
+                )?
+                .distance(point_vec(point)),
+            ),
             Self::Circle {
                 center,
                 axis,

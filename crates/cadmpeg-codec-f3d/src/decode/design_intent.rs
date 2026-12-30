@@ -649,7 +649,6 @@ fn decode_histories(
         }
         let wave: Vec<&container::BrepFacts> = batch.iter().map(|&idx| breps[idx]).collect();
         let active_heavy = heavy_concurrent.min(wave_heavy_count).max(1);
-        let heavy_inner_workers = (workers / active_heavy).clamp(1, 8);
         let work_pool = Arc::new(AtomicWorkPool::new(budget.work, workers.min(wave.len())));
         let retained_pool = AtomicU64::new(budget.retained);
         let active_outer = AtomicUsize::new(0);
@@ -673,7 +672,12 @@ fn decode_histories(
                 let mut retained = budget.retained;
                 let mut run = Histories::default();
                 let item_workers = if brep.uncompressed_len >= HEAVY_HISTORY_BYTES {
-                    heavy_inner_workers
+                    let effective_active = if remaining == 0 {
+                        active
+                    } else {
+                        active.max(active_heavy)
+                    };
+                    (workers / effective_active).clamp(1, workers)
                 } else if active < workers && remaining < workers {
                     (workers / active).clamp(1, 4)
                 } else {
@@ -722,6 +726,7 @@ fn decode_histories(
             committed += 1;
         }
         if !batch_complete {
+            held.clear();
             break;
         }
     }

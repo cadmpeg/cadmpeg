@@ -1747,7 +1747,7 @@ fn appearances_that_differ_in_one_field_stay_apart() {
                 TextureAssetId::Guid(cadmpeg_core::nonblank_const!("t")),
                 "generic_diffuse".to_owned(),
                 "UnifiedBitmapSchema".to_owned(),
-                super::build_texture_mapping(None, None, &mut BTreeMap::default()),
+                super::build_texture_mapping(None, None, &mut BTreeMap::default()).unwrap(),
             )
         }],
     );
@@ -1783,7 +1783,7 @@ fn sheared_texture_matrix_projects_area_preserving_scale_and_notes_loss() {
     let sheared = [
         2.0_f32, 0.0, 0.0, 1.0, 3.0, 0.0, 0.0, 0.0, 1.0, 0.25, -0.5, 0.0,
     ];
-    let mapping = super::build_texture_mapping(Some(&sheared), None, &mut notes);
+    let mapping = super::build_texture_mapping(Some(&sheared), None, &mut notes).unwrap();
     assert_eq!(mapping.u_scale.unwrap().get(), 2.0);
     assert_eq!(mapping.v_scale.unwrap().get(), 3.0);
     assert_eq!(mapping.u_offset.unwrap().get(), 0.25);

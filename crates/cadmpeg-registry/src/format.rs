@@ -45,6 +45,9 @@ pub enum Format {
     /// Open CASCADE text `BRep` (`.brep`, `.brp`).
     #[cfg(feature = "brep")]
     Brep,
+    /// ISO 23952 Quality Information Framework (`.qif`).
+    #[cfg(feature = "qif")]
+    Qif,
 }
 
 impl Format {
@@ -78,6 +81,8 @@ impl Format {
             Self::Xt,
             #[cfg(feature = "brep")]
             Self::Brep,
+            #[cfg(feature = "qif")]
+            Self::Qif,
         ]
         .into_iter()
     }

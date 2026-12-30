@@ -158,7 +158,11 @@ impl PlaneFrame {
     }
 
     pub(super) fn height(&self, point: Point3) -> f64 {
-        point.vector_from(self.origin).dot(self.normal)
+        cadmpeg_ir::design::sketch_measure::Straight::new(
+            Vector3::new(self.origin.x, self.origin.y, self.origin.z),
+            self.normal,
+        )
+        .along(Vector3::new(point.x, point.y, point.z))
     }
 }
 

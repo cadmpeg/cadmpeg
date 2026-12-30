@@ -4,6 +4,8 @@
 //! A joint's coordinate is measured from the frames of its connectors, so it
 //! is the stored value plus the joint's own angle or offset.
 
+#![cfg_attr(not(test), deny(clippy::arithmetic_side_effects))]
+
 use std::collections::{BTreeMap, BTreeSet};
 use std::f64::consts::TAU;
 
@@ -387,7 +389,7 @@ impl Mechanism<'_> {
             .all("easings", |easing| make::text(easing.as_str()?))
             .unwrap_or_default();
         let curves = fields.take("curves", texts).unwrap_or_default();
-        for index in 0..points.len() - 1 {
+        for (index, _) in points.windows(2).enumerate() {
             let easing = easings.get(index);
             let formula = curves
                 .get(index)

@@ -5566,7 +5566,7 @@ pub(in super::super) fn transfer_native_brep(
                                         None,
                                     ),
                                 };
-                                if intersection_pcurve {
+                                if tag == "paired_cylinder_intersection_pcurve" {
                                     ir.geometry.pcurves.push(record);
                                 } else if !source_carriers.admit_pcurve_indexed(
                                     ctx,

@@ -486,3 +486,41 @@ fn captured_and_accepted_traces_join_the_enclosing_charge_group() {
     assert_eq!(ctx.budget.state().entities, 12);
     assert_eq!(ctx.budget.state().depth, 0);
 }
+
+#[test]
+fn try_rebind_and_accept_trace_reject_space_id_overflow() {
+    use crate::decode::SpaceId;
+
+    let rebinding = super::DecodeSpaceRebinding {
+        old_start: 1,
+        new_start: usize::MAX,
+        count: 2,
+    };
+    assert_eq!(
+        rebinding.try_rebind(SpaceId::from_index(0)),
+        Some(SpaceId::from_index(0))
+    );
+    assert_eq!(
+        rebinding.try_rebind(SpaceId::from_index(1)),
+        Some(SpaceId::from_index(usize::MAX))
+    );
+    assert_eq!(rebinding.try_rebind(SpaceId::from_index(2)), None);
+    let mut unchanged = SpaceId::from_index(2);
+    rebinding.rebind(&mut unchanged);
+    assert_eq!(unchanged, SpaceId::from_index(2));
+
+    let arena = DecodeArena::new();
+    let ctx = DecodeContext::new(&arena, &DecodePolicy::default(), DecodeDepth::Design);
+    let rolled_back = super::DecodeTrace::new(
+        vec![
+            super::Event::Begin,
+            super::Event::Space(usize::MAX),
+            super::Event::End { refused: false },
+        ],
+        false,
+    );
+    let before = ctx.budget.state();
+    assert!(!ctx.accept_trace(&rolled_back));
+    assert_eq!(ctx.budget.state(), before);
+    assert_eq!(ctx.checkpoint().spaces, 0);
+}

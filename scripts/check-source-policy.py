@@ -2994,6 +2994,396 @@ def check_source(
     return findings
 
 
+ARITHMETIC_BOUNDARIES_PATH = "docs/arithmetic-boundaries.toml"
+UNCHECKED_INTEGER_METHOD_HINT = re.compile(
+    r"\b(?:pow|next_power_of_two|next_multiple_of|div_euclid|rem_euclid|div_ceil)\b"
+)
+UNCHECKED_INTEGER_METHOD = re.compile(
+    r"\.\s*(pow|next_power_of_two|next_multiple_of|div_euclid|rem_euclid|div_ceil)\s*(?:::\s*<[^;{}]*>)?\s*\("
+)
+INT_LITERAL = re.compile(
+    r"^(?P<neg>-)?\s*(?P<num>"
+    r"0[xX][0-9a-fA-F][0-9a-fA-F_]*"
+    r"|0[bB][01][01_]*"
+    r"|0[oO][0-7][0-7_]*"
+    r"|[0-9][0-9_]*"
+    r")(?:_?(?:u8|u16|u32|u64|u128|usize|i8|i16|i32|i64|i128|isize))?$"
+)
+FLOAT_LITERAL = re.compile(
+    r"^-?\s*(?:[0-9][0-9_]*\.[0-9_]*(?:[eE][+-]?[0-9_]+)?|[0-9][0-9_]*[eE][+-]?[0-9_]+)"
+    r"(?:_?(?:f32|f64))?$"
+    r"|^-?\s*[0-9][0-9_]*_?(?:f32|f64)$"
+)
+FLOAT_CONST = re.compile(
+    r"^(?:-?\s*)?(?:(?:::)?(?:std|core)::f(?:32|64)::consts::[A-Z0-9_]+|TAU|PI|FRAC_[A-Z0-9_]+)$"
+)
+
+
+def _toml_line(text: str, needle: str, *, start_line: int = 1) -> int:
+    for number, line in enumerate(text.splitlines(), start=1):
+        if number >= start_line and needle in line:
+            return number
+    return start_line
+
+
+def _workspace_crate_dirs() -> dict[str, Path]:
+    """Map workspace member crate names to directories (or `crates/*` when unmanifested)."""
+    root_manifest = ROOT / "Cargo.toml"
+    if root_manifest.is_file():
+        try:
+            data = tomllib.loads(root_manifest.read_text(encoding="utf-8", errors="replace"))
+        except (OSError, tomllib.TOMLDecodeError):
+            data = {}
+        workspace = data.get("workspace")
+        members = workspace.get("members") if isinstance(workspace, dict) else None
+        if isinstance(members, list):
+            exclude = workspace.get("exclude", [])
+            excluded = {
+                path.resolve()
+                for pattern in (exclude if isinstance(exclude, list) else [])
+                if isinstance(pattern, str)
+                for path in ROOT.glob(pattern)
+            }
+            crates: dict[str, Path] = {}
+            for pattern in members:
+                if not isinstance(pattern, str):
+                    continue
+                for directory in sorted(ROOT.glob(pattern)):
+                    if not directory.is_dir() or directory.resolve() in excluded:
+                        continue
+                    manifest = directory / "Cargo.toml"
+                    if not manifest.is_file():
+                        continue
+                    try:
+                        pkg = tomllib.loads(manifest.read_text(encoding="utf-8", errors="replace"))
+                    except (OSError, tomllib.TOMLDecodeError):
+                        pkg = {}
+                    name = pkg.get("package", {}).get("name") if isinstance(pkg.get("package"), dict) else None
+                    crates[name if isinstance(name, str) and name else directory.name] = directory
+            return crates
+    crates_dir = ROOT / "crates"
+    if not crates_dir.is_dir():
+        return {}
+    crates = {}
+    for directory in sorted(crates_dir.iterdir()):
+        if not directory.is_dir():
+            continue
+        name = directory.name
+        manifest = directory / "Cargo.toml"
+        if manifest.is_file():
+            try:
+                pkg = tomllib.loads(manifest.read_text(encoding="utf-8", errors="replace"))
+            except (OSError, tomllib.TOMLDecodeError):
+                pkg = {}
+            pkg_name = pkg.get("package", {}).get("name") if isinstance(pkg.get("package"), dict) else None
+            if isinstance(pkg_name, str) and pkg_name:
+                name = pkg_name
+        crates[name] = directory
+    return crates
+
+
+def _split_top_level_tokens(words: list[str], pairs: dict[int, int], start: int, end: int) -> list[tuple[int, int]]:
+    items: list[tuple[int, int]] = []
+    item_start = start
+    index = start
+    while index < end:
+        token = words[index]
+        if token in "([{" and index in pairs:
+            index = pairs[index] + 1
+            continue
+        if token == ",":
+            if index > item_start:
+                items.append((item_start, index))
+            item_start = index + 1
+        index += 1
+    if end > item_start:
+        items.append((item_start, end))
+    return items
+
+
+def _enables_arithmetic_side_effects(words: list[str], pairs: dict[int, int], start: int, end: int) -> bool:
+    for item_start, item_end in _split_top_level_tokens(words, pairs, start, end):
+        if item_end - item_start < 4 or words[item_start + 1] != "(" or (item_start + 1) not in pairs:
+            continue
+        arg_open = item_start + 1
+        arg_close = pairs[arg_open]
+        if arg_close != item_end - 1:
+            continue
+        directive = words[item_start]
+        if directive in {"warn", "deny", "forbid"}:
+            for lint_start, lint_end in _split_top_level_tokens(words, pairs, arg_open + 1, arg_close):
+                if words[lint_start:lint_end] == ["clippy", "::", "arithmetic_side_effects"]:
+                    return True
+        elif directive == "cfg_attr":
+            parts = _split_top_level_tokens(words, pairs, arg_open + 1, arg_close)
+            if len(parts) >= 2 and words[parts[0][0]:parts[0][1]] == ["not", "(", "test", ")"]:
+                if any(_enables_arithmetic_side_effects(words, pairs, sub_start, sub_end)
+                       for sub_start, sub_end in parts[1:]):
+                    return True
+    return False
+
+
+def has_arithmetic_side_effects_attr(code: str) -> bool:
+    """True when a top-level inner attribute enables `clippy::arithmetic_side_effects` in production."""
+    if "arithmetic_side_effects" not in code or "#" not in code:
+        return False
+    cursor = 0
+    while match := ANY_ATTRIBUTE.search(code, cursor):
+        start = match.start()
+        if code[cursor:start].strip():
+            # Inner attributes must precede all items in Rust.
+            return False
+        end = attribute_end(code, start)
+        if end is None:
+            return False
+        cursor = end
+        attr_body = code[start:end]
+        inner = code[start + 1:start + 2] == "!" or (
+            code[start + 1:start + 2].isspace() and attr_body.lstrip()[1:].lstrip().startswith("!")
+        )
+        if not inner or "arithmetic_side_effects" not in attr_body:
+            continue
+        tokens, pairs, _ = evaluation_tokens(attr_body)
+        words = [token[0] for token in tokens]
+        opening = 2
+        if words[opening:opening + 1] != ["["] or opening not in pairs:
+            continue
+        if _enables_arithmetic_side_effects(words, pairs, opening + 1, pairs[opening]):
+            return True
+    return False
+
+
+def _load_arithmetic_boundaries() -> tuple[list[tuple[str, Path]], list[Finding]]:
+    """Validate `docs/arithmetic-boundaries.toml` and return `(crate, module_path)` pairs."""
+    manifest = ROOT / ARITHMETIC_BOUNDARIES_PATH
+    if not manifest.is_file():
+        return [], []
+    text = manifest.read_text(encoding="utf-8", errors="replace")
+    findings: list[Finding] = []
+
+    def report(line: int, message: str) -> None:
+        findings.append(Finding("arithmetic_boundaries", ARITHMETIC_BOUNDARIES_PATH, line, message))
+
+    try:
+        data = tomllib.loads(text)
+    except tomllib.TOMLDecodeError as exc:
+        match = re.search(r"at line (\d+)", str(exc))
+        report(int(match[1]) if match else 1, f"Invalid TOML in {ARITHMETIC_BOUNDARIES_PATH}: {exc}.")
+        return [], findings
+
+    require_all = data.get("require_all_crates")
+    if not isinstance(require_all, bool):
+        report(_toml_line(text, "require_all_crates"), "`require_all_crates` must be a boolean.")
+        require_all = False
+
+    crates = _workspace_crate_dirs()
+    crate_keys = [key for key in data if key != "require_all_crates"]
+    if crate_keys != sorted(crate_keys):
+        for prev, curr in zip(crate_keys, crate_keys[1:]):
+            if curr < prev:
+                report(_toml_line(text, f"[{curr}]"),
+                       f"Crate tables in {ARITHMETIC_BOUNDARIES_PATH} must be sorted; `{curr}` appears after `{prev}`.")
+                break
+
+    listed_modules: list[tuple[str, Path]] = []
+    seen_crates: set[str] = set()
+    for crate in crate_keys:
+        table = data[crate]
+        header_line = _toml_line(text, f"[{crate}]")
+        if crate not in crates:
+            report(header_line, f"`{crate}` is not a workspace member crate; remove its table.")
+            continue
+        seen_crates.add(crate)
+        if not isinstance(table, dict):
+            report(header_line, f"Entry `{crate}` must be a TOML table.")
+            continue
+        extra_keys = sorted(set(table) - {"modules", "exempt"})
+        if extra_keys:
+            report(header_line, f"Crate `{crate}` has unknown keys: {', '.join(extra_keys)}.")
+        has_modules = "modules" in table
+        has_exempt = "exempt" in table
+        if has_modules == has_exempt:
+            report(header_line, f"Crate `{crate}` must set exactly one of `modules` or `exempt`.")
+            continue
+        if has_exempt:
+            reason = table["exempt"]
+            if not isinstance(reason, str) or not reason.strip():
+                report(header_line, f"Crate `{crate}` `exempt` must be a non-empty string reason.")
+            continue
+        modules = table["modules"]
+        if not isinstance(modules, list) or not modules:
+            report(header_line, f"Crate `{crate}` `modules` must be a non-empty list of crate-relative `.rs` paths.")
+            continue
+        crate_dir = crates[crate]
+        crate_dir_resolved = crate_dir.resolve()
+        prev_entry: str | None = None
+        seen_entries: set[str] = set()
+        for entry in modules:
+            if not isinstance(entry, str) or not entry:
+                report(header_line, f"Crate `{crate}` `modules` entries must be non-empty strings.")
+                continue
+            entry_line = _toml_line(text, f'"{entry}"', start_line=header_line)
+            if entry in seen_entries:
+                report(entry_line, f"Crate `{crate}` lists duplicate module `{entry}`.")
+                continue
+            seen_entries.add(entry)
+            if prev_entry is not None and entry < prev_entry:
+                report(entry_line, f"Crate `{crate}` `modules` must be sorted; `{entry}` appears after `{prev_entry}`.")
+            prev_entry = entry
+            parts = entry.split("/")
+            if (not entry.startswith("src/") or not entry.endswith(".rs")
+                    or "\\" in entry or "//" in entry or ".." in parts or "." in parts):
+                report(entry_line, f"Crate `{crate}` module `{entry}` must be a normalized crate-relative `src/.../*.rs` path.")
+                continue
+            module_path = crate_dir / entry
+            resolved = module_path.resolve()
+            if not module_path.is_file() or not resolved.is_relative_to(crate_dir_resolved):
+                report(entry_line, f"Stale entry: `{crate}/{entry}` does not exist.")
+                continue
+            if not is_production_rs(module_path):
+                report(entry_line, f"Crate `{crate}` module `{entry}` is not a production Rust source file.")
+                continue
+            listed_modules.append((crate, resolved))
+
+    if require_all:
+        production_crates = set(crates) - {"cadmpeg-test-support"}
+        for missing in sorted(production_crates - seen_crates):
+            report(1, f"Workspace crate `{missing}` is missing from {ARITHMETIC_BOUNDARIES_PATH}; add `modules` or `exempt`.")
+
+    return listed_modules, findings
+
+
+def scan_arithmetic_boundaries(sources: dict[Path, str]) -> list[Finding]:
+    """Validate `docs/arithmetic-boundaries.toml` and module lint attributes."""
+    listed_modules, findings = _load_arithmetic_boundaries()
+    for _, module_path in listed_modules:
+        source = sources.get(module_path)
+        if source is None:
+            source = module_path.read_text(encoding="utf-8", errors="replace")
+        code, _ = production_source(source)
+        if not has_arithmetic_side_effects_attr(code):
+            findings.append(Finding(
+                "arithmetic_boundaries",
+                relative_path(module_path),
+                1,
+                "Enforced arithmetic boundary module must enable `clippy::arithmetic_side_effects` in production "
+                "with a top-level `#![cfg_attr(not(test), deny(clippy::arithmetic_side_effects))]`, `#![warn(...)]`, or `#![deny(...)]` attribute.",
+            ))
+    return findings
+
+
+def _strip_outer_parens(expr: str) -> str:
+    expr = expr.strip()
+    while expr.startswith("(") and expr.endswith(")"):
+        close = matching_close(expr, 0)
+        if close != len(expr) - 1:
+            break
+        expr = expr[1:-1].strip()
+    return expr
+
+
+def _parse_int_literal(expr: str) -> int | None:
+    expr = _strip_outer_parens(expr)
+    match = INT_LITERAL.fullmatch(expr)
+    if match is None:
+        return None
+    raw = match.group("num").replace("_", "")
+    if raw.startswith(("0x", "0X")):
+        value = int(raw, 16)
+    elif raw.startswith(("0b", "0B")):
+        value = int(raw, 2)
+    elif raw.startswith(("0o", "0O")):
+        value = int(raw, 8)
+    else:
+        value = int(raw, 10)
+    return -value if match.group("neg") else value
+
+
+def _receiver_slice_before_dot(code: str, dot: int) -> str:
+    end = dot
+    while end > 0 and code[end - 1].isspace():
+        end -= 1
+    start = end
+    if start > 0 and code[start - 1] == ")":
+        depth = 1
+        pos = start - 1
+        while pos > 0 and depth > 0:
+            pos -= 1
+            if code[pos] == ")":
+                depth += 1
+            elif code[pos] == "(":
+                depth -= 1
+        start = pos
+        while start > 0 and (code[start - 1].isalnum() or code[start - 1] in "_:."):
+            start -= 1
+    else:
+        while start > 0 and (code[start - 1].isalnum() or code[start - 1] in "_:."):
+            start -= 1
+    return code[start:end].strip()
+
+
+def _is_float_euclid(arg: str, code: str, call_start: int) -> bool:
+    stripped = _strip_outer_parens(arg)
+    if FLOAT_LITERAL.fullmatch(stripped) or FLOAT_CONST.fullmatch(stripped):
+        return True
+    receiver = _receiver_slice_before_dot(code, call_start)
+    if FLOAT_LITERAL.fullmatch(receiver) or FLOAT_CONST.fullmatch(receiver):
+        return True
+    return re.search(r"\b(?:f32|f64)\b", receiver) is not None
+
+
+def scan_unchecked_integer_methods(sources: dict[Path, str]) -> list[Finding]:
+    """Reject panicking integer methods missed by `clippy::arithmetic_side_effects` in enforced modules."""
+    listed_modules, _ = _load_arithmetic_boundaries()
+    if not listed_modules:
+        return []
+    findings: list[Finding] = []
+    for _, module_path in listed_modules:
+        source = sources.get(module_path)
+        if source is None:
+            source = module_path.read_text(encoding="utf-8", errors="replace")
+        if UNCHECKED_INTEGER_METHOD_HINT.search(source) is None:
+            continue
+        code, _ = production_source(source)
+        if UNCHECKED_INTEGER_METHOD_HINT.search(code) is None:
+            continue
+        rel = relative_path(module_path)
+        for match in UNCHECKED_INTEGER_METHOD.finditer(code):
+            method = match.group(1)
+            opening = match.end() - 1
+            close = matching_close(code, opening)
+            if close is None:
+                continue
+            raw_arg = code[opening + 1:close].strip()
+            if raw_arg.endswith(",") and "," not in raw_arg[:-1]:
+                raw_arg = raw_arg[:-1].strip()
+            value = _parse_int_literal(raw_arg)
+            allowed = False
+            if method == "next_multiple_of":
+                message = "Use `checked_next_multiple_of` instead of `.next_multiple_of(...)` in an enforced arithmetic boundary."
+            elif method == "div_ceil":
+                allowed = value is not None and value > 0
+                message = "Validate the divisor is non-zero before `.div_ceil(...)` or use a non-zero integer literal."
+            elif method in {"div_euclid", "rem_euclid"}:
+                allowed = (value is not None and value not in {0, -1}) or (
+                    value is None and _is_float_euclid(raw_arg, code, match.start())
+                )
+                checked = "checked_div_euclid" if method == "div_euclid" else "checked_rem_euclid"
+                message = f"Use `{checked}` or a non-zero integer literal other than -1."
+            elif method == "pow":
+                message = "Use `checked_pow` instead of `.pow(...)` in an enforced arithmetic boundary."
+            else:
+                message = "Use `checked_next_power_of_two` instead of `.next_power_of_two()` in an enforced arithmetic boundary."
+            if not allowed:
+                findings.append(Finding(
+                    "unchecked_integer_method",
+                    rel,
+                    code.count("\n", 0, match.start(1)) + 1,
+                    message,
+                ))
+    return findings
+
+
 SOURCE_SCANS = {
     "placement": lambda sources: scan_placement(sources),
     "evaluation_refusals": lambda sources: scan_evaluation_refusals(sources),
@@ -3006,6 +3396,8 @@ SOURCE_SCANS = {
     "json_reads": lambda sources: scan_json_reads(sources),
     "json_writes": lambda sources: scan_json_writes(sources),
     "codec_dependency": lambda sources: scan_codec_dependency(),
+    "arithmetic_boundaries": lambda sources: scan_arithmetic_boundaries(sources),
+    "unchecked_integer_method": lambda sources: scan_unchecked_integer_methods(sources),
 }
 _TASK_SOURCES: dict[Path, str] = {}
 

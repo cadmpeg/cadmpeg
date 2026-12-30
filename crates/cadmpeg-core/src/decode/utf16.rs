@@ -1,5 +1,6 @@
 // SPDX-License-Identifier: Apache-2.0
 //! UTF-16LE text decoding.
+#![cfg_attr(not(test), deny(clippy::arithmetic_side_effects))]
 
 use crate::CodecError;
 

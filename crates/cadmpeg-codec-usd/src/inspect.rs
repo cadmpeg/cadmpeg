@@ -2,6 +2,8 @@
 //! Layer inspection: the header, the layer metadata, the prim census, and
 //! the layers and assets the layer names.
 
+#![cfg_attr(not(test), deny(clippy::arithmetic_side_effects))]
+
 use std::collections::{BTreeMap, BTreeSet};
 
 use cadmpeg_core::container::{ContainerRole, EntryStorage, VerbatimLabel, VerbatimSize};
@@ -155,17 +157,24 @@ struct Census {
 
 impl Census {
     fn prim(&mut self, prim: &PrimSpec) {
-        self.prims += 1;
+        if let Some(next) = self.prims.checked_add(1) {
+            self.prims = next;
+        }
         let name = prim
             .type_name
             .clone()
             .unwrap_or_else(|| "untyped".to_owned());
-        *self.types.entry(name).or_default() += 1;
+        let entry = self.types.entry(name).or_default();
+        if let Some(next) = entry.checked_add(1) {
+            *entry = next;
+        }
         self.body(&prim.body);
     }
 
     fn body(&mut self, body: &crate::text::syntax::PrimBody) {
-        self.properties += body.properties.len();
+        if let Some(next) = self.properties.checked_add(body.properties.len()) {
+            self.properties = next;
+        }
         for child in &body.children {
             self.prim(child);
         }

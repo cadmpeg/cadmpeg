@@ -1273,10 +1273,7 @@ fn apply_opt_point(transform: Option<Transform>, p: Point3) -> Result<Point3, St
 }
 
 fn dist3(a: Point3, b: Point3) -> f64 {
-    let dx = a.x - b.x;
-    let dy = a.y - b.y;
-    let dz = a.z - b.z;
-    (dx * dx + dy * dy + dz * dz).sqrt()
+    a.distance(b)
 }
 
 fn push_vertex(

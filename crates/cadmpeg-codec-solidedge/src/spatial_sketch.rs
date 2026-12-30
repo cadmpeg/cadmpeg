@@ -216,12 +216,7 @@ fn read_curve_by_table(
         ));
     }
     let closed = if count >= 4 {
-        let first = raw_points[0];
-        let last = raw_points[count - 1];
-        let dx = last.x - first.x;
-        let dy = last.y - first.y;
-        let dz = last.z - first.z;
-        (dx * dx + dy * dy + dz * dz).sqrt() <= EPS_CLOSED_MM
+        raw_points[0].distance(raw_points[count - 1]) <= EPS_CLOSED_MM
     } else {
         false
     };

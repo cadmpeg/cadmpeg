@@ -96,6 +96,10 @@ impl Ap242Edition {
         !matches!(self, Self::E1)
     }
 
+    pub(crate) const fn supports_task_method_graph(self) -> bool {
+        matches!(self, Self::E4)
+    }
+
     pub(crate) const fn writer_status_note(self) -> &'static str {
         match self {
             Self::E1 | Self::E2 | Self::E3 => "supported writer target",
@@ -405,6 +409,45 @@ pub(crate) const RULE_CATALOG: &[RuleDescriptor] = &[
         editions: &Ap242Edition::ALL,
         note: "Direct MIM control: centre-of-mass representation must contain exactly one CARTESIAN_POINT; adding a second fails without moving the first.",
     },
+    RuleDescriptor {
+        id: "manufacturing_operation_links",
+        layer: RuleLayer::MimLocal,
+        mim_entities: &[
+            "ACTION",
+            "EXECUTED_ACTION",
+            "DIRECTED_ACTION",
+            "ACTION_RELATIONSHIP",
+            "ACTION_METHOD_WITH_ASSOCIATED_DOCUMENTS",
+            "ACTION_PROPERTY",
+            "ACTION_PROPERTY_REPRESENTATION",
+        ],
+        dependencies: &[
+            "DOCUMENT",
+            "APPLIED_ACTION_ASSIGNMENT",
+            "APPLIED_ORGANIZATION_ASSIGNMENT",
+            "APPLIED_PERSON_AND_ORGANIZATION_ASSIGNMENT",
+        ],
+        editions: &Ap242Edition::ALL,
+        note: "Checks operation-to-document resolution, scoped inspection observations, and cycles restricted strictly to declared precedence edges.",
+    },
+    RuleDescriptor {
+        id: "task_method_graph_constraints",
+        layer: RuleLayer::MimLocal,
+        mim_entities: &[
+            "TASK_METHOD",
+            "TASK_METHOD_VERSION",
+            "TASK_INVOCATION",
+            "TASK_ELEMENT",
+            "TASK_ELEMENT_SEQUENCE",
+            "DECISION_POINT",
+            "LOOPING_ELEMENT",
+            "EXIT_LOOP",
+            "CONCURRENT_TASK_ELEMENT",
+        ],
+        dependencies: &["ACTION_METHOD_RELATIONSHIP", "TASK_ELEMENT_RELATIONSHIP"],
+        editions: &Ap242Edition::ALL,
+        note: "E4-only usable task-method graph; keeps legal LOOPING_ELEMENT distinct from precedence cycles and reports missing EXIT_LOOP or TASK_METHOD_VERSION links.",
+    },
 ];
 
 pub(crate) fn catalog_info_for(edition: Ap242Edition) -> EditionCatalogInfo {
@@ -557,7 +600,7 @@ pub(crate) fn validate_part21_bytes(bytes: &[u8], request: &ValidationRequest) -
             "input is not a parseable ISO 10303-21 Part 21 exchange",
         );
     };
-    validate_exchange(&exchange, &diagnostics, request, &ctx)
+    validate_exchange(bytes, &exchange, &diagnostics, request, &ctx)
 }
 
 fn unsupported_report(
@@ -593,6 +636,7 @@ fn unsupported_report(
 }
 
 fn validate_exchange(
+    input: &[u8],
     exchange: &Exchange,
     diagnostics: &[ParseDiagnostic],
     request: &ValidationRequest,
@@ -663,6 +707,8 @@ fn validate_exchange(
     edition_checks::check_datum_modifier_shared_measures(exchange, &mut emitter);
     edition_checks::check_e4_non_uniform_zone_definition(exchange, edition, &mut emitter);
     edition_checks::check_locally_refined_splines(exchange, edition, &mut emitter);
+    edition_checks::check_manufacturing_operation_links(input, exchange, edition, &mut emitter);
+    edition_checks::check_task_method_graph_constraints(input, exchange, edition, &mut emitter);
 
     // Seven grouped application-level relationship checks on MIM populations.
     relationship_checks::check_id_uniqueness_and_effectivity(exchange, &mut emitter);

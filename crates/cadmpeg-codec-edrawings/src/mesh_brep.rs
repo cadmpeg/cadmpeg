@@ -63,6 +63,8 @@
 //! one model need distinct scopes. Entities are appended to the arenas in
 //! creation order; the caller runs [`CadIr::finalize`] afterwards.
 
+#![cfg_attr(not(test), deny(clippy::arithmetic_side_effects))]
+
 use cadmpeg_core::CodecError;
 use cadmpeg_ir::document::CadIr;
 use cadmpeg_ir::ids::{BodyId, IdentityKey};
@@ -355,7 +357,9 @@ fn prepare_mesh(input: &MeshInput<'_>, tolerance: f64) -> Result<PreparedMesh, M
     let welded = weld::weld(input.positions, input.triangles, tolerance)?;
     let welded_points = {
         let referenced = welded.map.iter().filter(|&&m| m != geom::NONE).count();
-        referenced - welded.positions.len()
+        referenced
+            .checked_sub(welded.positions.len())
+            .ok_or(MeshBrepError::Internal("welded point count underflow"))?
     };
     let mut mesh = mesh::Mesh::build(welded, input.triangles, input.groups, tolerance)?;
     if mesh.tris.is_empty() {
@@ -372,8 +376,8 @@ fn prepare_mesh(input: &MeshInput<'_>, tolerance: f64) -> Result<PreparedMesh, M
         );
     }
     let mut adjacency = adjacency::build(&mesh.tris)?;
-    let mut t_junction_splits = 0;
-    let mut crack_merged_points = 0;
+    let mut t_junction_splits = 0_usize;
+    let mut crack_merged_points = 0_usize;
     if adjacency.open_edges > 0 {
         let t_tolerance = T_JUNCTION_TOLERANCE_MM.max(tolerance);
         let mut tris = std::mem::take(&mut mesh.tris);
@@ -385,7 +389,9 @@ fn prepare_mesh(input: &MeshInput<'_>, tolerance: f64) -> Result<PreparedMesh, M
             t_tolerance,
             &mut adjacency,
         )?;
-        t_junction_splits += first_splits;
+        t_junction_splits = t_junction_splits
+            .checked_add(first_splits)
+            .ok_or(MeshBrepError::Internal("t-junction split count overflow"))?;
         let mut changed = first_splits > 0;
         if adjacency.open_edges > 0 {
             let crack_tolerance = CRACK_TOLERANCE_MM.max(tolerance);
@@ -396,7 +402,14 @@ fn prepare_mesh(input: &MeshInput<'_>, tolerance: f64) -> Result<PreparedMesh, M
                 crack_tolerance,
                 &adjacency.open_he,
             )? {
-                mesh.dropped += tris.len() - merged.tris.len();
+                let dropped = tris
+                    .len()
+                    .checked_sub(merged.tris.len())
+                    .ok_or(MeshBrepError::Internal("crack merge grew triangle count"))?;
+                mesh.dropped = mesh
+                    .dropped
+                    .checked_add(dropped)
+                    .ok_or(MeshBrepError::Internal("dropped triangle count overflow"))?;
                 tris = merged.tris;
                 groups = merged.groups;
                 adjacency = adjacency::build(&tris)?;
@@ -407,7 +420,9 @@ fn prepare_mesh(input: &MeshInput<'_>, tolerance: f64) -> Result<PreparedMesh, M
                     t_tolerance,
                     &mut adjacency,
                 )?;
-                t_junction_splits += second_splits;
+                t_junction_splits = t_junction_splits
+                    .checked_add(second_splits)
+                    .ok_or(MeshBrepError::Internal("t-junction split count overflow"))?;
                 crack_merged_points = merged.splits;
                 changed = true;
             }

@@ -2,6 +2,8 @@
 //! Bounded BRL-CAD v4 (`.g`) 128-byte granule detection, `ID_IDENT` header
 //! parsing, and granule inventory scanning.
 
+#![cfg_attr(not(test), deny(clippy::arithmetic_side_effects))]
+
 use std::collections::BTreeMap;
 
 use cadmpeg_core::decode::{View, WorkBudget};
