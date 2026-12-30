@@ -226,7 +226,10 @@ impl<'a> Destination<'a> {
                 let scan = crate::container::scan_with(
                     ctx,
                     root,
-                    crate::container::ScanOptions::new(crate::container::ScanScope::Configurations),
+                    crate::container::ScanOptions::new(
+                        crate::container::ScanScope::Configurations,
+                        1,
+                    ),
                 )?;
                 let decoded = crate::design::configurations::decode_configurations(
                     ctx,

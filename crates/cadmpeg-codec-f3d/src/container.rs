@@ -912,11 +912,11 @@ pub(crate) struct ScanOptions<'a, 'p> {
 }
 
 impl ScanOptions<'_, '_> {
-    pub(crate) fn new(scope: ScanScope) -> Self {
+    pub(crate) fn new(scope: ScanScope, workers: usize) -> Self {
         Self {
             scope,
             member_path: None,
-            workers: 1,
+            workers,
             expand_arena: None,
             pool: None,
             reuse_pooled_raw: false,
@@ -955,7 +955,11 @@ pub(crate) fn scan<'a>(
     ctx: &DecodeContext<'a>,
     root: View<'a>,
 ) -> Result<ContainerScan<'a>, CodecError> {
-    scan_with(ctx, root, ScanOptions::new(ScanScope::Full))
+    scan_with(
+        ctx,
+        root,
+        ScanOptions::new(ScanScope::Full, cadmpeg_core::parallelism()),
+    )
 }
 
 fn is_design_segment(segment: &str) -> bool {
@@ -1618,19 +1622,25 @@ fn scan_in_with_arena_and_pool<'a, 'h: 'a>(
                         }
                     }
                     let view = archive.open(local, &file.name).ok()?;
-                    let framing = is_brep_role.then(|| {
+                    let (framing, keep_history) = if is_brep_role {
                         if is_history_breps {
-                            inspect_brep_history(view.window())
+                            let (facts, keep) = inspect_history_retention(view.window(), None);
+                            (Some(facts), keep)
                         } else {
-                            inspect_brep_with_header(
-                                view.window(),
-                                cache_history_header_full,
-                                compute_brep_sha256,
+                            (
+                                Some(inspect_brep_with_header(
+                                    view.window(),
+                                    cache_history_header_full,
+                                    compute_brep_sha256,
+                                )),
+                                true,
                             )
                         }
-                    });
+                    } else {
+                        (None, true)
+                    };
                     let payload = if is_history_breps {
-                        if is_brep_role && framing.as_ref().is_none_or(|f| !f.has_history()) {
+                        if is_brep_role && !keep_history {
                             Payload::Discard
                         } else if file.compression == cadmpeg_container::ZipCompression::Stored {
                             Payload::Stored(file.stored(source_image).ok()?.window())
@@ -2605,8 +2615,12 @@ mod tests {
         let scan = super::scan(&ctx, root).unwrap();
         assert!(scan.lists_entry(preview));
         assert!(!scan.retains_entry_payload(preview));
-        let write =
-            super::scan_with(&ctx, root, super::ScanOptions::new(super::ScanScope::Write)).unwrap();
+        let write = super::scan_with(
+            &ctx,
+            root,
+            super::ScanOptions::new(super::ScanScope::Write, 1),
+        )
+        .unwrap();
         assert_eq!(write.entry_bytes(preview).unwrap(), b"\x89PNG");
     }
 
@@ -2804,7 +2818,7 @@ mod tests {
             root,
             super::ScanOptions {
                 member_path: Some("member.f3d"),
-                ..super::ScanOptions::new(super::ScanScope::Metadata)
+                ..super::ScanOptions::new(super::ScanScope::Metadata, 1)
             },
         )
         .unwrap();
@@ -2867,7 +2881,7 @@ mod tests {
             unlimited_root,
             super::ScanOptions {
                 member_path: Some("corrupt.f3d"),
-                ..super::ScanOptions::new(super::ScanScope::Metadata)
+                ..super::ScanOptions::new(super::ScanScope::Metadata, 1)
             },
         )
         .unwrap();
@@ -2895,7 +2909,7 @@ mod tests {
             tight_root,
             super::ScanOptions {
                 member_path: Some("corrupt.f3d"),
-                ..super::ScanOptions::new(super::ScanScope::Metadata)
+                ..super::ScanOptions::new(super::ScanScope::Metadata, 1)
             },
         )
         .unwrap();

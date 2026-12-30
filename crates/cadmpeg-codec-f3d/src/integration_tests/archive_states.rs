@@ -233,7 +233,7 @@ fn an_archive_charges_the_walk_of_its_root_to_the_composition() {
             root,
             crate::container::ScanOptions {
                 member_path: Some("root.f3d"),
-                ..crate::container::ScanOptions::new(crate::container::ScanScope::Full)
+                ..crate::container::ScanOptions::new(crate::container::ScanScope::Full, 1)
             },
         )
         .unwrap();
@@ -244,7 +244,7 @@ fn an_archive_charges_the_walk_of_its_root_to_the_composition() {
             root,
             crate::container::ScanOptions {
                 member_path: Some("root.f3d"),
-                ..crate::container::ScanOptions::new(crate::container::ScanScope::Metadata)
+                ..crate::container::ScanOptions::new(crate::container::ScanScope::Metadata, 1)
             },
         )
         .unwrap();
@@ -255,9 +255,8 @@ fn an_archive_charges_the_walk_of_its_root_to_the_composition() {
             root,
             crate::container::ScanOptions {
                 member_path: Some("root.f3d"),
-                workers: 1,
                 expand_arena: Some(expand_arena),
-                ..crate::container::ScanOptions::new(crate::container::ScanScope::HistoryBreps)
+                ..crate::container::ScanOptions::new(crate::container::ScanScope::HistoryBreps, 1)
             },
         )
         .unwrap();

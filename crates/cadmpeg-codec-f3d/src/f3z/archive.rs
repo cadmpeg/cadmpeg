@@ -214,7 +214,10 @@ impl ArchiveSession {
             crate::container::ScanOptions {
                 member_path: Some(path),
                 pool: Some(std::sync::Arc::clone(&self.history_pool)),
-                ..crate::container::ScanOptions::new(crate::container::ScanScope::Full)
+                ..crate::container::ScanOptions::new(
+                    crate::container::ScanScope::Full,
+                    cadmpeg_core::parallelism(),
+                )
             },
         )?;
         scan.set_source_image_arc(std::sync::Arc::clone(&member_bytes));
@@ -239,11 +242,13 @@ impl ArchiveSession {
             root,
             crate::container::ScanOptions {
                 member_path: Some(path),
-                workers,
                 expand_arena: Some(&expand_arena),
                 pool: Some(std::sync::Arc::clone(&self.history_pool)),
                 reuse_pooled_raw: true,
-                ..crate::container::ScanOptions::new(crate::container::ScanScope::HistoryBreps)
+                ..crate::container::ScanOptions::new(
+                    crate::container::ScanScope::HistoryBreps,
+                    workers,
+                )
             },
         )?;
         scan.set_lineage_members(self.lineage.clone());
@@ -268,11 +273,13 @@ impl ArchiveSession {
                 root,
                 crate::container::ScanOptions {
                     member_path: Some(path),
-                    workers,
                     expand_arena: Some(&expand_arena),
                     pool: Some(std::sync::Arc::clone(&self.history_pool)),
                     reuse_pooled_raw: false,
-                    ..crate::container::ScanOptions::new(crate::container::ScanScope::HistoryBreps)
+                    ..crate::container::ScanOptions::new(
+                        crate::container::ScanScope::HistoryBreps,
+                        workers,
+                    )
                 },
             )?;
             work(local, &scan)
@@ -397,6 +404,7 @@ pub(super) fn classify_members<'a>(
                                         member_path: Some(member_path),
                                         ..crate::container::ScanOptions::new(
                                             crate::container::ScanScope::Metadata,
+                                            1,
                                         )
                                     },
                                 )

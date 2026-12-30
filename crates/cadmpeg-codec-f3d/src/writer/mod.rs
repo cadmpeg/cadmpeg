@@ -58,7 +58,7 @@ impl<'a> KeptArchive<'a> {
                 crate::container::scan_with(
                     ctx,
                     root,
-                    crate::container::ScanOptions::new(crate::container::ScanScope::Write),
+                    crate::container::ScanOptions::new(crate::container::ScanScope::Write, 1),
                 )
             })
         })
@@ -98,7 +98,7 @@ pub(in crate::writer) fn read_written_document<T>(
         let scan = crate::container::scan_with(
             ctx,
             root,
-            crate::container::ScanOptions::new(crate::container::ScanScope::Write),
+            crate::container::ScanOptions::new(crate::container::ScanScope::Write, 1),
         )?;
         let ir = crate::f3z::decode_scanned(ctx, token, &scan)?.ir;
         let native = primitives::f3d_native(ctx, token, &ir)?.unwrap_or_default();
