@@ -24,20 +24,17 @@ impl<'a> ClosedShell<'a> {
     /// `None` where the triangles enclose nothing.
     pub(crate) fn new(faces: Vec<Cow<'a, [Triangle]>>) -> Option<Self> {
         let mut volume = ShellVolume::default();
-        let mut bounds = [[f64::INFINITY; 3], [f64::NEG_INFINITY; 3]];
+        let mut bounds = cadmpeg_ir::math::Aabb3::EMPTY;
         for triangle in faces.iter().flat_map(|face| face.iter()) {
             volume.add_face(&[triangle.map(Point3::from)], None)?;
             for corner in triangle {
-                for axis in 0..3 {
-                    bounds[0][axis] = bounds[0][axis].min(corner[axis]);
-                    bounds[1][axis] = bounds[1][axis].max(corner[axis]);
-                }
+                bounds.include(Point3::from(*corner));
             }
         }
         Some(Self {
             faces,
             volume: volume.signed()?,
-            bounds,
+            bounds: [bounds.min, bounds.max],
         })
     }
 

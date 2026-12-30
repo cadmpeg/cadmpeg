@@ -9,7 +9,7 @@ use cadmpeg_ir::StreamName;
 
 use crate::brep::feature_source::FeatureSourceId;
 use crate::container::{ContainerScan, Section};
-use crate::framed_string::text_range;
+use crate::framed_string::visual_head;
 use crate::layout::display_lists_inline_visual_properties_prefix as inline_visual;
 use crate::layout::visual_states_feature_appearance_prefix as feature_visual;
 use crate::sole::sole;
@@ -113,11 +113,10 @@ fn definition_at(
     record_offset: usize,
 ) -> Result<Option<AppearanceDefinition>, cadmpeg_core::CodecError> {
     let bytes = section.payload();
-    let Some(packed_color) = View::u32_le_at(bytes, packed_offset) else {
+    let Some((packed_color, name_range, _)) = visual_head(bytes, packed_offset) else {
         return Ok(None);
     };
-    let name_header = packed_offset + 16;
-    let Some(raw_name) = text_range(bytes, name_header).and_then(|text| bytes.get(text)) else {
+    let Some(raw_name) = bytes.get(name_range) else {
         return Ok(None);
     };
     let count = raw_name.len() / 2;
