@@ -75,6 +75,7 @@ fn inspects_and_decodes_uncompressed_u3d_scene_and_mesh() {
     let outcome = U3dCodec
         .decode(&mut Cursor::new(&u3d), &DecodeOptions::default())
         .expect("decode succeeds");
+    assert!(outcome.report().geometry_transferred());
     assert!(
         outcome.report().losses.is_empty(),
         "{:?}",
