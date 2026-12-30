@@ -8,7 +8,8 @@ use super::streams_fixture::{
     GeneratedDesignMetastreamVariant,
 };
 use super::zip_fixture::f3d_with_smbh_and_instance_properties_and_design_with_metastream;
-use super::{lp_ascii, lp_utf16, push_reference_u64};
+use super::{lp_utf16, push_reference_u64};
+use cadmpeg_test_support::bytes::push_lp;
 
 const SCOPE: u32 = 1400;
 const MESH: u32 = 1410;
@@ -101,9 +102,9 @@ pub(crate) fn mesh_record(
 
 fn timeline(tag: &str, item: u64) -> Vec<u8> {
     let mut bytes = Vec::new();
-    lp_ascii(&mut bytes, tag);
+    push_lp(&mut bytes, tag);
     bytes.extend(TIMELINE.to_le_bytes());
-    lp_ascii(&mut bytes, "Timeline");
+    push_lp(&mut bytes, "Timeline");
     bytes.extend([0, 0]);
     push_reference_u64(&mut bytes, item);
     bytes.extend(1_u32.to_le_bytes());

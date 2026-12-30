@@ -1,13 +1,14 @@
 // SPDX-License-Identifier: Apache-2.0
-use super::{lp_ascii, lp_utf16};
+use super::lp_utf16;
 use crate::metastream::PrimaryRecordFrame;
 use crate::test_support::zip_fixture::manifest_archive;
+use cadmpeg_test_support::bytes::push_lp;
 
 fn local(bytes: &mut Vec<u8>, target: u64, inline: bool) {
     bytes.push(1);
     bytes.extend_from_slice(&target.to_le_bytes());
     if inline {
-        lp_ascii(bytes, "7ACC2A03-0261-4879-A14A-A93D661A5BDC");
+        push_lp(bytes, "7ACC2A03-0261-4879-A14A-A93D661A5BDC");
     }
     bytes.extend_from_slice(&[0, 0]);
 }

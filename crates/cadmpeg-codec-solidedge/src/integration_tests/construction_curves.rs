@@ -46,6 +46,7 @@ struct Parts<'a> {
     face_set_name: &'static str,
     second_faces_of: u32,
     path_of: u32,
+    extent_class: &'static str,
 }
 
 impl Default for Parts<'_> {
@@ -59,6 +60,7 @@ impl Default for Parts<'_> {
             face_set_name: "JMGetAllFacesOfFeature",
             second_faces_of: SECOND_SURFACE,
             path_of: CURVE,
+            extent_class: "CLSID_JMKeyPointExtent",
         }
     }
 }
@@ -271,7 +273,7 @@ fn decoded(parts: &Parts<'_>) -> DecodeResult {
         "CLSID_JDim",
         "CLSID_JMConstruction",
         "CLSID_JMTopologyProxy",
-        "CLSID_JMKeyPointExtent",
+        parts.extent_class,
         "CLSID_JExtRefObject",
     ]);
     let bytes = document(&[
@@ -556,6 +558,29 @@ fn a_surface_ends_at_the_key_point_of_each_direction() {
     assert_eq!(point_of(start), [50.0, 30.0, 40.0]);
     assert!(charges(&result, "feature.key-point-pick-assumed"));
     assert!(!charges(&result, "feature.key-point-sides-assumed"));
+}
+
+#[test]
+fn an_extent_of_the_older_class_name_ends_at_its_key_point() {
+    let slots: &'static [(usize, u32)] = &[(100, 407), (128, 403), (156, 501)];
+    let current = decoded(&Parts {
+        slots,
+        surface_slots: 412,
+        ..Parts::default()
+    });
+    let older = decoded(&Parts {
+        slots,
+        surface_slots: 412,
+        extent_class: "linear key-point extent Object",
+        ..Parts::default()
+    });
+    assert_eq!(surface_extrusion(&older), surface_extrusion(&current));
+    let Span::Between { end, .. } = surface_extrusion(&older).1 else {
+        panic!("expected one limit");
+    };
+    assert_eq!(point_of(end), [-50.0, -30.0, 0.0]);
+    assert!(charges(&older, "feature.legacy-operands-assumed"));
+    assert!(!charges(&current, "feature.legacy-operands-assumed"));
 }
 
 #[test]

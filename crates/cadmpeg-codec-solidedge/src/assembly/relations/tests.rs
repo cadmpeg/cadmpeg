@@ -1,6 +1,9 @@
 // SPDX-License-Identifier: Apache-2.0
 #![allow(clippy::unwrap_used)]
 
+mod angular_three_picks;
+mod assembly_picks;
+
 use cadmpeg_ir::codec::DecodeResult;
 use cadmpeg_ir::design::container::{Container, UnorderedKind};
 use cadmpeg_ir::design::dimension::Dimension;
@@ -365,6 +368,67 @@ fn gear_keeps_valid_ratio_when_other_value_is_not_finite() {
         records(&result)[1]["ratio_values"],
         cadmpeg_core::json!([null, 19.0])
     );
+}
+
+fn point_relation(len: usize, state: u32) -> RelationSpec {
+    let mut bytes = Vec::new();
+    for (operand, picked, selector) in [(FIRST, PICKS[0], 1_u8), (SECOND, PICKS[1], 2)] {
+        bytes.extend(operand.to_le_bytes());
+        bytes.extend(picked.to_le_bytes());
+        bytes.push(selector);
+    }
+    bytes.extend(state.to_le_bytes());
+    bytes.extend(0x3040_u32.to_le_bytes());
+    bytes.resize(len - 8, 0);
+    RelationSpec::Raw {
+        id: 35,
+        form: 10,
+        bytes,
+    }
+}
+
+#[test]
+fn both_lengths_of_a_point_relation_state_operands_state_and_flags() {
+    for len in [34, 62] {
+        for (state, suppressed) in [
+            (1, Some(false)),
+            (0x8000_0200, Some(true)),
+            (0x8000_0002, None),
+        ] {
+            let result = decode(&[point_relation(len, state)]);
+            let records = records(&result);
+            let [record] = records.as_slice() else {
+                panic!("one relation record of length {len}")
+            };
+            assert_eq!(record["kind"], "point");
+            assert_eq!(record["operands"][0]["reference"], FIRST);
+            assert_eq!(record["operands"][0]["pick"], PICKS[0]);
+            assert_eq!(record["operands"][1]["reference"], SECOND);
+            assert_eq!(record["operands"][1]["pick"], PICKS[1]);
+            assert_eq!(record["selectors"], cadmpeg_core::json!([1, 2]));
+            assert_eq!(record["flags"], 0x3040);
+            assert_eq!(record["range"], false);
+            assert_eq!(
+                record.get("suppressed").and_then(Value::as_bool),
+                suppressed
+            );
+            let range_note = 1;
+            let state_note = usize::from(suppressed.is_none());
+            assert_eq!(
+                count(&result, "assembly.relation-unread"),
+                range_note + state_note
+            );
+        }
+    }
+}
+
+#[test]
+fn a_point_relation_of_another_length_is_not_transferred() {
+    for len in [33, 35, 61, 63] {
+        let result = decode(&[point_relation(len, 1)]);
+        assert!(records(&result).is_empty());
+        assert_eq!(count(&result, "assembly.relation-unread"), 1);
+    }
 }
 
 #[test]
@@ -835,19 +899,7 @@ fn fixed_offset_planar_relations_emit_typed_coincident_joints_and_refuse_free_or
 }
 
 fn asm_ref_plane_body(name: &str, point: [f64; 3], normal: [f64; 3], x_axis: [f64; 3]) -> Vec<u8> {
-    let units: Vec<u16> = name.encode_utf16().collect();
-    let mut body = Vec::new();
-    body.extend_from_slice(&0x4101_u32.to_le_bytes());
-    body.extend_from_slice(&u32::try_from(units.len()).unwrap().to_le_bytes());
-    for u in units {
-        body.extend_from_slice(&u.to_le_bytes());
-    }
-    body.extend_from_slice(&[0x01, 0x19, 0x00, 0x07, 0x00, 0x00, 0x00, 0x0E]);
-    for v in point.into_iter().chain(normal).chain(x_axis) {
-        body.extend_from_slice(&v.to_le_bytes());
-    }
-    body.extend_from_slice(&[0_u8; 32]);
-    body
+    crate::test_support::ref_plane_body(0x4101, name, point, normal, x_axis)
 }
 
 #[test]
@@ -911,14 +963,13 @@ fn jasm_ref_plane_planar_relation_emits_typed_joint_and_refuses_bad_header() {
         report.findings
     );
 
-    // Corrupted header falls back to ref-plane-pick-assumed and native-only.
     let mut bad_bytes = asm_ref_plane_body(
         "Front (xz)",
         [0.0, 0.0, 0.0],
         [0.0, -1.0, 0.0],
         [1.0, 0.0, 0.0],
     );
-    bad_bytes[0] = 0xFF;
+    bad_bytes[8 + 2 * "Front (xz)".encode_utf16().count()] = 0xFF;
     let bad = decode_with_picks(
         &occurrences(),
         &[30, 31],

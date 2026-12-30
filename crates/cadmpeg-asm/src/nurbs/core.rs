@@ -541,10 +541,17 @@ fn in_cache_scope<T>(
     build: impl FnOnce(&LexedPayload, usize, &[Token], &[usize]) -> Option<T>,
 ) -> Option<T> {
     let payload = LexedPayload::new(record, int_width);
+    in_cache_scope_with_payload(&payload, build)
+}
+
+fn in_cache_scope_with_payload<T>(
+    payload: &LexedPayload,
+    build: impl FnOnce(&LexedPayload, usize, &[Token], &[usize]) -> Option<T>,
+) -> Option<T> {
     let owned = toks::OwnedDefs::collect(payload.tokens())?;
     let (start, scope, markers) =
         toks::cache_scope_with_markers_from_owned(payload.tokens(), &owned)?;
-    build(&payload, start, scope, markers)
+    build(payload, start, scope, markers)
 }
 
 /// Locate the solved surface of a spline record, the one that
@@ -625,7 +632,13 @@ pub fn solved_curve_patch_layout(record: &[u8], int_width: RefWidth) -> Option<C
 /// Locate the final 3D curve cache of a record, such as the spine of a
 /// rolling-ball blend, at the stream's known integer width.
 pub fn final_curve_patch_layout(record: &[u8], int_width: RefWidth) -> Option<CurvePatchLayout> {
-    in_cache_scope(record, int_width, |payload, start, scope, markers| {
+    let payload = LexedPayload::new(record, int_width);
+    if let Some(pos) = crate::nurbs::blend::rolling_ball_spine_curve_pos(payload.tokens()) {
+        if let Some(block) = located_curve_block(payload.tokens(), pos) {
+            return CurvePatchLayout::new(&payload, 0, block);
+        }
+    }
+    in_cache_scope_with_payload(&payload, |payload, start, scope, markers| {
         let mut blocks = markers
             .iter()
             .rev()

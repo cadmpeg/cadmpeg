@@ -1,12 +1,13 @@
 // SPDX-License-Identifier: Apache-2.0
 
-use crate::test_support::{indexed_header, lp_ascii};
+use crate::test_support::indexed_header;
 use cadmpeg_core::serde_erase::json;
 use cadmpeg_f3d_native::records::decal::DesignRecordHeader;
 use cadmpeg_f3d_native::records::feature::scope::{DesignFeatureKind, DesignParameterScope};
 use cadmpeg_f3d_native::records::identity::ReferenceRun;
 use cadmpeg_f3d_native::records::recipes::{ConstructionRecipe, ConstructionRecipeKind};
 use cadmpeg_f3d_native::records::topology::face::DesignFaceOperand;
+use cadmpeg_test_support::bytes::push_lp;
 
 const STREAM: &str = "f3d:FusionAssetName[Active]/Design1/BulkStream.dat";
 const FRAME_FINDING: &str = "Fusion Design face operand has an invalid scope or recipe frame";
@@ -43,7 +44,7 @@ fn decoded(
     for index in 101..=103 {
         indexed_header(&mut bytes, *b"256", index);
     }
-    lp_ascii(&mut bytes, "face_recipe_data");
+    push_lp(&mut bytes, "face_recipe_data");
     for word in [0i32, -1, 4] {
         bytes.extend_from_slice(&word.to_le_bytes());
     }

@@ -1240,6 +1240,7 @@ fn unprojected_sketch_relation_records(
                 .as_deref()
                 .is_some_and(|feature_ref| sketch_feature_refs.contains(feature_ref))
                 && !record_markers.contains(marker.id())
+                && !read.row_relations.slot_records.contains(marker.id())
                 && crate::resolved_features::typed_relations::marker_owns_constraint(
                     marker,
                     &markers_by_id,
@@ -1263,8 +1264,8 @@ fn unprojected_sketch_relation_records(
             .collect::<HashSet<_>>();
         let unowned = |row: &&crate::design_read::relations::UnownedRow| {
             let of_sketch = row.feature.as_deref();
-            of_sketch.is_none_or(|feature| sketch_feature_refs.contains(feature))
-                && !constraint_ids.contains(row.id.as_str())
+            let counts = of_sketch.is_none_or(|feature| sketch_feature_refs.contains(feature));
+            row.applied && counts && !constraint_ids.contains(row.id.as_str())
         };
         let walked = read.row_relations.unowned.get(&lane.id);
         let walked = walked.map(|rows| rows.iter().filter(unowned).count());
@@ -3926,6 +3927,7 @@ fn build_ir(
             )
         });
     }
+    crate::appearance::face_colors::bind(&mut ir);
     ctx.admit_entities(
         u64_from_index(ir.entity_count()),
         admitted_entities,
