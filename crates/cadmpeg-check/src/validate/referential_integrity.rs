@@ -282,14 +282,23 @@ fn role_of_loop(loop_: &cadmpeg_ir::topology::Loop, target: &str) -> &'static st
         LoopBoundary::Vertex { vertex, .. } if vertex.as_str() == target => "vertex",
         LoopBoundary::Vertex { .. } => "pcurve(vertex use)",
         LoopBoundary::Ring(ring) => {
-            if ring.coedges().any(|coedge| coedge.as_str() == target) {
+            if ring
+                .coedges()
+                .iter()
+                .any(|coedge| coedge.as_str() == target)
+            {
                 "coedge"
             } else if ring
                 .vertex_uses()
+                .iter()
                 .any(|use_| use_.vertex.as_str() == target)
             {
                 "vertex"
-            } else if ring.vertex_uses().any(|use_| use_.after.as_str() == target) {
+            } else if ring
+                .vertex_uses()
+                .iter()
+                .any(|use_| use_.after.as_str() == target)
+            {
                 "coedge(vertex-use after)"
             } else {
                 "pcurve(vertex use)"
