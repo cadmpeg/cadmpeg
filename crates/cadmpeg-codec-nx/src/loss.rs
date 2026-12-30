@@ -111,6 +111,7 @@ cadmpeg_ir::loss_codes! {
     CarrierMeshNotTransferred => ("carrier.mesh-not-transferred", Warning, ObjectRecordsUntransferred),
     CarrierPolylineNotTransferred => ("carrier.polyline-not-transferred", Warning, ObjectRecordsUntransferred),
     GeometryNotTransferred => ("geometry.not-transferred", Blocking, GeometryNotTransferred),
+    GeometryCarrierNotTransferred => ("geometry.carrier-not-transferred", Warning, GeometryNotTransferred),
     PartBodyless => ("part.bodyless", Info, DecodeDiagnostic),
     TopologyLoopRingUnresolved => ("topology.loop-ring-unresolved", Warning, TopologyNotTransferred),
     TopologyFinLinkUnpairedAssumed => ("topology.fin-link-unpaired-assumed", Warning, TopologyGaugeSubstituted),

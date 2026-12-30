@@ -14,7 +14,7 @@ use cadmpeg_ir::document::CadIr;
 use cadmpeg_ir::ids::{BodyId, FaceId};
 use cadmpeg_ir::native::unknown::UnknownRecord;
 use cadmpeg_ir::native::NativeToken;
-use cadmpeg_ir::queries::carrier_use::drop_unused_carriers;
+use cadmpeg_ir::queries::carrier_use::{drop_unused_carriers, CarrierArena};
 use cadmpeg_ir::report::loss::LossNote;
 use cadmpeg_ir::topology::Color;
 use cadmpeg_ir::AnnotationBuilder;
@@ -465,7 +465,17 @@ impl XtHostHooks for NxXtHost<'_, '_> {
         unknowns: &mut Vec<UnknownRecord>,
     ) -> Result<(), CodecError> {
         if std::mem::take(&mut self.carriers_unpruned) {
-            drop_unused_carriers(ctx, ir, unknowns, |_| true)?;
+            let dropped = drop_unused_carriers(ctx, ir, unknowns, |_| true)?;
+            let count = |arena| dropped.iter().filter(|c| c.arena == arena).count();
+            let (surfaces, curves) = (count(CarrierArena::Surfaces), count(CarrierArena::Curves));
+            if surfaces != 0 || curves != 0 {
+                cadmpeg_parasolid::xt::project::retain_live_annotations(ir, unknowns, annotations);
+                self.attach_losses.push(
+                    NxLossCode::GeometryCarrierNotTransferred.note(format!(
+                        "{surfaces} surface carrier(s) and {curves} curve carrier(s) that no emitted face, edge, or construction references are not transferred."
+                    )),
+                );
+            }
         }
         let Some(model) = self.native_model.as_ref() else {
             return Err(CodecError::malformed("NX native model is not extracted"));

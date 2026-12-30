@@ -72,3 +72,31 @@ fn groups_of_pruned_streams_are_withheld_and_reported() {
         decoded.report().losses
     );
 }
+
+#[test]
+fn pruned_stream_carriers_report_a_loss() {
+    use crate::test_support::decode_prt;
+    use crate::test_support::test_bytes::zlib_compress;
+    use crate::test_support::test_prt::{
+        append_rmfastload_table, many_face_partition_stream, prt_with_named_payloads,
+    };
+
+    let mut part_payload = zlib_compress(&many_face_partition_stream(1_000));
+    part_payload.extend(zlib_compress(&many_face_partition_stream(2_000)));
+    let mut rm_payload = b"UGS::Solid::Topol".to_vec();
+    append_rmfastload_table(&mut rm_payload, 1_000..1_050);
+
+    let decoded = decode_prt(prt_with_named_payloads(&[
+        ("/Root/UG_PART/UG_PART", part_payload),
+        ("/Root/FastLoad/RMFastLoad", rm_payload),
+    ]));
+    assert!(
+        decoded
+            .report()
+            .losses
+            .iter()
+            .any(|loss| loss.code.to_string() == "nx/geometry.carrier-not-transferred"),
+        "expected carrier-not-transferred loss after pruning unused carriers, got: {:?}",
+        decoded.report().losses
+    );
+}
