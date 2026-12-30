@@ -1041,7 +1041,7 @@ anchor = "at offset 51 stores its curve role flags"
 [[record]]
 name = "arc_2d"
 kind = "byte"
-parsed_by = "crates/cadmpeg-codec-solidedge/src/sketches.rs"
+parsed_by = "crates/cadmpeg-codec-solidedge/src/sketches/arc_record.rs"
 section = "5.2"
 anchor = "A member of class `CLSID_JArc2d` is a circular arc."
 size = 55
@@ -1056,49 +1056,118 @@ name = "center_x"
 offset = 10
 type = "f64"
 source = "spec"
-anchor = "object offsets 10, 18 and 26 are the centre x, y and the radius."
+anchor = "| 55 | 10, 18, 26 | 34 | 35 | 43 | 51 |"
 
 [[record.field]]
 name = "center_y"
 offset = 18
 type = "f64"
 source = "spec"
-anchor = "object offsets 10, 18 and 26 are the centre x, y and the radius."
+anchor = "| 55 | 10, 18, 26 | 34 | 35 | 43 | 51 |"
 
 [[record.field]]
 name = "radius"
 offset = 26
 type = "f64"
 source = "spec"
-anchor = "object offsets 10, 18 and 26 are the centre x, y and the radius."
+anchor = "| 55 | 10, 18, 26 | 34 | 35 | 43 | 51 |"
 
 [[record.field]]
 name = "direction"
 offset = 34
 type = "u8"
 source = "spec"
-anchor = "The byte at offset 34 is the direction in"
+anchor = "| 55 | 10, 18, 26 | 34 | 35 | 43 | 51 |"
 
 [[record.field]]
 name = "start_angle"
 offset = 35
 type = "f64"
 source = "spec"
-anchor = "offsets 35 and 43 are the start and end angles, measured from the local x"
+anchor = "| 55 | 10, 18, 26 | 34 | 35 | 43 | 51 |"
 
 [[record.field]]
 name = "end_angle"
 offset = 43
 type = "f64"
 source = "spec"
-anchor = "offsets 35 and 43 are the start and end angles, measured from the local x"
+anchor = "| 55 | 10, 18, 26 | 34 | 35 | 43 | 51 |"
 
 [[record.field]]
 name = "flags"
 offset = 51
 type = "u32"
 source = "spec"
-anchor = "at offset 51 stores its curve role flags"
+anchor = "| 55 | 10, 18, 26 | 34 | 35 | 43 | 51 |"
+
+[[record]]
+name = "arc_2d_long"
+kind = "byte"
+parsed_by = "crates/cadmpeg-codec-solidedge/src/sketches/arc_record.rs"
+section = "5.2"
+anchor = "A member of class `CLSID_JArc2d` is a circular arc."
+size = 63
+
+[[record.gap]]
+offset = 0
+size = 10
+note = "§5.2 states no field before the centre x."
+
+[[record.field]]
+name = "center_x"
+offset = 10
+type = "f64"
+source = "spec"
+anchor = "| 63 | 10, 18, 26 | 42 | 43 | 51 | 59 |"
+
+[[record.field]]
+name = "center_y"
+offset = 18
+type = "f64"
+source = "spec"
+anchor = "| 63 | 10, 18, 26 | 42 | 43 | 51 | 59 |"
+
+[[record.field]]
+name = "radius"
+offset = 26
+type = "f64"
+source = "spec"
+anchor = "| 63 | 10, 18, 26 | 42 | 43 | 51 | 59 |"
+
+[[record.field]]
+name = "unidentified"
+offset = 34
+type = "f64"
+source = "spec"
+anchor = "In the 63-byte object, the `f64` at offset 34 lies between the radius and the direction."
+
+[[record.field]]
+name = "direction"
+offset = 42
+type = "u8"
+source = "spec"
+anchor = "| 63 | 10, 18, 26 | 42 | 43 | 51 | 59 |"
+
+[[record.field]]
+name = "start_angle"
+offset = 43
+type = "f64"
+source = "spec"
+anchor = "| 63 | 10, 18, 26 | 42 | 43 | 51 | 59 |"
+
+[[record.field]]
+name = "end_angle"
+offset = 51
+type = "f64"
+source = "spec"
+anchor = "| 63 | 10, 18, 26 | 42 | 43 | 51 | 59 |"
+
+[[record.field]]
+name = "flags"
+offset = 59
+type = "u32"
+source = "spec"
+anchor = "| 63 | 10, 18, 26 | 42 | 43 | 51 | 59 |"
 
 [[record]]
 name = "point_2d"

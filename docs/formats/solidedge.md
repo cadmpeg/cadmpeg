@@ -982,14 +982,27 @@ offsets 10 and 18 are the centre x and y in the profile frame, and the
 `u32` at offset 51 stores its curve role flags. Bytes 34 through 50 are not
 interpreted.
 
-A member of class `CLSID_JArc2d` is a circular arc. The `f64` at object
-offsets 10, 18 and 26 are the centre x, y and the radius. The `f64` at
-offsets 35 and 43 are the start and end angles, measured from the local x
-axis towards the local y axis. The byte at offset 34 is the direction in
-which the arc runs from the start angle to the end angle: `1` from the local
-x axis towards the local y axis, `0` in the opposite sense. Any other value is
-read as `1` with `sketch.arc-direction-assumed`. When the object has 55 bytes,
-the trailing `u32` at offset 51 stores its curve role flags.
+A member of class `CLSID_JArc2d` is a circular arc. The length of the object
+selects its layout. The older class name `Arc Object` (§4.2) occurs with both
+lengths, and the class name does not select the layout. The table gives the
+object offset of each field:
+
+| Length | Centre x, centre y, radius (`f64`) | Direction (`u8`) | Start angle (`f64`) | End angle (`f64`) | Role flags (`u32`) |
+| ---: | --- | ---: | ---: | ---: | ---: |
+| 55 | 10, 18, 26 | 34 | 35 | 43 | 51 |
+| 63 | 10, 18, 26 | 42 | 43 | 51 | 59 |
+
+The two angles are measured from the local x axis towards the local y axis.
+The direction byte is the direction in which the arc runs from the start angle
+to the end angle: `1` from the local x axis towards the local y axis, `0` in
+the opposite sense. Any other value is read as `1` with
+`sketch.arc-direction-assumed`.
+In the 63-byte object, the `f64` at offset 34 lies between the radius and the direction.
+Its value is zero in the records seen, and its meaning is not known. The
+decoder assumes that another value does not change the arc and charges
+`sketch.arc-field-assumed` (DR-3807). An arc object of another length has no
+known layout: the member is unread with `sketch.unread`, and a circular pattern
+feature that references the arc is unread with `feature.pattern-unread` (§8.1).
 The design arc runs counterclockwise. An arc with direction `0` states the
 stored end angle as its start angle and the stored start angle as its end
 angle. When the end angle is then below the start angle, the start angle is
@@ -2786,7 +2799,7 @@ the pattern axis, which is normal to the profile plane. The first count is
 the number of instances, and the angle between instances is the
 `f64` at `E` + 34. The instances follow the seed counter-clockwise about
 the profile normal `A` (§5.1). For a `JMSmartPatternFunction` circular pattern
-(§8.3), the `CLSID_JArc2d` direction byte at offset `34` (§5.2) gives the
+(§8.3), the `CLSID_JArc2d` direction byte (§5.2) gives the
 result-group order: `1` steps counter-clockwise so result group `r` (counted
 from `0`) is instance `[r + 1]`, and `0` steps clockwise so, for a full-turn
 pattern, result group `r` is instance `[count - (r + 1)]` in the
