@@ -355,6 +355,6 @@ fn topology_export_states_the_display_of_a_bound_appearance() {
         .decode(&mut Cursor::new(bytes), &DecodeOptions::default())
         .unwrap();
     let body = &decoded.ir().geometry.bodies[0];
-    assert_eq!(DisplayIndex::of(decoded.ir()).color(&body.id), Some(red));
+    assert_eq!(DisplayIndex::of(decoded.ir()).color(&body.id), red);
     assert_eq!(decoded.ir().geometry.bodies[0].visible, Some(false));
 }
