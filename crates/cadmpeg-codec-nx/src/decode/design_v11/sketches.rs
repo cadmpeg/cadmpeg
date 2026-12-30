@@ -138,6 +138,12 @@ pub(super) fn state(owner: &FeatureId, record: &SketchRecord) -> Result<StatedSk
                 SketchConstraintKind::Equal(a, b) => SketchRelation::Equal {
                     members: vec![Operand::Entity(a.clone()), Operand::Entity(b.clone())],
                 },
+                SketchConstraintKind::EqualDistance { first, second } => {
+                    SketchRelation::EqualDistance {
+                        first: [operand(&first[0]), operand(&first[1])],
+                        second: [operand(&second[0]), operand(&second[1])],
+                    }
+                }
                 SketchConstraintKind::Fixed(id) => SketchRelation::Fixed {
                     of: Operand::Entity(id.clone()),
                 },

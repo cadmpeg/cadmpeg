@@ -106,7 +106,8 @@ fn line_reference_tail(payload: &[u8], tail: usize) -> Option<LineTail> {
     if tail.point.iter().any(|value| value.abs() > 1.0e6) {
         return None;
     }
-    let direction = square_sum_unit_direction(tail.direction)?;
+    let [x, y, z] = tail.direction;
+    let direction = UnitVector3::normalized(Vector3::new(x, y, z))?;
     let (origin, end) = line_segment(tail.origin()?, direction, tail.length)?;
     Some(LineTail {
         origin,
@@ -1193,39 +1194,22 @@ fn common_generated_surface_axis(surfaces: &[Surface]) -> Option<AxisValue> {
     const DIRECTION_TOLERANCE: f64 = 1e-9;
     const LINE_TOLERANCE: f64 = 1e-6;
 
-    let mut axes = surfaces
-        .iter()
-        .filter_map(|surface| match &surface.geometry {
-            SurfaceGeometry::Solved(surface) => surface.revolution_axis(),
-            SurfaceGeometry::Procedural { .. } => None,
-        })
-        .map(|(origin, direction)| (origin.get(), direction));
-    let (origin, mut direction) = axes.next()?;
-    let second = axes.next()?;
-    if !std::iter::once(second).chain(axes).all(|axis| {
-        parallel::lines((origin, direction), axis, DIRECTION_TOLERANCE)
-            .is_some_and(|(_, distance)| distance <= LINE_TOLERANCE)
-    }) {
-        return None;
-    }
-    let raw = *direction.as_raw();
-    if raw.x < -DIRECTION_TOLERANCE
-        || (raw.x.abs() <= DIRECTION_TOLERANCE && raw.y < -DIRECTION_TOLERANCE)
-        || (raw.x.abs() <= DIRECTION_TOLERANCE && raw.y.abs() <= DIRECTION_TOLERANCE && raw.z < 0.0)
-    {
-        direction = direction.reversed();
-    }
-    let direction_raw = *direction.as_raw();
-    let origin_projection = Vector3::new(origin.x, origin.y, origin.z).dot(direction_raw);
-    let origin = Point3::new(
-        origin.x - origin_projection * direction_raw.x,
-        origin.y - origin_projection * direction_raw.y,
-        origin.z - origin_projection * direction_raw.z,
-    );
-    Some(AxisValue {
-        origin: cadmpeg_ir::scalar::FinitePoint3::new(origin)?,
-        direction,
-    })
+    let (origin, direction) = parallel::common_axis_line(
+        surfaces
+            .iter()
+            .filter_map(|surface| match &surface.geometry {
+                SurfaceGeometry::Solved(surface) => {
+                    let (origin, direction) = surface.revolution_axis()?;
+                    Some((origin.get(), direction))
+                }
+                SurfaceGeometry::Procedural { .. } => None,
+            }),
+        2,
+        DIRECTION_TOLERANCE,
+        LINE_TOLERANCE,
+        DIRECTION_TOLERANCE,
+    )?;
+    Some(AxisValue { origin, direction })
 }
 
 fn profile_curve_endpoint_ids<'a>(

@@ -65,7 +65,7 @@ fn inherited_thickness(
             && settings.owner_record_index == u64::from(scope.record_index)
     }))
     .filter(|settings| settings.mask == 0 && !settings.overrides_bend_radius())?;
-    Some(settings.rule_thickness?.get() * 10.0)
+    Some(settings.rule_thickness?.get() * crate::design::parameters::DESIGN_LENGTH_TO_MILLIMETRE)
 }
 
 fn radius(

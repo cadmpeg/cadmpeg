@@ -60,60 +60,39 @@ use topology::graphs::{
 use topology::procedural_owners::check_procedural_owners;
 use topology::{check_subdivision_schemes, check_tolerances, check_topology_tolerances};
 
-/// Whether `message` names the record `id`: holds it as a word of its own,
-/// which punctuation can enclose.
-fn message_names(message: &str, id: &str) -> bool {
-    message.match_indices(id).any(|(at, _)| {
-        let Some(after_start) = at.checked_add(id.len()) else {
-            return false;
-        };
-        let (Some(before), Some(after)) = (message.get(..at), message.get(after_start..)) else {
-            return false;
-        };
-        before
-            .chars()
-            .rev()
-            .take_while(|next| !next.is_whitespace())
-            .all(|next| "([{,;:'\"`".contains(next))
-            && (after
-                .chars()
-                .take_while(|next| !next.is_whitespace())
-                .all(|next| ")]},;:.'\"`".contains(next))
-                || after.starts_with("'s "))
-    })
-}
-
-#[derive(Default)]
+/// The ids that each entity names and that a finding of one check already
+/// reports as missing.
 struct OwnerFindings {
-    by_owner: std::collections::HashMap<String, Vec<usize>>,
+    check: Check,
+    missing: std::collections::HashMap<String, std::collections::HashSet<String>>,
     seen: usize,
 }
 
 impl OwnerFindings {
-    fn names(
-        &mut self,
-        findings: &[Finding],
-        owner: &str,
-        target: &str,
-        accept: fn(&Finding) -> bool,
-    ) -> bool {
-        for (position, finding) in findings.iter().enumerate().skip(self.seen) {
-            if !accept(finding) {
+    fn of(check: Check) -> Self {
+        Self {
+            check,
+            missing: std::collections::HashMap::new(),
+            seen: 0,
+        }
+    }
+
+    fn names(&mut self, findings: &[Finding], owner: &str, target: &str) -> bool {
+        for finding in findings.iter().skip(self.seen) {
+            if finding.check != self.check {
                 continue;
             }
-            if let Some(entity) = &finding.entity {
-                self.by_owner
+            if let (Some(entity), Some(missing)) = (&finding.entity, &finding.missing) {
+                self.missing
                     .entry(entity.clone())
                     .or_default()
-                    .push(position);
+                    .insert(missing.clone());
             }
         }
         self.seen = findings.len();
-        self.by_owner.get(owner).is_some_and(|positions| {
-            positions
-                .iter()
-                .any(|&position| message_names(&findings[position].message, target))
-        })
+        self.missing
+            .get(owner)
+            .is_some_and(|missing| missing.contains(target))
     }
 }
 
@@ -176,6 +155,27 @@ pub(super) fn record_error(
     message: Ruled<'_>,
 ) {
     record_finding(findings, check, Severity::Error, Some(entity), message);
+}
+
+/// Records that `entity` names `target`, which the document does not hold where
+/// `entity` needs it.
+pub(super) fn record_missing(
+    findings: &mut Vec<Finding>,
+    check: Check,
+    entity: &str,
+    target: &str,
+    message: Ruled<'_>,
+) {
+    findings.push(Finding {
+        entity: Some(entity.to_owned()),
+        missing: Some(target.to_owned()),
+        ..Finding::new(
+            check,
+            message.rule.clone(),
+            Severity::Error,
+            std::fmt::format(message.message),
+        )
+    });
 }
 
 pub(super) fn record_warning(

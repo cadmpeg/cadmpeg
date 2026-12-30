@@ -391,11 +391,25 @@ pub(crate) fn check_plan_outputs(
     let mut seen = std::collections::HashMap::new();
     let mut report_path = None;
     for path in paths {
-        if path != &destination.path {
+        // The write makes the folder of a companion, which then has no file.
+        let folder = parent_dir(path);
+        let held = path == &destination.path || folder.exists();
+        if held && !folder.is_dir() {
+            bail!(
+                "{} is no folder and cannot hold {}",
+                folder.display(),
+                path.display()
+            );
+        }
+        if held && path != &destination.path {
             check_output_path(input, path, destination.overwrite)?;
         }
         if paths.len() > 1 || report.is_some() {
-            let absolute = absolute_output_path(path)?;
+            let absolute = if held {
+                absolute_output_path(path)?
+            } else {
+                path.clone()
+            };
             if let Some(earlier) = seen.insert(absolute.clone(), path) {
                 bail!(
                     "CAD output and CAD output resolve to the same path {}; choose distinct output paths",
@@ -405,6 +419,13 @@ pub(crate) fn check_plan_outputs(
             if let Some(report) = report {
                 if report_path.is_none() {
                     report_path = Some(absolute_output_path(&report.path)?);
+                }
+                if !held && report_path == Some(absolute_output_path(folder)?) {
+                    bail!(
+                        "the command report and the folder of {} resolve to the same path {}; choose distinct output paths",
+                        path.display(),
+                        folder.display()
+                    );
                 }
                 if report_path.as_ref() == Some(&absolute) {
                     bail!(
@@ -488,6 +509,8 @@ pub(crate) struct WrittenFile {
     pub(crate) path: PathBuf,
     pub(crate) entities: usize,
     pub(crate) sha256: Sha256Digest,
+    /// Whether another written file names this one, such as a mesh.
+    pub(crate) companion: bool,
 }
 
 const SPOOL_CHUNK_BYTES: usize = 4 << 20;
@@ -788,6 +811,7 @@ pub(crate) fn write_plan_atomic(
                 path: output.to_owned(),
                 entities: entities.first().copied().unwrap_or_default(),
                 sha256: payload.sha256().clone(),
+                companion: false,
             };
             payload
                 .save(output)
@@ -797,14 +821,25 @@ pub(crate) fn write_plan_atomic(
         Err(plan) => *plan,
     };
     if output_paths(output, plan.outputs()) != [output] {
+        let counted = plan.outputs().iter().zip(entities);
+        let counted = counted.filter(|(planned, _)| !planned.companion);
+        let counted: Vec<usize> = counted.map(|(_, entities)| entities).collect();
+        let mut counted = counted.into_iter();
         let mut written = Vec::new();
         let result = plan.write_each(|planned, bytes| {
             let path = output_path(output, planned);
+            std::fs::create_dir_all(parent_dir(&path))?;
             write_bytes_atomic(&path, bytes).map_err(io::Error::other)?;
+            let entities = if planned.companion {
+                None
+            } else {
+                counted.next()
+            };
             written.push(WrittenFile {
                 path,
-                entities: entities.get(written.len()).copied().unwrap_or_default(),
+                entities: entities.unwrap_or_default(),
                 sha256: Sha256Digest::from_bytes(Sha256::digest(bytes).into()),
+                companion: planned.companion,
             });
             Ok(())
         });
@@ -819,6 +854,7 @@ pub(crate) fn write_plan_atomic(
                 paths.join(", ")
             )
         })?;
+        written.sort_by_key(|file| file.companion);
         return Ok((report, written));
     }
     let (report, sha256) = write_pipelined(output, "temporary output", 1 << 20, true, |writer| {
@@ -829,6 +865,7 @@ pub(crate) fn write_plan_atomic(
         path: output.to_owned(),
         entities: entities.first().copied().unwrap_or_default(),
         sha256,
+        companion: false,
     };
     Ok((report, vec![written]))
 }
@@ -1025,6 +1062,36 @@ mod tests {
             check_plan_outputs(&input, &destination(dir.path(), false), None, &paths).unwrap_err();
         assert!(error.to_string().contains("pass --force"), "{error}");
         check_plan_outputs(&input, &destination(dir.path(), true), None, &paths).unwrap();
+    }
+
+    #[test]
+    fn a_companion_can_be_in_a_folder_that_is_not_there_yet() {
+        let dir = tempfile::tempdir().unwrap();
+        let (input, paths) = plan_paths(dir.path(), &["meshes/a.stl", "meshes/b.stl"]);
+        let check = |overwrite, paths: &[_]| {
+            check_plan_outputs(&input, &destination(dir.path(), overwrite), None, paths)
+        };
+        check(false, &paths).unwrap();
+        assert!(!dir.path().join("meshes").exists());
+        let mut report = destination(dir.path(), false);
+        report.path = dir.path().join("meshes");
+        let output = destination(dir.path(), false);
+        let error = check_plan_outputs(&input, &output, Some(&report), &paths).unwrap_err();
+        assert!(error.to_string().contains("the same path"), "{error}");
+        let twice = [paths[1].clone(), paths[1].clone()];
+        assert!(check(false, &twice).is_err());
+        std::fs::create_dir(dir.path().join("meshes")).unwrap();
+        std::fs::write(&paths[2], b"kept").unwrap();
+        let error = check(false, &paths).unwrap_err();
+        assert!(error.to_string().contains("pass --force"), "{error}");
+        check(true, &paths).unwrap();
+        std::fs::remove_file(&paths[2]).unwrap();
+        std::fs::remove_dir(dir.path().join("meshes")).unwrap();
+        std::fs::write(dir.path().join("meshes"), b"a file").unwrap();
+        for overwrite in [false, true] {
+            let error = check(overwrite, &paths).unwrap_err();
+            assert!(error.to_string().contains("is no folder"), "{error}");
+        }
     }
 
     #[test]

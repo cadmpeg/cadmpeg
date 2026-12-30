@@ -1245,7 +1245,7 @@ fn bind_one_extrude_profile_selection_indexed(
                         losses.push(
                                 crate::loss::F3dLossCode::FeatureProfileMemberReferenceLost.note(format!(
                                     "Feature {feature_id} profile member record {record_index}: its status record references a lost profile-reference record, and the member contributes a region only when the complete group resolves."
-)),
+)).about(&feature_id).with_fields([record_index.to_string()]),
                             );
                     }
                     let full_resolution = curve_resolution.paths;
@@ -3062,7 +3062,7 @@ fn historical_face_profile_selection(
             *curved_face_note = Some(crate::loss::F3dLossCode::FeatureExtrudeProfileFaceCurved.note(format!(
                 "Extrude profile group {}: its selection reads face {face} of the preceding state, which is on a curved carrier; the profile stays native.",
                 group.id,
-            )));
+            )).about(&group.id));
             return None;
         }
         if !selected_faces.contains(&face) {
@@ -7809,11 +7809,10 @@ pub(crate) fn bind_loft_and_revolve_sketch_selections(
             match section {
                 Ok(resolved) => resolved,
                 Err(reason) => {
-                    losses.push(unresolved_spatial_section(
-                        &section_owner(scopes, stream, group),
-                        &id,
-                        &reason,
-                    ));
+                    losses.push(
+                        section_owner(scopes, stream, group)
+                            .unresolved(&format!("spatial Sketch {id}"), &reason),
+                    );
                     ProfileRef::spatial_sketch_selection(id, vec![group.id.clone()]).unwrap_or_else(
                         |_| ProfileRef::Planar(PlanarProfileRef::Native(group.id.clone())),
                     )
@@ -7887,8 +7886,7 @@ pub(crate) fn bind_loft_and_revolve_sketch_selections(
                         resolved_profiles.insert(group.id.clone(), (selected, profile));
                     }
                     None => {
-                        losses.push(unresolved_section(
-                            &section_owner(scopes, stream, group),
+                        losses.push(section_owner(scopes, stream, group).unresolved("its Sketch",
                             &format!(
                                 "its curve selections bound no unique region of the curve arrangement of Sketch {sketch_id}"
                             ),
@@ -7924,8 +7922,8 @@ pub(crate) fn bind_loft_and_revolve_sketch_selections(
                     });
                 }
                 let Some(selected) = selected else {
-                    losses.push(unresolved_section(
-                        &section_owner(scopes, stream, group),
+                    losses.push(section_owner(scopes, stream, group).unresolved(
+                        "its Sketch",
                         &unresolved_region_reason(
                             stream,
                             profile,
@@ -7948,8 +7946,8 @@ pub(crate) fn bind_loft_and_revolve_sketch_selections(
             } else if let Some(record) = profile.text_record_index {
                 let text = picked_text(record, sketch_id.clone(), resolution.paths.sketch_entities);
                 if text.is_none() {
-                    losses.push(unresolved_section(
-                        &section_owner(scopes, stream, group),
+                    losses.push(section_owner(scopes, stream, group).unresolved(
+                        "its Sketch",
                         &format!("Sketch {sketch_id} does not hold its text {record}"),
                     ));
                 }
@@ -8372,32 +8370,36 @@ fn section_owner(
     scopes: &[DesignParameterScope],
     stream: &str,
     group: &DesignConstructionOperandGroup,
-) -> String {
+) -> SectionOwner {
     let feature = scope_of_record(scopes, stream, group.scope_record_index)
         .map(crate::record_ids::neutral_feature_id);
-    match feature {
+    let text = match &feature {
         Some(feature) => format!(
             "Feature {feature} keeps the profile of its section group {}",
             group.record_index
         ),
         None => format!("Loft section group {} keeps its profile", group.id),
+    };
+    SectionOwner { feature, text }
+}
+
+/// The owner of a loft section whose profile stays native.
+struct SectionOwner {
+    feature: Option<cadmpeg_ir::design::ids::FeatureId>,
+    text: String,
+}
+
+impl SectionOwner {
+    fn unresolved(&self, place: &str, reason: &str) -> cadmpeg_ir::report::loss::LossNote {
+        let note = crate::loss::F3dLossCode::FeatureProfileRegionUnresolved.note(format!(
+            "{} as a native pick within {place}: {reason}.",
+            self.text
+        ));
+        match &self.feature {
+            Some(feature) => note.about(feature),
+            None => note,
+        }
     }
-}
-
-fn unresolved_spatial_section(
-    owner: &str,
-    sketch: &cadmpeg_ir::design::ids::SpatialSketchId,
-    reason: &str,
-) -> cadmpeg_ir::report::loss::LossNote {
-    crate::loss::F3dLossCode::FeatureProfileRegionUnresolved.note(format!(
-        "{owner} as a native pick within spatial Sketch {sketch}: {reason}."
-    ))
-}
-
-fn unresolved_section(owner: &str, reason: &str) -> cadmpeg_ir::report::loss::LossNote {
-    crate::loss::F3dLossCode::FeatureProfileRegionUnresolved.note(format!(
-        "{owner} as a native pick within its Sketch: {reason}."
-    ))
 }
 
 fn planar_selection_regions(

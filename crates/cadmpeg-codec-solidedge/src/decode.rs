@@ -380,6 +380,11 @@ pub(crate) fn decode(
         )?;
         untyped_material.charge(&design_bodies, &ir, &mut body.losses);
         GivenUpPart::commit_all(given_up, ctx, &mut ir, &mut fidelity, &mut body.losses)?;
+        let root_psm = psm_parsed
+            .as_ref()
+            .ok()
+            .map(|(parsed, types, _)| (parsed, *types));
+        crate::dynamic_attrs::project(ctx, &member, root_psm, &design_bodies, &mut ir)?;
         if places_occurrences {
             body.losses.push(
                 SolidEdgeLossCode::AttributesPending

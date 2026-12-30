@@ -211,7 +211,8 @@ pub(crate) fn carrier() -> ActiveCarrierRecord {
 
 #[test]
 fn shared_body_join_requires_one_wrapper_link_key_and_document_body() {
-    use crate::feature::{PmDcKernelEntityLinkPayload, KERNEL_ENTITY_LINK_TYPE};
+    use crate::feature::PmDcKernelEntityLinkPayload;
+    use crate::pmdc::class_offsets::KERNEL_ENTITY_LINK_TYPE;
     use crate::record_identity::{Located, RecordTypeId};
     let mut wrapper = wrapper();
     wrapper.identity.segment_token = cadmpeg_ir::identity_key!("dc");
@@ -913,7 +914,8 @@ fn stored_bodies() -> (Topology, Vec<BodyNativeKey>) {
 }
 
 fn stored_body_link(entity_id: u32, state: u8) -> PmDcKernelEntityLink {
-    use crate::feature::{PmDcKernelEntityLinkPayload, KERNEL_ENTITY_LINK_TYPE};
+    use crate::feature::PmDcKernelEntityLinkPayload;
+    use crate::pmdc::class_offsets::KERNEL_ENTITY_LINK_TYPE;
     use crate::record_identity::{Located, RecordTypeId};
     Located::new(
         PmDcKernelEntityLinkPayload {

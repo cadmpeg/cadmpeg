@@ -456,9 +456,8 @@ fn surface_extrusion_over_wire(
     edges: &[[(f64, f64); 2]],
 ) -> ProfileRead {
     use crate::feature::profile::{EdgeName, ProfileBody, ProfileEdge, ProfileIndex, ProfileWire};
-    use crate::feature::{
-        PmDcKernelEntityLink, PmDcKernelEntityLinkPayload, KERNEL_ENTITY_LINK_TYPE,
-    };
+    use crate::feature::{PmDcKernelEntityLink, PmDcKernelEntityLinkPayload};
+    use crate::pmdc::class_offsets::KERNEL_ENTITY_LINK_TYPE;
     use crate::record_identity::{Located, RecordTypeId};
     use crate::sketch::read::{ReadCurve, ReadEntity};
     use cadmpeg_ir::design::ids::SketchEntityId;

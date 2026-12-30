@@ -108,7 +108,7 @@ pub(crate) struct Walk {
     pub(crate) end_specs: Vec<reader::WalkedEndSpec>,
     pub(crate) contexts: Vec<reader::WalkedContext>,
     pub(crate) threads: Vec<reader::WalkedThread>,
-    pub(crate) flat_faces: Vec<(String, Vec<u32>)>,
+    pub(crate) flat_faces: Vec<(String, Option<Vec<u32>>)>,
     pub(crate) lines: Vec<reader::WalkedLine>,
     pub(crate) member_parts: Vec<(usize, reader::MemberPart)>,
     pub(crate) thread_values: Vec<reader::ThreadValues>,

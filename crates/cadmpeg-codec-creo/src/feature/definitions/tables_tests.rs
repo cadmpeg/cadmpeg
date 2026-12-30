@@ -3,7 +3,6 @@
 use crate::feature::definitions::decode_variable_scalar;
 
 use crate::feature::definitions::positional_variable_table;
-use crate::feature::definitions::trim_vertex_corner;
 
 use crate::feature::definitions::FeatureVariableRow;
 use crate::feature::definitions::FeatureVariableTable;

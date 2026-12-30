@@ -76,6 +76,8 @@ A mate relates a plane, a line, or a point of two components, such as two faces 
 - A joint that the source keeps out of an articulation closes a loop.
 - A joint whose first frame carries a motion of its own, or a limit or a drive off its free axis, holds its second component only. Where its first component is the one that it must hold, the joint closes no loop but stays outside the articulation. PhysX enforces it there. The MuJoCo solver of Newton does not, and that component falls.
 
+`link_trees` gives the trees of a link model (below), in the same order. Its links hold each other by either side of a joint, so that such a joint, or one that the source keeps out of an articulation, holds a component that no other joint holds. A joint whose motion a link model does not state is in no tree.
+
 ## Couplings
 
 `cadmpeg_ir::queries::followers` states the couplings of a document as coordinates that follow others: `follower = rate · leader + offset`, in radians and millimetres.
@@ -86,6 +88,22 @@ A mate relates a plane, a line, or a point of two components, such as two faces 
 - These couplings give no follower: a cam, a coupling without a ratio, one that closes a loop of couplings, one that names no joints where its components are one part or where joints hold them to no common part or to more than one, and a screw between the two components of one cylindrical joint.
 
 [USD §16.4](formats/usd.md) states what PhysX and Newton read.
+
+## Link models
+
+`cadmpeg_mechanism::robot` states a document as the links and joints that robot formats have. The writers of [MJCF](formats/mjcf.md) and [URDF](formats/urdf.md) use it. It adds the records above by itself, so these formats need `--simulation` only to state a `--density`.
+
+- A link is a part. It is in the coordinates of the part, without their scale. A mirrored part has its x axis turned back, and its geometry is mirrored. A sheared part takes the axes of the document.
+- The joint of a tree holds each link to the one before it. A part that no joint holds is free. One that is grounded, kinematic, or not enabled is fixed to the world, and the joints on it start there.
+- A joint has one freedom for each axis that its motion leaves, translations first. Three turns without a limit and a drive are one ball, whose zero is where the document has it. Another joint has the coordinate that the document gives it. Where two sets of turns give one place, the joint has the one within its limits.
+- A joint that closes a loop is beside the tree. Each writer states it as its format can.
+- A coordinate that a coupling ties to another follows it, also where one of the joints closes a loop. No coordinate follows a ball.
+- Gravity acts against z. The world of a document with another up axis is turned to it.
+- Values are in metres, kilograms, seconds, and radians.
+- A body is one mesh, with the tolerance that the body or the document states for its display. A body whose faces have no surface takes the mesh of the source.
+- A link collides with the convex hull of each body that has a collider, and with the primitive shapes of its colliders. A flat body does not collide. A primitive shape takes the scale of its part where it stays primitive.
+- A shape is seen where neither its body nor a component that holds it is hidden. A hidden shape still collides.
+- A name keeps its letters, digits, and underscores. The component gives the name of the link, or else its definition.
 
 ## Mass
 
@@ -101,22 +119,42 @@ The mass properties of a part are the sum over its bodies. The volume, the centr
 | --- | --- |
 | `mechanism/density.assumed` | A body states no density and `--density` is absent. The body takes 1000 kg/m³. |
 | `mechanism/mass.unmeasured` | The volume of a part is not measured, or a part of its geometry is a mesh or is in a file that is not read. The part states no mass. |
-| `mechanism/mesh.without-body` | A definition has a mesh that is no body. The mesh takes no collider. |
+| `mechanism/mesh.without-body` | A definition has a mesh that is no body, and the source gives it no collider. The mesh does not collide. |
 | `mechanism/component.repeated` | A joint names a component of a subassembly with more than one placement. The joint holds no placement. |
 | `mechanism/joint.without-motion` | A joint states no motion with a frame on each side, and it is no mate that is read and holds where the document places the components. It holds neither of them. |
 | `mechanism/mate.open` | A mate states limits, or a distance or an angle whose value is not known. The parts move further than the source lets them. |
 | `mechanism/mates.without-joint` | The mates between two parts leave a motion that no joint states. No joint holds the parts to each other. |
-| `mechanism/joint.outside-tree` | A joint names the component that it must hold first, and its motion does not reverse. No tree takes it. |
+| `mechanism/joint.outside-tree` | A joint names the component that it must hold first, and its motion does not reverse. No articulation takes it, but a link model does. |
 | `mechanism/mass.of-several-parts` | The stated mass of a component covers parts that move apart. |
 | `mechanism/placement.not-rigid` | The placement of a component mirrors or shears it, so no joint is added to it. |
 
+A link model adds these:
+
+| Code | Meaning |
+| --- | --- |
+| `mechanism/joint.not-in-model` | A joint has a motion or a component that a link model does not state. The joint holds nothing. |
+| `mechanism/joint.limit-omitted` | A limit other than zero is on an axis that the joint does not leave, or a limit is a parameter. The joint moves further. |
+| `mechanism/joint.drive-omitted` | A drive states an acceleration, or is on an axis that the joint does not leave. |
+| `mechanism/body.velocity-omitted` | A body states a speed. It starts at rest. |
+| `mechanism/face.unmeshed` | A face has no mesh. |
+| `mechanism/mass.assumed` | A link has no mass. It takes 1 g. |
+| `mechanism/inertia.raised` | The sum of two moments of inertia of a link is less than the third, which no body has. The two are raised. |
+| `mechanism/collider.hull` | A body states another collider than its convex hull. It collides as the hull. |
+| `mechanism/collider.flat` | A body with a collider encloses no volume. It does not collide. |
+| `mechanism/collider.stretched` | The placement of a part stretches a primitive collider to a shape that is none. It does not collide. |
+| `mechanism/coupling.not-in-model` | A coupling relates no two free coordinates of the model, or states no ratio. Its joints move apart. |
+| `mechanism/material.response-omitted` | A material states a restitution, or two frictions that differ. A link model has one friction, the dynamic one where it is stated. |
+| `mechanism/face.color-omitted` | A body has faces with a color of their own. They take that of the body. |
+| `mechanism/body.without-surface` | A body has no surface. It is not shown. |
+| `mechanism/feature.not-in-model` | The document has a design history. A link model has the joints of it alone. |
+
 The losses are on standard error and in `simulation` of the command report. `--reject-lossy` for the export refuses the write where one of them is at or above its floor.
 
-A target that holds no rigid bodies refuses `--simulation`. USD and CADIR hold them.
+A target that holds no rigid bodies refuses `--simulation`. USD, MJCF, URDF, and CADIR hold them.
 
 ## Check in a simulator
 
-[`scripts/check-usd-simulation.py`](../scripts/check-usd-simulation.py) converts assemblies of the corpus with `--simulation`, runs them in PhysX or in Newton with the MuJoCo solver, and verifies the motion that their joints leave. It also turns the leader of each kind of coupling and verifies the joint that follows.
+[`scripts/check-simulation.py`](../scripts/check-simulation.py) converts assemblies of the corpus with `--simulation`, runs them in PhysX, in Newton with the MuJoCo solver, or as MJCF and URDF in MuJoCo, and verifies the motion that their joints leave. It also turns the leader of each kind of coupling and verifies the joint that follows.
 
 The script shows the setup that a simulation needs:
 

@@ -1092,6 +1092,30 @@ synthetic",
         ));
     }
 
+    #[cfg(feature = "mjcf")]
+    #[test]
+    fn a_mujoco_model_resolves_to_the_mjcf_codec() {
+        let catalog = InputCatalog::with_builtins();
+        registered_descriptor(&catalog, "mjcf", &["mjcf", "xml"]);
+        assert_eq!(
+            crate::Format::from_name("mjcf").expect("registry loads"),
+            Some(crate::Format::Mjcf)
+        );
+        assert_detected_as(&catalog, b"<mujoco model=\"arm\"/>", "mjcf");
+    }
+
+    #[cfg(feature = "urdf")]
+    #[test]
+    fn a_robot_model_resolves_to_the_urdf_codec() {
+        let catalog = InputCatalog::with_builtins();
+        registered_descriptor(&catalog, "urdf", &["urdf"]);
+        assert_eq!(
+            crate::Format::from_name("urdf").expect("registry loads"),
+            Some(crate::Format::Urdf)
+        );
+        assert_detected_as(&catalog, b"<robot name=\"arm\"/>", "urdf");
+    }
+
     #[cfg(feature = "xt")]
     #[test]
     fn parasolid_xmt_bin_and_xmt_txt_resolve_to_the_xt_codec() {

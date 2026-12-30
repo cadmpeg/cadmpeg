@@ -922,3 +922,49 @@ fn repeated_ids_parallel_matches_serial() {
         assert_eq!(keys(parallel_rep), keys(serial_rep), "{differing:?}");
     }
 }
+
+#[test]
+fn occurrence_references_include_arrangement_feature_override_definitions() {
+    use crate::design::configuration::{Arrangement, FeatureStateOverride, Overrides};
+    use crate::design::feature::{FeatureDefinition, FeatureOperation};
+    use crate::design::ids::{ArrangementId, FeatureId};
+    use crate::design::options::NativeOption;
+    use crate::design::selection::{Anchor, OccurrencePath, PathStep, Picked, Selection, StepRef};
+    use crate::ids::{OccurrenceId, ProductDefinitionId};
+    use cadmpeg_core::decode::{DecodeArena, DecodeContext, DecodeDepth, DecodePolicy};
+
+    let occurrence = OccurrenceId::mint("test:model:occurrence#1").unwrap();
+    let path = OccurrencePath(vec![PathStep::new(StepRef::Occurrence(occurrence.clone()))]);
+    let mut operation = FeatureOperation::native(crate::codec_name!("test:override"));
+    if let FeatureOperation::Native { native_options, .. } = &mut operation {
+        native_options.insert(
+            crate::codec_name!("test:target"),
+            NativeOption::Selection(Selection::one(Anchor::Input, Picked::component(path))),
+        );
+    }
+    let mut overrides = Overrides::default();
+    overrides.features.insert(
+        FeatureId::mint("test:model:feature#1").unwrap(),
+        FeatureStateOverride {
+            definition: Some(FeatureDefinition::new(operation)),
+            ..FeatureStateOverride::new()
+        },
+    );
+    let mut ir = CadIr::empty();
+    ir.design.arrangements.push(Arrangement::new(
+        ArrangementId::mint("test:model:arrangement#1").unwrap(),
+        ProductDefinitionId::mint("test:model:definition#1").unwrap(),
+        overrides,
+    ));
+    let arena = DecodeArena::new();
+    let policy = DecodePolicy::default();
+    let ctx = DecodeContext::new(&arena, &policy, DecodeDepth::Design);
+    let mut seen = Vec::new();
+    ir.design
+        .visit_occurrence_references(&ctx, &mut |id| {
+            seen.push(id.to_owned());
+            Ok(())
+        })
+        .unwrap();
+    assert_eq!(seen, vec![occurrence.as_str().to_owned()]);
+}

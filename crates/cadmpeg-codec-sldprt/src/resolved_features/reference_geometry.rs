@@ -538,7 +538,12 @@ fn plane_data_head_at(payload: &[u8], at: usize) -> Option<(Point3, Vector3)> {
     let bytes = payload.get(at..at.checked_add(data_head::LEN)?)?;
     let point = stored::point(bytes, data_head::POINT)?;
     let normal = stored::vector(bytes, data_head::NORMAL)?;
-    ((normal.norm() - 1.0).abs() <= REFERENCE_PLANE_FRAME_TOLERANCE && bytes[data_head::FLAG] <= 1)
+    (crate::axis_tail::unit_direction_within(
+        [normal.x, normal.y, normal.z],
+        2.0 * REFERENCE_PLANE_FRAME_TOLERANCE,
+    )
+    .is_some()
+        && bytes[data_head::FLAG] <= 1)
         .then_some((point, normal))
 }
 
@@ -944,6 +949,9 @@ fn coordinate_system_origin(record: &[u8]) -> Option<(Point3, u32, usize)> {
     Some((candidate.point, candidate.generation, candidate.end))
 }
 
+/// Two consecutive i32 `-12345` handle-block sentinels.
+const TWO_HANDLE_SENTINELS: &[u8] = &[0xc7, 0xcf, 0xff, 0xff, 0xc7, 0xcf, 0xff, 0xff];
+
 fn coordinate_system_endpoint_origins(
     record: &[u8],
 ) -> impl Iterator<Item = CoordinateSystemOrigin> + '_ {
@@ -951,7 +959,6 @@ fn coordinate_system_endpoint_origins(
         0x2f, 0x80, 0x02, 0, 0, 0, 0x40, 0, 0, 0x75, 0, 0, 0, 0x75, 0, 0, 0,
     ];
     const NULL_SLOT: &[u8] = &[0xff, 0xff, 0xff, 0xff, 0, 0, 0, 0];
-    const HANDLES: &[u8] = &[0xc7, 0xcf, 0xff, 0xff, 0xc7, 0xcf, 0xff, 0xff];
     component_vector_markers(record, 0..record.len()).filter_map(move |marker| {
         let prefix = marker.checked_sub(ep_path_pre::COMPONENT_MARKER)?;
         if slice_at(record, prefix, 0, ep_path_pre::ZERO_HEADER)? != PREFIX
@@ -1013,7 +1020,7 @@ fn coordinate_system_endpoint_origins(
         }
         identity(record, trailer.checked_add(ep_path_suf::OBJECT_ID)?)?;
         let handles = trailer.checked_add(ep_path_suf::HANDLES)?;
-        if slice_at(record, handles, 0, 8)? != HANDLES
+        if slice_at(record, handles, 0, 8)? != TWO_HANDLE_SENTINELS
             || slice_at(
                 record,
                 trailer,
@@ -1042,7 +1049,6 @@ fn coordinate_system_endpoint_origins(
 
 fn coordinate_system_origins(record: &[u8]) -> impl Iterator<Item = CoordinateSystemOrigin> + '_ {
     const PREFIX_SUFFIX: &[u8] = &[0x80, 0x02, 0, 0, 0, 0, 0, 0, 0];
-    const HANDLES: &[u8] = &[0xc7, 0xcf, 0xff, 0xff, 0xc7, 0xcf, 0xff, 0xff];
     record
         .windows(const { PREFIX_SUFFIX.len() + 1 })
         .enumerate()
@@ -1090,7 +1096,7 @@ fn coordinate_system_origins(record: &[u8]) -> impl Iterator<Item = CoordinateSy
                         prefix,
                         cs_pt::HANDLES,
                         cs_pt::ZERO_BEFORE_GENERATION,
-                    ) == Some(HANDLES)
+                    ) == Some(TWO_HANDLE_SENTINELS)
                     && slice_at(
                         record,
                         prefix,
@@ -1130,7 +1136,7 @@ fn coordinate_system_origins(record: &[u8]) -> impl Iterator<Item = CoordinateSy
                         prefix,
                         cs_ext::HANDLES,
                         cs_ext::ZERO_BEFORE_GENERATION,
-                    ) == Some(HANDLES)
+                    ) == Some(TWO_HANDLE_SENTINELS)
                     && slice_at(
                         record,
                         prefix,
@@ -1221,7 +1227,6 @@ fn coordinate_system_component_path_origin(
     record: &[u8],
     prefix: usize,
 ) -> Option<(Point3, u32, usize)> {
-    const HANDLES: &[u8] = &[0xc7, 0xcf, 0xff, 0xff, 0xc7, 0xcf, 0xff, 0xff];
     const NULL_SLOT: &[u8] = &[0xff, 0xff, 0xff, 0xff, 0, 0, 0, 0];
     let marker = prefix.checked_add(cs_path_pre::COMPONENT_MARKER)?;
     if slice_at(
@@ -1263,7 +1268,7 @@ fn coordinate_system_component_path_origin(
     }
     identity(record, trailer.checked_add(cs_path_suf::OBJECT_ID)?)?;
     let handles = trailer.checked_add(cs_path_suf::HANDLES)?;
-    if slice_at(record, handles, 0, 8)? != HANDLES
+    if slice_at(record, handles, 0, 8)? != TWO_HANDLE_SENTINELS
         || slice_at(
             record,
             trailer,
@@ -1292,11 +1297,10 @@ fn coordinate_system_line_axes(
     generation: u32,
     origin_end: usize,
 ) -> impl Iterator<Item = (usize, Point3, Vector3)> + '_ {
-    const PREFIX: &[u8] = &[0xc7, 0xcf, 0xff, 0xff, 0xc7, 0xcf, 0xff, 0xff];
     record
-        .windows(PREFIX.len())
+        .windows(TWO_HANDLE_SENTINELS.len())
         .enumerate()
-        .filter(move |(prefix, bytes)| *prefix >= origin_end && *bytes == PREFIX)
+        .filter(move |(prefix, bytes)| *prefix >= origin_end && *bytes == TWO_HANDLE_SENTINELS)
         .filter_map(move |(prefix, _)| {
             if slice_at(
                 record,
@@ -1335,8 +1339,11 @@ fn coordinate_system_line_axes(
                 && (direction.z - repeated.z).abs()
                     <= EPS_REFERENCE_GEOMETRY_COORDINATE_SYSTEM_LINE_AXES_E12;
             (scalar > 0.0
-                && (direction.norm() - 1.0).abs()
-                    <= EPS_REFERENCE_GEOMETRY_COORDINATE_SYSTEM_LINE_AXES_E9
+                && crate::axis_tail::unit_direction_within(
+                    [direction.x, direction.y, direction.z],
+                    2.0 * EPS_REFERENCE_GEOMETRY_COORDINATE_SYSTEM_LINE_AXES_E9,
+                )
+                .is_some()
                 && repeated_matches)
                 .then_some((prefix, point, direction))
         })
@@ -2054,12 +2061,14 @@ fn explicit_reference_axis_frame(payload: &[u8]) -> Option<(Point3, Vector3)> {
         let stored_direction = stored::vector(bytes, 64)?;
         let delta = Vector3::new(second.x - first.x, second.y - first.y, second.z - first.z);
         let delta_length = (delta.x * delta.x + delta.y * delta.y + delta.z * delta.z).sqrt();
+        let direction_values = [stored_direction.x, stored_direction.y, stored_direction.z];
         let direction_length = (stored_direction.x * stored_direction.x
             + stored_direction.y * stored_direction.y
             + stored_direction.z * stored_direction.z)
             .sqrt();
         if delta_length <= EPS_REFERENCE_GEOMETRY_EXPLICIT_REFERENCE_AXIS_FRAME_E12
-            || (direction_length - 1.0).abs() > UNIT_TOLERANCE
+            || crate::axis_tail::unit_direction_within(direction_values, 2.0 * UNIT_TOLERANCE)
+                .is_none()
             || [first.x, first.y, first.z, second.x, second.y, second.z]
                 .into_iter()
                 .any(|value| value.abs() > 1.0e6)
@@ -2203,10 +2212,9 @@ fn plane_intersection_axis_sources(
     known_sources: &HashSet<u32>,
 ) -> Option<[u32; 2]> {
     const RECORD_LEN: usize = 46;
-    const TERMINATOR: &[u8] = &[0xc7, 0xcf, 0xff, 0xff, 0xc7, 0xcf, 0xff, 0xff];
     let mut sources = [0; 2];
     let mut source_count = 0_usize;
-    let finder = memchr::memmem::Finder::new(TERMINATOR);
+    let finder = memchr::memmem::Finder::new(TWO_HANDLE_SENTINELS);
     let mut cursor = 38_usize;
     while cursor < payload.len() {
         let Some(rel) = finder.find(&payload[cursor..]) else {
@@ -2279,8 +2287,7 @@ fn compact_offset_plane_source(payload: &[u8]) -> Option<u32> {
 
 fn structured_offset_plane_sources(payload: &[u8]) -> impl Iterator<Item = u32> + '_ {
     const RECORD_LEN: usize = 140;
-    const TERMINATOR: &[u8] = &[0xc7, 0xcf, 0xff, 0xff, 0xc7, 0xcf, 0xff, 0xff];
-    let finder = memchr::memmem::Finder::new(TERMINATOR);
+    let finder = memchr::memmem::Finder::new(TWO_HANDLE_SENTINELS);
     let mut cursor = 132_usize;
     let mut out = Vec::new();
     while cursor < payload.len() {
@@ -2356,8 +2363,7 @@ fn offset_plane_reference_source(
     self_source: Option<u32>,
 ) -> Option<u32> {
     const RECORD_LEN: usize = 46;
-    const TERMINATOR: &[u8] = &[0xc7, 0xcf, 0xff, 0xff, 0xc7, 0xcf, 0xff, 0xff];
-    let finder = memchr::memmem::Finder::new(TERMINATOR);
+    let finder = memchr::memmem::Finder::new(TWO_HANDLE_SENTINELS);
     let mut typed_sources = Vec::new();
     let mut cursor = 38_usize;
     while cursor < payload.len() {
@@ -2425,9 +2431,8 @@ fn offset_plane_reference_source(
 }
 
 fn legacy_offset_plane_face_alias(payload: &[u8]) -> Option<(usize, u32, u32)> {
-    const TERMINATOR: &[u8] = b"\xc7\xcf\xff\xff\xc7\xcf\xff\xff";
     let mut unique = None;
-    let finder = memchr::memmem::Finder::new(TERMINATOR);
+    let finder = memchr::memmem::Finder::new(TWO_HANDLE_SENTINELS);
     let mut cursor = 107_usize;
     while cursor < payload.len() {
         let Some(rel) = finder.find(&payload[cursor..]) else {
@@ -2793,7 +2798,13 @@ fn fixed_reference_plane_frame(bytes: &[u8]) -> Option<(Point3, Vector3, Vector3
 
 fn repeated_normal_reference_plane_frame(bytes: &[u8]) -> Option<(Point3, Vector3, Vector3)> {
     let (origin, [normal, first_axis, second_axis]) = fixed_reference_plane_vectors(bytes)?;
-    let unit = |vector: Vector3| (vector.norm() - 1.0).abs() <= REFERENCE_PLANE_FRAME_TOLERANCE;
+    let unit = |vector: Vector3| {
+        crate::axis_tail::unit_direction_within(
+            [vector.x, vector.y, vector.z],
+            2.0 * REFERENCE_PLANE_FRAME_TOLERANCE,
+        )
+        .is_some()
+    };
     let plane_axis = |vector: Vector3| {
         unit(vector) && normal.dot(vector).abs() <= REFERENCE_PLANE_FRAME_TOLERANCE
     };
@@ -2953,10 +2964,10 @@ fn constraint_midplane_frame(
             }
             let distance = finite_f64(payload, body.checked_add(16)?)?;
             let normal = stored::vector(payload, body.checked_add(24)?)?;
-            let squared_norm = normal.x * normal.x + normal.y * normal.y + normal.z * normal.z;
-            if (squared_norm - 1.0).abs() > EPS_REFERENCE_GEOMETRY_CONSTRAINT_MIDPLANE_FRAME_E9 {
-                return None;
-            }
+            crate::axis_tail::unit_direction_within(
+                [normal.x, normal.y, normal.z],
+                EPS_REFERENCE_GEOMETRY_CONSTRAINT_MIDPLANE_FRAME_E9,
+            )?;
             let u_axis = *UnitVector3::new(normal)?.derived_reference().as_raw();
             Some((
                 Point3::new(
@@ -3032,8 +3043,11 @@ fn matrix_reference_plane_frame_candidates(
             let v_axis = Vector3::new(rows[0].y, rows[1].y, rows[2].y);
             let matrix_normal = Vector3::new(rows[0].z, rows[1].z, rows[2].z);
             let frame = Transform::from_columns([u_axis, v_axis, matrix_normal])?;
-            if (normal.norm() - 1.0).abs()
-                > EPS_REFERENCE_GEOMETRY_MATRIX_REFERENCE_PLANE_FRAME_CANDIDATES_E9
+            if crate::axis_tail::unit_direction_within(
+                [normal.x, normal.y, normal.z],
+                2.0 * EPS_REFERENCE_GEOMETRY_MATRIX_REFERENCE_PLANE_FRAME_CANDIDATES_E9,
+            )
+            .is_none()
                 || normal.dot(matrix_normal)
                     < 1.0 - EPS_REFERENCE_GEOMETRY_MATRIX_REFERENCE_PLANE_FRAME_CANDIDATES_E9
                 || frame.rigid_mirrored(

@@ -47,7 +47,9 @@ mod tests {
                 "f3d" | "sldprt" | "fcstd" | "solidcraft" | "qif" => {
                     DecodeDemand::at(DecodeDepth::Design)
                 }
-                "usd" => DecodeDemand::at(DecodeDepth::Design).with_native(NativeDemand::None),
+                "usd" | "mjcf" | "urdf" => {
+                    DecodeDemand::at(DecodeDepth::Design).with_native(NativeDemand::None)
+                }
                 other => panic!("{other}: no pinned decode demand"),
             };
             assert_eq!(encoder.demand(), expected, "{}", encoder.id());
@@ -60,7 +62,7 @@ mod tests {
         for format in Format::all() {
             let encoder = build_encoder(format);
             let expected = match encoder.id().as_str() {
-                "step" | "iges" | "rhino" | "xt" | "usd" | "brep" | "qif" => {
+                "step" | "iges" | "rhino" | "xt" | "usd" | "brep" | "qif" | "mjcf" | "urdf" => {
                     EditSupport::EvaluatedOnly
                 }
                 "f3d" | "sldprt" | "fcstd" => EditSupport::UnverifiedHistory,

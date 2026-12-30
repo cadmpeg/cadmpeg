@@ -13,7 +13,6 @@ use std::f64::consts::FRAC_PI_3;
 use cadmpeg_ir::design::construction::{FrameAxis, FrameValue};
 use cadmpeg_ir::design::dimension::Dimension;
 use cadmpeg_ir::design::ops::shared::{AxisLimits, Bounds, JointMotion};
-use cadmpeg_ir::math::portable::Portable;
 use cadmpeg_ir::math::{Point3, Vector3};
 use cadmpeg_ir::scalar::{Angle, FinitePoint3, UnitVector3};
 use cadmpeg_ir::transform::Transform;
@@ -462,18 +461,7 @@ fn moved(way: Vector3) -> Option<Transform> {
 
 /// The turn by `angle` about the line through `origin` along `axis`.
 fn turned(origin: Point3, axis: UnitVector3, angle: f64) -> Option<Transform> {
-    let (sin, cos) = angle.portable_sin_cos();
-    let axis = *axis.as_raw();
-    let turn = |way: Vector3| {
-        way.scale(cos) + axis.cross(way).scale(sin) + axis.scale(axis.dot(way) * (1.0 - cos))
-    };
-    let [x, y, z] =
-        [[1.0, 0.0, 0.0], [0.0, 1.0, 0.0], [0.0, 0.0, 1.0]].map(|unit| turn(Vector3::from(unit)));
-    let from = origin.vector_from(Point3::new(0.0, 0.0, 0.0));
-    let shift = from - turn(from);
-    Transform::affine([
-        [x.x, y.x, z.x, shift.x],
-        [x.y, y.y, z.y, shift.y],
-        [x.z, y.z, z.z, shift.z],
-    ])
+    cadmpeg_ir::transform::Turn::new(axis, angle)
+        .transform(origin)
+        .map(Transform::from)
 }

@@ -669,3 +669,93 @@ fn rect_pattern_generative_tool_copy_rejects_mismatched_count_and_non_first_seed
         ""
     ));
 }
+
+/// An empty-source, empty-key selector result (`FeatureFSUR`) later in the
+/// naming report must not shadow a real feature member sharing the same face
+/// tag. When the empty selector is the only member carrying a face's tag, it
+/// remains the fallback so `design.names-unstated` is still reported.
+#[test]
+fn empty_selector_does_not_shadow_feature_face_name() {
+    const UDF: u8 = 70;
+    const SELECTOR: u8 = 71;
+    let mut records = part(side(FIRST), end(SECOND));
+    records.extend([
+        NamedEntity::new(UDF, "UdfFeature"),
+        NamedEntity::new(SELECTOR, "FeatureFSUR"),
+    ]);
+    let stream = named_part(&[PAD, UDF, DRAFT, FILLET, PATTERN], records);
+    let native = CatiaNative::decode(&stream);
+    let records = NamedRecords::new(&stream, &native);
+    let data = synthetic::segment(&synthetic::report(
+        12,
+        &[
+            result(1, PAD, &[11], &[]),
+            result(2, UDF, &[12], &[1]),
+            result(3, SELECTOR, &[13, 14], &[]),
+            // A selector member with a source is not an empty selector and keeps precedence.
+            result(4, SELECTOR, &[15], &[1]),
+        ],
+        &[
+            member(11, 1, "2", &[], &[0x21]),
+            member(12, 2, "", &[11], &[0x21]),
+            member(13, 3, "", &[], &[0x21]),
+            member(14, 3, "", &[], &[0x22]),
+            member(15, 4, "", &[11], &[0x23]),
+        ],
+    ));
+    let segments = crate::container::finjpl_segments(&crate::container::BodyExtent::whole(&data));
+    let reports = crate::naming_report::read(&data, &segments);
+    let (ir, faces) = tagged_tetrahedron();
+    let mut features = stated();
+    features.features.insert(u32::from(UDF), id(UDF));
+    let (table, unnamed) = with_service_context(|ctx| {
+        let mut names = Names::new(
+            ctx,
+            &records,
+            native.object_graphs[0].id.as_str(),
+            &reports,
+            &BTreeMap::new(),
+            &HashMap::new(),
+            features,
+        );
+        names.place(&ir.geometry);
+        let table = names.current().expect("current name table");
+        (table, names.unnamed)
+    });
+    // Tag 0x21 resolves to the UdfFeature member rather than the later empty FeatureFSUR.
+    let expected = TopoName::Modified {
+        feature: id(UDF),
+        from: Box::new(generated(
+            NameKind::Face,
+            &id(PAD),
+            Some(GenerationRole::End),
+            None,
+        )),
+    };
+    assert_eq!(
+        table
+            .entries()
+            .get(&EntityRef::Face(faces[0].0.clone()))
+            .and_then(|entry| entry.name.as_ref()),
+        Some(&expected)
+    );
+    // Tag 0x22 has only the empty FeatureFSUR, so it stays in the table as unstated.
+    assert!(table
+        .entries()
+        .get(&EntityRef::Face(faces[1].0.clone()))
+        .is_some_and(|entry| entry.name.is_none()));
+    assert!(unnamed.contains(faces[1].0.as_str()));
+    // Tag 0x23 has a FeatureFSUR member with a source, so it passes through PAD's end face.
+    assert_eq!(
+        table
+            .entries()
+            .get(&EntityRef::Face(faces[2].0.clone()))
+            .and_then(|entry| entry.name.as_ref()),
+        Some(&generated(
+            NameKind::Face,
+            &id(PAD),
+            Some(GenerationRole::End),
+            None,
+        ))
+    );
+}
