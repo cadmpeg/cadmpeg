@@ -364,6 +364,32 @@ fn body_boxes_approximates_an_uncached_procedural_surface() {
     assert_eq!(fast.value().max, full.value().max);
 }
 
+#[test]
+fn findings_approximates_an_uncached_procedural_surface() {
+    use std::collections::BTreeSet;
+
+    let ir = ruled_cube();
+    let body_id = ir.geometry.bodies[0].id.clone();
+    let ctx = crate::test_support::builders::service_context();
+    let session = crate::session::MeasureSession::new(
+        crate::MeasureInput {
+            ir: &ir,
+            fidelity: None,
+            geometry_transferred: true,
+        },
+        crate::MeasureOptions::default(),
+    );
+    let scope = BTreeSet::from([body_id.as_str()]);
+    let (_, rows) = session
+        .combined_findings_and_rows(&ctx, &scope)
+        .expect("combined findings and rows");
+    let [row] = rows.as_slice() else {
+        panic!("one body row");
+    };
+    let area = row.area().as_ref().expect("body area");
+    assert_measured(area, 600.0, 600.0);
+}
+
 pub(super) fn only_canal<'ir>(
     owners: &crate::owners::Owners<'_, 'ir>,
 ) -> crate::canonical::surface::canal::CanalChart<'ir> {

@@ -1043,7 +1043,7 @@ impl<'ir> Piece<'ir> {
 
 fn principal_branch(geometry: &PcurveGeometry) -> bool {
     match geometry {
-        PcurveGeometry::PolarHarmonic(_) => true,
+        PcurveGeometry::PolarHarmonic(_) | PcurveGeometry::PolarNurbs { .. } => true,
         PcurveGeometry::Transformed(placed) => principal_branch(placed.basis()),
         PcurveGeometry::Offset(offset) => principal_branch(offset.basis()),
         PcurveGeometry::Trimmed(trimmed) => principal_branch(trimmed.basis()),

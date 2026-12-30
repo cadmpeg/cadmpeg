@@ -162,18 +162,7 @@ pub(crate) fn curve_length(
                     spec,
                 )?
             };
-            if !integral.converged {
-                return Err(MeasureFailure::unavailable(
-                    UnavailableReason::QuadratureNotConverged,
-                    Some(chart.id()),
-                    "the length quadrature did not converge",
-                ));
-            }
-            Ok(Length {
-                value: integral.value[0],
-                numeric_error: integral.error[0],
-                method: Method::BoundaryQuadrature,
-            })
+            quadrature_length(integral, Some(chart.id()))
         }
         CurveShape::Unsupported(reason) => Err(MeasureFailure::unavailable(
             *reason,
@@ -181,6 +170,24 @@ pub(crate) fn curve_length(
             "the curve has no parameterization",
         )),
     }
+}
+
+pub(crate) fn quadrature_length(
+    integral: crate::quadrature::Integral<1>,
+    entity: Option<&str>,
+) -> Measure<Length> {
+    if !integral.converged {
+        return Err(MeasureFailure::unavailable(
+            UnavailableReason::QuadratureNotConverged,
+            entity,
+            "the length quadrature did not converge",
+        ));
+    }
+    Ok(Length {
+        value: integral.value[0],
+        numeric_error: integral.error[0],
+        method: Method::BoundaryQuadrature,
+    })
 }
 
 #[cfg(test)]

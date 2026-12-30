@@ -616,18 +616,25 @@ fn contract_columns<P: GridPole>(
     if let (Some(twice_across), Some(curvatures)) = (twice_across, curvatures) {
         for (idx, (dst_c, dst_a)) in ctrl_out.iter_mut().zip(across_out.iter_mut()).enumerate() {
             let j = j_lo + idx;
-            let mut control = [0.0; 4];
+            let mut control = if P::RATIONAL {
+                [0.0; 4]
+            } else {
+                [0.0, 0.0, 0.0, 1.0]
+            };
             let mut partial = [0.0; 4];
             let mut second = [0.0; 4];
             for (r, row) in active_rows.iter().enumerate() {
                 let h = row[j].homogeneous();
                 let (val, slp, crv) = (values[r], slopes[r], curvatures[r]);
-                for lane in 0..4 {
+                for lane in 0..3 {
                     control[lane] += val * h[lane];
                     partial[lane] += slp * h[lane];
                     second[lane] += crv * h[lane];
                 }
                 if P::RATIONAL {
+                    control[3] += val * h[3];
+                    partial[3] += slp * h[3];
+                    second[3] += crv * h[3];
                     largest_weight = largest_weight.max(h[3].abs());
                 }
             }
@@ -1469,7 +1476,7 @@ fn span_basis_of(knots: &[f64], degree: usize, span: usize) -> Option<SpanBasis>
     if !(admitted && width > 0.0 && in_range(width)) {
         return None;
     }
-    let scale = 1.0 / width;
+    let scale = SpanHeader::span_scale(low, high)?;
     let fraction = |index: usize| (knots[index] - low) * scale;
     let mut basis: SpanBasis = [[0.0; 4]; 4];
     basis[0][0] = 1.0;
@@ -1890,16 +1897,8 @@ impl SpanPower {
             } else {
                 Point3::new(0.0, 0.0, 0.0)
             };
-            let along = Vector3::new(
-                (ax[i] - ox * aw[i]) * inverse,
-                (ay[i] - oy * aw[i]) * inverse,
-                (az[i] - oz * aw[i]) * inverse,
-            );
-            let across = Vector3::new(
-                (cx[i] - ox * cw[i]) * inverse,
-                (cy[i] - oy * cw[i]) * inverse,
-                (cz[i] - oz * cw[i]) * inverse,
-            );
+            let along = quotient_derivative([ax[i], ay[i], az[i], aw[i]], [ox, oy, oz], inverse);
+            let across = quotient_derivative([cx[i], cy[i], cz[i], cw[i]], [ox, oy, oz], inverse);
             if !(along.is_finite() && across.is_finite()) {
                 return None;
             }
@@ -2483,13 +2482,11 @@ impl DyadicBezier {
         let width = high - low;
         // Restrict closed-form Bernstein to power-of-two widths so every basis
         // and derivative bit matches Cox-de Boor (`basis_order`).
-        if low.is_finite()
-            && high.is_finite()
-            && width.is_normal()
-            && width.to_bits().trailing_zeros() >= 52
-        {
-            let inv = 1.0 / width;
-            if inv.is_normal() && (degree != 4 || (1.0e-60..=1.0e60).contains(&width)) {
+        if width.is_normal() && width.to_bits().trailing_zeros() >= 52 {
+            let Some(inv) = SpanHeader::span_scale(low, high) else {
+                return None;
+            };
+            if degree != 4 || (1.0e-60..=1.0e60).contains(&width) {
                 return Some(Self {
                     low,
                     high,
@@ -4475,36 +4472,16 @@ fn eval_general_bezier_second_fixed<const N: usize, const P: usize>(
         return None;
     }
     if P == 2 {
-        let r2 = rem * rem;
-        let rs2 = 2.0 * rem * param;
-        let s2 = param * param;
-        let f0 = 2.0 * rem * bez.inv;
-        let f1 = 2.0 * param * bez.inv;
-        let curv = 2.0 * (bez.inv * bez.inv);
-        values[..3].copy_from_slice(&[r2, rs2, s2]);
-        slopes[..3].copy_from_slice(&[-f0, f0 - f1, f1]);
-        curvs[..3].copy_from_slice(&[curv, -curv - curv, curv]);
+        let u = ClampedBezierUnit::from_normalized(rem, param, bez.inv);
+        values[..3].copy_from_slice(&u.degree_2_values());
+        slopes[..3].copy_from_slice(&u.degree_2_slopes());
+        curvs[..3].copy_from_slice(&u.degree_2_curvs());
         Some(all_finite_triple::<3>(values, slopes, curvs))
     } else if P == 3 {
-        let r2 = rem * rem;
-        let rs2 = 2.0 * rem * param;
-        let s2 = param * param;
-        let f0 = 3.0 * r2 * bez.inv;
-        let f1 = 3.0 * rs2 * bez.inv;
-        let f2 = 3.0 * s2 * bez.inv;
-        let d0 = 2.0 * rem * bez.inv;
-        let d1 = 2.0 * param * bez.inv;
-        let c0 = 3.0 * (-d0) * bez.inv;
-        let c1 = 3.0 * (d0 - d1) * bez.inv;
-        let c2 = 3.0 * d1 * bez.inv;
-        values[..4].copy_from_slice(&[
-            r2 * rem,
-            r2 * param + rs2 * rem,
-            rs2 * param + s2 * rem,
-            s2 * param,
-        ]);
-        slopes[..4].copy_from_slice(&[-f0, f0 - f1, f1 - f2, f2]);
-        curvs[..4].copy_from_slice(&[-c0, c0 - c1, c1 - c2, c2]);
+        let u = ClampedBezierUnit::from_normalized(rem, param, bez.inv);
+        values[..4].copy_from_slice(&u.degree_3_values());
+        slopes[..4].copy_from_slice(&u.degree_3_slopes());
+        curvs[..4].copy_from_slice(&u.degree_3_curvs());
         Some(all_finite_triple::<4>(values, slopes, curvs))
     } else if P == 4
         && (rem.to_bits() == 0 || rem >= 1.0e-60)
@@ -4789,14 +4766,9 @@ fn contract_surface_second_from_patch_fixed<
         }
     }
     let w_sum = sums[0][3];
-    if !w_sum.is_normal() {
+    let Some(inv_abs_w) = rational_inverse(w_sum.abs()) else {
         return Ok(None);
-    }
-    let abs_w = w_sum.abs();
-    let inv_abs_w = 1.0 / abs_w;
-    if !inv_abs_w.is_normal() {
-        return Ok(None);
-    }
+    };
     let ws = mags[0][3];
     let scale_bound =
         |val: f64, ns: f64| (ns + val.abs() * ws) * inv_abs_w * (1.0 + 4.0 * f64::EPSILON);
@@ -5468,10 +5440,7 @@ impl SpanHeader {
         count: usize,
         span_idx: usize,
     ) -> Option<(Self, usize, SpanBasis, [f64; 3])> {
-        let degree = usize::try_from(degree_u32).ok()?;
-        if degree == 0 || degree > 3 {
-            return None;
-        }
+        let degree = cubic_degree(degree_u32)?;
         if count <= degree || span_idx < degree || span_idx >= count {
             return None;
         }
@@ -5493,6 +5462,11 @@ impl SpanHeader {
         };
         Some((header, base, basis, orders))
     }
+}
+
+#[inline]
+fn horner_point_error_floor(reference: f64, p_err: f64) -> f64 {
+    8.0 * f64::EPSILON * reference.abs() + p_err
 }
 
 #[inline]
@@ -5622,7 +5596,7 @@ impl PcurveSpanPower {
                 point_bound[lane],
                 along_bound[lane],
             );
-            point_err_floor[lane] = 8.0 * f64::EPSILON * reference[lane].abs() + p_err[lane];
+            point_err_floor[lane] = horner_point_error_floor(reference[lane], p_err[lane]);
             if p_err[lane] != 0.0 {
                 bound_flags |= 1 << lane;
             }
@@ -5732,18 +5706,12 @@ pub(crate) fn pcurve_fast_eval(
     if nurbs.periodic() {
         return Ok(None);
     }
-    let Ok(degree) = usize::try_from(nurbs.degree()) else {
+    let Some(degree) = cubic_degree(nurbs.degree()) else {
         return Ok(None);
     };
-    if degree == 0 || degree > 3 {
-        return Ok(None);
-    }
     let knots = nurbs.knots().as_slice();
     let count = nurbs.pole_rows().count();
-    let Some(low) = knots.get(degree).copied() else {
-        return Ok(None);
-    };
-    let Some(high) = knots.get(count).copied() else {
+    let Some((low, high)) = knots_domain(knots, degree, count) else {
         return Ok(None);
     };
     if !(low..=high).contains(&t) {
@@ -6047,7 +6015,7 @@ impl CurveSpanPower {
                 along_bound[lane],
             );
             if lane < 3 {
-                point_err_floor[lane] = 8.0 * f64::EPSILON * reference[lane].abs() + p_err[lane];
+                point_err_floor[lane] = horner_point_error_floor(reference[lane], p_err[lane]);
                 if p_err[lane] != 0.0 {
                     bound_flags |= 1 << lane;
                 }
@@ -6151,8 +6119,10 @@ impl CurveSpanPower {
             .into_iter()
             .enumerate()
         {
-            let err = 8.0 * f64::EPSILON * ref_val.abs()
-                + (self.point_bound[axis] + off.abs() * self.point_bound[3]) * inv_w;
+            let err = horner_point_error_floor(
+                ref_val,
+                (self.point_bound[axis] + off.abs() * self.point_bound[3]) * inv_w,
+            );
             if (flags & (1 << axis)) != 0 && err > POWER_MAX_REL_ERR * val.abs() {
                 return None;
             }
@@ -6209,13 +6179,12 @@ impl CurveSpanPower {
         let pw = horner_lane(3);
         let mut inv_w = [0.0; K];
         for i in 0..K {
-            if !(pw[i].is_normal() && pw[i] >= 0.5 * self.min_weight) {
+            if pw[i] < 0.5 * self.min_weight {
                 return None;
             }
-            let iw = 1.0 / pw[i];
-            if !iw.is_normal() {
+            let Some(iw) = rational_inverse(pw[i]) else {
                 return None;
-            }
+            };
             inv_w[i] = iw;
         }
         let px = horner_lane(0);
@@ -6231,9 +6200,8 @@ impl CurveSpanPower {
             let oy = py[i] * iw;
             let oz = pz[i] * iw;
             let wd = aw[i];
-            let dx = (ax[i] - ox * wd) * iw;
-            let dy = (ay[i] - oy * wd) * iw;
-            let dz = (az[i] - oz * wd) * iw;
+            let dv = quotient_derivative([ax[i], ay[i], az[i], wd], [ox, oy, oz], iw);
+            let (dx, dy, dz) = (dv.x, dv.y, dv.z);
             if !(dx.is_finite() && dy.is_finite() && dz.is_finite()) {
                 return None;
             }
@@ -6331,9 +6299,8 @@ impl CurveSpanPower {
         let px = rx + ox;
         let py = ry + oy;
         let pz = rz + oz;
-        let dx = (ax - ox * wd) * inv_w;
-        let dy = (ay - oy * wd) * inv_w;
-        let dz = (az - oz * wd) * inv_w;
+        let dv = quotient_derivative([ax, ay, az, wd], [ox, oy, oz], inv_w);
+        let (dx, dy, dz) = (dv.x, dv.y, dv.z);
         if !(px.is_finite()
             && py.is_finite()
             && pz.is_finite()
@@ -6348,8 +6315,10 @@ impl CurveSpanPower {
             .enumerate()
         {
             if (flags & (1 << axis)) != 0 {
-                let err = 8.0 * f64::EPSILON * ref_val.abs()
-                    + (self.point_bound[axis] + off.abs() * self.point_bound[3]) * inv_w;
+                let err = horner_point_error_floor(
+                    ref_val,
+                    (self.point_bound[axis] + off.abs() * self.point_bound[3]) * inv_w,
+                );
                 if err > POWER_MAX_REL_ERR * val.abs() {
                     return None;
                 }
@@ -6397,7 +6366,8 @@ impl CurveSpanPower {
         let p_off = [horner(0) * inv_w, horner(1) * inv_w, horner(2) * inv_w];
         let w1 = slope(3);
         let w2 = second_lane(3);
-        let d1 = [0, 1, 2].map(|l| (slope(l) - w1 * p_off[l]) * inv_w);
+        let d1_v = quotient_derivative([slope(0), slope(1), slope(2), w1], p_off, inv_w);
+        let d1 = [d1_v.x, d1_v.y, d1_v.z];
         let d2 = [0, 1, 2].map(|l| (second_lane(l) - 2.0 * w1 * d1[l] - w2 * p_off[l]) * inv_w);
         d2.iter()
             .all(|v| v.is_finite())
@@ -6471,7 +6441,7 @@ impl LinearCurveSpan {
             let ad = delta[lane].abs();
             let (p_err, d_err) =
                 horner_lane_error(1, &pt_coeffs, &alg_coeffs, lane, ad, scale_abs * ad);
-            let floor = 8.0 * f64::EPSILON * reference[lane].abs() + p_err;
+            let floor = horner_point_error_floor(reference[lane], p_err);
             if !(reference[lane].is_finite()
                 && delta[lane].is_finite()
                 && tangent[lane].is_finite()
@@ -6597,12 +6567,9 @@ impl Clone for CurveSpanCache {
 
 impl CurveSpanCache {
     pub(crate) fn for_nurbs(curve: &cadmpeg_ir::geometry::nurbs::NurbsCurve) -> Self {
-        let Ok(degree) = usize::try_from(curve.degree()) else {
+        let Some(degree) = cubic_degree(curve.degree()) else {
             return Self::None;
         };
-        if !(1..=3).contains(&degree) {
-            return Self::None;
-        }
         let count = curve.pole_count();
         let Some(span_count) = count.checked_sub(degree) else {
             return Self::None;
@@ -6690,6 +6657,17 @@ impl CurveSpanCache {
     }
 }
 
+#[inline]
+fn cubic_degree(degree_u32: u32) -> Option<usize> {
+    let degree = usize::try_from(degree_u32).ok()?;
+    (1..=3).contains(&degree).then_some(degree)
+}
+
+#[inline]
+fn knots_domain(knots: &[f64], degree: usize, count: usize) -> Option<(f64, f64)> {
+    Some((knots.get(degree).copied()?, knots.get(count).copied()?))
+}
+
 fn cached_cubic_domain<'a>(
     curve: &'a cadmpeg_ir::geometry::nurbs::NurbsCurve,
     cache: &CurveSpanCache,
@@ -6697,14 +6675,10 @@ fn cached_cubic_domain<'a>(
     if matches!(cache, CurveSpanCache::None) {
         return None;
     }
-    let degree = usize::try_from(curve.degree()).ok()?;
-    if !(1..=3).contains(&degree) {
-        return None;
-    }
+    let degree = cubic_degree(curve.degree())?;
     let knots = curve.knots();
     let count = curve.pole_count();
-    let low = knots.get(degree).copied()?;
-    let high = knots.get(count).copied()?;
+    let (low, high) = knots_domain(knots, degree, count)?;
     Some((degree, knots, count, low, high))
 }
 

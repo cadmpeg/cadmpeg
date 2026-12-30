@@ -99,6 +99,30 @@ impl<'ir> MeasureSession<'_, 'ir> {
     ) -> Result<(Vec<Finding>, Vec<BodyMeasures>), ResourceLimit> {
         let pass = self.pass("measurement findings allowance")?;
         let row_pass = self.pass("measurement pass allowance")?;
+        let geometry = &self.input.ir.geometry;
+        let has_procedural = geometry.surfaces.iter().any(|surface| {
+            matches!(
+                surface.geometry,
+                cadmpeg_ir::geometry::SurfaceGeometry::Procedural { .. }
+            )
+        });
+        if has_procedural {
+            let needed_faces: BTreeSet<&'ir str> =
+                geometry.faces.iter().map(|face| face.id.as_str()).collect();
+            let needed_edges: BTreeSet<&'ir str> =
+                geometry.edges.iter().map(|edge| edge.id.as_str()).collect();
+            let surfaces =
+                self.procedural_surfaces(&needed_faces, &needed_edges, std::iter::empty())?;
+            let sampled = self.sample_procedural(ctx, surfaces)?;
+            if !sampled.is_empty() {
+                let prepared = MeasureSession {
+                    input: self.input,
+                    options: self.options.clone(),
+                    owners: self.owners.with_samples(&sampled),
+                };
+                return prepared.findings_under(ctx, &pass, &row_pass, declared_scope);
+            }
+        }
         self.findings_under(ctx, &pass, &row_pass, declared_scope)
     }
 
