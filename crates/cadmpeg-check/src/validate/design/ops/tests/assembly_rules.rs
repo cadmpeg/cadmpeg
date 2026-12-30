@@ -304,7 +304,9 @@ fn a_place_constraint_does_not_match_occurrence_id_in_native_option() {
             JointConnector::Entity(named(vec![other_pick.clone()])),
             JointConnector::Entity(named(vec![other_pick])),
         ],
-        JointKind::Concentric,
+        JointKind::Concentric {
+            lock_rotation: None,
+        },
     );
     constraint.native_options.insert(
         cadmpeg_ir::codec_name!("test:note"),
@@ -353,7 +355,9 @@ fn a_place_constraint_follows_seeds_of_non_explicit_rules() {
                 JointConnector::Entity(selection.clone()),
                 JointConnector::Entity(selection),
             ],
-            JointKind::Concentric,
+            JointKind::Concentric {
+                lock_rotation: None,
+            },
         );
         if let FeatureOperation::Place(placed) = &mut ir.design.features[0].definition.operation {
             placed.constraints.push(constraint);
@@ -374,7 +378,9 @@ fn a_toolform_constraint_does_not_match_tool_definition_in_native_option() {
             JointConnector::Entity(named(vec![entity(NameKind::Face, 1)])),
             JointConnector::Entity(named(vec![entity(NameKind::Face, 2)])),
         ],
-        JointKind::Concentric,
+        JointKind::Concentric {
+            lock_rotation: None,
+        },
     );
     constraint.native_options.insert(
         cadmpeg_ir::codec_name!("test:note"),

@@ -757,7 +757,12 @@ fn verified_planar_and_axial_relations_emit_typed_joints() {
     let axial_joints = joints(&axial_res);
     assert_eq!(axial_joints.len(), 1);
     let concentric = axial_joints[0];
-    assert_eq!(concentric.kind, JointKind::Concentric);
+    assert_eq!(
+        concentric.kind,
+        JointKind::Concentric {
+            lock_rotation: None
+        }
+    );
     assert_eq!(concentric.alignment, None);
     assert!(matches!(concentric.connectors[0], JointConnector::Axis(_)));
     assert_eq!(count(&axial_res, "assembly.relation-not-typed"), 0);

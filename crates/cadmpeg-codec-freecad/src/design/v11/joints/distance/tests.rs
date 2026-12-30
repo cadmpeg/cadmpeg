@@ -257,7 +257,12 @@ fn an_axis_pair_keeps_its_axes_parallel() {
     assert!(apart.parallel);
     assert_eq!(apart.alignment, Some(Alignment::Nearest));
     let coaxial = restated(Form::RevCyl { extra: 5.0 }, -5.0);
-    assert_eq!(coaxial.kind, JointKind::Concentric);
+    assert_eq!(
+        coaxial.kind,
+        JointKind::Concentric {
+            lock_rotation: None
+        }
+    );
     assert!(!coaxial.parallel);
     assert_eq!(coaxial.alignment, Some(Alignment::Nearest));
     let crossed = restated(Form::RevCyl { extra: 0.0 }, -1.0);

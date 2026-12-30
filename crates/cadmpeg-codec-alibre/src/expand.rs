@@ -1381,7 +1381,12 @@ fn mate(
                     "the placements of the file put the axes {off} mm apart, and a concentric mate holds them together"
                 ));
             }
-            (JointKind::Concentric, None)
+            (
+                JointKind::Concentric {
+                    lock_rotation: None,
+                },
+                None,
+            )
         }
         kind => {
             let (Some(plane), Some(other)) = (first.world, second.world) else {

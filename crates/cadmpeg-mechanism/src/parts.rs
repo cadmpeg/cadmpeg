@@ -77,7 +77,7 @@ pub(crate) struct Assembly {
     /// Named components with more than one placement.
     pub(crate) repeated: BTreeSet<OccurrenceId>,
     /// Joints of a component that state no motion between two frames.
-    pub(crate) motionless: Vec<FeatureId>,
+    pub(crate) mates: Vec<FeatureId>,
     /// Placed definitions with a mesh that is no body.
     pub(crate) meshed: BTreeSet<ProductDefinitionId>,
 }
@@ -105,7 +105,7 @@ impl Assembly {
         })?;
         let mut relations = Relations::of(ir, &assembly.components);
         assembly.repeated = std::mem::take(&mut relations.repeated);
-        assembly.motionless = std::mem::take(&mut relations.motionless);
+        assembly.mates = std::mem::take(&mut relations.mates);
         let mut at: BTreeMap<Chain, usize> = BTreeMap::new();
         for chain in order {
             let depth = relations.part(&chain);
@@ -285,7 +285,7 @@ struct Relations {
     loose: BTreeSet<Chain>,
     groups: Vec<Vec<Chain>>,
     repeated: BTreeSet<OccurrenceId>,
-    motionless: Vec<FeatureId>,
+    mates: Vec<FeatureId>,
 }
 
 impl Relations {
@@ -378,7 +378,7 @@ impl Relations {
                         }
                         (_, [true, true]) if moves => {}
                         ([Some(Some(_)), _] | [_, Some(Some(_))], _) => {
-                            relations.motionless.push(feature.id.clone());
+                            relations.mates.push(feature.id.clone());
                         }
                         _ => {}
                     }

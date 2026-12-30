@@ -28049,10 +28049,21 @@
             "kind": {
               "type": "string",
               "const": "concentric"
+            },
+            "value": {
+              "type": "object",
+              "properties": {
+                "lock_rotation": {
+                  "description": "Whether the components are stopped from turning about the axis.",
+                  "$ref": "#/$defs/Dimension_Boolean_ParameterId"
+                }
+              },
+              "additionalProperties": false
             }
           },
           "required": [
-            "kind"
+            "kind",
+            "value"
           ],
           "additionalProperties": false
         },

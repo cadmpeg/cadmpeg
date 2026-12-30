@@ -150,7 +150,7 @@ fn conditions(ir: &CadIr, joint: &Joint, columns: &BTreeMap<OccurrenceId, usize>
             turned(y, second.direction),
             shifted(first.direction),
         ],
-        JointKind::Concentric => vec![
+        JointKind::Concentric { .. } => vec![
             turned(x, second.direction),
             turned(y, second.direction),
             shifted(x),

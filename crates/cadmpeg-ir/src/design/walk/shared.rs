@@ -49,7 +49,7 @@ walk_fields! {
         Angle { angle, limits },
         PointOnAxis { distance },
         Slot { position: _, lock_rotation },
-        Concentric,
+        Concentric { lock_rotation },
         Parallel,
         Perpendicular,
         Tangent { contact: _ },

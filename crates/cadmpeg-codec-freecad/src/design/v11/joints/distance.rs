@@ -298,7 +298,9 @@ pub(super) fn restatement(
             let value = (distance + extra).abs();
             if value == 0.0 {
                 restated(
-                    JointKind::Concentric,
+                    JointKind::Concentric {
+                        lock_rotation: None,
+                    },
                     [Shape::Axis, Shape::Axis],
                     Some(Alignment::Nearest),
                 )

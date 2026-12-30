@@ -1197,7 +1197,12 @@ fn constraints_on_datums_state_joints_and_the_others_are_reported() {
     assert_eq!(joints.len(), 2, "{joints:?}");
     let [axes] = joints
         .iter()
-        .filter(|joint| joint.kind == JointKind::Concentric)
+        .filter(|joint| {
+            joint.kind
+                == JointKind::Concentric {
+                    lock_rotation: None,
+                }
+        })
         .collect::<Vec<_>>()[..]
     else {
         panic!("one concentric joint, found {joints:?}");

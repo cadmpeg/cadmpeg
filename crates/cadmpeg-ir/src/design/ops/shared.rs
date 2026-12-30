@@ -1103,8 +1103,15 @@ pub enum JointKind {
         offset: Option<Dimension<Length>>,
     },
     /// Two axes coincide.
-    #[serde(deserialize_with = "cadmpeg_core::tag_only::refuse_value")]
-    Concentric,
+    Concentric {
+        /// Whether the components are stopped from turning about the axis.
+        #[serde(
+            default,
+            skip_serializing_if = "Option::is_none",
+            deserialize_with = "deserialize_lock_rotation"
+        )]
+        lock_rotation: Option<Dimension<bool>>,
+    },
     /// Two circles are coaxial, with coincident or offset planes.
     Insert {
         /// The second plane's offset from the first, positive along the first axis.

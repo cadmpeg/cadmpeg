@@ -293,7 +293,9 @@ pub(super) fn project_feature(
                     "feature {} (scope {}): Concentric leaves alignment unset and retains f3d:flipped={flipped}; flip word sense (Aligned vs Opposed) is unsettled",
                     feature.id, scope.id
                 )));
-                JointKind::Concentric
+                JointKind::Concentric {
+                    lock_rotation: None,
+                }
             } else {
                 if let Some(name) = super::codec_name("offset") {
                     native_options.insert(

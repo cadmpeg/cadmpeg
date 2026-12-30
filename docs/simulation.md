@@ -24,9 +24,10 @@ A component moves with the component that holds it where the source says so. A c
 | Rigid body | Each part | Enabled, not kinematic, awake. |
 | Mass properties | Each part whose stated mass, center of mass, or inertia is absent | The absent properties, in the coordinates of the part. A mass record of the document keeps its identity and each property that it states. |
 | Collider | Each body without a collider | The convex hull of the body. It has the material of the body where that states a friction or a restitution: USD reads a material that states none as frictionless. A body of the fixed world collides with its own faces. |
+| Motion joint | Each pair of parts that mates relate and that can move | The motion that all mates of the pair leave ([Mates](#mates)). |
 | Rigid joint | One grounded part of each group that joints connect | From the world to the part, at the place of the part. That part is the base of the group. |
 | Rigid joint | Each other grounded part of the group | From the base to the part, at its place. |
-| Rigid joint | Each member of a rigid group after the first, and each pair of components of a rigid joint without frames | From the first member to the member, at its place. |
+| Rigid joint | Each member of a rigid group after the first, each pair of components of a rigid joint without frames, and each pair of parts that mates hold in all directions | From the first member to the member, at its place. |
 | Articulation | Each group of parts that joints connect, where the document states no articulation | The base of the group as `root`. The rigid joint that holds the base to the world as `joint`: PhysX fixes the base where another joint is the root. |
 | Physics scene | A document without one | Gravity of the simulator's default: standard gravity against the up axis. |
 
@@ -37,6 +38,32 @@ A coupling, such as a gear or a screw, connects the parts of the two joints that
 A grounded component of a subassembly is fixed to the world where each component above it is also fixed. A component above it is fixed where it is grounded, or where no joint names it, it is not stated to be free, and nothing beside it is grounded. Otherwise, the grounded component is held to the component above it that moves, or, where that component is no part, to the other grounded components in it.
 
 An assembly without a grounded component falls. Ground a component in the CAD system to hold it.
+
+## Mates
+
+A mate relates a plane, a line, or a point of two components, such as two faces that touch or two axes that coincide. Most CAD systems state assemblies in mates, and no simulator reads them. `--simulation` gives each pair of parts the one joint that all its mates leave. The mates stay in the document.
+
+| Mates | Joint |
+| --- | --- |
+| Two planes together or at a distance | Planar |
+| Two planes, and another pair of faces parallel | Planar, with a turn from 0 to 0 |
+| Two pairs of planes | Slider along both |
+| Two axes together | Cylindrical |
+| Two axes and two planes across them, or an insert | Revolute |
+| Two axes with a locked rotation, two pairs of axes, or two axes and an angle or parallel faces along them | Slider along the axis |
+| Two points together, or a sphere in a sphere | Ball |
+| A pin between two walls, and a plane across the pin | Pin slot |
+| Mates that leave no motion | Rigid |
+
+- The joint has its zero where the document places the parts, and both its frames are at one place there.
+- A pair of parts that a motion joint of the source connects keeps that joint alone.
+- The first side of the joint is the one nearer to a grounded part.
+- Parts that nothing moves apart count as one: grounded parts and the world, rigid groups, and parts that their mates hold in all directions. A part whose mates are on two of them has one joint.
+- A mate counts only where it holds in the document, within 0.001 mm and 0.0001 radians. This includes the stated distance between two planes or points, the offset of two faces, and the angle between two directions.
+- A joint counts only where finite steps of its motion keep each mate. A roller on another roller, for example, moves as no joint does.
+- An angle of 0 or 180 degrees holds two directions parallel.
+- A distance or an angle without a value, or with limits, holds no distance and no angle. The planes and lines of such a distance stay parallel.
+- These mates are not read: a slot, a path, a symmetry, a relation of a native kind, a tangent face that the source does not state as a plane, a cylinder, or a sphere (CATIA states none), and a mate whose geometry the source file does not state.
 
 ## Joint trees
 
@@ -75,10 +102,12 @@ The mass properties of a part are the sum over its bodies. The volume, the centr
 | `mechanism/mass.unmeasured` | The volume of a part is not measured, or a part of its geometry is a mesh or is in a file that is not read. The part states no mass. |
 | `mechanism/mesh.without-body` | A definition has a mesh that is no body. The mesh takes no collider. |
 | `mechanism/component.repeated` | A joint names a component of a subassembly with more than one placement. The joint holds no placement. |
-| `mechanism/joint.without-motion` | A joint states no motion with a frame on each side, for example a mate of two faces. Nothing holds the components that it relates. |
+| `mechanism/joint.without-motion` | A joint states no motion with a frame on each side, and it is no mate that is read and holds where the document places the components. It holds neither of them. |
+| `mechanism/mate.open` | A mate states limits, or a distance or an angle without a value. The parts move further than the source lets them. |
+| `mechanism/mates.without-joint` | The mates between two parts leave a motion that no joint states. No joint holds the parts to each other. |
 | `mechanism/joint.outside-tree` | A joint names the component that it must hold first, and its motion does not reverse. No tree takes it. |
 | `mechanism/mass.of-several-parts` | The stated mass of a component covers parts that move apart. |
-| `mechanism/placement.not-rigid` | The placement of a component mirrors or shears it, so no rigid joint holds it. |
+| `mechanism/placement.not-rigid` | The placement of a component mirrors or shears it, so no joint is added to it. |
 
 The losses are on standard error and in `simulation` of the command report. `--reject-lossy` for the export refuses the write where one of them is at or above its floor.
 

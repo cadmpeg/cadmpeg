@@ -137,7 +137,9 @@ fn joint(pair: &Pair) -> Result<Joint, CodecError> {
         }
     });
     let kind = match pair.kind {
-        PairKind::Coincidence if first.is_line() && second.is_line() => JointKind::Concentric,
+        PairKind::Coincidence if first.is_line() && second.is_line() => JointKind::Concentric {
+            lock_rotation: None,
+        },
         PairKind::Coincidence | PairKind::Contact => JointKind::Coincident { offset: None },
         PairKind::Tangency => JointKind::Tangent { contact: None },
         PairKind::Offset(offset) => {

@@ -4987,13 +4987,13 @@ The feature takes its name from the mate name, its suppression from the suppress
 | Class | Joint kind | Connectors |
 |---|---|---|
 | `moMateCoincident` | `Coincident`, no offset | constructions |
-| `moMateConcentric` | `Concentric` | axes; an entity without an axis is an `Entity` connector |
+| `moMateConcentric` | `Concentric` with its rotation lock | axes; an entity without an axis is an `Entity` connector |
 | `moMateDistanceDim_c` | `Distance` with the `D1` value in millimetres | constructions |
 | `moMateLimitDistanceDim_c` | `Distance`; the stored bounds are open item AS-15 | constructions |
 | `moMatePlanarAngleDim_c` | `Angle` with the `D1` value in radians | constructions |
 | `moMateLimitPlanarAngleDim_c` | `Angle`; the stored bounds are open item AS-15 | constructions |
 | `moMateParallel`, `moMatePerpendicular` | `Parallel`, `Perpendicular` | constructions |
-| `moMateTangent` | `Tangent` | `Entity` |
+| `moMateTangent` | `Tangent` | `Entity`; a line, and a plane that touches a curved face, are constructions |
 | `moMateSymmetric` | `Symmetric` | constructions; the plane of the assembly is the symmetry plane |
 | `moMateWidth` | `Width`, centred | `Entity` |
 | `moMateCoordinate` | `Coincident` where both entities are points | constructions |
@@ -5001,7 +5001,7 @@ The feature takes its name from the mate name, its suppression from the suppress
 | `moMateGearDim_c` | `Coupling` with `Gear`; the stored ratio is open item AS-15 | constructions |
 | other | `Native` with the text `sldprt:<class>`, or `sldprt:unread` where neither the record nor the object gives the class | constructions |
 
-The alignment word of §11.3 gives the alignment: `1` is `Aligned`, `2` is `Opposed`, and `0` states no alignment. The rotation lock of a concentric mate is the native option `sldprt:lock_rotation`. The flip word of a distance or angle mate is the native option `sldprt:dimension_flip`.
+The alignment word of §11.3 gives the alignment: `1` is `Aligned`, `2` is `Opposed`, and `0` states no alignment. The flip word of a distance or angle mate is the native option `sldprt:dimension_flip`.
 
 The mated entities of the mate object (§11.3), in their stored order, give the connectors. A width mate's first two entities are the width faces: they are the `pair` of the joint as plane constructions and its first connector. Its last two entities are the tab and its second connector. The third entity of a concentric mate with three entities is the native option `sldprt:third_operand`. Entities after the second of another mate are the native option `sldprt:extra_operands`.
 
@@ -5015,7 +5015,7 @@ Reference geometry maps to connector constructions by entity kind:
 | Point | `Point` | `Coincident` with entity |
 | Sphere | `Point` | `Center` |
 
-Each input picks the entity with a `Native` target named by the entity's `SurfIdRep` string, within the occurrence path `<instance>@<assembly>` built from the root definition using the component instance text (or without a context for an assembly-level entity). A selected entity carrying only a frame resolves to the single occurrence whose placement in the root definition matches that frame. The pick's witness records the point and direction of the reference geometry, and the construction's resolved value records the plane, axis, or point; both are transformed into the target definition's coordinates by applying the inverse of the path's root placement to the assembly-coordinate reference geometry. Duplicate picks with the same identity key in one selection are omitted.
+Each input picks the entity with a `Native` target named by the entity's `SurfIdRep` string, within the occurrence path `<instance>@<assembly>` built from the root definition using the component instance text (or without a context for an assembly-level entity). A selected entity carrying only a frame resolves to the single occurrence whose placement in the root definition matches that frame. The pick's witness records the point and direction of the reference geometry, and the surface of a plane, a cylinder, or a sphere, and the construction's resolved value records the plane, axis, or point; both are transformed into the target definition's coordinates by applying the inverse of the path's root placement to the assembly-coordinate reference geometry. Duplicate picks with the same identity key in one selection are omitted.
 
 When a mate object (§11.3) omits its entities, the mate still retains its joint:
 

@@ -636,7 +636,12 @@ fn line_pair(
     if !node.suppressed() {
         verify_lines(placed[0], placed[1], turned)?;
     }
-    Ok((JointKind::Concentric, turned.then_some(Alignment::Opposed)))
+    Ok((
+        JointKind::Concentric {
+            lock_rotation: None,
+        },
+        turned.then_some(Alignment::Opposed),
+    ))
 }
 
 fn explicit_angle(
@@ -1700,7 +1705,12 @@ mod tests {
         let FeatureOperation::Joint(joint) = &ir.design.features[0].definition.operation else {
             panic!("joint operation expected")
         };
-        assert_eq!(joint.kind, JointKind::Concentric);
+        assert_eq!(
+            joint.kind,
+            JointKind::Concentric {
+                lock_rotation: None
+            }
+        );
         assert_eq!(joint.alignment, Some(Alignment::Opposed));
         let JointConnector::Axis(first) = &joint.connectors[0] else {
             panic!("axis connector expected")
@@ -1753,7 +1763,12 @@ mod tests {
         let FeatureOperation::Joint(joint) = &ir.design.features[0].definition.operation else {
             panic!("joint operation expected")
         };
-        assert_eq!(joint.kind, JointKind::Concentric);
+        assert_eq!(
+            joint.kind,
+            JointKind::Concentric {
+                lock_rotation: None
+            }
+        );
         assert_eq!(joint.alignment, Some(Alignment::Opposed));
         assert!(design_errors(&ir).is_empty(), "{:?}", design_errors(&ir));
         let mut ir = assembly_ir();

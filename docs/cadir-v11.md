@@ -4630,7 +4630,7 @@ pub enum Alignment { Aligned, Opposed, Nearest, Native(NonBlankString) }
 pub enum JointKind {
     Motion { motion: JointMotion, axes: Option<Construction<Frame>>, offset: JointOffset, limits: Vec<AxisLimits>, drives: Vec<JointDrive> },
     Coincident { offset: Option<Dimension<Length>> },
-    Concentric,
+    Concentric { lock_rotation: Option<Dimension<bool>> },
     Insert { offset: Option<Dimension<Length>> },
     Distance { distance: Option<Dimension<Length>>, limits: Option<Bounds<Length>> },
     Angle { angle: Option<Dimension<Angle>>, limits: Option<Bounds<Angle>> },
@@ -4717,7 +4717,7 @@ A joint is a design feature: a SolidWorks mate, an Inventor, CATIA, or NX constr
 - **Kinds:**
   - **`Motion`**: degrees of freedom (`Rigid` none, `Revolute`, `Slider`, `Cylindrical`, `Planar`, `Ball`, `PinSlot` with `axis` and `slide`). `Rigid` accepts any connector variant (SolidWorks lock/in-place use `Entity`, lowered to occurrence origins when targets require joint origins); all other `Motion` kinds use `Frame` connectors. `AxisLimits.rest` holds active rest positions (disabled Fusion rest values → `f3d:rest_value_disabled` case (b)); Fusion as-built mode `f3d:joint_mode` stays in `native_options` (Part 11).
   - **`Slot`**: pin axis on centre path between slot faces (`Entity` connectors; `Free`, `Centered`, or `SlotPosition::Native("sldprt:slot_position")` with distance/percent in `native_options` [Part 11]; `lock_rotation`).
-  - **Mating and distance joints**: `Coincident` (with signed `offset` along first normal), `Distance` (unsigned), `Concentric` (coaxial), `Insert` (coaxial + `offset` along first axis), `PointOnAxis`, `Symmetric` (about `plane`), `Parallel`, `Perpendicular`, `Tangent` (`TangentContact`), `Angle` (`cos(angle)` = axis dot product), and `Screw` (positive `pitch` right-handed).
+  - **Mating and distance joints**: `Coincident` (with signed `offset` along first normal), `Distance` (unsigned), `Concentric` (coaxial; `lock_rotation` stops the turn about the axis), `Insert` (coaxial + `offset` along first axis), `PointOnAxis`, `Symmetric` (about `plane`), `Parallel`, `Perpendicular`, `Tangent` (`TangentContact`), `Angle` (`cos(angle)` = axis dot product), and `Screw` (positive `pitch` right-handed).
   - **`Width`**: holds second element between `pair`: `Centered` (or `None`), `Free`, or `Gap { distance, from }` (SolidWorks dimension-mode gap leaves `from: None` with flip native [Part 11]; angle stays native; percent → `WidthMode::Native("sldprt:percent")` [Part 11]). SolidWorks stores kind twice (record class and `swMateType_e` in `moBCMate_c`).
   - **`Path`**: keeps second-element point on first-connector chain: `Free`, `Distance`, or `Percent` (`from_end` unportable if `None`, §2.4, Part 11), with `pitch_yaw` (`FollowPath`) and `roll` (`UpVector`, orthogonal axis). Writers lacking path joints lower solved placements to `Rigid` with a loss.
 - **Alignment** states the relative sense of the connectors' z axes or normals: `Opposed` is `z₁ = −z₀`. `Nearest` states that the source fixes no sense and the solver keeps the nearer one (CATIA undefined orientation, SolidWorks closest); the solved sense is in the connectors' resolved frames. It is the only home of the sense (SolidWorks mate alignment, Inventor mate versus flush, CATIA `CstAttr_Orientation`, Fusion's frame-sense byte).
