@@ -6,10 +6,8 @@
 #![cfg_attr(not(test), deny(clippy::arithmetic_side_effects))]
 
 use cadmpeg_container::compression::{inflate_zlib_member_probe, ZlibMemberProbe};
-use cadmpeg_container::property_set::frame::{PropertySetStream, Section};
-use cadmpeg_container::property_set::value::{Value, ValueHeader, CODE_PAGE_WIN1252, VT_LPSTR};
 use cadmpeg_container::property_set::{
-    PID_AUTHOR, PID_CODE_PAGE, PID_COMMENTS, PID_KEYWORDS, PID_SUBJECT, PID_TITLE,
+    for_each_text_property, PID_AUTHOR, PID_COMMENTS, PID_KEYWORDS, PID_SUBJECT, PID_TITLE,
     SUMMARY_INFORMATION,
 };
 use cadmpeg_core::container::ContainerRole;
@@ -618,57 +616,21 @@ fn parse_bool_flag(val: &str) -> Option<bool> {
 
 /// Bounded OLE2 `\x05SummaryInformation` property-set reader for CFB wrappers.
 fn parse_ole_summary_information(bytes: &[u8], meta: &mut PublishMetadata) {
-    let view = View::over_retained(bytes);
-    let Ok(header) = PropertySetStream::read(view) else {
-        return;
-    };
-    let Some(entry) = header
-        .sections()
-        .find(|entry| entry.fmtid == SUMMARY_INFORMATION)
-        .or_else(|| header.sections().next())
-    else {
-        return;
-    };
-    let Ok(section) = Section::read(view, entry.offset) else {
-        return;
-    };
-    let code_page = section
-        .properties()
-        .take(MAX_OLE_PROPERTIES)
-        .find(|prop| prop.id == PID_CODE_PAGE)
-        .and_then(|prop| {
-            let mut cursor = section.value_at(prop.offset).ok()?;
-            let header = ValueHeader::read(&mut cursor).ok()?;
-            match Value::read(&mut cursor, header.type_code, CODE_PAGE_WIN1252).ok()? {
-                Value::Signed(cp) => i16::try_from(cp).ok().map(i16::cast_unsigned),
-                _ => None,
+    for_each_text_property(
+        bytes,
+        SUMMARY_INFORMATION,
+        MAX_OLE_PROPERTIES,
+        false,
+        |pid, decoded| {
+            let clean = sanitize_value(decoded);
+            match pid {
+                PID_TITLE => set_if_absent(&mut meta.title, clean),
+                PID_SUBJECT => set_if_absent(&mut meta.subject, clean),
+                PID_AUTHOR => set_if_absent(&mut meta.author, clean),
+                PID_KEYWORDS => set_if_absent(&mut meta.keywords, clean),
+                PID_COMMENTS => set_if_absent(&mut meta.comments, clean),
+                _ => {}
             }
-        })
-        .unwrap_or(CODE_PAGE_WIN1252);
-    for prop in section.properties().take(MAX_OLE_PROPERTIES) {
-        let Ok(mut cursor) = section.value_at(prop.offset) else {
-            continue;
-        };
-        let Ok(value_header) = ValueHeader::read(&mut cursor) else {
-            continue;
-        };
-        if value_header.type_code != VT_LPSTR {
-            continue;
-        }
-        let Ok(Value::Text(stored)) = Value::read(&mut cursor, VT_LPSTR, code_page) else {
-            continue;
-        };
-        let Ok(decoded) = stored.decode() else {
-            continue;
-        };
-        let clean = sanitize_value(&decoded);
-        match prop.id {
-            PID_TITLE => set_if_absent(&mut meta.title, clean),
-            PID_SUBJECT => set_if_absent(&mut meta.subject, clean),
-            PID_AUTHOR => set_if_absent(&mut meta.author, clean),
-            PID_KEYWORDS => set_if_absent(&mut meta.keywords, clean),
-            PID_COMMENTS => set_if_absent(&mut meta.comments, clean),
-            _ => {}
-        }
-    }
+        },
+    );
 }

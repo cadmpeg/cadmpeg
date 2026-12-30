@@ -20,7 +20,7 @@ use cadmpeg_core::container::ContainerRole;
 use cadmpeg_core::decode::{u64_from_index, utf16le_lossy, DecodeContext, ExpandSpec, View};
 use cadmpeg_core::text::NonBlankString;
 use cadmpeg_core::CodecError;
-use cadmpeg_ir::assets::{Asset, AssetContent, AssetData, AssetId};
+use cadmpeg_ir::assets::AssetId;
 use cadmpeg_ir::codec::Confidence;
 use cadmpeg_ir::report::loss::LossNote;
 use cadmpeg_ir::{CadIr, ContainerKind, ContainerSummary};
@@ -695,17 +695,13 @@ fn attach_preview_asset(
         )));
         return Ok(false);
     }
-    let data = AssetData::new(bmp.to_vec())
-        .ok_or_else(|| CodecError::Malformed("asset data must not be empty".into()))?;
-    let asset = Asset::try_new(
+    let asset = cadmpeg_ir::assets::bmp_preview_asset(
         AssetId::compose(
             &cadmpeg_ir::identity_namespace!("dgn", "document", "asset"),
             cadmpeg_ir::identity_key!("preview"),
         ),
-        Some("document preview".into()),
-        Some("image/bmp".into()),
-        AssetContent::Embedded { data },
-        None,
+        "document preview",
+        bmp.to_vec(),
     )
     .map_err(CodecError::Malformed)?;
     ir.model.assets.push(asset);

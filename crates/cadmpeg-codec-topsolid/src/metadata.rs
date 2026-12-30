@@ -5,12 +5,8 @@
 
 #![cfg_attr(not(test), deny(clippy::arithmetic_side_effects))]
 
-use cadmpeg_container::property_set::frame::{PropertySetStream, Section};
-use cadmpeg_container::property_set::value::{
-    Value, ValueHeader, CODE_PAGE_WIN1252, VT_LPSTR, VT_LPWSTR,
-};
 use cadmpeg_container::property_set::{
-    DOCUMENT_SUMMARY_INFORMATION, PID_APP_NAME, PID_AUTHOR, PID_CODE_PAGE, PID_COMMENTS,
+    for_each_text_property, DOCUMENT_SUMMARY_INFORMATION, PID_APP_NAME, PID_AUTHOR, PID_COMMENTS,
     PID_COMPANY, PID_KEYWORDS, PID_LAST_AUTHOR, PID_SUBJECT, PID_TITLE, SUMMARY_INFORMATION,
 };
 use cadmpeg_core::bytes;
@@ -664,53 +660,16 @@ fn parse_ole_property_set(
     wanted_fmtid: [u8; 16],
     mut on_value: impl FnMut(u32, &str),
 ) {
-    let view = View::over_retained(bytes);
-    let Ok(header) = PropertySetStream::read(view) else {
-        return;
-    };
-    let Some(entry) = header
-        .sections()
-        .find(|entry| entry.fmtid == wanted_fmtid)
-        .or_else(|| header.sections().next())
-    else {
-        return;
-    };
-    let Ok(section) = Section::read(view, entry.offset) else {
-        return;
-    };
-    let code_page = section
-        .properties()
-        .take(MAX_OLE_PROPERTIES)
-        .find(|prop| prop.id == PID_CODE_PAGE)
-        .and_then(|prop| {
-            let mut cursor = section.value_at(prop.offset).ok()?;
-            let header = ValueHeader::read(&mut cursor).ok()?;
-            match Value::read(&mut cursor, header.type_code, CODE_PAGE_WIN1252).ok()? {
-                Value::Signed(cp) => i16::try_from(cp).ok().map(i16::cast_unsigned),
-                _ => None,
+    for_each_text_property(
+        bytes,
+        wanted_fmtid,
+        MAX_OLE_PROPERTIES,
+        true,
+        |pid, decoded| {
+            let clean = sanitize_value(decoded);
+            if !clean.is_empty() {
+                on_value(pid, &clean);
             }
-        })
-        .unwrap_or(CODE_PAGE_WIN1252);
-    for prop in section.properties().take(MAX_OLE_PROPERTIES) {
-        let Ok(mut cursor) = section.value_at(prop.offset) else {
-            continue;
-        };
-        let Ok(value_header) = ValueHeader::read(&mut cursor) else {
-            continue;
-        };
-        if value_header.type_code != VT_LPSTR && value_header.type_code != VT_LPWSTR {
-            continue;
-        }
-        let Ok(Value::Text(stored)) = Value::read(&mut cursor, value_header.type_code, code_page)
-        else {
-            continue;
-        };
-        let Ok(decoded) = stored.decode() else {
-            continue;
-        };
-        let clean = sanitize_value(&decoded);
-        if !clean.is_empty() {
-            on_value(prop.id, &clean);
-        }
-    }
+        },
+    );
 }

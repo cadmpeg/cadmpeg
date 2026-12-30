@@ -191,6 +191,27 @@ pub fn wrap_dib_as_bmp(dib: &[u8], max_bytes: usize) -> Result<Vec<u8>, &'static
     Ok(bmp)
 }
 
+/// Builds an embedded `image/bmp` [`Asset`] from non-empty BMP bytes.
+///
+/// # Errors
+///
+/// Returns an error when `bytes` is empty or [`Asset::try_new`] refuses the
+/// asset fields.
+pub fn bmp_preview_asset(
+    id: AssetId,
+    name: impl Into<String>,
+    bytes: Vec<u8>,
+) -> Result<Asset, String> {
+    let data = AssetData::new(bytes).ok_or_else(|| "asset data must not be empty".to_owned())?;
+    Asset::try_new(
+        id,
+        Some(name.into()),
+        Some("image/bmp".into()),
+        AssetContent::Embedded { data },
+        None,
+    )
+}
+
 /// Leading signature of a PNG image payload.
 pub const PNG_MAGIC: [u8; 8] = [0x89, b'P', b'N', b'G', b'\r', b'\n', 0x1a, 0x0a];
 

@@ -153,10 +153,10 @@ fn extract_section_properties(
     let code_page = entries
         .iter()
         .find(|entry| entry.id == PID_CODE_PAGE)
-        .and_then(|entry| read_value(section, entry.offset, CODE_PAGE_UTF16).ok())
-        .and_then(|(_, val)| match val {
-            Value::Signed(cp) => i16::try_from(cp).ok().map(i16::cast_unsigned),
-            _ => None,
+        .and_then(|entry| {
+            cadmpeg_container::property_set::value::code_page(section.value_at(entry.offset).ok()?)
+                .ok()
+                .flatten()
         })
         .unwrap_or(CODE_PAGE_WIN1252);
 
