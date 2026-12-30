@@ -62,6 +62,7 @@ pub(crate) struct OpenedContainer<'a> {
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub(crate) enum RepPayloadKind {
     XmlTessellated,
+    XmlTechrep,
     BinaryCgr,
     BinaryCatiaV5V6,
     BinaryUvr,
@@ -548,6 +549,9 @@ pub(crate) fn probe_rep_payload_kind(
 fn classify_rep_payload_bytes(bytes: &[u8]) -> RepPayloadKind {
     if xml::looks_like_xml_rep_prefix(bytes) {
         return RepPayloadKind::XmlTessellated;
+    }
+    if xml::looks_like_xml_techrep_prefix(bytes) {
+        return RepPayloadKind::XmlTechrep;
     }
     if bytes.starts_with(b"V5_CFV2") {
         if contains_ascii(bytes, b"CGR") || contains_ascii(bytes, b"SceneGraph") {

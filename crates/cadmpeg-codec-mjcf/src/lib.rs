@@ -9,7 +9,6 @@
 //! Support: L0 ([ladder](https://github.com/cadmpeg/cadmpeg/blob/main/docs/format-support.md#mujoco-mjcf-xml-and-mjcf)).
 //! <!-- /generated: capability mjcf -->
 
-mod decode;
 mod dialect;
 mod loss;
 mod writer;
@@ -24,12 +23,27 @@ use cadmpeg_ir::codec::write::{
 use cadmpeg_ir::codec::{CodecBackend, Confidence, Decoded};
 use cadmpeg_ir::ids::FormatId;
 use cadmpeg_ir::native::NativeToken;
+use cadmpeg_ir::report::loss::LossNote;
 use cadmpeg_ir::ContainerSummary;
+use cadmpeg_mechanism::model_file::ModelFormat;
 
 const TARGETS: &[TargetDescriptor] = &[TargetDescriptor {
     id: dialect::registry_ids::MJCF_XML,
     aliases: &["xml"],
 }];
+
+const MODEL: ModelFormat = ModelFormat {
+    id: dialect::registry_ids::FORMAT,
+    title: "MJCF",
+    root: "mujoco",
+    name: "model",
+    counted: &["body", "joint", "geom", "mesh", "actuator"],
+};
+
+fn pending() -> LossNote {
+    loss::MjcfLossCode::ModelDecodePending
+        .note("the bodies, joints, and geometry of the MJCF model are not read")
+}
 
 /// Codec for `MuJoCo` MJCF models.
 #[derive(Debug, Default, Clone, Copy)]
@@ -43,7 +57,7 @@ impl CodecBackend for MjcfCodec {
         _ctx: &DecodeContext<'_>,
         prefix: View<'_>,
     ) -> Result<Confidence, CodecError> {
-        Ok(decode::detect(prefix.window()))
+        Ok(MODEL.detect(prefix.window()))
     }
 
     fn inspect_impl(
@@ -51,7 +65,7 @@ impl CodecBackend for MjcfCodec {
         ctx: &DecodeContext<'_>,
         root: View<'_>,
     ) -> Result<ContainerSummary, CodecError> {
-        decode::inspect(ctx, root)
+        MODEL.inspect(ctx, root, dialect::layers(), pending())
     }
 
     fn decode_impl(
@@ -60,7 +74,7 @@ impl CodecBackend for MjcfCodec {
         _token: NativeToken,
         root: View<'_>,
     ) -> Result<Decoded, CodecError> {
-        decode::decode(ctx, root)
+        MODEL.decode(ctx, root, dialect::layers(), pending())
     }
 }
 

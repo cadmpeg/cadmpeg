@@ -19,6 +19,7 @@ use cadmpeg_ir::products::{
     ListedContent, Occurrence, ProductDefinition, ProductDefinitionKind, Representation,
     RepresentationContent, Storage,
 };
+use cadmpeg_ir::report::loss::LossNote;
 use cadmpeg_ir::scalar::PositiveReal;
 use cadmpeg_ir::transform::Transform;
 use cadmpeg_ir::unknown::part::Cause;
@@ -658,8 +659,7 @@ pub(super) fn strip_existing_components(
         }
         keys.extend(definition.component_key().map(str::to_owned));
         if let Storage::File { document, .. } = &definition.storage {
-            let path = document.path.as_ref();
-            paths.extend(path.map(|path| component_label(path.as_str())));
+            paths.extend(document.path.clone());
         }
         false
     });
@@ -669,11 +669,14 @@ pub(super) fn strip_existing_components(
     part.retain_records(&|id| component::key(id).is_none_or(|key| !keys.contains(key)));
     part.body
         .losses
-        .retain(|loss| !paths.iter().any(|path| loss.message.starts_with(path)));
+        .retain(|loss| !paths.iter().any(|path| loss.is_about(path)));
 }
 
-pub(super) fn component_label(path: &str) -> String {
-    format!("{path}: ")
+/// `loss` of the final geometry that the component file `path` holds, stated
+/// for the document that holds the component.
+pub(super) fn of_component(mut loss: LossNote, path: &str) -> LossNote {
+    loss.message.insert_str(0, &format!("{path}: "));
+    loss.about(path)
 }
 
 struct StudioInfo {

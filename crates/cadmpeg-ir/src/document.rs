@@ -1106,40 +1106,23 @@ macro_rules! declare_model_wire {
 every_arena_registry!(declare_homes);
 
 #[cfg(test)]
-use crate::brep::ProceduralWire;
-
-#[cfg(test)]
 pub(crate) struct GeometrySnapshot<'a> {
     geometry: &'a Topology,
     tessellations: &'a [Tessellation],
     kind: &'a str,
-    curves: Vec<ProceduralWire<'a, Curve>>,
-    surfaces: Vec<ProceduralWire<'a, Surface>>,
+    curves: Vec<crate::brep::ProceduralWire<'a, Curve>>,
+    surfaces: Vec<crate::brep::ProceduralWire<'a, Surface>>,
 }
 
 #[cfg(test)]
-struct SurfaceRows<'a>(&'a [Surface]);
+struct WireRows<'a, T, W>(&'a [T], fn(&'a T) -> W);
 
 #[cfg(test)]
-impl Serialize for SurfaceRows<'_> {
+impl<T, W: Serialize> Serialize for WireRows<'_, T, W> {
     fn serialize<S: Serializer>(&self, serializer: S) -> Result<S::Ok, S::Error> {
         let mut sequence = serializer.serialize_seq(Some(self.0.len()))?;
-        for surface in self.0 {
-            sequence.serialize_element(&SurfaceWire(surface))?;
-        }
-        sequence.end()
-    }
-}
-
-#[cfg(test)]
-struct CurveRows<'a>(&'a [Curve]);
-
-#[cfg(test)]
-impl Serialize for CurveRows<'_> {
-    fn serialize<S: Serializer>(&self, serializer: S) -> Result<S::Ok, S::Error> {
-        let mut sequence = serializer.serialize_seq(Some(self.0.len()))?;
-        for curve in self.0 {
-            sequence.serialize_element(&CurveWire(curve))?;
+        for item in self.0 {
+            sequence.serialize_element(&(self.1)(item))?;
         }
         sequence.end()
     }
@@ -1152,7 +1135,7 @@ impl Serialize for GeometrySnapshot<'_> {
         let mut map = serializer.serialize_map(Some(16))?;
         map.serialize_entry("bodies", &geometry.bodies)?;
         map.serialize_entry("coedges", &geometry.coedges)?;
-        map.serialize_entry("curves", &CurveRows(&geometry.curves))?;
+        map.serialize_entry("curves", &WireRows(&geometry.curves, CurveWire))?;
         map.serialize_entry("edges", &geometry.edges)?;
         map.serialize_entry("faces", &geometry.faces)?;
         map.serialize_entry("kind", self.kind)?;
@@ -1163,7 +1146,7 @@ impl Serialize for GeometrySnapshot<'_> {
         map.serialize_entry("procedural_surfaces", &self.surfaces)?;
         map.serialize_entry("regions", &geometry.regions)?;
         map.serialize_entry("shells", &geometry.shells)?;
-        map.serialize_entry("surfaces", &SurfaceRows(&geometry.surfaces))?;
+        map.serialize_entry("surfaces", &WireRows(&geometry.surfaces, SurfaceWire))?;
         map.serialize_entry("tessellations", self.tessellations)?;
         map.serialize_entry("vertices", &geometry.vertices)?;
         map.end()
@@ -1218,7 +1201,7 @@ impl Topology {
             let owners = self.procedural_curve_owners();
             self.procedural_curves
                 .iter()
-                .map(|procedural| ProceduralWire {
+                .map(|procedural| crate::brep::ProceduralWire::<Curve> {
                     owner: owners.get(procedural.id.as_str()),
                     procedural,
                 })
@@ -1230,7 +1213,7 @@ impl Topology {
             let owners = self.procedural_surface_owners();
             self.procedural_surfaces
                 .iter()
-                .map(|procedural| ProceduralWire {
+                .map(|procedural| crate::brep::ProceduralWire::<Surface> {
                     owner: owners.get(procedural.id.as_str()),
                     procedural,
                 })

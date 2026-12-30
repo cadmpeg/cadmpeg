@@ -236,10 +236,9 @@ impl<C: ProceduralWireCarrier> Serialize for ProceduralWire<'_, C> {
         S: Serializer,
     {
         let owner = self.owner.ok_or_else(|| {
-            <S::Error as serde::ser::Error>::custom(format_args!(
-                "procedural {noun} {id} has no unique owning {noun}",
-                noun = C::NOUN,
-                id = C::construction_id_str(C::construction_id(self.procedural)),
+            <S::Error as serde::ser::Error>::custom(procedural::missing_owner_message(
+                C::NOUN,
+                C::construction_id_str(C::construction_id(self.procedural)),
             ))
         })?;
         C::serialize_row(owner.clone(), self.procedural, serializer)

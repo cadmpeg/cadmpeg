@@ -11,7 +11,7 @@ use cadmpeg_ir::report::check::{Check, Finding};
 use cadmpeg_ir::report::Severity;
 use cadmpeg_ir::views::ViewCamera;
 
-use super::record_finding;
+use super::{record_finding, record_missing};
 
 /// The greatest cosine between a camera's up direction and its line of sight.
 const NORMAL_COSINE: f64 = 1e-6;
@@ -27,11 +27,11 @@ pub(super) fn check_saved_views(ir: &CadIr, findings: &mut Vec<Finding>) {
                 .iter()
                 .any(|record| record.id.as_str() == *named)
         }) {
-            record_finding(
+            record_missing(
                 findings,
                 Check::ReferentialIntegrity,
-                Severity::Error,
-                Some(id),
+                id,
+                missing,
                 cadmpeg_ir::rule!(
                     "saved_views.references-missing-product-definition",
                     "references missing product definition `{missing}`"

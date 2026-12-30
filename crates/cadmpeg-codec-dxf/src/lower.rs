@@ -38,6 +38,7 @@ use cadmpeg_ir::topology::{Edge, EdgeCarrier, EdgeEnds, Point, Vertex};
 use cadmpeg_ir::{CadIr, ExternalDocument};
 
 use crate::acis_lower::{self, AcdsBinder, AcisStreamSpec, DrawingScale};
+use crate::dimstyle::{DimStyleOverrides, DimStyleRecord};
 use crate::loss::DxfLossCode;
 use crate::lower_extra::{
     compute_dimension_measurement, dimension_kind_and_quantity, project_wcs_to_frame,
@@ -51,6 +52,8 @@ use crate::palette;
 use crate::sections::DxfDocument;
 use crate::space::{self, DrawingUnits};
 use crate::spline;
+use crate::tolerance::{self, ToleranceLowerInput, ToleranceLowerSink};
+use crate::wave3_lower;
 
 /// Maximum occurrences emitted for a single arrayed `INSERT` (`MINSERT`).
 // resource-cap: MAX_MINSERT_CELLS = 2
@@ -78,7 +81,10 @@ struct Lowerer<'a> {
     layer_ids: HashMap<String, LayerId>,
     layer_items: BTreeMap<String, BTreeSet<PresentationItem>>,
     color_appearances: HashMap<[u8; 3], AppearanceId>,
+    dimstyles: HashMap<String, DimStyleRecord>,
     block_defs: HashMap<String, (ProductDefinitionId, [f64; 3], usize)>,
+    block_handles: BTreeMap<String, String>,
+    datum_ids: BTreeMap<(String, String), PmiId>,
     def_indices: HashMap<ProductDefinitionId, usize>,
     next_body: usize,
     next_curve: usize,
@@ -86,6 +92,7 @@ struct Lowerer<'a> {
     next_tess: usize,
     next_pmi: usize,
     next_occ: usize,
+    next_view: usize,
     next_acis: usize,
     degenerate_count: usize,
     invalid_block_count: usize,
@@ -93,6 +100,11 @@ struct Lowerer<'a> {
     hatch_fill_count: usize,
     ray_unbounded_count: usize,
     xline_unbounded_count: usize,
+    tolerance_unrecognized_count: usize,
+    tolerance_malformed_count: usize,
+    mleader_unsupported_count: usize,
+    mleader_unresolved_block_count: usize,
+    viewport_frozen_layer_count: usize,
     minsert_capped: bool,
 }
 
@@ -136,6 +148,12 @@ pub(crate) fn lower_document(
         layer_info.insert("0".to_owned(), default_lay);
     }
 
+    let mut dimstyles: HashMap<String, DimStyleRecord> = HashMap::new();
+    for ds in &doc.dimstyles {
+        dimstyles.insert(ds.name.to_ascii_lowercase(), ds.clone());
+    }
+    let block_handles = wave3_lower::build_block_handle_map(&doc.block_records, &doc.blocks);
+
     let mut lowerer = Lowerer {
         ctx,
         ir,
@@ -146,7 +164,10 @@ pub(crate) fn lower_document(
         layer_ids: HashMap::new(),
         layer_items: BTreeMap::new(),
         color_appearances: HashMap::new(),
+        dimstyles,
         block_defs: HashMap::new(),
+        block_handles,
+        datum_ids: BTreeMap::new(),
         def_indices: HashMap::new(),
         next_body: 0,
         next_curve: 0,
@@ -154,6 +175,7 @@ pub(crate) fn lower_document(
         next_tess: 0,
         next_pmi: 0,
         next_occ: 0,
+        next_view: 0,
         next_acis: 0,
         degenerate_count: 0,
         invalid_block_count: 0,
@@ -161,6 +183,11 @@ pub(crate) fn lower_document(
         hatch_fill_count: 0,
         ray_unbounded_count: 0,
         xline_unbounded_count: 0,
+        tolerance_unrecognized_count: 0,
+        tolerance_malformed_count: 0,
+        mleader_unsupported_count: 0,
+        mleader_unresolved_block_count: 0,
+        viewport_frozen_layer_count: 0,
         minsert_capped: false,
     };
     lowerer.def_indices.insert(root_id.clone(), 0);
@@ -342,6 +369,46 @@ pub(crate) fn lower_document(
             "{} DXF XLINE entity record(s) lowered as unbounded free curves preserving origin and direction",
             lowerer.xline_unbounded_count
         )));
+    }
+    if lowerer.tolerance_unrecognized_count > 0 {
+        lowerer
+            .losses
+            .push(DxfLossCode::MetadataUnreadable.note(format!(
+                "{} DXF TOLERANCE entity record(s) contained unrecognized GD&T symbol(s)",
+                lowerer.tolerance_unrecognized_count
+            )));
+    }
+    if lowerer.tolerance_malformed_count > 0 {
+        lowerer
+            .losses
+            .push(DxfLossCode::MetadataUnreadable.note(format!(
+            "{} DXF TOLERANCE entity record(s) contained malformed feature control frame row(s)",
+            lowerer.tolerance_malformed_count
+        )));
+    }
+    if lowerer.mleader_unsupported_count > 0 {
+        lowerer
+            .losses
+            .push(DxfLossCode::EntitiesPending.note(format!(
+                "{} DXF MULTILEADER entity record(s) used unsupported content type(s)",
+                lowerer.mleader_unsupported_count
+            )));
+    }
+    if lowerer.mleader_unresolved_block_count > 0 {
+        lowerer
+            .losses
+            .push(DxfLossCode::BlockReferenceInvalid.note(format!(
+                "{} DXF MULTILEADER entity record(s) referenced unresolved or cyclic block content handle(s)",
+                lowerer.mleader_unresolved_block_count
+            )));
+    }
+    if lowerer.viewport_frozen_layer_count > 0 {
+        lowerer
+            .losses
+            .push(DxfLossCode::MetadataUnreadable.note(format!(
+                "{} DXF VIEWPORT entity record(s) carry per-viewport frozen layer overrides not representable as global layer visibility",
+                lowerer.viewport_frozen_layer_count
+            )));
     }
 
     lowerer.ir.finalize();
@@ -661,6 +728,7 @@ impl Lowerer<'_> {
                 common,
                 block_name,
                 dim_style,
+                dim_overrides,
                 dim_type,
                 override_text,
                 measurement,
@@ -682,6 +750,7 @@ impl Lowerer<'_> {
                     &DimensionSpec {
                         block_name: block_name.as_deref(),
                         dim_style: dim_style.as_deref(),
+                        dim_overrides: dim_overrides.as_ref(),
                         dim_type: *dim_type,
                         override_text,
                         measurement: *measurement,
@@ -696,6 +765,127 @@ impl Lowerer<'_> {
                         extrusion: *extrusion,
                     },
                 )?;
+            }
+            DxfEntity::Tolerance {
+                common,
+                dim_style,
+                ins_pt,
+                text,
+                x_axis_dir,
+                extrusion,
+            } => {
+                let mut items = Vec::new();
+                let mut sink = ToleranceLowerSink {
+                    ctx: self.ctx,
+                    ir: self.ir,
+                    next_pmi: &mut self.next_pmi,
+                    datum_ids: &mut self.datum_ids,
+                    unrecognized_count: &mut self.tolerance_unrecognized_count,
+                    malformed_count: &mut self.tolerance_malformed_count,
+                    layer_items: &mut items,
+                };
+                tolerance::lower_tolerance(
+                    &ToleranceLowerInput {
+                        def_id,
+                        dim_style: dim_style.as_deref(),
+                        ins_pt: *ins_pt,
+                        text,
+                        x_axis_dir: *x_axis_dir,
+                        extrusion: *extrusion,
+                        mm_per_unit: self.mm_per_unit,
+                    },
+                    &mut sink,
+                )?;
+                for item in items {
+                    self.assign_layer_item(&common.layer, item)?;
+                }
+            }
+            DxfEntity::MultiLeader { common, data } => {
+                let plan = wave3_lower::plan_mleader(data);
+                if plan.unsupported_content.is_some() {
+                    if let Some(next) = self.mleader_unsupported_count.checked_add(1) {
+                        self.mleader_unsupported_count = next;
+                    }
+                }
+                for stroke in &plan.strokes {
+                    self.lower_leader(
+                        def_id,
+                        common,
+                        &LeaderSpec {
+                            dim_style: None,
+                            arrowhead_on: true,
+                            path_type: i64::from(stroke.is_spline),
+                            creation_flag: 0,
+                            vertices: &stroke.points,
+                            extrusion: [0.0, 0.0, 1.0],
+                        },
+                    )?;
+                }
+                if let Some(note) = &plan.mtext_note {
+                    if let Some(pid) = wave3_lower::emit_mleader_note(
+                        self.ctx,
+                        self.ir,
+                        def_id,
+                        &mut self.next_pmi,
+                        note,
+                        self.mm_per_unit,
+                        data.override_flags,
+                    )? {
+                        self.assign_layer_item(
+                            &common.layer,
+                            PresentationItem::Pmi { annotation: pid },
+                        )?;
+                    }
+                }
+                if let Some(block_plan) = &plan.block_ref {
+                    let norm_h = wave3_lower::normalize_handle(&block_plan.handle);
+                    let resolved = self.block_handles.get(&norm_h).and_then(|bname| {
+                        let cyclic = current_block
+                            .is_some_and(|owner| reaches_block(block_edges, bname, owner));
+                        if cyclic {
+                            None
+                        } else {
+                            self.block_defs
+                                .get(bname)
+                                .map(|(proto_id, base, _)| (bname.as_str(), proto_id, *base))
+                        }
+                    });
+                    let def_idx = self.def_indices.get(def_id).copied();
+                    if let Some(occ_id) = wave3_lower::emit_mleader_block(
+                        self.ctx,
+                        self.ir,
+                        wave3_lower::MleaderBlockTarget {
+                            def_idx,
+                            mm_per_unit: self.mm_per_unit,
+                            invisible: common.invisible,
+                        },
+                        &mut self.next_occ,
+                        block_plan,
+                        resolved,
+                    )? {
+                        self.assign_layer_item(
+                            &common.layer,
+                            PresentationItem::Occurrence { occurrence: occ_id },
+                        )?;
+                    } else if let Some(next) = self.mleader_unresolved_block_count.checked_add(1) {
+                        self.mleader_unresolved_block_count = next;
+                    }
+                }
+            }
+            DxfEntity::Viewport { common, data } => {
+                if wave3_lower::lower_viewport(
+                    self.ctx,
+                    self.ir,
+                    def_id,
+                    &mut self.next_view,
+                    data,
+                    self.mm_per_unit,
+                    common,
+                )? {
+                    if let Some(next) = self.viewport_frozen_layer_count.checked_add(1) {
+                        self.viewport_frozen_layer_count = next;
+                    }
+                }
             }
             DxfEntity::Leader {
                 common,
@@ -1432,7 +1622,16 @@ impl Lowerer<'_> {
         });
         let val_raw = stored_raw.or(computed_raw);
         let unit_scale = if is_angle { 1.0 } else { self.mm_per_unit };
-        let nominal = val_raw.and_then(|v| PmiValue::new(v * unit_scale, quantity));
+        let applied = wave3_lower::resolve_dim_style(
+            &self.dimstyles,
+            spec.dim_style,
+            spec.dim_overrides,
+            is_angle,
+            unit_scale,
+            self.mm_per_unit,
+        );
+        let nominal = val_raw
+            .and_then(|v| PmiValue::new(v * applied.linear_scale_factor * unit_scale, quantity));
         let mut dim = match PmiDimension::admit(kind.clone(), nominal, None) {
             Ok(d) => d,
             Err(_) => {
@@ -1441,6 +1640,12 @@ impl Lowerer<'_> {
                 fallback
             }
         };
+        if let Some(tol) = applied.tolerance.clone() {
+            dim.tolerance = Some(tol);
+        }
+        if let Some(dec) = applied.decimals {
+            dim.decimals = Some(dec);
+        }
         dim.measured = Some(MeasuredIn::Model);
         match spec.dim_type & 0x07 {
             0 => {
@@ -1496,18 +1701,19 @@ impl Lowerer<'_> {
                 NativeOption::text(spec.override_text.to_owned()),
             );
         }
+        wave3_lower::record_dimstyle_settings(&mut dim_ann.source_settings, &applied);
         self.ctx.charge_entities(1, "DXF dimension annotation")?;
         self.ir.model.pmi.push(dim_ann);
         self.assign_layer_item(&common.layer, PresentationItem::Pmi { annotation: dim_id })?;
 
+        let prec = usize::from(applied.decimals.unwrap_or(4));
+        let format_num = |n: PmiValue| format!("{:.prec$}", n.value.get());
         let cleaned_override = spline::clean_dxf_text(spec.override_text, false);
         let shown = if cleaned_override.is_empty() || cleaned_override == "<>" {
-            nominal.map(|n| format!("{:.4}", n.value.get()))
+            nominal.map(|n| applied.resolved.format_with_dimpost(&format_num(n)))
         } else if cleaned_override.contains("<>") {
             let (pre, post) = split_dim_affixes(&cleaned_override);
-            let body = nominal
-                .map(|n| format!("{:.4}", n.value.get()))
-                .unwrap_or_default();
+            let body = nominal.map(format_num).unwrap_or_default();
             Some(format!(
                 "{}{}{}",
                 pre.as_deref().unwrap_or(""),
@@ -1530,7 +1736,15 @@ impl Lowerer<'_> {
                             .and_then(Angle::new),
                     });
             let mut pres = Presentation::new(Some(shown_text), placement, Vec::new());
-            pres.form = Some(PresentationForm::Dimension(DimensionDisplay::new()));
+            let mut display = DimensionDisplay::new();
+            display.number_format.clone_from(&applied.number_format);
+            pres.form = Some(PresentationForm::Dimension(display));
+            if let Some(h) = applied.text_height_mm.and_then(PositiveLength::new) {
+                pres.text_style = Some(TextStyle {
+                    height: Some(h),
+                    ..TextStyle::new()
+                });
+            }
             self.push_pmi(def_id, common, &format!("DIM_{label}_TEXT"), pres)?;
         }
 
@@ -2770,6 +2984,7 @@ struct LeaderSpec<'a> {
 struct DimensionSpec<'a> {
     block_name: Option<&'a str>,
     dim_style: Option<&'a str>,
+    dim_overrides: Option<&'a DimStyleOverrides>,
     dim_type: i64,
     override_text: &'a str,
     measurement: Option<f64>,
@@ -2798,7 +3013,10 @@ fn is_paper_space_entity(ent: &DxfEntity) -> bool {
         | DxfEntity::Spline { common, .. }
         | DxfEntity::Hatch { common, .. }
         | DxfEntity::Dimension { common, .. }
+        | DxfEntity::Tolerance { common, .. }
         | DxfEntity::Leader { common, .. }
+        | DxfEntity::MultiLeader { common, .. }
+        | DxfEntity::Viewport { common, .. }
         | DxfEntity::Face3d { common, .. }
         | DxfEntity::SolidTrace { common, .. }
         | DxfEntity::Text { common, .. }

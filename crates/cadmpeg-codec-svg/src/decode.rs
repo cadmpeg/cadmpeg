@@ -3,7 +3,7 @@
 
 #![cfg_attr(not(test), deny(clippy::arithmetic_side_effects))]
 
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, BTreeSet};
 use std::f64::consts::TAU;
 
 use cadmpeg_core::container::{ContainerRole, EntryStorage, VerbatimLabel};
@@ -11,15 +11,18 @@ use cadmpeg_core::decode::{u64_from_index, DecodeContext, DecodeDepth, View};
 use cadmpeg_core::dialect::DialectLayers;
 use cadmpeg_core::text::NonBlankString;
 use cadmpeg_core::{CodecError, ContainerEntry};
+use cadmpeg_ir::appearance::{Appearance, AppearanceBinding, AppearanceTarget};
 use cadmpeg_ir::codec::{DecodeBody, Decoded};
 use cadmpeg_ir::design::construction::{Construction, FrameValue};
 use cadmpeg_ir::design::container::{Container, OrderedKind, Rollback, UnorderedKind};
+use cadmpeg_ir::design::dimension::Dimension;
 use cadmpeg_ir::design::evaluation::EvaluationStatus;
 use cadmpeg_ir::design::feature::{Feature, FeatureDefinition, FeatureOperation};
 use cadmpeg_ir::design::ids::{ContainerId, FeatureId, SketchEntityId, SketchId};
 use cadmpeg_ir::design::ops::sketch::{
-    EntityDefinition, PlanarCurve, Sketch, SketchEntity, SketchLoop, SketchOrigin, SketchPlane,
-    SketchSolve,
+    DefiningRole, EntityDefinition, EntityForm, EntityRole, Planar, PlanarCurve, Sketch,
+    SketchEntity, SketchLoop, SketchOrigin, SketchPlane, SketchSolve, SketchText, TextAlign,
+    TextContent, TextHorizontalBox,
 };
 use cadmpeg_ir::design::refs::Member;
 use cadmpeg_ir::design::scope::DesignScope;
@@ -29,23 +32,29 @@ use cadmpeg_ir::geometry::nurbs::NurbsCurve;
 use cadmpeg_ir::geometry::pcurve::PcurveNurbs;
 use cadmpeg_ir::geometry::{Curve, CurveGeometry, SolvedCurveGeometry};
 use cadmpeg_ir::ids::{
-    BodyId, CurveId, EdgeId, PointId, ProductDefinitionId, RegionId, ShellId, VertexId,
+    AppearanceBindingId, AppearanceId, BodyId, CurveId, EdgeId, LayerId, PointId,
+    ProductDefinitionId, RegionId, ShellId, VertexId,
 };
 use cadmpeg_ir::math::portable::Portable;
 use cadmpeg_ir::math::{Point2, Point3, Vector3};
+use cadmpeg_ir::presentation::{PresentationItem, PresentationLayer};
 use cadmpeg_ir::products::{ProductDefinition, ProductDefinitionKind};
+use cadmpeg_ir::references::InstanceTarget;
 use cadmpeg_ir::report::decode::DecodeTransfer;
 use cadmpeg_ir::scalar::{
-    Angle, FinitePoint2, FinitePoint3, ParameterInterval, PositiveLength, UnitVector2, UnitVector3,
+    Angle, FinitePoint2, FinitePoint3, Length, ParameterInterval, PositiveLength, UnitVector2,
+    UnitVector3,
 };
 use cadmpeg_ir::topology::{
-    Body, BodyKind, Edge, EdgeCarrier, EdgeEnds, Point, Region, Shell, Vertex,
+    Body, BodyKind, Color, Edge, EdgeCarrier, EdgeEnds, Point, Region, Shell, Vertex,
 };
 use cadmpeg_ir::{
     CadIr, ContainerKind, ContainerSummary, ExternalDocument, SourceFidelity, SourceMeta,
 };
 
+use crate::css::{ResolvedAppearance, Rgba, TextAnchor};
 use crate::dialect;
+use crate::loops::LoopRole;
 use crate::parse::{self, LoweredCurve, ParsedSvg, SvgGroup};
 
 const TOP_ELEMENT_LIMIT: usize = 12;
@@ -240,6 +249,27 @@ fn populate_attributes(
         cadmpeg_core::nonblank_const!("svg.group_count"),
         parsed.root_group.total_groups().to_string(),
     );
+    let text_count = parsed.root_group.total_texts();
+    if text_count > 0 {
+        attributes.insert(
+            cadmpeg_core::nonblank_const!("svg.text_count"),
+            text_count.to_string(),
+        );
+    }
+    let outer_loops = parsed.root_group.total_loop_role(LoopRole::Outer);
+    let hole_loops = parsed.root_group.total_loop_role(LoopRole::Hole);
+    if outer_loops > 0 {
+        attributes.insert(
+            cadmpeg_core::nonblank_const!("svg.outer_loop_count"),
+            outer_loops.to_string(),
+        );
+    }
+    if hole_loops > 0 {
+        attributes.insert(
+            cadmpeg_core::nonblank_const!("svg.hole_loop_count"),
+            hole_loops.to_string(),
+        );
+    }
     if parsed.counts.use_expansions > 0 {
         attributes.insert(
             cadmpeg_core::nonblank_const!("svg.use_expansions"),
@@ -263,6 +293,7 @@ struct LowerState<'a> {
     ir: &'a mut CadIr,
     emit_design: bool,
     body_ids: Vec<BodyId>,
+    appearances: BTreeMap<Rgba, AppearanceId>,
     next_body: usize,
     next_curve: usize,
     next_vertex: usize,
@@ -270,6 +301,8 @@ struct LowerState<'a> {
     next_feature: usize,
     next_sketch: usize,
     next_entity: usize,
+    next_binding: usize,
+    next_layer: usize,
 }
 
 fn lower_to_cadir(
@@ -278,7 +311,7 @@ fn lower_to_cadir(
     emit_design: bool,
     ir: &mut CadIr,
 ) -> Result<(), CodecError> {
-    if parsed.root_group.is_empty_recursive() {
+    if parsed.root_group.is_empty_recursive() && !parsed.root_group.has_layers_recursive() {
         return Ok(());
     }
 
@@ -290,6 +323,7 @@ fn lower_to_cadir(
         ir,
         emit_design,
         body_ids: Vec::new(),
+        appearances: BTreeMap::new(),
         next_body: 0,
         next_curve: 0,
         next_vertex: 0,
@@ -297,11 +331,17 @@ fn lower_to_cadir(
         next_feature: 0,
         next_sketch: 0,
         next_entity: 0,
+        next_binding: 0,
+        next_layer: 0,
     };
 
-    let root_members = state.lower_group(&parsed.root_group, true)?;
+    let mut root_items = BTreeSet::new();
+    let root_members = state.lower_group(&parsed.root_group, true, None, &mut root_items)?;
 
-    if state.body_ids.is_empty() && root_members.is_empty() {
+    if state.body_ids.is_empty()
+        && root_members.is_empty()
+        && state.ir.model.presentation_layers.is_empty()
+    {
         return Ok(());
     }
 
@@ -341,28 +381,54 @@ fn lower_to_cadir(
 }
 
 impl LowerState<'_> {
-    fn lower_group(&mut self, group: &SvgGroup, is_root: bool) -> Result<Vec<Member>, CodecError> {
+    fn lower_group(
+        &mut self,
+        group: &SvgGroup,
+        is_root: bool,
+        parent_layer: Option<&LayerId>,
+        parent_items: &mut BTreeSet<InstanceTarget<PresentationItem>>,
+    ) -> Result<Vec<Member>, CodecError> {
         let mut members = Vec::new();
+        let mut own_layer_items: BTreeSet<InstanceTarget<PresentationItem>> = BTreeSet::new();
+
+        let my_layer_id = if !is_root && group.is_layer {
+            Some(self.mint_layer_id()?)
+        } else {
+            None
+        };
+        let active_layer = my_layer_id.as_ref().or(parent_layer);
+        let active_items = if my_layer_id.is_some() {
+            &mut own_layer_items
+        } else {
+            parent_items
+        };
 
         if !group.curves.is_empty() {
-            self.emit_wire_body(group)?;
+            if let Some(body_id) = self.emit_wire_body(group)? {
+                active_items.insert(InstanceTarget::new(PresentationItem::Body {
+                    body: body_id,
+                }));
+            }
             if self.emit_design {
                 let feature_id = self.emit_planar_sketch(group)?;
                 members.push(Member::Feature(feature_id));
             }
+        } else if self.emit_design && !group.texts.is_empty() {
+            let feature_id = self.emit_planar_sketch(group)?;
+            members.push(Member::Feature(feature_id));
         }
 
         for child in &group.children {
-            if child.is_empty_recursive() {
+            if child.is_empty_recursive() && !child.has_layers_recursive() {
                 continue;
             }
             if !self.emit_design {
-                // Geometry-only depth still lowers nested groups as wire bodies.
+                // Geometry-only depth still lowers nested groups as wire bodies and layers.
                 // discarded-value: design container members are omitted at Geometry depth
-                let _ = self.lower_group(child, false)?;
+                let _ = self.lower_group(child, false, active_layer, active_items)?;
                 continue;
             }
-            let child_members = self.lower_group(child, false)?;
+            let child_members = self.lower_group(child, false, active_layer, active_items)?;
             if child_members.is_empty() {
                 continue;
             }
@@ -381,10 +447,24 @@ impl LowerState<'_> {
             }
         }
 
+        if let Some(layer_id) = my_layer_id {
+            let name = group
+                .name
+                .clone()
+                .unwrap_or_else(|| format!("layer-{}", self.next_layer));
+            self.ctx.charge_entities(1, "SVG presentation layer")?;
+            self.ir.model.presentation_layers.push(PresentationLayer {
+                parent: parent_layer.cloned(),
+                visible: Some(group.visible),
+                items: own_layer_items,
+                ..PresentationLayer::new(layer_id, name)
+            });
+        }
+
         Ok(members)
     }
 
-    fn emit_wire_body(&mut self, group: &SvgGroup) -> Result<(), CodecError> {
+    fn emit_wire_body(&mut self, group: &SvgGroup) -> Result<Option<BodyId>, CodecError> {
         let body_num = self.next_body;
         self.next_body = self
             .next_body
@@ -392,13 +472,16 @@ impl LowerState<'_> {
             .ok_or_else(|| CodecError::malformed("SVG body count overflow"))?;
 
         let mut wire_edges = Vec::new();
-        for curve in &group.curves {
+        let mut edge_styles = Vec::new();
+        for (idx, curve) in group.curves.iter().enumerate() {
             if let Some(edge_id) = self.emit_wire_edge(curve)? {
+                let style = group.curve_styles.get(idx).copied().unwrap_or_default();
                 wire_edges.push(edge_id);
+                edge_styles.push(style);
             }
         }
         if wire_edges.is_empty() {
-            return Ok(());
+            return Ok(None);
         }
 
         let body_id = BodyId::mint(format!("svg:geometry:body#{body_num}"))
@@ -421,10 +504,92 @@ impl LowerState<'_> {
         self.ir.geometry.shells.push(Shell::with_members(
             shell_id,
             region_id,
-            wire_edges,
+            wire_edges.clone(),
             Vec::new(),
         ));
-        self.body_ids.push(body_id);
+        self.body_ids.push(body_id.clone());
+
+        self.emit_appearances_for_body(&body_id, &wire_edges, &edge_styles)?;
+        Ok(Some(body_id))
+    }
+
+    fn emit_appearances_for_body(
+        &mut self,
+        body_id: &BodyId,
+        edges: &[EdgeId],
+        styles: &[ResolvedAppearance],
+    ) -> Result<(), CodecError> {
+        let Some(&first) = styles.first() else {
+            return Ok(());
+        };
+        let all_same = styles.iter().all(|s| *s == first);
+        if all_same {
+            if let Some(rgba) = first.color {
+                let app_id = self.ensure_appearance(rgba)?;
+                self.emit_binding(
+                    AppearanceTarget::Body(body_id.clone()),
+                    app_id,
+                    first.visible,
+                )?;
+            }
+        } else {
+            for (edge_id, style) in edges.iter().zip(styles) {
+                if let Some(rgba) = style.color {
+                    let app_id = self.ensure_appearance(rgba)?;
+                    self.emit_binding(
+                        AppearanceTarget::Edge(edge_id.clone()),
+                        app_id,
+                        style.visible,
+                    )?;
+                }
+            }
+        }
+        Ok(())
+    }
+
+    fn ensure_appearance(&mut self, rgba: Rgba) -> Result<AppearanceId, CodecError> {
+        if let Some(existing) = self.appearances.get(&rgba) {
+            return Ok(existing.clone());
+        }
+        let id = AppearanceId::mint(format!(
+            "svg:model:appearance#rgba-{:02x}{:02x}{:02x}{:02x}",
+            rgba.r, rgba.g, rgba.b, rgba.a
+        ))
+        .map_err(|e| CodecError::malformed(format!("invalid appearance id: {e}")))?;
+        let color = Color::from_rgba8(rgba.r, rgba.g, rgba.b, rgba.a);
+        let mut app = Appearance::of_color(id.clone(), "svg.css", color);
+        app.name = if rgba.a == 255 {
+            Some(format!("#{:02x}{:02x}{:02x}", rgba.r, rgba.g, rgba.b))
+        } else {
+            Some(format!(
+                "#{:02x}{:02x}{:02x}{:02x}",
+                rgba.r, rgba.g, rgba.b, rgba.a
+            ))
+        };
+        self.ctx.charge_entities(1, "SVG appearance asset")?;
+        self.ir.model.appearances.push(app);
+        self.appearances.insert(rgba, id.clone());
+        Ok(id)
+    }
+
+    fn emit_binding(
+        &mut self,
+        target: AppearanceTarget,
+        appearance: AppearanceId,
+        visible: bool,
+    ) -> Result<(), CodecError> {
+        let num = self.next_binding;
+        self.next_binding = self
+            .next_binding
+            .checked_add(1)
+            .ok_or_else(|| CodecError::malformed("SVG appearance binding count overflow"))?;
+        let id = AppearanceBindingId::mint(format!("svg:model:appearance-binding#{num}"))
+            .map_err(|e| CodecError::malformed(format!("invalid appearance binding id: {e}")))?;
+        self.ctx.charge_entities(1, "SVG appearance binding")?;
+        self.ir.model.appearance_bindings.push(AppearanceBinding {
+            visible: (!visible).then_some(false),
+            ..AppearanceBinding::new(id, target, appearance)
+        });
         Ok(())
     }
 
@@ -665,6 +830,58 @@ impl LowerState<'_> {
             entity_ids.push(Some(entity_id));
         }
 
+        for text in &group.texts {
+            let Some(content) = NonBlankString::new(text.content.clone()) else {
+                continue;
+            };
+            let Some(anchor) = FinitePoint2::new(Point2::new(text.anchor[0], text.anchor[1]))
+            else {
+                continue;
+            };
+            let text_id = self.mint_entity_id()?;
+            let anchor_id = self.mint_entity_id()?;
+            let font = text.font.clone().and_then(NonBlankString::new);
+            let height = text
+                .height_mm
+                .and_then(PositiveLength::new)
+                .map(|h| Dimension::Literal(Length::from(h)));
+            let angle = text.angle_rad.and_then(Angle::new).map(Dimension::Literal);
+            let horizontal = match text.horizontal {
+                TextAnchor::Start => TextAlign::Start,
+                TextAnchor::Middle => TextAlign::Center,
+                TextAnchor::End => TextAlign::End,
+            };
+            let sketch_text = SketchText::<Planar>::new(TextContent {
+                font,
+                height,
+                angle,
+                horizontal: Some(horizontal),
+                horizontal_box: Some(TextHorizontalBox::Pen),
+                ..TextContent::new(content)
+            });
+            self.ctx.charge_entities(2, "SVG sketch text and anchor")?;
+            self.ir.design.sketch_entities.push(SketchEntity::new(
+                text_id.clone(),
+                sketch_id.clone(),
+                EntityDefinition::Defined {
+                    form: Box::new(EntityForm::Text(Box::new(sketch_text))),
+                    solved: None,
+                },
+            ));
+            self.ir.design.sketch_entities.push(SketchEntity {
+                construction: Some(true),
+                roles: vec![EntityRole {
+                    of: text_id,
+                    role: DefiningRole::Anchor,
+                }],
+                ..SketchEntity::new(
+                    anchor_id,
+                    sketch_id.clone(),
+                    EntityDefinition::Free(PlanarCurve::Point(anchor)),
+                )
+            });
+        }
+
         let mut sketch_loops = Vec::new();
         for lp in &group.loops {
             let mut uses = Vec::new();
@@ -735,6 +952,16 @@ impl LowerState<'_> {
             .ok_or_else(|| CodecError::malformed("SVG sketch entity count overflow"))?;
         SketchEntityId::mint(format!("svg:design:sketch-entity#{num}"))
             .map_err(|e| CodecError::malformed(format!("invalid sketch entity id: {e}")))
+    }
+
+    fn mint_layer_id(&mut self) -> Result<LayerId, CodecError> {
+        let num = self.next_layer;
+        self.next_layer = self
+            .next_layer
+            .checked_add(1)
+            .ok_or_else(|| CodecError::malformed("SVG presentation layer count overflow"))?;
+        LayerId::mint(format!("svg:model:layer#{num}"))
+            .map_err(|e| CodecError::malformed(format!("invalid layer id: {e}")))
     }
 }
 

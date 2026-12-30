@@ -95,12 +95,12 @@ fn inspects_and_decodes_standalone_prc_stream_with_pending_losses() {
         .losses
         .iter()
         .any(|n| PrcLossCode::GeometryPending.matches(n)));
-    assert!(outcome
+    assert!(!outcome
         .report()
         .losses
         .iter()
         .any(|n| PrcLossCode::TessellationPending.matches(n)));
-    assert!(outcome
+    assert!(!outcome
         .report()
         .losses
         .iter()

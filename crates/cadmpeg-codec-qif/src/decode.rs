@@ -148,7 +148,7 @@ pub(crate) fn decode(
     record_document_attributes(&doc, mm_per_unit, &mut attributes);
 
     let mut ir = CadIr::empty();
-    lower_model(
+    let (brep_result, pmi_result) = lower_model(
         &doc,
         mm_per_unit,
         unit_system.as_ref(),
@@ -156,7 +156,7 @@ pub(crate) fn decode(
         &mut losses,
     );
     store_native_exchange(ctx, token, &doc, &mut ir, &mut losses)?;
-    emit_pending_losses(&doc, &mut losses);
+    emit_pending_losses(&doc, &brep_result, &pmi_result, &mut losses);
 
     ir.source = Some(SourceMeta::classified(layers, attributes));
     ir.finalize();
@@ -313,6 +313,7 @@ fn resolve_units(doc: &QifDocument, losses: &mut Vec<LossNote>) -> (f64, Option<
     let has_spatial = !doc.product.surface_meshes.is_empty()
         || !doc.product.point_clouds.is_empty()
         || !doc.product.transforms.is_empty()
+        || !doc.exact_brep.is_empty()
         || doc
             .product
             .components
@@ -355,13 +356,25 @@ fn lower_model(
     unit_system: Option<&UnitSystem>,
     ir: &mut CadIr,
     losses: &mut Vec<LossNote>,
+) -> (
+    crate::brep_lower::BrepLowerResult,
+    crate::pmi_lower::PmiLowerResult,
 ) {
     let product = &doc.product;
     let has_products = !product.parts.is_empty() || !product.assemblies.is_empty();
     let has_meshes = !product.surface_meshes.is_empty() || !product.face_meshes.is_empty();
     let has_clouds = !product.point_clouds.is_empty();
-    if !has_products && !has_meshes && !has_clouds {
-        return;
+    let has_exact_brep = !doc.exact_brep.is_empty();
+    if !has_products && !has_meshes && !has_clouds && !has_exact_brep {
+        let pmi_result = crate::pmi_lower::lower_pmi(
+            &doc.exchange,
+            &doc.pmi_extras,
+            &crate::brep_lower::QifTopologyMap::default(),
+            mm_per_unit,
+            doc.units.angular_rad_per_unit,
+            ir,
+        );
+        return (crate::brep_lower::BrepLowerResult::default(), pmi_result);
     }
 
     // Build lookup maps for QIF Parts and Assemblies.
@@ -616,10 +629,47 @@ fn lower_model(
         losses,
     );
 
+    // Lower exact B-rep geometry & topology.
+    let part_body_ids: Vec<(u64, Vec<u64>)> = product
+        .parts
+        .iter()
+        .map(|p| (p.id, p.body_ids.clone()))
+        .collect();
+    let assembly_body_ids: Vec<(u64, Vec<u64>)> = product
+        .assemblies
+        .iter()
+        .map(|a| (a.id, a.body_ids.clone()))
+        .collect();
+    let body_owners = crate::brep_lower::BodyOwners {
+        part_body_ids: &part_body_ids,
+        assembly_body_ids: &assembly_body_ids,
+        root_def_id: &root_def_id,
+    };
+    let brep_result = crate::brep_lower::lower_exact_brep(
+        &doc.exact_brep,
+        mm_per_unit,
+        doc.units.angular_rad_per_unit,
+        &body_owners,
+        &mut defs_by_id,
+        ir,
+    );
+
+    // Lower semantic PMI/GD&T bound to lowered B-rep topology IDs.
+    let pmi_result = crate::pmi_lower::lower_pmi(
+        &doc.exchange,
+        &doc.pmi_extras,
+        &brep_result.map,
+        mm_per_unit,
+        doc.units.angular_rad_per_unit,
+        ir,
+    );
+
     ir.model
         .product_definitions
         .extend(defs_by_id.into_values());
     ir.model.occurrences.extend(occurrences);
+
+    (brep_result, pmi_result)
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -1576,16 +1626,33 @@ fn format_count_map(map: &BTreeMap<String, u64>) -> String {
         .join(",")
 }
 
-fn emit_pending_losses(doc: &QifDocument, losses: &mut Vec<LossNote>) {
+fn emit_pending_losses(
+    doc: &QifDocument,
+    brep_result: &crate::brep_lower::BrepLowerResult,
+    pmi_result: &crate::pmi_lower::PmiLowerResult,
+    losses: &mut Vec<LossNote>,
+) {
     let p = &doc.product;
-    let has_exact_brep = p.surface_exact_count > 0
+    let has_exact_brep_inventory = p.surface_exact_count > 0
         || p.curve12_count > 0
         || p.curve13_count > 0
         || p.face_count > 0
         || p.edge_count > 0
         || p.vertex_count > 0
         || (p.body_count > 0 && p.surface_mesh_count == 0 && p.face_mesh_count == 0);
-    if has_exact_brep {
+    if !brep_result.unlowered_reasons.is_empty() {
+        let preview = brep_result
+            .unlowered_reasons
+            .iter()
+            .take(4)
+            .cloned()
+            .collect::<Vec<_>>()
+            .join("; ");
+        losses.push(QifLossCode::BrepDecodePending.note(format!(
+            "QIF exact B-rep contains {} unlowered element(s): {preview}",
+            brep_result.unlowered_reasons.len()
+        )));
+    } else if has_exact_brep_inventory && doc.exact_brep.is_empty() {
         losses.push(QifLossCode::BrepDecodePending.note(format!(
             "QIF exact B-rep geometry and topology ({} body(ies), {} face(s), {} exact surface(s), {} curve(s)) are not decoded into neutral B-rep",
             p.body_count,
@@ -1595,22 +1662,17 @@ fn emit_pending_losses(doc: &QifDocument, losses: &mut Vec<LossNote>) {
         )));
     }
 
-    let pmi = &doc.pmi;
-    let has_pmi = pmi.datum_definition_count > 0
-        || pmi.datum_reference_frame_count > 0
-        || pmi.feature_definition_count > 0
-        || pmi.feature_nominal_count > 0
-        || pmi.feature_item_count > 0
-        || pmi.characteristic_definition_count > 0
-        || pmi.characteristic_nominal_count > 0
-        || pmi.characteristic_item_count > 0;
-    if has_pmi {
+    if !pmi_result.unlowered_reasons.is_empty() {
+        let preview = pmi_result
+            .unlowered_reasons
+            .iter()
+            .take(4)
+            .cloned()
+            .collect::<Vec<_>>()
+            .join("; ");
         losses.push(QifLossCode::PmiDecodePending.note(format!(
-            "QIF PMI/GD&T records ({} datum(s), {} DRF(s), {} feature item(s), {} characteristic item(s)) are not lowered into neutral PMI annotations",
-            pmi.datum_definition_count,
-            pmi.datum_reference_frame_count,
-            pmi.feature_item_count,
-            pmi.characteristic_item_count
+            "QIF PMI/GD&T contains {} unlowered record(s): {preview}",
+            pmi_result.unlowered_reasons.len()
         )));
     }
 
