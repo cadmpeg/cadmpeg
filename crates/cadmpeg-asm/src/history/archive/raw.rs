@@ -1383,95 +1383,111 @@ impl<'c, 'a, 'b> Builder<'c, 'a, 'b> {
                 let mut max_depth = 0_usize;
                 let mut admitted = 0_usize;
                 let mut quota = 0_usize;
-                for ordinal in range.clone() {
-                    let offset = offsets[ordinal];
-                    let first_change = changes.len();
-                    let read = read_delta_state(bytes, offset, width, |item| {
-                        if let BulletinBoardItem::Change { kind, .. } = item {
-                            changes.push(kind);
-                        }
-                    });
-                    let (header, body_end) = match read {
-                        Ok(Some(state)) => state,
-                        Ok(None) => {
-                            changes.truncate(first_change);
-                            continue;
-                        }
-                        Err(_) => return None,
-                    };
-                    let first_row = rows.len();
-                    let start = state_records_start(bytes, body_end, width);
-                    let limit = match ordinal.checked_add(1).and_then(|next| offsets.get(next)) {
-                        Some(&next) => next.checked_add(1)?,
-                        None => bytes.len(),
-                    };
-                    if start < limit {
-                        let mut gate = ChunkDepthGate {
-                            depth_cap: headroom,
-                            max_depth: 0,
-                            remaining: &remaining,
-                            quota,
-                        };
-                        let mut scanner =
-                            RecordScanner::new(bytes, start..limit, width, Extent::OpenEnd).ok()?;
-                        let mut pos = start;
-                        let mut count = 0_usize;
-                        while pos < limit {
-                            let mark = tables.checkpoint();
-                            let mut sink = RecordIndexer::new(&mut gate, Some(&mut tables));
-                            let RecordScan::Record { end } = scanner.scan(pos, &mut sink).ok()?
-                            else {
-                                break;
-                            };
-                            let name = scanner.name();
-                            let meta = sink.finish(name, pos, end, scanner.header_len());
-                            count = count.checked_add(1)?;
-                            gate.admit(count).ok()?;
-                            let keep = local_census.count(name);
-                            let row_range = pos..end;
-                            let snapshot = if keep {
-                                let at = snapshots.len();
-                                snapshots.push((meta, ends_at_terminator(bytes, &row_range)));
-                                Some(at)
-                            } else {
-                                None
-                            };
-                            rows.push(Row {
-                                start: row_range.start,
-                                end: row_range.end,
-                                kind: tables.intern(name).unwrap_or(RecordKindTag(u32::MAX)),
-                                snapshot,
-                            });
-                            if !keep {
-                                tables.rollback(mark);
+                let result = (|| {
+                    for ordinal in range.clone() {
+                        let offset = offsets[ordinal];
+                        let first_change = changes.len();
+                        let read = read_delta_state(bytes, offset, width, |item| {
+                            if let BulletinBoardItem::Change { kind, .. } = item {
+                                changes.push(kind);
                             }
-                            pos = end;
+                        });
+                        let (header, body_end) = match read {
+                            Ok(Some(state)) => state,
+                            Ok(None) => {
+                                changes.truncate(first_change);
+                                continue;
+                            }
+                            Err(_) => return None,
+                        };
+                        let first_row = rows.len();
+                        let start = state_records_start(bytes, body_end, width);
+                        let limit = match ordinal.checked_add(1).and_then(|next| offsets.get(next))
+                        {
+                            Some(&next) => next.checked_add(1)?,
+                            None => bytes.len(),
+                        };
+                        if start < limit {
+                            let mut gate = ChunkDepthGate {
+                                depth_cap: headroom,
+                                max_depth: 0,
+                                remaining: &remaining,
+                                quota,
+                            };
+                            let span_res = (|| {
+                                let mut scanner =
+                                    RecordScanner::new(bytes, start..limit, width, Extent::OpenEnd)
+                                        .ok()?;
+                                let mut pos = start;
+                                let mut count = 0_usize;
+                                while pos < limit {
+                                    let mark = tables.checkpoint();
+                                    let mut sink = RecordIndexer::new(&mut gate, Some(&mut tables));
+                                    let RecordScan::Record { end } =
+                                        scanner.scan(pos, &mut sink).ok()?
+                                    else {
+                                        break;
+                                    };
+                                    let name = scanner.name();
+                                    let meta = sink.finish(name, pos, end, scanner.header_len());
+                                    count = count.checked_add(1)?;
+                                    gate.admit(count).ok()?;
+                                    let keep = local_census.count(name);
+                                    let row_range = pos..end;
+                                    let snapshot = if keep {
+                                        let at = snapshots.len();
+                                        snapshots
+                                            .push((meta, ends_at_terminator(bytes, &row_range)));
+                                        Some(at)
+                                    } else {
+                                        None
+                                    };
+                                    rows.push(Row {
+                                        start: row_range.start,
+                                        end: row_range.end,
+                                        kind: tables
+                                            .intern(name)
+                                            .unwrap_or(RecordKindTag(u32::MAX)),
+                                        snapshot,
+                                    });
+                                    if !keep {
+                                        tables.rollback(mark);
+                                    }
+                                    pos = end;
+                                }
+                                Some(count)
+                            })();
+                            quota = gate.quota;
+                            let count = span_res?;
+                            max_depth = max_depth.max(gate.max_depth);
+                            admitted = admitted.checked_add(count)?;
                         }
-                        quota = gate.quota;
-                        max_depth = max_depth.max(gate.max_depth);
-                        admitted = admitted.checked_add(count)?;
+                        let (Some(change_span), Some(row_span)) = (
+                            Span::between(first_change, changes.len()),
+                            Span::between(first_row, rows.len()),
+                        ) else {
+                            return None;
+                        };
+                        states.push(ArchiveState {
+                            header,
+                            changes: change_span,
+                            rows: row_span,
+                        });
                     }
-                    let (Some(change_span), Some(row_span)) = (
-                        Span::between(first_change, changes.len()),
-                        Span::between(first_row, rows.len()),
-                    ) else {
-                        return None;
-                    };
-                    states.push(ArchiveState {
-                        header,
-                        changes: change_span,
-                        rows: row_span,
-                    });
+                    Some(DeltaStateChunk {
+                        tables,
+                        states,
+                        changes,
+                        rows,
+                        snapshots,
+                        max_depth,
+                        admitted,
+                    })
+                })();
+                if quota > 0 {
+                    remaining.fetch_add(quota, std::sync::atomic::Ordering::Relaxed);
                 }
-                Some(DeltaStateChunk {
-                    tables,
-                    states,
-                    changes,
-                    rows,
-                    snapshots,
-                    max_depth,
-                    admitted,
-                })
+                result
             });
 
         // Pre-validate every chunk and all merged index bounds before mutating

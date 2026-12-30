@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: Apache-2.0
 //! Shared framing for Fusion occurrence-path wrapper (`FF415D89`) and typed
 //! occurrence-path (`96CBEA21`) records.
+#![cfg_attr(not(test), deny(clippy::arithmetic_side_effects))]
 
 use cadmpeg_core::decode::View;
 use cadmpeg_f3d_native::bytes::take_reference;
@@ -28,7 +29,7 @@ pub(super) fn parse_wrapper_path(frame: &[u8]) -> Option<u32> {
     zero_run_end(
         frame,
         wrapper::ZERO_RUN_10,
-        wrapper::CONSTANT_ONE_BYTE - wrapper::ZERO_RUN_10,
+        wrapper::CONSTANT_ONE_BYTE.checked_sub(wrapper::ZERO_RUN_10)?,
     )?;
     if !matches!(frame.get(wrapper::CONSTANT_ONE_BYTE), Some(0 | 1))
         || View::u32_le_at(frame, wrapper::CONSTANT_ONE_WORD)? != 1
@@ -81,7 +82,7 @@ pub(super) fn parse_key_run(path: &[u8]) -> Option<(Vec<DesignOccurrenceKey>, us
     if !(1..=OCCURRENCE_KEY_LIMIT).contains(&count) {
         return None;
     }
-    let mut at = count_at + 4;
+    let mut at = count_at.checked_add(4)?;
     let mut keys = Vec::with_capacity(count);
     for _ in 0..count {
         let (key, after) = occurrence_key_text(path, at)?;

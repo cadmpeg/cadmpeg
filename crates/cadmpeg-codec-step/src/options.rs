@@ -185,6 +185,15 @@ pub struct StepWriteOptions {
     /// access-scope, interface-connector, qualification, approval-scope, and
     /// risk records when the target schema cannot represent them losslessly.
     pub configuration_control_policy: ConfigurationControlExportPolicy,
+    /// Policy for exporting AP242 assembly constraints, kinematic joint frames,
+    /// motion trajectories, and actuation metadata when the target schema
+    /// cannot represent them losslessly.
+    pub kinematics_policy: KinematicsExportPolicy,
+    /// Policy for exporting AP242 electrical wire harness definitions,
+    /// connector occurrences, pins, physical route segments, wires, supplied
+    /// cut lengths, and groupings when the target schema cannot represent them
+    /// losslessly.
+    pub harness_policy: HarnessExportPolicy,
     /// Options for AP242 BO-Model XML and Domain Model XML package exports.
     pub xml: StepXmlWriteOptions,
 }
@@ -250,6 +259,48 @@ impl ConfigurationControlExportPolicy {
     }
 }
 
+/// Policy for exporting AP242 assembly mating constraints, kinematic joints,
+/// frames, loops, poses, motion trajectories, and actuation metadata to target
+/// schemas that cannot carry every link.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
+pub enum KinematicsExportPolicy {
+    /// Emit named loss notes for unrepresentable links or diagnostics and continue.
+    #[default]
+    BestEffort,
+    /// Refuse export when any constraint, joint, coupling, loop, motion, or
+    /// actuation link cannot be transferred losslessly.
+    RefuseLossy,
+}
+
+impl KinematicsExportPolicy {
+    /// Returns `true` when lossy kinematics export must be refused.
+    #[must_use]
+    pub const fn refuse_lossy(self) -> bool {
+        matches!(self, Self::RefuseLossy)
+    }
+}
+
+/// Policy for exporting AP242 electrical wire harness definitions, connector
+/// occurrences, contacts, physical routes, wires, supplied cut lengths, and
+/// groupings to target schemas that cannot represent them losslessly.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
+pub enum HarnessExportPolicy {
+    /// Emit named loss notes for unrepresentable routes, wires, or diagnostics and continue.
+    #[default]
+    BestEffort,
+    /// Refuse export when any harness pin, route, wire, cut length, grouping,
+    /// or target mapping cannot be transferred losslessly.
+    RefuseLossy,
+}
+
+impl HarnessExportPolicy {
+    /// Returns `true` when lossy electrical wire harness export must be refused.
+    #[must_use]
+    pub const fn refuse_lossy(self) -> bool {
+        matches!(self, Self::RefuseLossy)
+    }
+}
+
 /// The roles of the shells of one solid region.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct RegionShells {
@@ -295,6 +346,8 @@ impl Default for StepWriteOptions {
             manufacturing_links_policy: ManufacturingLinksExportPolicy::BestEffort,
             design_recipe_policy: DesignRecipeExportPolicy::BestEffort,
             configuration_control_policy: ConfigurationControlExportPolicy::BestEffort,
+            kinematics_policy: KinematicsExportPolicy::BestEffort,
+            harness_policy: HarnessExportPolicy::BestEffort,
             xml: StepXmlWriteOptions::default(),
         }
     }

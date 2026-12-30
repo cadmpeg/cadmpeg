@@ -1,6 +1,8 @@
 // SPDX-License-Identifier: Apache-2.0
 //! The polygons and the patterns that the relation groups of the sketches state.
 
+#![cfg_attr(not(test), deny(clippy::arithmetic_side_effects))]
+
 use std::collections::{BTreeMap, HashMap, HashSet};
 
 use cadmpeg_ir::design::dimension::Dimension;
@@ -150,9 +152,9 @@ pub(in crate::design_v11) fn state(
             let Some(first) = relations.next() else {
                 continue;
             };
-            let further = relations.enumerate();
-            let further =
-                further.map(|(index, relation)| (format!("pattern-{}", index + 1), relation));
+            let further = (1_usize..)
+                .zip(relations)
+                .map(|(index, relation)| (format!("pattern-{index}"), relation));
             let statement = Statement::Relations(first, further.collect());
             let mut rows = members.into_iter().map(|member| member.row);
             if let Some(row) = rows.next() {
@@ -275,8 +277,9 @@ fn patterns(
         }
         let known = seeds.iter().position(|(seed, _)| *seed == &member.from);
         let at = known.unwrap_or_else(|| {
+            let idx = seeds.len();
             seeds.push((&member.from, Copies::new()));
-            seeds.len() - 1
+            idx
         });
         seeds[at].1.insert(member.steps, member.to.clone());
     }

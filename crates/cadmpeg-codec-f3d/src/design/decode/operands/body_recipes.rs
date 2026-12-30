@@ -1,5 +1,6 @@
 // SPDX-License-Identifier: Apache-2.0
 //! Body recipe operands and frames.
+#![cfg_attr(not(test), deny(clippy::arithmetic_side_effects))]
 
 use crate::container::ContainerScan;
 use crate::design::decode::body_recipe_table;
@@ -280,7 +281,7 @@ impl BodyRecipeFrame {
             || expected.into_iter().any(|(offset, class)| {
                 offset
                     .checked_add(indexed_header::CLASS_TAG)
-                    .and_then(|tag| bytes.get(tag..tag + class.len()))
+                    .and_then(|tag| bytes.get(tag..tag.checked_add(class.len())?))
                     != Some(class.as_slice())
             })
         {
@@ -341,7 +342,8 @@ pub(super) fn unique_body_recipe_with_index<'a>(
         return Some(recipe);
     };
     let upper = u64::try_from(next_at).ok()?;
-    let matching = &recipes[first..recipes.partition_point(|recipe| recipe.byte_offset < upper)];
+    let matching =
+        recipes.get(first..recipes.partition_point(|recipe| recipe.byte_offset < upper))?;
     let [recipe] = matching else {
         return None;
     };
@@ -499,31 +501,33 @@ pub(super) fn parse_body_recipe_operand_frame_with_index(
             (2, next_index, next_at)
         }
     };
-    let reference_count = usize::try_from(View::u32_le_at(bytes, start + 21)?).ok()?;
+    let reference_count =
+        usize::try_from(View::u32_le_at(bytes, start.checked_add(21_usize)?)?).ok()?;
     if (matches!(frame, BodyRecipeFrame::LegacyCut { .. }) && reference_count != 0)
         || start >= recipe_at
         || recipe_at >= next_at
-        || bytes.get(start + 11..start + 21)? != [0; 10]
+        || bytes.get(start.checked_add(11_usize)?..start.checked_add(21_usize)?)? != [0; 10]
     {
         return None;
     }
-    let mut cursor = start.checked_add(25)?;
-    if reference_count > bytes.len().checked_sub(cursor)? / 12 {
+    let mut cursor = start.checked_add(25_usize)?;
+    if reference_count > bytes.len().checked_sub(cursor)?.checked_div(12_usize)? {
         return None;
     }
 
     let mut references = Vec::new();
     for _ in 0..reference_count {
+        let form_at = cursor.checked_add(8_usize)?;
         references.push(DesignBodyRecipeReference {
             design_reference: View::u64_le_at(bytes, cursor)?,
             design_reference_offset: u64::try_from(cursor).ok()?,
-            form: View::u32_le_at(bytes, cursor + 8)?,
-            form_offset: u64::try_from(cursor + 8).ok()?,
+            form: View::u32_le_at(bytes, form_at)?,
+            form_offset: u64::try_from(form_at).ok()?,
             candidate_faces: Vec::new(),
             preceding_candidate_faces: Vec::new(),
             preceding_body_slots: Vec::new(),
         });
-        cursor = cursor.checked_add(12)?;
+        cursor = cursor.checked_add(12_usize)?;
     }
     let nested_reference_at = cursor;
     let nested_reference = cadmpeg_f3d_native::bytes::take_reference(bytes, &mut cursor)?;
@@ -556,16 +560,17 @@ pub(super) fn parse_body_recipe_operand_frame_with_index(
             byte_offset: header.byte_offset,
             class_tag: header.class_tag.clone(),
             asset_id: asset_id.try_into().ok()?,
-            asset_id_offset: u64::try_from(asset_id_at + 4).ok()?,
+            asset_id_offset: u64::try_from(asset_id_at.checked_add(4_usize)?).ok()?,
             context_id: context_id.try_into().ok()?,
-            context_id_offset: u64::try_from(after_asset_id + 4).ok()?,
+            context_id_offset: u64::try_from(after_asset_id.checked_add(4_usize)?).ok()?,
             selector_tail: Some(cadmpeg_f3d_native::records::identity::Located {
                 value: selector_tail,
                 offset: u64::try_from(selector_tail_at).ok()?,
             }),
             references,
             nested_record_index,
-            nested_record_index_offset: u64::try_from(nested_reference_at + 1).ok()?,
+            nested_record_index_offset: u64::try_from(nested_reference_at.checked_add(1_usize)?)
+                .ok()?,
             recipe_id,
             resolved_face_slot: None,
             resolved_body_state_id: None,

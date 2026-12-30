@@ -26,8 +26,8 @@ use super::link::{
 };
 use crate::container::ContainerScan;
 use crate::decode::sketch_transfer::identity::{
-    ambiguous_section_segment_external_ids, saved_section_external_id,
-    semantic_saved_section_entities, unique_saved_section_internal_ids,
+    ambiguous_section_segment_external_ids, saved_section_entities, saved_section_external_id,
+    unique_saved_section_internal_ids,
 };
 use crate::decode::sketch_transfer::recipe::{
     feature_recipe, feature_revolution_extent, unique_feature_revolution_extent,
@@ -208,7 +208,7 @@ pub(in super::super) fn transfer_resolved_revolution_surfaces(
                 feature_id,
                 &scan.features.entity_tables,
                 order,
-                semantic_saved_section_entities(definition).filter_map(|entity| match entity {
+                saved_section_entities(definition).filter_map(|entity| match entity {
                     crate::feature::definitions::FeatureSavedEntity::Spline(spline) => {
                         saved_section_external_id(
                             order,
@@ -289,8 +289,7 @@ pub(in super::super) fn transfer_resolved_revolution_surfaces(
         }
         if let Some(order) = definition.order_table.as_ref() {
             for (internal_id, section_geometry, offset) in
-                semantic_saved_section_entities(definition)
-                    .filter_map(saved_section_entity_geometry)
+                saved_section_entities(definition).filter_map(saved_section_entity_geometry)
             {
                 let Some(external_id) = saved_section_external_id(
                     order,
@@ -339,12 +338,10 @@ pub(in super::super) fn transfer_resolved_revolution_surfaces(
                     })?;
             }
         }
-        for spline in
-            semantic_saved_section_entities(definition).filter_map(|entity| match entity {
-                crate::feature::definitions::FeatureSavedEntity::Spline(spline) => Some(spline),
-                _ => None,
-            })
-        {
+        for spline in saved_section_entities(definition).filter_map(|entity| match entity {
+            crate::feature::definitions::FeatureSavedEntity::Spline(spline) => Some(spline),
+            _ => None,
+        }) {
             let suffix = if let Some(entity_id) = spline.entity_id {
                 format!("{entity_id}")
             } else {

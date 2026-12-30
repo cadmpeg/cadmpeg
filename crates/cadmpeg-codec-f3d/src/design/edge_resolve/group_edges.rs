@@ -1,5 +1,6 @@
 // SPDX-License-Identifier: Apache-2.0
 //! The edges that an operand group selects in the state before its feature.
+#![cfg_attr(not(test), deny(clippy::arithmetic_side_effects))]
 
 use super::{
     edge_flange_edges, edge_group_assignment_candidates, edge_operand_reference_edge_sets,
@@ -945,7 +946,7 @@ fn unstated_edges(members: &[Option<i64>], slots: &[i64]) -> Option<BTreeSet<i64
     let selected = slots.iter().copied().collect::<BTreeSet<_>>();
     let unresolved = members.iter().filter(|member| member.is_none()).count();
     if unresolved == 0
-        || stated.len() + unresolved != members.len()
+        || stated.len().checked_add(unresolved) != Some(members.len())
         || selected.len() != slots.len()
         || !stated.is_subset(&selected)
     {

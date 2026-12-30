@@ -2,6 +2,8 @@
 //! The words that surface features write at the end of their objects, and the
 //! boxes of the pieces that a feature keeps.
 
+#![cfg_attr(not(test), deny(clippy::arithmetic_side_effects))]
+
 use super::face_moves::{self, FaceMove, FACE_MOVE_CLASS};
 use super::reader::{Reader, Trace};
 use super::surface_cuts::{self, SurfaceCut, SURFACE_CUT_CLASS};
@@ -117,7 +119,10 @@ fn closings(reader: &Reader<'_>) -> Vec<(usize, SurfaceWords)> {
     let read = reader.trace.iter().enumerate();
     read.filter_map(|(index, object)| {
         let end = *reader.ends.get(&object.at)?;
-        let nested = reader.trace.get(index + 1..).unwrap_or_default();
+        let nested = index
+            .checked_add(1_usize)
+            .and_then(|start| reader.trace.get(start..))
+            .unwrap_or_default();
         let words = match &*object.class {
             KNIT_CLASS => knit(reader, end),
             DELETION_CLASS => deletion(reader, nested, end),
@@ -136,10 +141,18 @@ fn closings(reader: &Reader<'_>) -> Vec<(usize, SurfaceWords)> {
 /// flag, a word, the merge flag, `1`, the tolerance and the range of gaps.
 fn knit(reader: &Reader<'_>, end: usize) -> Option<SurfaceWords> {
     let gaps = end.checked_sub(24)?;
-    let words = gaps.checked_sub(4 * KNIT_WORDS)?;
-    let word = |index: usize| reader.pu32(words + 4 * index).ok();
+    let words = gaps.checked_sub(4_usize.checked_mul(KNIT_WORDS)?)?;
+    let word = |index: usize| {
+        reader
+            .pu32(words.checked_add(4_usize.checked_mul(index)?)?)
+            .ok()
+    };
     let [solid, again, merge] = [word(1)?, word(3)?, word(5)?];
-    let gap = |index: usize| reader.pf64(gaps + 8 * index).ok();
+    let gap = |index: usize| {
+        reader
+            .pf64(gaps.checked_add(8_usize.checked_mul(index)?)?)
+            .ok()
+    };
     let (tolerance_m, least, most) = (gap(0)?, gap(1)?, gap(2)?);
     let fits = [word(0)?, word(2)?, word(6)?] == [0, 0, 1]
         && solid == again
@@ -163,12 +176,16 @@ fn deletion(reader: &Reader<'_>, nested: &[Trace], end: usize) -> Option<Surface
     let count = first.unwrap_or(end).checked_sub(2)?;
     let stated = usize::from(reader.pu16(count).ok()?);
     let words = count.checked_sub(DELETION_WORDS)?;
-    let word = |index: usize| reader.pu32(words + 4 * index).ok();
+    let word = |index: usize| {
+        reader
+            .pu32(words.checked_add(4_usize.checked_mul(index)?)?)
+            .ok()
+    };
     let closes = word(0)?;
     let fits = closes <= 1
         && [word(1)?, word(2)?] == [2, 0]
         && word(3)? <= 1
-        && stated == usize::from(first.is_some()) + arrays.count();
+        && Some(stated) == usize::from(first.is_some()).checked_add(arrays.count());
     fits.then_some(SurfaceWords::Deletion {
         closes: closes == 1,
     })
@@ -203,7 +220,10 @@ fn shell(reader: &Reader<'_>, nested: &[Trace], end: usize) -> Option<SurfaceWor
     let handle = inside
         .iter()
         .rposition(|object| &*object.class == HANDLE_CLASS)?;
-    let next = inside.get(handle + 1).map_or(end, |object| object.at);
+    let next = handle
+        .checked_add(1_usize)
+        .and_then(|next| inside.get(next))
+        .map_or(end, |object| object.at);
     let from = next.checked_sub(SHELL_ZEROS)?;
     let after = inside.get(handle)?.body <= from;
     (after && reader.zeros(from, SHELL_ZEROS)).then_some(SurfaceWords::Shell)
@@ -261,14 +281,18 @@ fn boxes(reader: &Reader<'_>) -> Vec<PieceBox> {
                 return None;
             }
             let value = |index: usize| {
-                let value = reader.pf64(object.body + 4 + 8 * index).ok();
+                let offset = object
+                    .body
+                    .checked_add(4_usize)?
+                    .checked_add(8_usize.checked_mul(index)?)?;
+                let value = reader.pf64(offset).ok();
                 value.filter(|value| value.is_finite())
             };
             Some(PieceBox {
                 at: object.at,
                 center_m: [value(0)?, value(1)?, value(2)?],
                 faces: reader.faces_in(chooser..object.at),
-                number: reader.pu32(object.body + 36).ok()?,
+                number: reader.pu32(object.body.checked_add(36_usize)?).ok()?,
                 count: count.take(),
             })
         })

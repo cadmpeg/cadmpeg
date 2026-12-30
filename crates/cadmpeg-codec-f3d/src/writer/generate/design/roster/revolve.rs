@@ -7,6 +7,8 @@
 //! group and selection, and the tracked results of the side faces and the
 //! body.
 
+#![cfg_attr(not(test), deny(clippy::arithmetic_side_effects))]
+
 use cadmpeg_core::CodecError;
 use cadmpeg_ir::report::loss::LossNote;
 
@@ -418,17 +420,17 @@ fn carrier(
         1.0, 0.0, 0.0, 0.0, 0.0, 1.0, 0.0, 0.0, 0.0, 0.0, 1.0, 0.0, 0.0, 0.0, 0.0, 1.0,
     ];
     let m = placement.unwrap_or(identity);
-    let row =
-        |i: usize, [x, y]: [f64; 2], w: f64| m[4 * i] * x + m[4 * i + 1] * y + m[4 * i + 3] * w;
+    let project = |[a, b, d]: [f64; 3], [x, y]: [f64; 2], w: f64| a * x + b * y + d * w;
+    let rows = [[m[0], m[1], m[3]], [m[4], m[5], m[7]], [m[8], m[9], m[11]]];
     let run = [to[0] - from[0], to[1] - from[1]];
     let [link_curve, link_start, link_end] = carrier.links;
     out.record(&ctx.class_of(carrier.record)?, carrier.record)
         .zeros(10);
-    for i in 0..3 {
-        out.f64(row(i, from, 1.0));
+    for row in rows {
+        out.f64(project(row, from, 1.0));
     }
-    for i in 0..3 {
-        out.f64(row(i, run, 0.0));
+    for row in rows {
+        out.f64(project(row, run, 0.0));
     }
     out.reference(link_end).byte(0).reference(link_start);
     match placement {
@@ -504,7 +506,7 @@ pub(super) fn losses(
             records.start.identity,
             records.selection.identity,
             super::swept::FIRST_SELECTION_IDENTITY,
-            super::swept::FIRST_SELECTION_IDENTITY + 1
+            super::swept::SECOND_SELECTION_IDENTITY
         ),
         format!(
             "record {} (region identity record: the class of its paired header)",

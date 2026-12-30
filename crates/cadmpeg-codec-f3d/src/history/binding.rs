@@ -1,6 +1,8 @@
 // SPDX-License-Identifier: Apache-2.0
 //! Bind historical snapshots by replacing the dependency closure of each delta.
 
+#![cfg_attr(not(test), deny(clippy::arithmetic_side_effects))]
+
 use super::topology_rows::{historical_topology, historical_topology_with_tags};
 use crate::clock::Instant;
 use cadmpeg_asm::brep::attributes::{attribute_next, attribute_owner};
@@ -33,6 +35,21 @@ use transition_geometry::SlotVersions;
 
 // resource-cap: MAX_HISTORY_BINDING_WORK = 4
 pub(crate) const MAX_HISTORY_BINDING_WORK: usize = 1 << 23;
+const PARALLEL_MIN_BYTES: usize = 512 << 10;
+
+#[inline]
+fn bump(slot: &mut usize, delta: usize) {
+    if let Some(next) = slot.checked_add(delta) {
+        *slot = next;
+    }
+}
+
+fn div_ceil_checked(value: usize, divisor: usize) -> Option<usize> {
+    if value == 0 {
+        return (divisor != 0).then_some(0);
+    }
+    value.checked_sub(1)?.checked_div(divisor)?.checked_add(1)
+}
 
 #[derive(Debug, Default)]
 pub(crate) struct Statistics {
@@ -425,7 +442,7 @@ fn bind_with_source(
         .as_ref()
         .and_then(|header| header.entity_count)
         .and_then(|count| i64::try_from(count).ok());
-    let effective_workers = if states.len() >= 8 && bytes.len() >= 512 << 10 {
+    let effective_workers = if states.len() >= 8 && bytes.len() >= PARALLEL_MIN_BYTES {
         let avail = cadmpeg_core::parallelism::available_helpers();
         let dynamic = cadmpeg_core::parallelism()
             .min(avail.checked_add(1).unwrap_or(avail))
@@ -434,7 +451,7 @@ fn bind_with_source(
     } else {
         workers
     };
-    let parallel = effective_workers > 1 && states.len() >= 8 && bytes.len() >= 512 << 10;
+    let parallel = effective_workers > 1 && states.len() >= 8 && bytes.len() >= PARALLEL_MIN_BYTES;
     let upper = states
         .len()
         .checked_mul(work_units(source.record_count()))
@@ -477,10 +494,10 @@ fn bind_with_source(
     let mut broke = false;
     while let Some(ordinal) = walker.next_step() {
         let versions = walker.versions();
-        stats.full_records += versions.len();
+        bump(&mut stats.full_records, versions.len());
         if let Some(index) = newer_index {
             let changed: Slots = binder.changed_slots(&views[index], versions);
-            stats.steps += 1;
+            bump(&mut stats.steps, 1);
             let (older_rows, newer_rows) = match binder.incremental(
                 ctx,
                 &mut current,
@@ -652,12 +669,14 @@ impl Subtypes {
                 definitions.push(pos);
                 continue;
             }
-            match record.tokens.get(pos + 1) {
+            match pos.checked_add(1).and_then(|next| record.tokens.get(next)) {
                 Some(Token::Ident(name) | Token::SubIdent(name)) if name == "ref" => {
-                    references.push(match record.tokens.get(pos + 2) {
-                        Some(Token::Long(index)) => usize::try_from(*index).ok(),
-                        _ => None,
-                    });
+                    references.push(
+                        match pos.checked_add(2).and_then(|next| record.tokens.get(next)) {
+                            Some(Token::Long(index)) => usize::try_from(*index).ok(),
+                            _ => None,
+                        },
+                    );
                 }
                 Some(Token::Long(index)) => references.push(usize::try_from(*index).ok()),
                 _ => {}
@@ -854,12 +873,18 @@ fn sorted_is_subset(sub: &[SlotId], sup: &[SlotId]) -> bool {
     let mut j = 0_usize;
     for &id in sub {
         while j < sup.len() && sup[j] < id {
-            j += 1;
+            let Some(next) = j.checked_add(1) else {
+                return false;
+            };
+            j = next;
         }
         if j >= sup.len() || sup[j] != id {
             return false;
         }
-        j += 1;
+        let Some(next) = j.checked_add(1) else {
+            return false;
+        };
+        j = next;
     }
     true
 }
@@ -1121,16 +1146,25 @@ impl Units {
             let b = new[j];
             match a.cmp(&b) {
                 std::cmp::Ordering::Equal => {
-                    i += 1;
-                    j += 1;
+                    let (Some(next_i), Some(next_j)) = (i.checked_add(1), j.checked_add(1)) else {
+                        break;
+                    };
+                    i = next_i;
+                    j = next_j;
                 }
                 std::cmp::Ordering::Less => {
                     remove(a, lists, changed);
-                    i += 1;
+                    let Some(next_i) = i.checked_add(1) else {
+                        break;
+                    };
+                    i = next_i;
                 }
                 std::cmp::Ordering::Greater => {
                     insert(b, lists, changed);
-                    j += 1;
+                    let Some(next_j) = j.checked_add(1) else {
+                        break;
+                    };
+                    j = next_j;
                 }
             }
         }
@@ -1195,8 +1229,13 @@ impl Units {
                                         entry.attribs = new_part.attribs.clone();
                                     }
                                     new_parts.push(old_pid);
-                                    i += 1;
-                                    j += 1;
+                                    let (Some(next_i), Some(next_j)) =
+                                        (i.checked_add(1), j.checked_add(1))
+                                    else {
+                                        break;
+                                    };
+                                    i = next_i;
+                                    j = next_j;
                                 }
                                 std::cmp::Ordering::Less => {
                                     if let Some(entry) = self.slab[old_pid.idx()].as_ref() {
@@ -1209,7 +1248,10 @@ impl Units {
                                         }
                                     }
                                     self.free_part_later(old_pid);
-                                    i += 1;
+                                    let Some(next_i) = i.checked_add(1) else {
+                                        break;
+                                    };
+                                    i = next_i;
                                 }
                                 std::cmp::Ordering::Greater => {
                                     let new_part = &unit.parts[j];
@@ -1226,7 +1268,10 @@ impl Units {
                                         &mut new_parts,
                                         post_dirty_pids,
                                     );
-                                    j += 1;
+                                    let Some(next_j) = j.checked_add(1) else {
+                                        break;
+                                    };
+                                    j = next_j;
                                 }
                             }
                         }
@@ -1536,10 +1581,20 @@ impl<'a> Live<'a> {
     #[inline]
     fn set_has_attribute(&mut self, id: SlotId, present: bool) {
         let idx = id.idx();
-        let word = idx >> 6;
-        let mask = 1_u64 << (idx & 63);
+        let Some(word) = idx.checked_div(64) else {
+            return;
+        };
+        let Some(mask) = u32::try_from(idx & 63)
+            .ok()
+            .and_then(|shift| 1_u64.checked_shl(shift))
+        else {
+            return;
+        };
         if word >= self.has_attribute.len() {
-            self.has_attribute.resize(word + 1, 0_u64);
+            let Some(needed) = word.checked_add(1) else {
+                return;
+            };
+            self.has_attribute.resize(needed, 0_u64);
         }
         if present {
             self.has_attribute[word] |= mask;
@@ -1551,11 +1606,15 @@ impl<'a> Live<'a> {
     #[inline]
     fn attr_iter(&self, id: SlotId) -> std::iter::Copied<std::slice::Iter<'_, SlotId>> {
         let idx = id.idx();
-        let word = idx >> 6;
-        let has = self
-            .has_attribute
-            .get(word)
-            .is_some_and(|bits| (bits & (1_u64 << (idx & 63))) != 0);
+        let word = idx.checked_div(64);
+        let mask = u32::try_from(idx & 63)
+            .ok()
+            .and_then(|shift| 1_u64.checked_shl(shift));
+        let has = word.zip(mask).is_some_and(|(word, mask)| {
+            self.has_attribute
+                .get(word)
+                .is_some_and(|bits| (bits & mask) != 0)
+        });
         if has {
             self.attributes
                 .get(idx)
@@ -1571,7 +1630,9 @@ impl<'a> Live<'a> {
         let Some(record) = self.records.get_mut(id.idx()).and_then(Option::take) else {
             return;
         };
-        self.count -= 1;
+        if let Some(next) = self.count.checked_sub(1) {
+            self.count = next;
+        }
         if let Some(kind_idx) = record_kind_index(record.head()) {
             self.kinds[kind_idx].remove(id);
         }
@@ -1664,7 +1725,11 @@ impl<'a> Live<'a> {
                         }
                         let idx = target.idx();
                         if idx >= self.seen_refs_marks.len() {
-                            self.seen_refs_marks.resize(idx + 1, 0);
+                            let Some(needed) = idx.checked_add(1) else {
+                                overflow = true;
+                                return;
+                            };
+                            self.seen_refs_marks.resize(needed, 0);
                         }
                         if self.seen_refs_marks[idx] != self.seen_refs_gen {
                             self.seen_refs_marks[idx] = self.seen_refs_gen;
@@ -1698,7 +1763,7 @@ impl<'a> Live<'a> {
         self.ensure_cap(interner.len());
         self.records[id.idx()] = Some(record);
         self.revisions[id.idx()] = revision;
-        self.count += 1;
+        self.count = self.count.checked_add(1)?;
         if let Some(kind_idx) = record_kind_index(head) {
             self.kinds[kind_idx].insert(id);
         }
@@ -2007,7 +2072,10 @@ fn split_face_unit(
         &mut scratch.carriers,
         &mut scratch.carrier_refs,
     );
-    let mut context: Vec<SlotId> = Vec::with_capacity(scratch.unit.len() + chain.len());
+    let mut context: Vec<SlotId> = Vec::new();
+    if let Some(cap) = scratch.unit.len().checked_add(chain.len()) {
+        context.reserve(cap);
+    }
     context.extend_from_slice(scratch.unit.items());
     context.extend_from_slice(&chain);
     context.sort_unstable();
@@ -2025,7 +2093,10 @@ fn split_face_unit(
         &mut scratch.inner_guard,
         &mut scratch.pending,
     );
-    let mut parts = Vec::with_capacity(1 + chain.len());
+    let mut parts = Vec::new();
+    if let Some(cap) = chain.len().checked_add(1) {
+        parts.reserve(cap);
+    }
     parts.push(finalize_part(face, &scratch.unit, live));
     scratch.reached_edges.clear();
     for &slot in &chain {
@@ -2513,10 +2584,10 @@ enum ParallelStepPlan {
 }
 
 impl ParallelStepPlan {
-    fn sum_batches(&self, measure: impl Fn(usize) -> usize) -> usize {
+    fn sum_batches(&self, measure: impl Fn(usize) -> usize) -> Option<usize> {
         match self {
             Self::Initial { records, .. } | Self::ReplaceFull { records, .. } => {
-                measure(records.len())
+                Some(measure(records.len()))
             }
             Self::Incremental {
                 input_records,
@@ -2527,16 +2598,16 @@ impl ParallelStepPlan {
                     ParallelContainerPlan::Complex { records } => measure(records.len()),
                     ParallelContainerPlan::None | ParallelContainerPlan::Fast { .. } => 0,
                 };
-                measure(input_records.len()) + extra
+                measure(input_records.len()).checked_add(extra)
             }
         }
     }
 
-    fn work_cost(&self) -> usize {
+    fn work_cost(&self) -> Option<usize> {
         self.sum_batches(work_units)
     }
 
-    fn decoded_record_count(&self) -> usize {
+    fn decoded_record_count(&self) -> Option<usize> {
         self.sum_batches(|len| len)
     }
 }
@@ -2633,11 +2704,11 @@ fn plan_steps_parallel(
     } else {
         2
     };
-    let k = env.workers.min(states.len() / 12).min(target_k);
+    let k = env.workers.min(states.len().checked_div(12)?).min(target_k);
     if k < 2 {
         return None;
     }
-    let chunk = states.len().div_ceil(k);
+    let chunk = div_ceil_checked(states.len(), k)?;
     let mut walker =
         cadmpeg_asm::history::EntityVersionWalker::new(states, env.active_count, env.archived_ids);
     let mut ordinals = Vec::with_capacity(states.len());
@@ -2659,7 +2730,7 @@ fn plan_steps_parallel(
             next_seg_start = step_idx.checked_add(chunk)?;
         }
         prev_ord = Some(ord);
-        if raw_snapshots.len() < k && step_idx + 1 == next_seg_start {
+        if raw_snapshots.len() < k && step_idx.checked_add(1) == Some(next_seg_start) {
             prev_versions = walker.versions().clone();
         }
     }
@@ -2673,8 +2744,9 @@ fn plan_steps_parallel(
         cadmpeg_asm::history::SlotVersions,
     )> = Vec::with_capacity(raw_snapshots.len());
     for i in 0..raw_snapshots.len() {
-        let end = raw_snapshots
-            .get(i + 1)
+        let end = i
+            .checked_add(1)
+            .and_then(|next| raw_snapshots.get(next))
             .map_or(ordinals.len(), |next| next.0);
         let (start, prev_ord, init_v) = (
             raw_snapshots[i].0,
@@ -2703,7 +2775,10 @@ fn plan_steps_parallel(
         binder.header = header;
 
         let mut stats = Statistics::default();
-        let mut plans: Vec<ParallelStepPlan> = Vec::with_capacity(end - start);
+        let mut plans: Vec<ParallelStepPlan> = Vec::new();
+        if let Some(cap) = end.checked_sub(start) {
+            plans.reserve(cap);
+        }
         let mut initial_versions = None;
         let mut total_work = 0_usize;
 
@@ -2715,7 +2790,7 @@ fn plan_steps_parallel(
         let mut start_pos = start;
         if newer_index.is_none() {
             let ordinal = ordinals[start];
-            stats.full_records += versions.len();
+            bump(&mut stats.full_records, versions.len());
             let cost = work_units(binder.live.len());
             if cost > work_left {
                 return None;
@@ -2725,15 +2800,15 @@ fn plan_steps_parallel(
                 ordinal,
                 records: binder.ordered_batch()?,
             });
-            total_work += cost;
+            total_work = total_work.checked_add(cost)?;
             newer_index = Some(ordinal);
-            start_pos = start + 1;
+            start_pos = start.checked_add(1)?;
         }
 
         for &ordinal in &ordinals[start_pos..end] {
             let index = newer_index?;
             versions.apply_undo(&states[index]);
-            stats.full_records += versions.len();
+            bump(&mut stats.full_records, versions.len());
             let left = work_left.checked_sub(total_work)?;
             let plan = binder.plan_step_from_state(
                 ordinal,
@@ -2746,11 +2821,11 @@ fn plan_steps_parallel(
             let Ok(plan) = plan else {
                 return None;
             };
-            let cost = plan.work_cost();
+            let cost = plan.work_cost()?;
             if cost > left {
                 return None;
             }
-            total_work += cost;
+            total_work = total_work.checked_add(cost)?;
             plans.push(plan);
             newer_index = Some(ordinal);
         }
@@ -2770,8 +2845,8 @@ fn plan_steps_parallel(
         if initial_versions.is_none() {
             initial_versions = init_v;
         }
-        all_stats.full_records += seg_stats.full_records;
-        all_stats.steps += seg_stats.steps;
+        bump(&mut all_stats.full_records, seg_stats.full_records);
+        bump(&mut all_stats.steps, seg_stats.steps);
         all_plans.extend(plans);
     }
     Some(Planned::Fits {
@@ -2811,8 +2886,12 @@ fn plan_steps_serial(states: &[DeltaStateView<'_>], env: &ParallelBindEnv<'_>) -
     let mut broke = false;
     while let Some(ordinal) = walker.next_step() {
         let versions = walker.versions();
-        stats.full_records += versions.len();
-        let left = work_left - total_work;
+        bump(&mut stats.full_records, versions.len());
+        let Some(left) = work_left.checked_sub(total_work) else {
+            over_budget = true;
+            broke = true;
+            break;
+        };
         let cost = if let Some(index) = newer_index {
             match binder.plan_step_from_state(
                 ordinal,
@@ -2825,7 +2904,7 @@ fn plan_steps_serial(states: &[DeltaStateView<'_>], env: &ParallelBindEnv<'_>) -
                 Some(Ok(plan)) => {
                     let cost = plan.work_cost();
                     plans.push(plan);
-                    Some(cost)
+                    cost
                 }
                 Some(Err(OverBudget)) => None,
                 None => {
@@ -2860,7 +2939,14 @@ fn plan_steps_serial(states: &[DeltaStateView<'_>], env: &ParallelBindEnv<'_>) -
             }
         };
         match cost.filter(|&cost| cost <= left) {
-            Some(cost) => total_work += cost,
+            Some(cost) => match total_work.checked_add(cost) {
+                Some(next) => total_work = next,
+                None => {
+                    over_budget = true;
+                    broke = true;
+                    break;
+                }
+            },
             None => {
                 over_budget = true;
                 broke = true;
@@ -2914,12 +3000,15 @@ impl Fold<'_> {
     ) -> Option<()> {
         let states = self.states;
         for (plan, output) in plans.into_iter().zip(outputs) {
-            self.stats.decoded_records += plan.decoded_record_count();
+            bump(
+                &mut self.stats.decoded_records,
+                plan.decoded_record_count()?,
+            );
             let output = output?;
             if let ParallelStepPlan::ReplaceFull { diff, .. }
             | ParallelStepPlan::Incremental { diff, .. } = &plan
             {
-                let step = self.step_base + self.jobs.len();
+                let step = self.step_base.checked_add(self.jobs.len())?;
                 for &(slot, revision) in diff {
                     self.edits.entry(slot).or_default().push((step, revision));
                 }
@@ -2941,7 +3030,7 @@ impl Fold<'_> {
                     ParallelStepOutput::Full(topology),
                 ) => {
                     let topology = *topology;
-                    *self.stats.fallbacks.entry(reason).or_default() += 1;
+                    bump(self.stats.fallbacks.entry(reason).or_default(), 1);
                     let prior =
                         std::mem::replace(&mut self.current, topology.clone().into()).materialize();
                     self.jobs.push(TransitionJob {
@@ -2972,11 +3061,13 @@ impl Fold<'_> {
                     },
                 ) => {
                     if matches!(container, ParallelContainerPlan::Complex { .. }) {
-                        *self
-                            .stats
-                            .fallbacks
-                            .entry("container-complex-decode")
-                            .or_default() += 1;
+                        bump(
+                            self.stats
+                                .fallbacks
+                                .entry("container-complex-decode")
+                                .or_default(),
+                            1,
+                        );
                     }
                     let current = &mut self.current;
                     let mut prior = AsmHistoricalTopology::default();
@@ -3040,8 +3131,8 @@ impl Fold<'_> {
                 edits,
                 step,
             };
-            let older = versions(step_base + index + 1);
-            let newer = versions(step_base + index);
+            let older = versions(step_base.checked_add(index)?.checked_add(1)?);
+            let newer = versions(step_base.checked_add(index)?);
             let mut scratch = pool
                 .lock()
                 .unwrap_or_else(std::sync::PoisonError::into_inner)
@@ -3067,7 +3158,7 @@ impl Fold<'_> {
         for transition in schedule.map(jobs.len(), compute) {
             self.transitions.push(transition?);
         }
-        self.step_base += self.jobs.len();
+        self.step_base = self.step_base.checked_add(self.jobs.len())?;
         self.jobs.clear();
         Some(())
     }
@@ -3100,7 +3191,7 @@ fn try_bind_parallel(
         return None;
     };
 
-    if plans.len() < 8 || bytes.len() < 512 * 1024 {
+    if plans.len() < 8 || bytes.len() < PARALLEL_MIN_BYTES {
         return None;
     }
     if workers < 2 {
@@ -3166,38 +3257,46 @@ fn try_bind_parallel(
         stats,
     };
     let mut traces: Vec<StepFork> = Vec::with_capacity(total_plans);
-    let mut remaining_plans = plans;
+    let mut remaining_plans = plans
+        .into_iter()
+        .map(|plan| {
+            let count = cadmpeg_core::decode::u64_from_index(plan.decoded_record_count()?);
+            Some((plan, count))
+        })
+        .collect::<Option<Vec<_>>>()?;
     while !remaining_plans.is_empty() {
         let mut wave_len = cadmpeg_core::decode::wave_ranges(
             &remaining_plans,
             usize::MAX,
             WAVE_RECORD_BUDGET,
-            |plan| cadmpeg_core::decode::u64_from_index(plan.decoded_record_count()),
+            |&(_, count)| count,
         )
         .next()
         .map_or(0, |wave| wave.len());
         if wave_len == 1
             && remaining_plans.len() > 1
             && matches!(
-                remaining_plans[0],
+                remaining_plans[0].0,
                 ParallelStepPlan::Initial { .. } | ParallelStepPlan::ReplaceFull { .. }
             )
         {
             let mut extra_records = 0_u64;
             while wave_len < remaining_plans.len() {
-                let next = &remaining_plans[wave_len];
+                let (next, count) = &remaining_plans[wave_len];
                 if !matches!(next, ParallelStepPlan::Incremental { .. }) {
                     break;
                 }
-                let count = cadmpeg_core::decode::u64_from_index(next.decoded_record_count());
-                let Some(sum) = extra_records.checked_add(count) else {
+                let Some(sum) = extra_records.checked_add(*count) else {
                     break;
                 };
                 if sum > WAVE_RECORD_BUDGET {
                     break;
                 }
                 extra_records = sum;
-                wave_len += 1;
+                let Some(next_wave_len) = wave_len.checked_add(1) else {
+                    break;
+                };
+                wave_len = next_wave_len;
             }
         }
         let rest = remaining_plans.split_off(wave_len);
@@ -3216,13 +3315,9 @@ fn try_bind_parallel(
                         max_inflight_weight: None,
                     },
                     &pair,
-                    |item| {
-                        item.map_or(0, |plan| {
-                            cadmpeg_core::decode::u64_from_index(plan.decoded_record_count())
-                        })
-                    },
+                    |item| item.map_or(0_u64, |&(_, count)| count),
                     |local, item| match item {
-                        Some(plan) => decode_step(local, plan),
+                        Some((plan, _)) => decode_step(local, plan),
                         None => Some(None),
                     },
                 );
@@ -3239,8 +3334,8 @@ fn try_bind_parallel(
                         max_inflight_weight: None,
                     },
                     &wave,
-                    |plan| cadmpeg_core::decode::u64_from_index(plan.decoded_record_count()),
-                    decode_step,
+                    |&(_, count)| count,
+                    |local, (plan, _)| decode_step(local, plan),
                 );
                 if wave_steps.len() != wave.len() {
                     return None;
@@ -3251,8 +3346,9 @@ fn try_bind_parallel(
                     .collect();
                 (outputs, wave_steps)
             };
+        let wave_plans = wave.into_iter().map(|(plan, _)| plan).collect();
         fold.steps(
-            wave,
+            wave_plans,
             outputs,
             wave_budget_workers,
             &initial_versions,
@@ -3359,7 +3455,7 @@ fn decode_record_list(
     if !env.work.charge_by(work_units(records.len())) {
         return Ok(None);
     }
-    stats.decoded_records += records.len();
+    bump(&mut stats.decoded_records, records.len());
     let parsed;
     let local;
     let (header, subtypes) = match env.subtypes {
@@ -3439,7 +3535,10 @@ impl FreeEdgeIndex {
 
 #[inline]
 fn refcount_inc(map: &mut FastMap<SlotId, u32>, key: SlotId) {
-    *map.entry(key).or_insert(0) += 1;
+    let count = map.entry(key).or_insert(0);
+    if let Some(next) = count.checked_add(1) {
+        *count = next;
+    }
 }
 
 #[inline]
@@ -3447,8 +3546,8 @@ fn refcount_dec(map: &mut FastMap<SlotId, u32>, key: SlotId) {
     if let std::collections::hash_map::Entry::Occupied(mut entry) = map.entry(key) {
         if *entry.get() <= 1 {
             entry.remove();
-        } else {
-            *entry.get_mut() -= 1;
+        } else if let Some(next) = entry.get().checked_sub(1) {
+            *entry.get_mut() = next;
         }
     }
 }
@@ -3610,7 +3709,7 @@ impl<'a, 'w> Binder<'a, 'w> {
                     let Some(meta) = archive.meta(key) else {
                         continue;
                     };
-                    record_count += 1;
+                    bump(&mut record_count, 1);
                     max_slot = max_slot.max(meta.resolved_slot().index().unwrap_or(0));
                     let raw = archive.binder_subtype_meta(key);
                     if !raw.definitions.is_empty() || !raw.references.is_empty() {
@@ -3636,7 +3735,7 @@ impl<'a, 'w> Binder<'a, 'w> {
             }
             BindSource::Legacy(archive) => {
                 for (revision, record) in archive.iter() {
-                    record_count += 1;
+                    bump(&mut record_count, 1);
                     max_slot = max_slot.max(record.index);
                     let meta = Subtypes::of(record);
                     if !meta.definitions.is_empty() || !meta.references.is_empty() {
@@ -3645,15 +3744,17 @@ impl<'a, 'w> Binder<'a, 'w> {
                 }
             }
         }
-        let direct_cap = if record_count > 0
-            && record_count
-                .max(1024)
-                .checked_mul(2)
-                .is_none_or(|limit| max_slot < limit)
-        {
-            max_slot + 1
-        } else {
-            0
+        let direct_cap = match max_slot.checked_add(1) {
+            Some(cap)
+                if record_count > 0
+                    && record_count
+                        .max(1024)
+                        .checked_mul(2)
+                        .is_none_or(|limit| max_slot < limit) =>
+            {
+                cap
+            }
+            _ => 0,
         };
         let interner = SlotInterner::new(direct_cap);
         let cap = interner.len();
@@ -3886,14 +3987,17 @@ impl<'a, 'w> Binder<'a, 'w> {
                         let prev = self.definitions.insert(slot, defs).map_or(0, |d| d.len());
                         if prev != new_count {
                             self.def_starts_valid = false;
-                            self.definitions_len = self.definitions_len - prev + new_count;
+                            self.definitions_len = self
+                                .definitions_len
+                                .checked_sub(prev)?
+                                .checked_add(new_count)?;
                         }
                     }
                     None => {
                         let prev = self.definitions.remove(&slot).map_or(0, |d| d.len());
                         if prev != 0 {
                             self.def_starts_valid = false;
-                            self.definitions_len -= prev;
+                            self.definitions_len = self.definitions_len.checked_sub(prev)?;
                         }
                     }
                 }
@@ -3987,7 +4091,9 @@ impl<'a, 'w> Binder<'a, 'w> {
         self.def_starts.reserve(self.definitions.len());
         let mut cursor = 0_usize;
         for (&slot, defs) in &self.definitions {
-            let end = cursor + defs.len();
+            let Some(end) = cursor.checked_add(defs.len()) else {
+                return;
+            };
             self.def_starts.insert(slot, (cursor, end));
             cursor = end;
         }
@@ -4111,14 +4217,20 @@ impl<'a, 'w> Binder<'a, 'w> {
                 for ordinal in 0..count {
                     new.push((c_slot, ordinal));
                 }
-                ci += 1;
+                let Some(next) = ci.checked_add(1) else {
+                    break;
+                };
+                ci = next;
             }
             if ci < changed_counts.len() && changed_counts[ci].0 == slot {
                 let count = changed_counts[ci].1;
                 for ordinal in 0..count {
                     new.push((slot, ordinal));
                 }
-                ci += 1;
+                let Some(next) = ci.checked_add(1) else {
+                    break;
+                };
+                ci = next;
             } else {
                 for ordinal in 0..defs.len() {
                     new.push((slot, ordinal));
@@ -4130,7 +4242,10 @@ impl<'a, 'w> Binder<'a, 'w> {
             for ordinal in 0..count {
                 new.push((c_slot, ordinal));
             }
-            ci += 1;
+            let Some(next) = ci.checked_add(1) else {
+                break;
+            };
+            ci = next;
         }
         let mut out: FastSet<i64> = changed.iter().map(|&id| self.interner.slot(id)).collect();
         let mut users: FastMap<i64, Vec<i64>> = FastMap::default();
@@ -4295,22 +4410,32 @@ impl<'a, 'w> Binder<'a, 'w> {
                     let b = unit.slots[j];
                     match a.cmp(&b) {
                         std::cmp::Ordering::Equal => {
-                            i += 1;
-                            j += 1;
+                            let (Some(next_i), Some(next_j)) = (i.checked_add(1), j.checked_add(1))
+                            else {
+                                break;
+                            };
+                            i = next_i;
+                            j = next_j;
                         }
                         std::cmp::Ordering::Less => {
                             if let Some(bodies) = self.container_reverse.get_mut(a.idx()) {
                                 bodies.swap_remove(&body);
                             }
                             self.refresh_orphan(a);
-                            i += 1;
+                            let Some(next_i) = i.checked_add(1) else {
+                                break;
+                            };
+                            i = next_i;
                         }
                         std::cmp::Ordering::Greater => {
                             if let Some(bodies) = self.container_reverse.get_mut(b.idx()) {
                                 bodies.insert_unique(body);
                             }
                             self.refresh_orphan(b);
-                            j += 1;
+                            let Some(next_j) = j.checked_add(1) else {
+                                break;
+                            };
+                            j = next_j;
                         }
                     }
                 }
@@ -5129,8 +5254,8 @@ impl<'a, 'w> Binder<'a, 'w> {
                         .is_some_and(|record| matches!(record.head(), "edge" | "tedge"))
                         && !self.units.edge_users_empty(id)
                         && self.units.edge_users[id.idx()].iter().all(|face| {
-                            !self.units.faces.get(&face).is_some_and(|funit| {
-                                funit.is_subset_of(&SortedSlots(&unit.slots), &self.units.slab)
+                            self.units.faces.get(&face).is_none_or(|funit| {
+                                !funit.is_subset_of(&SortedSlots(&unit.slots), &self.units.slab)
                             })
                         })
                 })
@@ -5145,8 +5270,8 @@ impl<'a, 'w> Binder<'a, 'w> {
                                 .is_some_and(|record| matches!(record.head(), "edge" | "tedge"))
                             && !self.units.edge_users_empty(id)
                             && self.units.edge_users[id.idx()].iter().all(|face| {
-                                !self.units.faces.get(&face).is_some_and(|funit| {
-                                    funit.is_subset_of(
+                                self.units.faces.get(&face).is_none_or(|funit| {
+                                    !funit.is_subset_of(
                                         &self.container_keys_scratch,
                                         &self.units.slab,
                                     )
@@ -5254,17 +5379,21 @@ impl<'a, 'w> Binder<'a, 'w> {
         if let Some(reason) = prepared.reason {
             return Some(self.replace_full_plan(ordinal, newer_ordinal, all, reason, diff, left));
         }
-        let input_live = self
+        let Some(input_live) = self
             .input_scratch
             .items()
             .iter()
             .filter(|&&id| self.live.contains(id))
             .count()
-            + self
-                .inert_subtype_admit_scratch
-                .iter()
-                .filter(|&&id| !self.input_scratch.contains(id) && self.live.contains(id))
-                .count();
+            .checked_add(
+                self.inert_subtype_admit_scratch
+                    .iter()
+                    .filter(|&&id| !self.input_scratch.contains(id) && self.live.contains(id))
+                    .count(),
+            )
+        else {
+            return Some(Err(OverBudget));
+        };
         let container_cost = if prepared.fast_containers {
             0
         } else {
@@ -5433,7 +5562,7 @@ impl<'a, 'w> Binder<'a, 'w> {
             return Ok(None);
         };
         if let Some(reason) = prepared.reason {
-            *stats.fallbacks.entry(reason).or_default() += 1;
+            bump(stats.fallbacks.entry(reason).or_default(), 1);
             return self.replace_full(ctx, previous, bytes, stats);
         }
         if self.source_subtypes.is_none() && self.subtype_table.is_none() {
@@ -5481,7 +5610,7 @@ impl<'a, 'w> Binder<'a, 'w> {
             .transpose()?
             .flatten()
         else {
-            *stats.fallbacks.entry("subset-decode").or_default() += 1;
+            bump(stats.fallbacks.entry("subset-decode").or_default(), 1);
             return self.replace_full(ctx, previous, bytes, stats);
         };
         let container_part =
@@ -5502,7 +5631,7 @@ impl<'a, 'w> Binder<'a, 'w> {
                         Ok(Some(part)) => Some(part),
                         Err(error) if error.is_fatal() => return Err(error),
                         Ok(None) | Err(_) => {
-                            *stats.fallbacks.entry("container-decode").or_default() += 1;
+                            bump(stats.fallbacks.entry("container-decode").or_default(), 1);
                             return self.replace_full(ctx, previous, bytes, stats);
                         }
                     }
@@ -5511,10 +5640,13 @@ impl<'a, 'w> Binder<'a, 'w> {
                     batch,
                     fast_kept_faces: None,
                 } => {
-                    *stats
-                        .fallbacks
-                        .entry("container-complex-decode")
-                        .or_default() += 1;
+                    bump(
+                        stats
+                            .fallbacks
+                            .entry("container-complex-decode")
+                            .or_default(),
+                        1,
+                    );
                     let env = DecodeSlotsEnv {
                         header: self.header,
                         work: self.work,
@@ -5528,7 +5660,7 @@ impl<'a, 'w> Binder<'a, 'w> {
                         .transpose()?
                         .flatten()
                     else {
-                        *stats.fallbacks.entry("container-decode").or_default() += 1;
+                        bump(stats.fallbacks.entry("container-decode").or_default(), 1);
                         return self.replace_full(ctx, previous, bytes, stats);
                     };
                     Some(part)
@@ -5611,7 +5743,7 @@ impl<'a, 'w> Binder<'a, 'w> {
         stats: &mut Statistics,
     ) -> Option<PlanStep> {
         let changed = self.changed_slots(state, versions);
-        stats.steps += 1;
+        bump(&mut stats.steps, 1);
         let diff: Vec<(i64, Option<i64>)> = changed
             .iter()
             .map(|&slot| (slot, versions.get(slot)))

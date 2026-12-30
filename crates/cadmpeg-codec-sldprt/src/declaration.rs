@@ -3,6 +3,8 @@
 //! object of a class: `ff ff`, the schema of the class, the length of its name
 //! and the name (`docs/formats/sldprt.md` §8). The object's body follows.
 
+#![cfg_attr(not(test), deny(clippy::arithmetic_side_effects))]
+
 use crate::layout::mfc_new_class_header as header;
 use cadmpeg_core::decode::View;
 
@@ -20,8 +22,10 @@ pub(crate) struct Declaration<'a> {
 }
 
 impl Declaration<'_> {
-    pub(crate) fn body(&self) -> usize {
-        self.offset + header::LEN + self.name.len()
+    pub(crate) fn body(&self) -> Option<usize> {
+        self.offset
+            .checked_add(header::LEN)
+            .and_then(|start| start.checked_add(self.name.len()))
     }
 
     pub(crate) fn is_distinct(&self) -> bool {
@@ -40,7 +44,8 @@ pub(crate) fn declaration_at(bytes: &[u8], at: usize) -> Option<Declaration<'_>>
     {
         return None;
     }
-    let name = bytes.get(start..start + length)?;
+    let end = start.checked_add(length)?;
+    let name = bytes.get(start..end)?;
     let letter = |byte: &u8| byte.is_ascii_alphanumeric() || *byte == b'_';
     if name[0].is_ascii_digit() || !name.iter().all(letter) {
         return None;
@@ -65,14 +70,15 @@ fn marked<'a>(
     marker: &'static [u8],
 ) -> impl Iterator<Item = Declaration<'a>> + use<'a> {
     let finder = memchr::memmem::Finder::new(marker);
-    let mut from = 0;
+    let mut from: usize = 0;
     std::iter::from_fn(move || loop {
-        let at = from + finder.find(bytes.get(from..)?)?;
-        let declaration = declaration_at(bytes, at);
-        from = declaration.map_or(at + 1, |declaration| declaration.body());
-        if declaration.is_some() {
-            return declaration;
-        }
+        let at = from.checked_add(finder.find(bytes.get(from..)?)?)?;
+        let Some(declaration) = declaration_at(bytes, at) else {
+            from = at.checked_add(1)?;
+            continue;
+        };
+        from = declaration.body()?;
+        return Some(declaration);
     })
 }
 
@@ -97,7 +103,7 @@ mod tests {
                 .collect::<Vec<_>>(),
             [(first, 1, "moPart_c"), (second, 0x1a0, "_Vendor9")]
         );
-        assert_eq!(found[0].body(), first + 6 + "moPart_c".len());
+        assert_eq!(found[0].body(), Some(first + 6 + "moPart_c".len()));
         assert_eq!(
             schema_one_declarations(&bytes).collect::<Vec<_>>(),
             found[..1]

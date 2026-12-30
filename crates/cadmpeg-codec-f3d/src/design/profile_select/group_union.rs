@@ -2,6 +2,8 @@
 //! A typed-reference region group whose first region is the union of its
 //! further regions.
 
+#![cfg_attr(not(test), deny(clippy::arithmetic_side_effects))]
+
 use super::region_outline::{boundaries_agree, outline_uses, without_shared};
 use crate::design::geometry::{boundary_use_samples, ProfileGeometryWork};
 use crate::design::profiles::SketchProfileRegion;

@@ -1238,7 +1238,10 @@ impl<'r, 'a> Names<'r, 'a> {
             key,
             kind,
         };
-        if kind == NameKind::Face {
+        if kind == NameKind::Face && class == "RectPattern" {
+            self.copied_hole_wire(feature, record, key, &sources, child_entities, room)
+                .or_else(|| self.face(&made, &sources, room))
+        } else if kind == NameKind::Face {
             self.face(&made, &sources, room)
         } else {
             self.edge_or_vertex(&made, &sources, room)
@@ -1319,6 +1322,11 @@ impl<'r, 'a> Names<'r, 'a> {
         makes_faces.then_some(())?;
         if matches!(class, "Rib" | "Slot") && key == "0" && sources.len() >= 2 {
             if let Some(cell) = self.swept_side(made_by, sources, room) {
+                return Some(cell);
+            }
+        }
+        if class == "GSMLoft" && key.is_empty() && sources.len() >= 2 {
+            if let Some(cell) = Self::loft_face(feature, sources, room) {
                 return Some(cell);
             }
         }
@@ -1551,6 +1559,28 @@ impl<'r, 'a> Names<'r, 'a> {
             .map(|cell| cell.leaving_out(true))
     }
 
+    /// A `GSMLoft` face (`key = ""`) generated from two or more sketch elements
+    /// or unassumed edge or face curves, with at least one decoded sketch
+    /// element. Section, guide, and support roles are not separated by the
+    /// naming report, so the generators are omitted and the name is marked
+    /// partial.
+    fn loft_face(feature: &FeatureId, sources: &[&Cell], room: &mut usize) -> Option<Cell> {
+        let mut has_sketch_element = false;
+        for source in sources {
+            match source {
+                Cell::Element(Some(_)) => has_sketch_element = true,
+                Cell::Element(None) => {}
+                Cell::Entity(entity)
+                    if !entity.assumed
+                        && matches!(entity.kind, Some(NameKind::Edge | NameKind::Face)) => {}
+                _ => return None,
+            }
+        }
+        has_sketch_element.then_some(())?;
+        made(generated(NameKind::Face, feature, None, None), room)
+            .map(|cell| cell.leaving_out(true))
+    }
+
     fn generator<'c>(&self, record: &NamedRecord<'a>, sources: &[&'c Cell]) -> Option<&'c Cell> {
         let one = |admits: &dyn Fn(&Cell) -> bool| {
             let mut found = sources.iter().copied().filter(|source| admits(source));
@@ -1616,12 +1646,66 @@ impl<'r, 'a> Names<'r, 'a> {
         }
     }
 
+    /// A three-part `RectPattern` face key `<role>-<i>-<j>` whose child is an
+    /// unindexed `Skt2DWire` owned by the pattern's unique stated `Hole` seed.
+    fn copied_hole_wire(
+        &self,
+        feature: &FeatureId,
+        pattern: &NamedRecord<'a>,
+        key: &str,
+        sources: &[&Cell],
+        child_entities: &[Option<u32>],
+        room: &mut usize,
+    ) -> Option<Cell> {
+        let parts = key.split('-').collect::<Vec<_>>();
+        let [role_key, first, second] = *parts.as_slice() else {
+            return None;
+        };
+        let role = numbered_role(role_key)?;
+        let ([Cell::Element(None)], [Some(child_id)]) = (sources, child_entities) else {
+            return None;
+        };
+        let child = self.named.record(self.graph, *child_id)?;
+        if child.class() != WIRES {
+            return None;
+        }
+        let (hole_id, hole_feature) = self.unique_seed_of_class(pattern, "Hole")?;
+        if child.object.owner_entity_id() != Some(hole_id) {
+            return None;
+        }
+        let outer_instance = self.instance(pattern, first.parse().ok()?, second.parse().ok()?)?;
+        let seed = made(
+            generated(NameKind::Face, hole_feature, Some(role), None),
+            room,
+        )?;
+        let Cell::Entity(seed_entity) = &seed else {
+            return None;
+        };
+        let copy = |mut names: Vec<TopoName>| TopoName::Instance {
+            feature: feature.clone(),
+            instance: outer_instance.clone(),
+            of: Box::new(names.swap_remove(0)),
+        };
+        made_from(&[seed_entity], room, copy, copy)
+    }
+
     /// The unique `RectPattern` seed feature of a `RectPattern`, when its
     /// `ListSpec` and `Item` fields select a single stated `RectPattern`.
     fn unique_rect_seed<'s>(
         &'s self,
         pattern: &NamedRecord<'a>,
     ) -> Option<(&'r NamedRecord<'a>, &'s FeatureId)> {
+        let (seed_id, feature) = self.unique_seed_of_class(pattern, "RectPattern")?;
+        Some((self.named.record(self.graph, seed_id)?, feature))
+    }
+
+    /// The unique seed entity and feature id of `expected_class` selected by a
+    /// pattern's `ListSpec` and `Item` fields.
+    fn unique_seed_of_class<'s>(
+        &'s self,
+        pattern: &NamedRecord<'a>,
+        expected_class: &str,
+    ) -> Option<(u32, &'s FeatureId)> {
         let mut seed_id = None;
         for &id in pattern
             .fields()
@@ -1637,10 +1721,10 @@ impl<'r, 'a> Names<'r, 'a> {
         }
         let seed_id = seed_id?;
         let seed = self.named.record(self.graph, seed_id)?;
-        if seed.class() != "RectPattern" {
+        if seed.class() != expected_class {
             return None;
         }
-        Some((seed, self.stated.features.get(&seed_id)?))
+        Some((seed_id, self.stated.features.get(&seed_id)?))
     }
 
     /// The instance index of a `RectPattern`, or `PatternStep::Seed` when

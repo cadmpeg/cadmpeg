@@ -1,5 +1,7 @@
 // SPDX-License-Identifier: Apache-2.0
 
+#![cfg_attr(not(test), deny(clippy::arithmetic_side_effects))]
+
 use cadmpeg_core::parallelism::Schedule;
 use cadmpeg_core::parallelism::WorkerLease;
 use cadmpeg_ir::geometry::nurbs::nurbs_curve_parameter_domain;
@@ -60,9 +62,17 @@ struct Count {
     largest: f64,
 }
 
+fn bump_counter(slot: &mut usize) {
+    if let Some(next) = slot.checked_add(1_usize) {
+        *slot = next;
+    } else {
+        debug_assert!(false, "approximation counter overflow");
+    }
+}
+
 impl Count {
     fn add(&mut self, tolerance: f64) {
-        self.count += 1;
+        bump_counter(&mut self.count);
         self.largest = self.largest.max(tolerance);
     }
 }
@@ -76,14 +86,22 @@ struct Measured {
 
 impl Measured {
     fn add(&mut self, departure: f64, above_stated: bool) {
-        self.count += 1;
+        bump_counter(&mut self.count);
         self.largest = self.largest.max(departure);
-        self.above_stated += usize::from(above_stated);
+        if above_stated {
+            bump_counter(&mut self.above_stated);
+        }
     }
 }
 
 fn measured_note(count: &Measured, opening: &str, size: &str, kept: &str) -> String {
-    let resolution_alone = count.count - count.above_stated;
+    let resolution_alone = match count.count.checked_sub(count.above_stated) {
+        Some(diff) => diff,
+        None => {
+            debug_assert!(false, "above_stated exceeded total measured count");
+            0
+        }
+    };
     format!(
         "{opening} above the bound they carry: {} above the fit tolerance that their construction \
          states, {resolution_alone} above the {LINEAR_RESOLUTION_MM} mm linear resolution alone; \
@@ -239,7 +257,7 @@ impl ApproximationCounts {
                     .add(maximum, states_coarse_tolerance(stated));
             }
             if !complete {
-                self.support_projection_unresolved += 1;
+                bump_counter(&mut self.support_projection_unresolved);
             }
         }
         Ok(())
@@ -405,7 +423,7 @@ impl ApproximationCounts {
                 self.side_pcurve.add(lane.largest, lane.above_stated);
             }
             if lane.unresolved {
-                self.side_pcurve_unresolved += 1;
+                bump_counter(&mut self.side_pcurve_unresolved);
             }
         }
         Ok(())
@@ -515,7 +533,7 @@ impl ApproximationCounts {
         match event {
             ApproximationEvent::Intersection(tolerance) => match tolerance {
                 Some(tolerance) => count_declared(&mut self.intersection, tolerance),
-                None => self.absent_tolerance += 1,
+                None => bump_counter(&mut self.absent_tolerance),
             },
             ApproximationEvent::SurfaceCurve(tolerance) => self.surface_curve(tolerance),
             ApproximationEvent::Blend(tolerance) => self.blend(tolerance),
@@ -523,7 +541,7 @@ impl ApproximationCounts {
             ApproximationEvent::TiltedCircleLine(tolerance) => {
                 count_declared(&mut self.tilted_circle_line, tolerance);
             }
-            ApproximationEvent::ChartSeamCrossing => self.seam_crossings += 1,
+            ApproximationEvent::ChartSeamCrossing => bump_counter(&mut self.seam_crossings),
         }
     }
 

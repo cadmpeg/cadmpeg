@@ -1,5 +1,7 @@
 //! Named scalar records, operands and feature object names.
 
+#![cfg_attr(not(test), deny(clippy::arithmetic_side_effects))]
+
 use super::names::name_end;
 use super::parameter_classes::{ambiguous_count_cell, count_cell, count_trailer};
 use super::relation_records::{
@@ -184,7 +186,9 @@ pub(super) fn short_header_witnesses(
         {
             continue;
         }
-        let end = declaration.body();
+        let Some(end) = declaration.body() else {
+            continue;
+        };
         let Some(token_at) = end.checked_add(4) else {
             continue;
         };
@@ -209,7 +213,7 @@ pub(super) fn is_loose(payload: &[u8], name: &FeatureInputName) -> bool {
         let next = trailer.get(class_reference::CLASS_REFERENCE..)?;
         let head = if let Some(declared) = next.strip_prefix(CLASS_MARKER) {
             let length = usize::from(View::u16_le_at(declared, 0)?);
-            declared.get(2 + length..)?
+            declared.get(2_usize.checked_add(length)?..)?
         } else {
             is_class_token(View::u16_le_at(next, 0)?).then_some(next.get(2..)?)?
         };
@@ -267,11 +271,9 @@ pub(super) fn padded_header(payload: &[u8], names: &[FeatureInputName]) -> bool 
         };
         let eighteen = header_end.checked_add(padded::VALUE);
         if value_only_value_offset(payload, header_end, false) != header_end
-            && eighteen.is_some_and(|value| {
-                payload
-                    .get(value..value + size_of::<u32>())
-                    .is_some_and(|low| low != [0; 4])
-            })
+            && eighteen
+                .and_then(|value| payload.get(value..value.checked_add(size_of::<u32>())?))
+                .is_some_and(|low| low != [0; 4])
         {
             return false;
         }
@@ -304,7 +306,7 @@ fn unambiguous_padded_value(payload: &[u8], header_end: usize) -> bool {
         let short_count = header_end.checked_add(size_of::<i32>());
         !count_trailer(payload, value)
             && !class_reference_trailer(payload, value)
-            && !short_count.is_some_and(|at| count_trailer(payload, at))
+            && short_count.is_none_or(|at| !count_trailer(payload, at))
     })
 }
 
@@ -435,7 +437,13 @@ fn operand_cells(
     let second = if compact {
         43
     } else {
-        first + operand_cell::LEN
+        const SECOND_DEFAULT: usize = 35 + operand_cell::LEN;
+        const SECOND_LEGACY: usize = 36 + operand_cell::LEN;
+        if legacy_scalar_layout(payload, trailer_offset) {
+            SECOND_LEGACY
+        } else {
+            SECOND_DEFAULT
+        }
     };
     [first, second].map(|relative| {
         let offset = trailer_offset.checked_add(relative)?;
@@ -497,8 +505,9 @@ fn padded_sketch_trailer(payload: &[u8], trailer_offset: usize) -> bool {
         && payload
             .get(tail..marker)
             .is_some_and(|bytes| bytes.iter().all(|byte| *byte == 0))
-        && payload
-            .get(marker + 1..flag)
+        && marker
+            .checked_add(1)
+            .and_then(|after| payload.get(after..flag))
             .is_some_and(|bytes| matches!(bytes, [0, 0, 0, 2 | 3, 0]))
         && matches!(payload.get(flag), Some(0 | 1))
         && payload

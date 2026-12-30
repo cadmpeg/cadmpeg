@@ -12,7 +12,7 @@ use super::super::sketch::skamp::{
 use super::super::sketch_ids::sketch_entity_id;
 use crate::decode::section::SectionGeometry;
 use crate::decode::sketch_transfer::identity::{
-    saved_section_entity_fallback_allowed, semantic_saved_section_entities,
+    saved_section_entities, saved_section_entity_fallback_allowed,
 };
 use crate::decode::sketch_transfer::profiles::{
     solver_only_section_entity_family, solver_only_section_entity_offset,
@@ -815,7 +815,7 @@ pub(in super::super) fn section_saved_entity(
     external_id: u32,
 ) -> Option<&crate::feature::definitions::FeatureSavedEntity> {
     let internal_id = definition.order_table.as_ref()?.internal_id(external_id)?;
-    let mut matches = semantic_saved_section_entities(definition).filter(|entity| match entity {
+    let mut matches = saved_section_entities(definition).filter(|entity| match entity {
         crate::feature::definitions::FeatureSavedEntity::Line(line) => {
             line.entity_id == internal_id
         }
@@ -1102,9 +1102,9 @@ mod tests {
         let definition = crate::feature::definitions::FeatureDefinition {
             segments: Some(crate::feature::definitions::FeatureSegmentTable {
                 declared_count: 1,
-                has_elided_prototype: false,
                 entity_ref: None,
                 rows: (vec![crate::feature::definitions::FeaturePointSegment {
+                    construction: false,
                     point_id: 7,
                     external_id: 12,
                     offset: 20,
@@ -1135,9 +1135,9 @@ mod tests {
         let definition = crate::feature::definitions::FeatureDefinition {
             segments: Some(crate::feature::definitions::FeatureSegmentTable {
                 declared_count: 3,
-                has_elided_prototype: false,
                 entity_ref: None,
                 rows: (vec![crate::feature::definitions::FeatureCenteredLineSegment {
+                    construction: false,
                     center_id: 20,
                     external_id: 30,
                     offset: 30,
@@ -1146,6 +1146,7 @@ mod tests {
                 .map(crate::feature::segment_rows::SegmentRow::CenteredLine)
                 .chain(
                     (vec![crate::feature::definitions::FeatureReferenceLineSegment {
+                        construction: false,
                         directions: [None; 3],
                         point_ids: [Some(7), Some(8)],
                         vertical_horizontal: None,
@@ -1157,6 +1158,7 @@ mod tests {
                 )
                 .chain(
                     (vec![crate::feature::definitions::FeatureBoundedCurveSegment {
+                        construction: false,
                         directions: [None; 3],
                         point_ids: [9, 10],
                         center_id: None,
@@ -1224,6 +1226,7 @@ mod tests {
         ambiguous.segments.as_mut().expect("segments").rows.insert(
             crate::feature::segment_rows::SegmentRow::ReferenceLine(
                 crate::feature::definitions::FeatureReferenceLineSegment {
+                    construction: false,
                     directions: [None; 3],
                     point_ids: [Some(7), Some(8)],
                     vertical_horizontal: None,
@@ -1237,6 +1240,7 @@ mod tests {
         ambiguous.segments.as_mut().expect("segments").rows.insert(
             crate::feature::segment_rows::SegmentRow::Point(
                 crate::feature::definitions::FeaturePointSegment {
+                    construction: false,
                     point_id: 0,
                     external_id: 33,
                     offset: 50,
@@ -1258,6 +1262,7 @@ mod tests {
         let definition = crate::feature::definitions::FeatureDefinition {
             segments: Some(crate::test_support::segment_table(vec![
                 crate::feature::definitions::FeatureSegment {
+                    construction: false,
                     kind: crate::feature::definitions::FeatureSegmentKind::Arc([1, 2]),
                     directions: [None; 3],
                     center_id: Some(3),
@@ -1312,6 +1317,7 @@ mod tests {
     #[test]
     fn inferred_declared_families_gate_curve_predicates() {
         let opaque = |external_id| crate::feature::definitions::FeatureOpaqueSegment {
+            construction: false,
             kind: 25,
             directions: [None; 3],
             point_ids: [None; 2],
@@ -1335,7 +1341,6 @@ mod tests {
         let definition = crate::feature::definitions::FeatureDefinition {
             segments: Some(crate::feature::definitions::FeatureSegmentTable {
                 declared_count: 3,
-                has_elided_prototype: false,
                 entity_ref: None,
                 rows: (vec![opaque(101), opaque(102), opaque(103)])
                     .into_iter()
@@ -1477,6 +1482,7 @@ mod tests {
             .rows
             .insert(crate::feature::segment_rows::SegmentRow::Ordinary(
                 crate::feature::definitions::FeatureSegment {
+                    construction: false,
                     kind: crate::feature::definitions::FeatureSegmentKind::Arc([1, 2]),
                     directions: [None; 3],
                     center_id: Some(3),
@@ -1531,6 +1537,7 @@ mod tests {
     #[test]
     fn inferred_declared_point_family_gates_point_predicates() {
         let opaque = crate::feature::definitions::FeatureOpaqueSegment {
+            construction: false,
             kind: 25,
             directions: [None; 3],
             point_ids: [None; 2],
@@ -1546,9 +1553,9 @@ mod tests {
         let definition = crate::feature::definitions::FeatureDefinition {
             segments: Some(crate::feature::definitions::FeatureSegmentTable {
                 declared_count: 2,
-                has_elided_prototype: false,
                 entity_ref: None,
                 rows: (vec![crate::feature::definitions::FeatureSegment {
+                    construction: false,
                     kind: crate::feature::definitions::FeatureSegmentKind::Line([1, 2]),
                     directions: [None; 3],
                     center_id: None,
@@ -1624,6 +1631,7 @@ mod tests {
     #[test]
     fn incomplete_unique_rows_supply_shared_endpoint_tangent_loci() {
         let line = |external_id, point_ids| crate::feature::definitions::FeatureSegment {
+            construction: false,
             kind: crate::feature::definitions::FeatureSegmentKind::Line(point_ids),
             directions: [None; 3],
             center_id: None,
@@ -1638,7 +1646,6 @@ mod tests {
         let definition = crate::feature::definitions::FeatureDefinition {
             segments: Some(crate::feature::definitions::FeatureSegmentTable {
                 declared_count: 3,
-                has_elided_prototype: false,
                 entity_ref: None,
                 rows: (vec![line(10, [1, 2]), line(11, [1, 3])])
                     .into_iter()
@@ -1692,6 +1699,7 @@ mod tests {
                        center_id: Option<u32>,
                        arc_orientation: Option<u32>| {
             crate::feature::definitions::FeatureSegment {
+                construction: false,
                 kind,
                 directions: [None; 3],
                 center_id,
@@ -1709,7 +1717,6 @@ mod tests {
         let definition = crate::feature::definitions::FeatureDefinition {
             segments: Some(crate::feature::definitions::FeatureSegmentTable {
                 declared_count: 4,
-                has_elided_prototype: false,
                 entity_ref: None,
                 rows: (vec![
                     segment(
@@ -1837,6 +1844,7 @@ mod tests {
             .rows
             .insert(crate::feature::segment_rows::SegmentRow::Point(
                 crate::feature::definitions::FeaturePointSegment {
+                    construction: false,
                     point_id: 99,
                     external_id: 20,
                     offset: 99,
@@ -1850,9 +1858,9 @@ mod tests {
         let definition = crate::feature::definitions::FeatureDefinition {
             segments: Some(crate::feature::definitions::FeatureSegmentTable {
                 declared_count: 2,
-                has_elided_prototype: false,
                 entity_ref: None,
                 rows: (vec![crate::feature::definitions::FeatureCircleSegment {
+                    construction: false,
                     center_id: 1,
                     radius_ref: 2,
                     external_id: 10,
@@ -1862,6 +1870,7 @@ mod tests {
                 .map(crate::feature::segment_rows::SegmentRow::Circle)
                 .chain(
                     (vec![crate::feature::definitions::FeaturePointSegment {
+                        construction: false,
                         point_id: 7,
                         external_id: 20,
                         offset: 20,
@@ -1950,9 +1959,9 @@ mod tests {
             let definition = crate::feature::definitions::FeatureDefinition {
                 segments: Some(crate::feature::definitions::FeatureSegmentTable {
                     declared_count: 1,
-                    has_elided_prototype: false,
                     entity_ref: None,
                     rows: vec![crate::feature::definitions::FeatureSegment {
+                        construction: false,
                         kind: crate::feature::definitions::FeatureSegmentKind::Arc([1, 2]),
                         directions: [None; 3],
                         center_id: Some(3),

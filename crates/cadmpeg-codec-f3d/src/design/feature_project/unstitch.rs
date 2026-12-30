@@ -1,4 +1,5 @@
 // SPDX-License-Identifier: Apache-2.0
+#![cfg_attr(not(test), deny(clippy::arithmetic_side_effects))]
 
 use super::delete_face::face_scope_frame;
 use cadmpeg_f3d_native::records::feature::scope::DesignParameterScope;
@@ -33,6 +34,6 @@ pub(crate) fn known_unstitch_frame(scope: &DesignParameterScope) -> bool {
                 .and_then(|bytes| bytes.checked_add(RUN_COUNTS_AND_NULL_GUID_BYTES))
                 .and_then(|bytes| bytes.checked_add(u64::try_from(*start).ok()?))
                 .and_then(|minimum| count_offset.checked_sub(minimum))
-                .is_some_and(|extra| extra % MARKED_REFERENCE_BYTES == 0)
+                .is_some_and(|extra| extra.checked_rem(MARKED_REFERENCE_BYTES) == Some(0))
         })
 }

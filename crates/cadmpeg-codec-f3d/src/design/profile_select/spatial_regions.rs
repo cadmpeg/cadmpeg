@@ -14,6 +14,8 @@
 //! not certify them. Every profile of a Sketch with more than one profile, an
 //! unresolved ring, and an unresolved group keep the frame native.
 
+#![cfg_attr(not(test), deny(clippy::arithmetic_side_effects))]
+
 use super::cap_regions::spatial::profiles_agree;
 use super::{
     coincident_spatial_profile_geometry, sole_member_curve_indexed, sole_named_curve_indexed,
@@ -308,15 +310,19 @@ fn same_boundary(
             .collect::<Option<Vec<_>>>()
     };
     let (first, second) = (curves(first)?, curves(second)?);
-    let count = first.len();
-    let follows = |start: usize, step: usize| {
+    let forward = |start: usize| {
         first
             .iter()
-            .enumerate()
-            .all(|(index, curve)| same_curve(frame, curve, second[(start + index * step) % count]))
+            .zip(second.iter().cycle().skip(start))
+            .all(|(curve, other)| same_curve(frame, curve, other))
     };
-    // A step of `count - 1` runs around the loop backward.
-    Some((0..count).any(|start| follows(start, 1) || follows(start, count - 1)))
+    let backward = |start: usize| {
+        first
+            .iter()
+            .zip(second.iter().rev().cycle().skip(start))
+            .all(|(curve, other)| same_curve(frame, curve, other))
+    };
+    Some((0..first.len()).any(|start| forward(start) || backward(start)))
 }
 
 fn same_curve(

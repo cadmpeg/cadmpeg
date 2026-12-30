@@ -1,6 +1,8 @@
 // SPDX-License-Identifier: Apache-2.0
 //! The construction of a `TorusPrimitive` scope.
 
+#![cfg_attr(not(test), deny(clippy::arithmetic_side_effects))]
+
 use super::shared_frames::{extrude_operation_at, marked_record_reference, rigid_transform_at};
 use super::solid_primitive::exact_primitive_diameter;
 use crate::layout::{
@@ -73,15 +75,15 @@ pub(super) fn decode(
     if major == minor {
         return None;
     }
-    let marker = *data.get(frame_at + local_frame::IDENTITY)?;
-    let matrix_at = frame_at + local_frame::MATRIX;
+    let marker = *data.get(frame_at.checked_add(local_frame::IDENTITY)?)?;
+    let matrix_at = frame_at.checked_add(local_frame::MATRIX)?;
     let (transform, transform_at, position_at) = if marker == 1 {
         (SketchPlacementMatrix::IDENTITY, None, matrix_at)
     } else {
         (
             rigid_transform_at(data, matrix_at)?,
             Some(matrix_at),
-            frame_at + local_frame::LEN,
+            frame_at.checked_add(local_frame::LEN)?,
         )
     };
     let (major_diameter, major_diameter_offset) = exact_primitive_diameter(bytes, records, major)?;

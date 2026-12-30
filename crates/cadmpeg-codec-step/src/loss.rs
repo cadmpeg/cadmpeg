@@ -369,6 +369,42 @@ pub(crate) enum StepLossCode {
     ConfigurationSchemaUnavailable,
     /// Configuration-control or E4 governance entities appear under an earlier declared schema.
     ConfigurationSchemaMismatch,
+    /// A kinematic joint is missing a required link or occurrence endpoint.
+    KinematicsMissingEndpoint,
+    /// A joint, limit, marker, constraint, or motion sample declares an unknown or incompatible unit.
+    KinematicsUnknownUnit,
+    /// A joint kind or coupling cannot be represented or evaluated by the codec.
+    KinematicsUnsupportedCoupling,
+    /// An XML actuation declaration violates schema-family rules (e.g. missing Name in DM 3-4 or invalid axis).
+    KinematicsUnsupportedActuation,
+    /// A semantic comparison detected an axis, kind (rotation vs translation), sense, or link mismatch.
+    KinematicsActuationSemanticMismatch,
+    /// A motion trajectory references a missing joint/link or cannot be represented.
+    KinematicsMotionUnrepresentable,
+    /// A kinematic loop is incomplete or references missing joints.
+    KinematicsLoopUnresolved,
+    /// An assembly mating constraint is missing an occurrence endpoint.
+    KinematicsConstraintIncomplete,
+    /// A target schema cannot carry AP242 kinematics or assembly constraints.
+    KinematicsSchemaUnavailable,
+    /// Kinematic or assembly constraint entities appear under a declared schema that lacks them.
+    KinematicsSchemaMismatch,
+    /// A wire endpoint references a missing connector occurrence or contact/pin.
+    HarnessUnresolvedPin,
+    /// A connector occurrence declares a duplicate contact local ID.
+    HarnessDuplicatePinId,
+    /// A wire's supplied cut length is invalid or shorter than its computed route length.
+    HarnessRouteCutLengthDiverged,
+    /// A wire or route references a missing physical route segment or node.
+    HarnessSegmentMissing,
+    /// A bundle, sleeve, protection, clamp, or clip grouping references missing members.
+    HarnessGroupingUnrepresentable,
+    /// A wire or route segment has no lossless mapping on the target schema.
+    HarnessMappingUnsupported,
+    /// A target schema cannot carry AP242 electrical wire harness exchange records.
+    HarnessSchemaUnavailable,
+    /// Electrical wire harness records or XML schema declarations mismatch the declared schema.
+    HarnessSchemaMismatch,
 }
 }
 
@@ -695,6 +731,24 @@ impl StepLossCode {
             Self::ConfigurationRiskScopeViolation => "configuration.risk-scope-violation",
             Self::ConfigurationSchemaUnavailable => "configuration.schema-unavailable",
             Self::ConfigurationSchemaMismatch => "configuration.schema-mismatch",
+            Self::KinematicsMissingEndpoint => "kinematics.missing-endpoint",
+            Self::KinematicsUnknownUnit => "kinematics.unknown-unit",
+            Self::KinematicsUnsupportedCoupling => "kinematics.unsupported-coupling",
+            Self::KinematicsUnsupportedActuation => "kinematics.unsupported-actuation",
+            Self::KinematicsActuationSemanticMismatch => "kinematics.actuation-semantic-mismatch",
+            Self::KinematicsMotionUnrepresentable => "kinematics.motion-unrepresentable",
+            Self::KinematicsLoopUnresolved => "kinematics.loop-unresolved",
+            Self::KinematicsConstraintIncomplete => "kinematics.constraint-incomplete",
+            Self::KinematicsSchemaUnavailable => "kinematics.schema-unavailable",
+            Self::KinematicsSchemaMismatch => "kinematics.schema-mismatch",
+            Self::HarnessUnresolvedPin => "harness.unresolved-pin",
+            Self::HarnessDuplicatePinId => "harness.duplicate-pin-id",
+            Self::HarnessRouteCutLengthDiverged => "harness.route-cut-length-diverged",
+            Self::HarnessSegmentMissing => "harness.segment-missing",
+            Self::HarnessGroupingUnrepresentable => "harness.grouping-unrepresentable",
+            Self::HarnessMappingUnsupported => "harness.mapping-unsupported",
+            Self::HarnessSchemaUnavailable => "harness.schema-unavailable",
+            Self::HarnessSchemaMismatch => "harness.schema-mismatch",
         }
     }
 
@@ -1053,6 +1107,25 @@ impl StepLossCode {
             | Self::ConfigurationRiskScopeViolation
             | Self::ConfigurationSchemaMismatch => LossTaxonomy::DecodeDiagnostic,
             Self::ConfigurationScopeLost | Self::ConfigurationSchemaUnavailable => {
+                LossTaxonomy::SourceAssociationOmitted
+            }
+            Self::KinematicsMissingEndpoint
+            | Self::KinematicsUnknownUnit
+            | Self::KinematicsUnsupportedCoupling
+            | Self::KinematicsUnsupportedActuation
+            | Self::KinematicsActuationSemanticMismatch
+            | Self::KinematicsMotionUnrepresentable
+            | Self::KinematicsLoopUnresolved
+            | Self::KinematicsConstraintIncomplete
+            | Self::KinematicsSchemaMismatch => LossTaxonomy::DecodeDiagnostic,
+            Self::KinematicsSchemaUnavailable => LossTaxonomy::SourceAssociationOmitted,
+            Self::HarnessUnresolvedPin
+            | Self::HarnessDuplicatePinId
+            | Self::HarnessRouteCutLengthDiverged
+            | Self::HarnessSegmentMissing
+            | Self::HarnessGroupingUnrepresentable
+            | Self::HarnessSchemaMismatch => LossTaxonomy::DecodeDiagnostic,
+            Self::HarnessMappingUnsupported | Self::HarnessSchemaUnavailable => {
                 LossTaxonomy::SourceAssociationOmitted
             }
         }
@@ -1415,6 +1488,24 @@ mod tests {
                 "configuration.risk-scope-violation",
                 "configuration.schema-unavailable",
                 "configuration.schema-mismatch",
+                "kinematics.missing-endpoint",
+                "kinematics.unknown-unit",
+                "kinematics.unsupported-coupling",
+                "kinematics.unsupported-actuation",
+                "kinematics.actuation-semantic-mismatch",
+                "kinematics.motion-unrepresentable",
+                "kinematics.loop-unresolved",
+                "kinematics.constraint-incomplete",
+                "kinematics.schema-unavailable",
+                "kinematics.schema-mismatch",
+                "harness.unresolved-pin",
+                "harness.duplicate-pin-id",
+                "harness.route-cut-length-diverged",
+                "harness.segment-missing",
+                "harness.grouping-unrepresentable",
+                "harness.mapping-unsupported",
+                "harness.schema-unavailable",
+                "harness.schema-mismatch",
             ]
         );
     }

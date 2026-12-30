@@ -229,7 +229,7 @@ impl Reader<'_> {
                     let agrees = between.is_none_or(|between| {
                         let whole = std::f64::consts::PI;
                         let rest = |angle: f64| {
-                            let rest = angle.rem_euclid(whole);
+                            let rest = f64::rem_euclid(angle, whole);
                             rest.min(whole - rest)
                         };
                         near(rest(between), rest(value))

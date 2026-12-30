@@ -7,6 +7,7 @@
 //! channels, and blob-qualified Design body-map bindings through the
 //! design-entity join backbone in
 //! [spec §3.2](https://github.com/cadmpeg/cadmpeg/blob/main/docs/formats/f3d.md#32-materials).
+#![cfg_attr(not(test), deny(clippy::arithmetic_side_effects))]
 
 use cadmpeg_core::decode::{index_from_u32, u64_from_index};
 use cadmpeg_core::parallelism::Schedule;
@@ -114,42 +115,43 @@ pub(crate) fn encode_protein(appearance: &Appearance) -> Result<Vec<u8>, CodecEr
         push_lp_text(&mut logical, value)?;
     }
     let value_block = logical.len();
+    let block_at = |delta: usize| -> Result<usize, CodecError> {
+        value_block
+            .checked_add(delta)
+            .ok_or_else(|| CodecError::Malformed("source-less Protein offset overflow".into()))
+    };
     match schema {
         "GenericSchema" => {
-            zero_fill_to(&mut logical, value_block + 209);
-            write_color(&mut logical, value_block + 112, appearance.base_color)?;
+            zero_fill_to(&mut logical, block_at(209)?);
+            write_color(&mut logical, block_at(112)?, appearance.base_color)?;
             if let Some(value) = appearance.properties.get("reflectivity_at_0deg") {
-                logical[value_block + 171..value_block + 175].copy_from_slice(b"\x0c\x00\x00\x00");
-                logical[value_block + 175..value_block + 183]
-                    .copy_from_slice(&value.get().to_le_bytes());
+                logical[block_at(171)?..block_at(175)?].copy_from_slice(b"\x0c\x00\x00\x00");
+                logical[block_at(175)?..block_at(183)?].copy_from_slice(&value.get().to_le_bytes());
             }
             if let Some(value) = appearance.properties.get("refraction_index") {
-                logical[value_block + 197..value_block + 201].copy_from_slice(b"\x0c\x00\x00\x00");
-                logical[value_block + 201..value_block + 209]
-                    .copy_from_slice(&value.get().to_le_bytes());
+                logical[block_at(197)?..block_at(201)?].copy_from_slice(b"\x0c\x00\x00\x00");
+                logical[block_at(201)?..block_at(209)?].copy_from_slice(&value.get().to_le_bytes());
             }
         }
         "PrismOpaqueSchema" | "PrismMetalSchema" => {
-            zero_fill_to(&mut logical, value_block + 96);
-            write_color(&mut logical, value_block + 8, appearance.base_color)?;
+            zero_fill_to(&mut logical, block_at(96)?);
+            write_color(&mut logical, block_at(8)?, appearance.base_color)?;
             if let Some(value) = appearance.properties.get("surface_roughness") {
-                logical[value_block + 64..value_block + 68].copy_from_slice(b"\x0e\x20\x00\x00");
-                logical[value_block + 68..value_block + 76]
-                    .copy_from_slice(&value.get().to_le_bytes());
+                logical[block_at(64)?..block_at(68)?].copy_from_slice(b"\x0e\x20\x00\x00");
+                logical[block_at(68)?..block_at(76)?].copy_from_slice(&value.get().to_le_bytes());
             }
         }
         "PrismTransparentSchema" => {
-            zero_fill_to(&mut logical, value_block + 177);
-            write_color(&mut logical, value_block + 121, appearance.base_color)?;
+            zero_fill_to(&mut logical, block_at(177)?);
+            write_color(&mut logical, block_at(121)?, appearance.base_color)?;
             if let Some(value) = appearance.properties.get("refraction_index") {
-                logical[value_block + 169..value_block + 177]
-                    .copy_from_slice(&value.get().to_le_bytes());
+                logical[block_at(169)?..block_at(177)?].copy_from_slice(&value.get().to_le_bytes());
             }
         }
         "PhysMatSchema"
         | "StructuralMetalSchema"
         | "StructuralPlasticSchema"
-        | "ThermalSolidSchema" => zero_fill_to(&mut logical, value_block + 8),
+        | "ThermalSolidSchema" => zero_fill_to(&mut logical, block_at(8)?),
         _ => {
             return Err(CodecError::NotImplemented(format!(
                 "source-less Protein schema {schema} is unsupported"
@@ -201,8 +203,14 @@ fn write_color(out: &mut [u8], offset: usize, color: Option<Color>) -> Result<()
         .into_iter()
         .enumerate()
     {
-        let at = offset + ordinal * 8;
-        out[at..at + 8].copy_from_slice(&value.to_le_bytes());
+        let at = ordinal
+            .checked_mul(8)
+            .and_then(|delta| offset.checked_add(delta))
+            .ok_or_else(|| CodecError::Malformed("Protein color offset overflow".into()))?;
+        let end = at
+            .checked_add(8)
+            .ok_or_else(|| CodecError::Malformed("Protein color offset overflow".into()))?;
+        out[at..end].copy_from_slice(&value.to_le_bytes());
     }
     Ok(())
 }
@@ -519,16 +527,29 @@ fn patch_instance_colors<'a>(
             } else {
                 match schema.as_str() {
                     "GenericSchema" => {
-                        position
-                            + 112
-                            + generic_connection_delta(record, position).ok_or_else(|| {
+                        let delta =
+                            generic_connection_delta(record, position).ok_or_else(|| {
                                 CodecError::Malformed(
                                     "Protein GenericSchema connection list is malformed".into(),
                                 )
+                            })?;
+                        position
+                            .checked_add(112)
+                            .and_then(|at| at.checked_add(delta))
+                            .ok_or_else(|| {
+                                CodecError::Malformed(
+                                    "Protein GenericSchema offset overflow".into(),
+                                )
                             })?
                     }
-                    "PrismOpaqueSchema" | "PrismMetalSchema" => position + 8,
-                    "PrismTransparentSchema" => position + 121,
+                    "PrismOpaqueSchema" | "PrismMetalSchema" => {
+                        position.checked_add(8).ok_or_else(|| {
+                            CodecError::Malformed("Protein PrismSchema offset overflow".into())
+                        })?
+                    }
+                    "PrismTransparentSchema" => position.checked_add(121).ok_or_else(|| {
+                        CodecError::Malformed("Protein PrismTransparent offset overflow".into())
+                    })?,
                     _ => {
                         return Err(CodecError::NotImplemented(format!(
                             "Protein schema {schema} has no writable color carrier"
@@ -540,11 +561,12 @@ fn patch_instance_colors<'a>(
                 .into_iter()
                 .enumerate()
             {
-                patch_logical_f64(
-                    bytes,
-                    frame.logical_offset() + relative + ordinal * 8,
-                    value,
-                )?;
+                let offset = ordinal
+                    .checked_mul(8)
+                    .and_then(|delta| relative.checked_add(delta))
+                    .and_then(|local| frame.logical_offset().checked_add(local))
+                    .ok_or_else(|| CodecError::Malformed("Protein color offset overflow".into()))?;
+                patch_logical_f64(bytes, offset, value)?;
             }
         }
         for (name, value) in &edit.properties {
@@ -580,31 +602,49 @@ fn patch_instance_colors<'a>(
             } else {
                 match (schema.as_str(), name.as_str()) {
                     ("GenericSchema", "reflectivity_at_0deg") => {
-                        position
-                            + 175
-                            + generic_connection_delta(record, position).ok_or_else(|| {
+                        let delta =
+                            generic_connection_delta(record, position).ok_or_else(|| {
                                 CodecError::Malformed(
                                     "Protein GenericSchema connection list is malformed".into(),
+                                )
+                            })?;
+                        position
+                            .checked_add(175)
+                            .and_then(|at| at.checked_add(delta))
+                            .ok_or_else(|| {
+                                CodecError::Malformed(
+                                    "Protein GenericSchema offset overflow".into(),
                                 )
                             })?
                     }
                     ("GenericSchema", "refraction_index") => {
-                        position
-                            + 201
-                            + generic_connection_delta(record, position).ok_or_else(|| {
+                        let delta =
+                            generic_connection_delta(record, position).ok_or_else(|| {
                                 CodecError::Malformed(
                                     "Protein GenericSchema connection list is malformed".into(),
+                                )
+                            })?;
+                        position
+                            .checked_add(201)
+                            .and_then(|at| at.checked_add(delta))
+                            .ok_or_else(|| {
+                                CodecError::Malformed(
+                                    "Protein GenericSchema offset overflow".into(),
                                 )
                             })?
                     }
                     ("PrismOpaqueSchema", "surface_roughness") => record
                         .get(position..)
                         .and_then(|rest| ROUGHNESS_MARKER_FINDER.find(rest))
-                        .map(|rel| position + rel + 4)
+                        .and_then(|rel| position.checked_add(rel)?.checked_add(4))
                         .ok_or_else(|| {
                             CodecError::Malformed("Protein roughness carrier is absent".into())
                         })?,
-                    ("PrismTransparentSchema", "refraction_index") => position + 169,
+                    ("PrismTransparentSchema", "refraction_index") => {
+                        position.checked_add(169).ok_or_else(|| {
+                            CodecError::Malformed("Protein PrismTransparent offset overflow".into())
+                        })?
+                    }
                     _ => {
                         return Err(CodecError::NotImplemented(format!(
                             "Protein schema {schema} property {name} has no writable carrier"
@@ -612,7 +652,11 @@ fn patch_instance_colors<'a>(
                     }
                 }
             };
-            patch_logical_f64(bytes, frame.logical_offset() + relative, *value)?;
+            let offset = frame
+                .logical_offset()
+                .checked_add(relative)
+                .ok_or_else(|| CodecError::Malformed("Protein scalar offset overflow".into()))?;
+            patch_logical_f64(bytes, offset, *value)?;
         }
         patched.insert(guid);
     }
@@ -625,7 +669,10 @@ fn patch_logical_f64(
     value: f64,
 ) -> Result<(), CodecError> {
     for (ordinal, byte) in value.to_le_bytes().into_iter().enumerate() {
-        let physical = logical_to_physical(bytes, logical_offset + ordinal).ok_or_else(|| {
+        let target = logical_offset.checked_add(ordinal).ok_or_else(|| {
+            CodecError::Malformed("Protein scalar offset overflows paged storage".into())
+        })?;
+        let physical = logical_to_physical(bytes, target).ok_or_else(|| {
             CodecError::Malformed("Protein scalar offset is outside paged storage".into())
         })?;
         bytes[physical] = byte;
@@ -641,21 +688,23 @@ fn logical_to_physical(bytes: &[u8], logical_offset: usize) -> Option<usize> {
         .enumerate()
     {
         let (physical_in_page, length) = if page.get(4..8) == Some(RECORD_MARKER) {
-            (4, PAGE_SIZE - 4)
+            (4_usize, PAGE_SIZE.checked_sub(4)?)
         } else if page.get(4..8) == Some(CONTINUATION_MARKER) {
-            (8, PAGE_SIZE - 8)
+            (8_usize, PAGE_SIZE.checked_sub(8)?)
         } else if page.get(0..4) == Some(TERMINAL_MARKER) {
-            (8, usize::from(View::u16_le_at(page, 4)?))
+            (8_usize, usize::from(View::u16_le_at(page, 4)?))
         } else {
             return None;
         };
-        if logical_offset < logical_start + length {
-            return Some(
-                STREAM_HEADER_LEN + index * PAGE_SIZE + physical_in_page + logical_offset
-                    - logical_start,
-            );
+        let logical_end = logical_start.checked_add(length)?;
+        if logical_offset < logical_end {
+            let page_base = STREAM_HEADER_LEN
+                .checked_add(index.checked_mul(PAGE_SIZE)?)?
+                .checked_add(physical_in_page)?;
+            let within_page = logical_offset.checked_sub(logical_start)?;
+            return page_base.checked_add(within_page);
         }
-        logical_start += length;
+        logical_start = logical_end;
     }
     None
 }
@@ -685,7 +734,11 @@ pub(crate) struct DecodedMaterials {
 
 impl DecodedMaterials {
     pub(crate) fn decoded_appearances(&self) -> usize {
-        self.appearances.len() - self.placeholders.len()
+        let mut count = 0_usize;
+        if let Some(diff) = self.appearances.len().checked_sub(self.placeholders.len()) {
+            count = diff;
+        }
+        count
     }
 }
 
@@ -1042,8 +1095,9 @@ pub(crate) fn bind_with_body_bindings(
             .map(std::borrow::ToOwned::to_owned),
             ..Appearance::new(id)
         });
-        let position = appearances.len() - 1;
-        index.insert(position, &appearances[position]);
+        if let Some(position) = appearances.len().checked_sub(1) {
+            index.insert(position, &appearances[position]);
+        }
     }
     let mut first_assignments = BTreeMap::<AppearanceId, &DesignMaterialAssignment>::new();
     for assignment in assignments {
@@ -1160,7 +1214,9 @@ pub(crate) fn bind_with_body_bindings(
             {
                 continue;
             }
-            assumed_names += usize::from(name.is_some());
+            if let Some(next) = assumed_names.checked_add(usize::from(name.is_some())) {
+                assumed_names = next;
+            }
             body_presentation_names.insert((stream.stream.clone(), *entity_suffix), name.clone());
         }
     }
@@ -1692,7 +1748,11 @@ fn same_face_color(left: Color, right: Color) -> bool {
 /// ([spec §3.2](https://github.com/cadmpeg/cadmpeg/blob/main/docs/formats/f3d.md#32-materials)).
 static LIBRARY_PAIR_0_LP: std::sync::LazyLock<Vec<u8>> = std::sync::LazyLock::new(|| {
     let id = APPEARANCE_LIBRARY_ID_PAIR[0];
-    let mut buf = Vec::with_capacity(4 + id.len() * 2);
+    let cap = id
+        .len()
+        .checked_mul(2_usize)
+        .and_then(|n| n.checked_add(4_usize));
+    let mut buf = cap.map_or_else(Vec::new, Vec::with_capacity);
     buf.extend_from_slice(&u32::try_from(id.len()).unwrap_or(0).to_le_bytes());
     for unit in id.encode_utf16() {
         buf.extend_from_slice(&unit.to_le_bytes());
@@ -1721,7 +1781,13 @@ fn decode_face_appearance_assignments(
         let versions = metadata
             .typed_versions(cadmpeg_f3d_native::records::presentation::BODY_PRESENTATION_TYPE_GUID);
         let frames = crate::metastream::primary_record_frames(&metadata, bytes.len())?;
-        let chunk_len = frames.len().div_ceil(workers.max(1)).max(1);
+        let divisor = workers.max(1);
+        let chunk_len = frames
+            .len()
+            .checked_sub(1_usize)
+            .and_then(|n| n.checked_div(divisor))
+            .and_then(|n| n.checked_add(1_usize))
+            .map_or(1_usize, |n| n.max(1_usize));
         let decoded = Schedule::at_once(workers)
             .when(frames.len() >= 64)
             .map_chunks(&frames, chunk_len, |frame| {
@@ -1793,8 +1859,9 @@ fn modern_face_appearance_assignments(
     let mut out = Vec::new();
     for (index, (marker_at, marker)) in strings.iter().enumerate() {
         if marker != APPEARANCE_LIBRARY_ID_PAIR[0]
-            || strings
-                .get(index + 1)
+            || index
+                .checked_add(1)
+                .and_then(|next| strings.get(next))
                 .is_none_or(|(_, next)| next != APPEARANCE_LIBRARY_ID_PAIR[1])
         {
             continue;
@@ -1822,7 +1889,12 @@ fn modern_face_appearance_assignments(
         }) else {
             continue;
         };
-        if strings.get(index + 1).map(|(at, _)| *at) != Some(second_library_at) {
+        if index
+            .checked_add(1)
+            .and_then(|next| strings.get(next))
+            .map(|(at, _)| *at)
+            != Some(second_library_at)
+        {
             continue;
         }
 
@@ -1943,7 +2015,13 @@ fn collect_body_appearances(
                 .map(|&version| (frame, version))
         })
         .collect();
-    let chunk_len = matched.len().div_ceil(workers.max(1)).max(1);
+    let divisor = workers.max(1);
+    let chunk_len = matched
+        .len()
+        .checked_sub(1_usize)
+        .and_then(|n| n.checked_div(divisor))
+        .and_then(|n| n.checked_add(1_usize))
+        .map_or(1_usize, |n| n.max(1_usize));
     let per_frame = Schedule::at_once(workers)
         .when(matched.len() >= 64)
         .map_chunks(&matched, chunk_len, |&(frame, version)| {
@@ -2037,8 +2115,9 @@ fn collect_body_appearances(
 fn preset_names_another_material(strings: &[(usize, String)], visual: usize) -> bool {
     let material =
         named_physical_library(strings).and_then(|library| strings.get(library.checked_add(1)?));
-    let preset_material = strings
-        .get(visual + 2)
+    let preset_material = visual
+        .checked_add(2)
+        .and_then(|next| strings.get(next))
         .and_then(|(_, preset)| preset.split_once(MATERIAL_ASPECTS));
     preset_material
         .zip(material)
@@ -2205,9 +2284,14 @@ fn stored_appearance(strings: &[(usize, String)]) -> Option<(usize, &str)> {
     let library = strings.iter().rposition(|(_, value)| is_library(value))?;
     let after_material = physical_library(strings).is_some_and(|physical| library > physical);
     let at_end = named_physical_library(strings).is_none()
-        && strings[library + 1..]
-            .iter()
-            .all(|(_, value)| !names_guid(value) || value == MODERN_APPEARANCE_LIBRARY_IDS[1]);
+        && library
+            .checked_add(1)
+            .and_then(|start| strings.get(start..))
+            .is_some_and(|tail| {
+                tail.iter().all(|(_, value)| {
+                    !names_guid(value) || value == MODERN_APPEARANCE_LIBRARY_IDS[1]
+                })
+            });
     let visual = library.checked_sub(1)?;
     (after_material || (at_end && names_guid(&strings[visual].1)))
         .then(|| (visual, strings[library].1.as_str()))
@@ -2217,9 +2301,10 @@ fn stores_unread_token(strings: &[(usize, String)], nodes: &FastMap<String, u64>
     let is_token =
         |value: &str| names_guid(value) && !nodes.contains_key(&value.to_ascii_lowercase());
     match named_physical_library(strings) {
-        Some(library) => strings[library + 2..]
-            .iter()
-            .any(|(_, value)| is_token(value)),
+        Some(library) => library
+            .checked_add(2)
+            .and_then(|start| strings.get(start..))
+            .is_some_and(|tail| tail.iter().any(|(_, value)| is_token(value))),
         None => strings
             .iter()
             .any(|(_, value)| is_token(value) && !is_lowercase_guid(value)),
@@ -2259,10 +2344,12 @@ fn dedup_browser_body_appearances(
         keep[index] = true;
     }
     drop(seen);
-    let mut index = 0;
+    let mut index = 0_usize;
     out.retain(|_| {
         let retain = keep[index];
-        index += 1;
+        if let Some(next) = index.checked_add(1) {
+            index = next;
+        }
         retain
     });
     Ok(out)
@@ -2290,7 +2377,11 @@ enum NamedEntity {
 }
 
 fn window_start(library: usize) -> usize {
-    library - library.min(3)
+    let mut start = 0_usize;
+    if let Some(diff) = library.checked_sub(3) {
+        start = diff;
+    }
+    start
 }
 
 struct BodyNodeWindow<'a> {
@@ -2317,10 +2408,13 @@ impl<'a> BodyNodeWindow<'a> {
             {
                 self.open(index, index);
             } else if self.named.is_none()
-                && index > 0
-                && names_physical_material(&self.strings[index - 1..=index])
+                && index
+                    .checked_sub(1)
+                    .is_some_and(|prev| names_physical_material(&self.strings[prev..=index]))
             {
-                self.open(index - 1, index);
+                if let Some(prev) = index.checked_sub(1) {
+                    self.open(prev, index);
+                }
             }
             if index < visual_index {
                 self.include(index);
@@ -2486,43 +2580,54 @@ fn binding_for_map_pair<'a>(
 
 fn lp_utf16_strings(bytes: &[u8]) -> Vec<(usize, String)> {
     let mut out = Vec::new();
-    let mut offset = 0usize;
-    while let Some(header) = offset.checked_add(4).and_then(|end| bytes.get(offset..end)) {
+    let mut offset = 0_usize;
+    while let Some(header_end) = offset.checked_add(4) {
+        if header_end > bytes.len() {
+            break;
+        }
+        let Some(next_byte) = offset.checked_add(1) else {
+            break;
+        };
+        let Some(header) = bytes.get(offset..header_end) else {
+            break;
+        };
         // Fast-skip offsets whose 4-byte length prefix exceeds the upper bound
         // of both general strings (2..=256) and visual tokens (..=4096).
         // If byte 3 is non-zero, offset + 1 also has a non-zero byte 2.
         if header[3] != 0 {
-            offset += 2;
+            let Some(next_two) = offset.checked_add(2) else {
+                break;
+            };
+            offset = next_two;
             continue;
         }
         if header[2] != 0 {
-            offset += 1;
+            offset = next_byte;
             continue;
         }
         let Some(count) = View::u16_le_at(bytes, offset).map(usize::from) else {
-            offset += 1;
-            continue;
-        };
-        let Some(payload_at) = offset.checked_add(4) else {
-            offset += 1;
+            offset = next_byte;
             continue;
         };
         let fits = count
             .checked_mul(2)
-            .and_then(|payload_len| payload_at.checked_add(payload_len))
+            .and_then(|payload_len| header_end.checked_add(payload_len))
             .is_some_and(|end| end <= bytes.len());
         if !(2..=4096).contains(&count)
             || !fits
-            || !utf16_string_prefix_is_text(bytes, payload_at, count)
+            || !utf16_string_prefix_is_text(bytes, header_end, count)
         {
-            offset += 1;
+            offset = next_byte;
             continue;
         }
         if let Some((value, record_len)) = lp_utf16_string_at(bytes, offset) {
             out.push((offset, value));
-            offset += record_len;
+            let Some(next) = offset.checked_add(record_len) else {
+                break;
+            };
+            offset = next;
         } else {
-            offset += 1;
+            offset = next_byte;
         }
     }
     out
@@ -2566,7 +2671,7 @@ fn lp_utf16_string_at(bytes: &[u8], offset: usize) -> Option<(String, usize)> {
     if value.chars().any(char::is_control) {
         return None;
     }
-    Some((value, end - offset))
+    Some((value, end.checked_sub(offset)?))
 }
 
 fn index_body_map(body_map: &[BodyBinding]) -> FastMap<u64, Option<&BodyBinding>> {
@@ -2757,10 +2862,17 @@ fn decode_fixed_record(record: &[u8]) -> Result<Option<Appearance>, CodecError> 
             let Some(delta) = generic_connection_delta(record, position) else {
                 return Ok(None);
             };
-            fixed_rgba(record, position + 112 + delta)
+            position
+                .checked_add(112)
+                .and_then(|at| at.checked_add(delta))
+                .and_then(|at| fixed_rgba(record, at))
         }
-        "PrismOpaqueSchema" | "PrismMetalSchema" => fixed_rgba(record, position + 8),
-        "PrismTransparentSchema" => fixed_rgba(record, position + 121),
+        "PrismOpaqueSchema" | "PrismMetalSchema" => position
+            .checked_add(8)
+            .and_then(|at| fixed_rgba(record, at)),
+        "PrismTransparentSchema" => position
+            .checked_add(121)
+            .and_then(|at| fixed_rgba(record, at)),
         "PhysMatSchema"
         | "StructuralMetalSchema"
         | "StructuralPlasticSchema"
@@ -2772,32 +2884,30 @@ fn decode_fixed_record(record: &[u8]) -> Result<Option<Appearance>, CodecError> 
         let Some(delta) = generic_connection_delta(record, position) else {
             return Ok(None);
         };
-        fixed_tagged_scalar(
-            &mut properties,
-            "reflectivity_at_0deg",
-            record,
-            position + 171 + delta,
-        );
-        fixed_tagged_scalar(
-            &mut properties,
-            "refraction_index",
-            record,
-            position + 197 + delta,
-        );
+        if let Some(at) = position
+            .checked_add(171)
+            .and_then(|at| at.checked_add(delta))
+        {
+            fixed_tagged_scalar(&mut properties, "reflectivity_at_0deg", record, at);
+        }
+        if let Some(at) = position
+            .checked_add(197)
+            .and_then(|at| at.checked_add(delta))
+        {
+            fixed_tagged_scalar(&mut properties, "refraction_index", record, at);
+        }
     } else if schema == "PrismOpaqueSchema" {
-        if let Some(rel) = record
+        if let Some(at) = record
             .get(position..)
             .and_then(|rest| ROUGHNESS_MARKER_FINDER.find(rest))
+            .and_then(|rel| position.checked_add(rel)?.checked_add(4))
         {
-            fixed_scalar(
-                &mut properties,
-                "surface_roughness",
-                record,
-                position + rel + 4,
-            );
+            fixed_scalar(&mut properties, "surface_roughness", record, at);
         }
     } else if schema == "PrismTransparentSchema" {
-        fixed_scalar(&mut properties, "refraction_index", record, position + 169);
+        if let Some(at) = position.checked_add(169) {
+            fixed_scalar(&mut properties, "refraction_index", record, at);
+        }
     }
     let properties = cadmpeg_core::text::named_entries(
         format_args!("f3d:design:appearance#{guid}"),
@@ -2828,13 +2938,19 @@ fn fixed_tagged_scalar(
     bytes: &[u8],
     offset: usize,
 ) {
-    if bytes.get(offset..offset + 4) == Some(b"\x0c\x00\x00\x00") {
-        fixed_scalar(out, name, bytes, offset + 4);
+    let Some(end) = offset.checked_add(4) else {
+        return;
+    };
+    if bytes.get(offset..end) == Some(b"\x0c\x00\x00\x00") {
+        fixed_scalar(out, name, bytes, end);
     }
 }
 
 fn fixed_rgba(bytes: &[u8], offset: usize) -> Option<Color> {
-    let channel = |ordinal: usize| View::f64_le_at(bytes, offset + ordinal * 8);
+    let channel = |ordinal: usize| {
+        let at = offset.checked_add(ordinal.checked_mul(8)?)?;
+        View::f64_le_at(bytes, at)
+    };
     Color::new(channel(0)?, channel(1)?, channel(2)?, channel(3)?)
 }
 
@@ -2842,19 +2958,24 @@ fn generic_connection_delta(record: &[u8], value_block: usize) -> Option<usize> 
     let slot = value_block.checked_add(102)?;
     match record.get(slot) {
         Some(0) => Some(0),
-        Some(1) if slot + 6 <= record.len() => {
-            let count = index_from_u32(View::u32_le_at(record, slot + 2)?);
+        Some(1) => {
+            let count_at = slot.checked_add(2)?;
+            let mut position = slot.checked_add(6)?;
+            if position > record.len() {
+                return None;
+            }
+            let count = index_from_u32(View::u32_le_at(record, count_at)?);
             if count > 8 {
                 return None;
             }
-            let mut position = slot + 6;
             for _ in 0..count {
                 let length = index_from_u32(View::u32_le_at(record, position)?);
-                position += 4;
-                record.get(position..position + length)?;
-                position += length;
+                position = position.checked_add(4)?;
+                let end = position.checked_add(length)?;
+                record.get(position..end)?;
+                position = end;
             }
-            position.checked_sub(slot + 1)
+            position.checked_sub(slot.checked_add(1)?)
         }
         _ => None,
     }

@@ -9,6 +9,8 @@
 //! parent of each child is recovered exactly. [`own_once`] then states the
 //! tree as CADIR's products do (§8.1).
 
+#![cfg_attr(not(test), deny(clippy::arithmetic_side_effects))]
+
 use std::collections::{BTreeMap, BTreeSet, HashMap};
 
 use cadmpeg_core::decode::DecodeContext;
@@ -109,10 +111,11 @@ pub(crate) fn file_root(model: &mut Model) -> &mut ProductDefinition {
     {
         Some(position) => position,
         None => {
+            let position = model.product_definitions.len();
             model
                 .product_definitions
                 .push(ProductDefinition::root(id, ExternalDocument::default()));
-            model.product_definitions.len() - 1
+            position
         }
     };
     &mut model.product_definitions[position]
@@ -427,7 +430,10 @@ fn belongs_to_placement<T: PartialEq + Copy>(
 
 fn instance_scope(id: &str) -> Option<&str> {
     let key = cadmpeg_f3d_native::ids::member_key(id)?;
-    Some(&id[..cadmpeg_f3d_native::ids::SCHEME_PREFIX.len() + key.len()])
+    let end = cadmpeg_f3d_native::ids::SCHEME_PREFIX
+        .len()
+        .checked_add(key.len())?;
+    id.get(..end)
 }
 
 pub(crate) fn is_root_component_occurrence(occurrence: &Occurrence) -> bool {
@@ -1186,16 +1192,21 @@ impl EntityRewrite for SharedIdentities<'_, '_> {
         entity: T,
     ) -> Result<T, CodecError> {
         let (map, shared) = (self.map, self.shared);
-        let mut count = 0;
+        let mut count = 0_usize;
         let named = &mut self.named;
         let rewritten = cadmpeg_ir::schema::rewrite::identities(self.ctx, entity, |id| {
             if let Some(shared) = shared.get(id) {
-                count += 1;
+                count = count.checked_add(1).ok_or_else(|| {
+                    CodecError::malformed("F3D shared identity rewrite count overflow")
+                })?;
                 named.insert(shared.as_str());
             }
             Ok(map.get(id).cloned().unwrap_or_else(|| id.to_owned()))
         })?;
-        self.count += count;
+        self.count = self
+            .count
+            .checked_add(count)
+            .ok_or_else(|| CodecError::malformed("F3D shared identity rewrite count overflow"))?;
         Ok(rewritten)
     }
 }
