@@ -37,7 +37,6 @@ const EPS_EXTRUSION_POSITION: f64 = 1.0e-8;
 pub(crate) const ON_EXTRUSION: Uuid = Uuid::from_canonical([
     0x36, 0xf5, 0x31, 0x75, 0x72, 0xb8, 0x4d, 0x47, 0xbf, 0x1f, 0xb4, 0xe6, 0xfc, 0x24, 0xf4, 0xb9,
 ]);
-const ANONYMOUS: u32 = 0x4000_8000;
 const ON_V5_EXTRUSION_DISPLAY_MESH_CACHE: Uuid = Uuid::from_canonical([
     0xa8, 0x13, 0x0a, 0x3e, 0xe4, 0xf3, 0x4c, 0xb0, 0xbb, 0x8a, 0xf1, 0x0a, 0x47, 0x39, 0x12, 0xd0,
 ]);
@@ -993,7 +992,7 @@ pub(crate) mod tests {
 
     use super::{
         active_miter, cap_frame, exact_orientation, mitered_local, read_v5_mesh_cache,
-        ExtrusionFormat, ANONYMOUS, ON_V5_EXTRUSION_DISPLAY_MESH_CACHE,
+        ExtrusionFormat, ON_V5_EXTRUSION_DISPLAY_MESH_CACHE,
     };
     use crate::chunks::ArchiveVersion;
     use crate::class_wrapper::UserdataDescriptor;
@@ -1009,6 +1008,7 @@ pub(crate) mod tests {
     use crate::test_support::test_dump::{
         crc_chunk, crc_chunk_excluding, long_chunk, push_f64, push_i32,
     };
+    use crate::wire::ANONYMOUS;
 
     use cadmpeg_ir::geometry::{nurbs::NurbsCurve, CurveGeometry, SolvedCurveGeometry};
     use cadmpeg_ir::math::{Point3, Vector3};
