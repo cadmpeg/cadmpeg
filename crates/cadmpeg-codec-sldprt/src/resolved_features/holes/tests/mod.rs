@@ -210,19 +210,19 @@ fn thread_major_diameter_requires_diameter_mark_not_radius_or_garbage() {
         ..history_feature("hole", "Hole", "HoleWizard", Some("moHoleWzd_c"))
     };
     hole.parameters.insert(
-        cadmpeg_core::text::NonBlankString::new("Diameter".into()).unwrap(),
+        cadmpeg_core::text::NonBlankString::new("Diameter").unwrap(),
         "R10".into(),
     );
     hole.parameters.insert(
-        cadmpeg_core::text::NonBlankString::new("DrillPointAngle".into()).unwrap(),
+        cadmpeg_core::text::NonBlankString::new("DrillPointAngle").unwrap(),
         "118deg".into(),
     );
     hole.parameters.insert(
-        cadmpeg_core::text::NonBlankString::new("ThreadDepth".into()).unwrap(),
+        cadmpeg_core::text::NonBlankString::new("ThreadDepth").unwrap(),
         "12".into(),
     );
     hole.parameters.insert(
-        cadmpeg_core::text::NonBlankString::new("ThreadMajorDiameter".into()).unwrap(),
+        cadmpeg_core::text::NonBlankString::new("ThreadMajorDiameter").unwrap(),
         "12".into(),
     );
     assert!(
@@ -231,11 +231,11 @@ fn thread_major_diameter_requires_diameter_mark_not_radius_or_garbage() {
     );
 
     hole.parameters.insert(
-        cadmpeg_core::text::NonBlankString::new("Diameter".into()).unwrap(),
+        cadmpeg_core::text::NonBlankString::new("Diameter").unwrap(),
         "Ø10".into(),
     );
     hole.parameters.insert(
-        cadmpeg_core::text::NonBlankString::new("ThreadMajorDiameter".into()).unwrap(),
+        cadmpeg_core::text::NonBlankString::new("ThreadMajorDiameter").unwrap(),
         "R12".into(),
     );
     assert!(

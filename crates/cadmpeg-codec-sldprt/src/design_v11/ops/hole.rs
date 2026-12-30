@@ -409,16 +409,8 @@ impl<'a> ProfileEvidence<'a> {
 /// The length that a dimension displays as `text`. A number without a unit is
 /// in the document's length unit, and in millimetres where that is unread.
 fn displayed_length(context: &Context<'_>, text: &str) -> Option<PositiveLength> {
-    parse_positive_length_mm(DimensionText::of(text).number).or_else(|| {
-        let (factor, quantity) = context
-            .entries
-            .length_unit
-            .map_or((1.0, Quantity::LENGTH), UnitSymbol::canonical);
-        let number = DisplayNumber::of(text)?.number;
-        (quantity == Quantity::LENGTH)
-            .then(|| PositiveLength::new(number * factor))
-            .flatten()
-    })
+    crate::history::literals::parse_dimension_display_length_in(text, context.entries.length_unit)
+        .and_then(|length| PositiveLength::try_from(length).ok())
 }
 
 pub(super) fn hole_profile<'a>(

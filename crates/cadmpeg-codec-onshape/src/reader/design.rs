@@ -112,11 +112,9 @@ pub(super) struct Sources<'a> {
 impl<'a> Source<'a> {
     fn producer(&self, key: &str, selected: &str) -> Option<FeatureId> {
         let owners = self.dependencies.get(key)?;
-        let value = owners.get(selected).or_else(|| {
-            let mut values = owners.values();
-            let first = values.next()?;
-            values.all(|other| other == first).then_some(first)
-        })?;
+        let value = owners
+            .get(selected)
+            .or_else(|| cadmpeg_core::agreement::unanimous(owners.values()))?;
         FeatureId::mint(super::id("feature", value)).ok()
     }
 

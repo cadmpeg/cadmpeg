@@ -1081,7 +1081,16 @@ pub(super) fn resolve_connected_marker_arcs(
             component_replacements.push((index, geometry));
         }
         if component_replacements.len() >= 2 {
-            if component_points.len() == 3 {
+            let mut distinct_positions = Vec::<Point2>::new();
+            for &point in &component_points {
+                if !distinct_positions
+                    .iter()
+                    .any(|&seen| (seen.u - point.u).hypot(seen.v - point.v) <= tolerance)
+                {
+                    distinct_positions.push(point);
+                }
+            }
+            if distinct_positions.len() < 4 {
                 assumed_three_point += 1;
             }
             replacements.extend(component_replacements);
@@ -1413,22 +1422,30 @@ pub(crate) fn node_plane_frames(nodes: &[Node]) -> HashMap<&FeatureId, SketchPla
     frames
 }
 
-pub(super) fn sketch_plane_frames(
+fn sketch_plane_frame_table(
     nodes: &[Node],
     histories: &[crate::records::FeatureHistory],
-) -> HashMap<u32, SketchPlaneFrame> {
+) -> HashMap<u32, Option<SketchPlaneFrame>> {
     let by_record = nodes_by_record(nodes);
     let frames = node_plane_frames(nodes);
     let mut by_source = HashMap::<u32, Option<SketchPlaneFrame>>::new();
     for feature in histories.iter().flat_map(|history| &history.features) {
-        if let Some((source, frame)) = by_record
+        let Some(source) = feature.source_value() else {
+            continue;
+        };
+        let frame = by_record
             .get(feature.id.as_str())
-            .and_then(|node| Some((feature.source_value()?, *frames.get(&node.id)?)))
-        {
-            cadmpeg_core::decode::insert_unique(&mut by_source, source, frame);
-        }
+            .and_then(|node| frames.get(&node.id).copied());
+        cadmpeg_core::decode::insert_unique_with(&mut by_source, source, || frame);
     }
     by_source
+}
+
+pub(super) fn sketch_plane_frames(
+    nodes: &[Node],
+    histories: &[crate::records::FeatureHistory],
+) -> HashMap<u32, SketchPlaneFrame> {
+    sketch_plane_frame_table(nodes, histories)
         .into_iter()
         .filter_map(|(source, frame)| Some((source, frame?)))
         .collect()
@@ -1439,7 +1456,7 @@ pub(crate) fn lane_sketch_plane_frames(
     histories: &[crate::records::FeatureHistory],
     lane: &FeatureInputLane,
 ) -> HashMap<u32, SketchPlaneFrame> {
-    let mut frames = sketch_plane_frames(nodes, histories);
+    let mut table = sketch_plane_frame_table(nodes, histories);
     let by_record = nodes_by_record(nodes);
     let mut lane_candidates = HashMap::<u32, Vec<SketchPlaneFrame>>::new();
     let names = FeatureObjectNames::new(&lane.names);
@@ -1472,10 +1489,13 @@ pub(crate) fn lane_sketch_plane_frames(
         });
         candidates.dedup_by_key(|frame| reference_plane_frame_key(&frame.as_tuple()));
         if let [frame] = candidates.as_slice() {
-            frames.entry(source).or_insert(*frame);
+            table.entry(source).or_insert(Some(*frame));
         }
     }
-    frames
+    table
+        .into_iter()
+        .filter_map(|(source, frame)| Some((source, frame?)))
+        .collect()
 }
 
 pub(super) fn ordered_rectangle_corners(points: &[Point2]) -> Option<[Point2; 4]> {

@@ -786,10 +786,8 @@ fn lane_sketch_plane_frames_does_not_restore_ambiguous_source_id() {
             parent: "lane".into(),
             ordinal: 0,
             offset: 0,
-            name: "first".into(),
-            class_name: Some("RefPlane".into()),
             object_id: ObjectId::from_value(9),
-            feature_ref: Some("first".into()),
+            value: "first".into(),
         }],
         scalars: Vec::new(),
         relation_bindings: Vec::new(),
@@ -800,7 +798,6 @@ fn lane_sketch_plane_frames_does_not_restore_ambiguous_source_id() {
         generated_surface_identities: Vec::new(),
         references: Vec::new(),
         sketch_entities: Vec::new(),
-        sketch_plane_links: Vec::new(),
     };
     let frames = super::lane_sketch_plane_frames(&nodes, &[history], &lane);
     assert!(

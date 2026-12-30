@@ -119,7 +119,10 @@ fn shared<const N: usize>(
     token: impl Fn(&SourceMember) -> [u8; N],
 ) -> Option<([u8; N], bool)> {
     let first = token(members.first()?);
-    Some((first, members.iter().all(|member| token(member) == first)))
+    Some((
+        first,
+        cadmpeg_core::agreement::unanimous(members.iter().map(token)).is_some(),
+    ))
 }
 
 fn retained(scan: &ContainerScan<'_>) -> Result<Option<RetainedEnvelope>, CodecError> {

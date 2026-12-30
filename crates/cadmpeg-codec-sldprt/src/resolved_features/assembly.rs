@@ -797,7 +797,7 @@ pub(crate) fn configuration_object_classes(
         for (object, class, _) in super::classes::declared_objects(&declarations, &names) {
             if classes
                 .get(&object)
-                .is_some_and(|existing| existing.as_deref() == Some(class))
+                .is_some_and(|existing| existing.is_none() || existing.as_deref() == Some(class))
             {
                 continue;
             }

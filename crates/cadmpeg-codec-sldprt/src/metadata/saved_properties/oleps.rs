@@ -6,12 +6,13 @@ use cadmpeg_container::property_set::value::{
     StoredText, Value, ValueHeader, CODE_PAGE_UTF16, VT_FILETIME,
 };
 use cadmpeg_container::property_set::{
-    DOCUMENT_SUMMARY_INFORMATION, PID_DICTIONARY, SUMMARY_INFORMATION, USER_DEFINED_PROPERTIES,
+    is_user_pid, DOCUMENT_SUMMARY_INFORMATION, PID_DICTIONARY, SUMMARY_INFORMATION,
+    USER_DEFINED_PROPERTIES,
 };
 use cadmpeg_core::decode::{DecodeContext, View};
 use cadmpeg_core::CodecError;
 use cadmpeg_ir::attributes::AttributeValue;
-use std::collections::HashSet;
+use std::collections::{BTreeMap, HashSet};
 
 use crate::property_sections::{open, stated_code_page, unread};
 
@@ -229,7 +230,7 @@ const DOC_SUMMARY_NAMES: &[(u32, &str)] = &[
     (11, "scale_crop"),
     (14, "manager"),
     (15, "company"),
-    (16, "links_up_to_date"),
+    (16, "links_dirty"),
     (17, "char_with_spaces"),
     (19, "shared_doc"),
     (20, "link_base"),
@@ -277,10 +278,7 @@ pub(super) fn append_summary(
                     continue;
                 }
             };
-            if !slots
-                .iter()
-                .any(|slot| slot.id > super::LAST_RESERVED_PID && slot.id < super::FIRST_SYSTEM_PID)
-            {
+            if !slots.iter().any(|slot| is_user_pid(slot.id)) {
                 continue;
             }
             let mut table = match ctx.run_part(|| slots_table(ctx, section_count, &slots))? {
@@ -369,8 +367,22 @@ pub(super) fn append_summary(
                 continue;
             }
         };
+        let mut pid_counts = BTreeMap::<u32, usize>::new();
         for slot in slots.iter() {
-            if slot.id <= super::LAST_RESERVED_PID || slot.id >= super::FIRST_SYSTEM_PID {
+            if is_user_pid(slot.id) {
+                *pid_counts.entry(slot.id).or_default() += 1;
+            }
+        }
+        for (&pid, &count) in &pid_counts {
+            if count > 1 {
+                note_loss(
+                    losses,
+                    format!("Summary stream {stream_name} repeats PID {pid}."),
+                );
+            }
+        }
+        for slot in slots.iter() {
+            if !is_user_pid(slot.id) || pid_counts.get(&slot.id).copied().unwrap_or(0) > 1 {
                 continue;
             }
             let Some((_, name)) = table.iter().find(|(pid, _)| *pid == slot.id) else {
@@ -388,7 +400,10 @@ pub(super) fn append_summary(
                     if kind == "filetime" && value == AttributeValue::Integer(0) {
                         continue;
                     }
-                    let kind = if entry.fmtid == SUMMARY_INFORMATION && slot.id == 10 {
+                    let kind = if kind == "filetime"
+                        && entry.fmtid == SUMMARY_INFORMATION
+                        && slot.id == 10
+                    {
                         "duration"
                     } else {
                         kind

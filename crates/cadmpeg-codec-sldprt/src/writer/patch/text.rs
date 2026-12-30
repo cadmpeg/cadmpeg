@@ -234,13 +234,12 @@ pub(super) fn stored_scale(
     };
     let (before, value) = (before.get(), value.get());
     let text = stored.trim();
-    let digits = text.find(|character: char| {
-        character.is_ascii_digit() || character == '-' || character == '.'
-    })?;
-    let (sign, number) = text.split_at(digits);
-    if !matches!(sign, "" | "R" | "r" | "\u{2300}" | "\u{00d8}") {
-        return None;
-    }
+    let (sign, number) =
+        if let Some((_, rest)) = crate::history::literals::strip_dimension_sign(text) {
+            (&text[..text.len() - rest.len()], rest)
+        } else {
+            ("", text)
+        };
     let number = number
         .parse::<f64>()
         .ok()

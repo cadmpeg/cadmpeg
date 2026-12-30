@@ -32,9 +32,11 @@ impl Held {
     fn of(text: &str) -> Self {
         if let Some(angle) = parse_angle_rad(text) {
             Self::Kind(ANGLE, Some(angle.get()))
-        } else if let Some(length) = parse_length_mm(DimensionText::of(text).number)
-            .or_else(|| dimension_display(text).and_then(|_| parse_dimension_display_length(text)))
-        {
+        } else if let Some(length) = if dimension_display(text).is_some() {
+            parse_dimension_display_length(text)
+        } else {
+            parse_length_mm(DimensionText::of(text).number)
+        } {
             Self::Kind(LENGTH, Some(length.get()))
         } else {
             let number = text.trim().parse().ok();

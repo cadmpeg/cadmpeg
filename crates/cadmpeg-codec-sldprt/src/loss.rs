@@ -391,6 +391,7 @@ pub(crate) enum SldprtLossCode {
     WriterHistoryRegenerationRefused,
     WriterExtrudeReversalConfigurationCleared,
     SourcePropertyKeyBlank,
+    SourcePropertyKeyDuplicate,
     AssemblyStructureNotTransferred,
     AssemblyMatesNotTransferred,
     AssemblyMateUnread,
@@ -959,6 +960,7 @@ impl SldprtLossCode {
                 "writer.extrude-reversal-configuration-cleared"
             }
             Self::SourcePropertyKeyBlank => "source.property-key-blank",
+            Self::SourcePropertyKeyDuplicate => "source.property-key-duplicate",
             Self::MetadataPartRootUnsupported => "metadata.part-root-unsupported",
             Self::MetadataConfigurationManagerOpaque => "metadata.configuration-manager-opaque",
             Self::MetadataDefaultCarrierUnsupported => "metadata.default-carrier-unsupported",
@@ -1435,6 +1437,7 @@ impl SldprtLossCode {
             | Self::KernelSchemaFieldsAssumed
             | Self::DialectLayerCollision
             | Self::SourcePropertyKeyBlank
+            | Self::SourcePropertyKeyDuplicate
             | Self::MetadataPartRootUnsupported
             | Self::MetadataConfigurationManagerOpaque
             | Self::MetadataDefaultCarrierUnsupported
@@ -1689,6 +1692,7 @@ impl SldprtLossCode {
             | Self::KernelSchemaFieldsAssumed => LossTaxonomy::SourceDialectUnverified,
             Self::DialectLayerCollision => LossTaxonomy::DecodeDiagnostic,
             Self::SourcePropertyKeyBlank
+            | Self::SourcePropertyKeyDuplicate
             | Self::MetadataPartRootUnsupported
             | Self::MetadataConfigurationManagerOpaque
             | Self::MetadataDefaultCarrierUnsupported
@@ -2437,6 +2441,7 @@ mod tests {
                 "writer.history-regeneration-refused",
                 "writer.extrude-reversal-configuration-cleared",
                 "source.property-key-blank",
+                "source.property-key-duplicate",
                 "assembly.structure-not-transferred",
                 "assembly.mates-not-transferred",
                 "assembly.mate-unread",

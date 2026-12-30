@@ -6,8 +6,8 @@ use cadmpeg_container::compound::{CompoundEntry, CompoundSnapshot, CompoundStrea
 use cadmpeg_container::property_set::frame::{Dictionary, NamePadding, PropertySetStream, Section};
 use cadmpeg_container::property_set::value::{Value, ValueHeader, CODE_PAGE_UTF16, VT_LPWSTR};
 use cadmpeg_container::property_set::{
-    Fault, DOCUMENT_SUMMARY_INFORMATION, PID_CODE_PAGE, PID_DICTIONARY, SUMMARY_INFORMATION,
-    USER_DEFINED_PROPERTIES,
+    is_user_pid, Fault, DOCUMENT_SUMMARY_INFORMATION, PID_CODE_PAGE, PID_DICTIONARY,
+    SUMMARY_INFORMATION, USER_DEFINED_PROPERTIES,
 };
 use cadmpeg_core::decode::{DecodeContext, View, WorkBudget};
 use cadmpeg_core::CodecError;
@@ -298,7 +298,7 @@ fn parse_ole_property_stream(
         };
 
         for prop in section.properties() {
-            if prop.id == PID_DICTIONARY || prop.id == PID_CODE_PAGE {
+            if !is_user_pid(prop.id) {
                 continue;
             }
             let Some(text_val) = read_string_property(&section, prop.offset, code_page) else {

@@ -53,15 +53,15 @@ fn keyed_attributes<'name, 'value>(
 }
 
 fn report_unkeyed_property(losses: &mut Vec<LossNote>, record: &str, duplicate: Option<&str>) {
-    let message = match duplicate {
-        Some(key) => format!(
+    let note = match duplicate {
+        Some(key) => crate::loss::SldprtLossCode::SourcePropertyKeyDuplicate.note(format!(
             "{record} states the property {key} a second time; the property is not transferred"
-        ),
-        None => {
-            format!("{record} states a property with a blank key; the property is not transferred")
-        }
+        )),
+        None => crate::loss::SldprtLossCode::SourcePropertyKeyBlank.note(format!(
+            "{record} states a property with a blank key; the property is not transferred"
+        )),
     };
-    losses.push(crate::loss::SldprtLossCode::SourcePropertyKeyBlank.note(message));
+    losses.push(note);
 }
 
 fn names_history(name: Option<&str>) -> bool {
@@ -768,10 +768,9 @@ pub(crate) fn enrich_design_classes(
         let mut by_token = HashMap::<String, Option<String>>::new();
         for feature in &history.features {
             if let Some(class) = feature.input_class.as_ref() {
-                if by_token
-                    .get(feature.kind.as_str())
-                    .is_some_and(|existing| existing.as_deref() == Some(class.as_str()))
-                {
+                if by_token.get(feature.kind.as_str()).is_some_and(|existing| {
+                    existing.is_none() || existing.as_deref() == Some(class.as_str())
+                }) {
                     continue;
                 }
                 insert_consistent(&mut by_token, feature.kind.clone(), class.clone());

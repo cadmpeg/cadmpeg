@@ -2234,11 +2234,7 @@ fn merge_virtual_component_bodies(
                 if unread.is_some() {
                     return None;
                 }
-                let first = streams.first()?.site_key();
-                streams
-                    .iter()
-                    .all(|stream| stream.site_key() == first)
-                    .then_some(first)
+                cadmpeg_core::agreement::unanimous(streams.iter().map(|stream| stream.site_key()))
             });
         decoded.losses.extend(unread);
         let Some(site) = site else {

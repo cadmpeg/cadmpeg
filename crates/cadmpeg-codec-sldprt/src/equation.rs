@@ -33,11 +33,13 @@ pub(crate) enum Symbol {
     Comma,
 }
 
-const SYMBOLS: [(&str, Symbol); 18] = [
+const SYMBOLS: [(&str, Symbol); 20] = [
     ("<MOD-DIAM>", Symbol::Display),
     ("&lt;MOD-DIAM&gt;", Symbol::Display),
     ("<MOD-RHO>", Symbol::Display),
     ("&lt;MOD-RHO&gt;", Symbol::Display),
+    ("\u{2300}", Symbol::Display),
+    ("\u{00d8}", Symbol::Display),
     ("<=", Symbol::Comparison("<=")),
     (">=", Symbol::Comparison(">=")),
     ("<>", Symbol::Comparison("<>")),
@@ -368,24 +370,37 @@ pub(crate) struct Naming<'a> {
 
 impl ParameterNames {
     pub(crate) fn insert(&mut self, id: &ParameterId, naming: &Naming<'_>) {
+        fn insert_ref(map: &mut HashMap<String, Option<ParameterId>>, key: &str, id: &ParameterId) {
+            if map
+                .get(key)
+                .is_some_and(|existing| existing.is_none() || existing.as_ref() == Some(id))
+            {
+                return;
+            }
+            insert_consistent(map, key.to_owned(), id.clone());
+        }
         let (stated, equation_id) = match naming.equation_id {
             Some(stated) if stated.contains('@') => (Some(stated), None),
             bare => (None, bare),
         };
         if let Some(stated) = stated {
-            insert_consistent(&mut self.qualified, stated.to_owned(), id.clone());
+            insert_ref(&mut self.qualified, stated, id);
         }
         for name in std::iter::once(naming.name).chain(equation_id) {
             if let Some(feature) = naming.feature_name {
                 let qualified = format!("{name}@{feature}");
-                insert_consistent(&mut self.qualified, qualified, id.clone());
+                insert_ref(&mut self.qualified, &qualified, id);
             }
             if let Some(feature) = naming.feature {
-                let local = self.local.entry(feature.clone()).or_default();
-                insert_consistent(local, name.to_owned(), id.clone());
+                if !self.local.contains_key(feature) {
+                    self.local.insert(feature.clone(), HashMap::new());
+                }
+                if let Some(local) = self.local.get_mut(feature) {
+                    insert_ref(local, name, id);
+                }
             }
             if naming.global {
-                insert_consistent(&mut self.global, name.to_owned(), id.clone());
+                insert_ref(&mut self.global, name, id);
             }
         }
     }

@@ -682,9 +682,10 @@ struct Entry<'a> {
 /// Whether two dimensions have one text. One of them can show it as a diameter.
 fn one_text(own: &str, other: &str) -> bool {
     fn body(text: &str) -> &str {
-        let parsed = DimensionText::of(text);
-        if parsed.mark == Some(crate::design_read::parameters::DimensionDisplay::Diameter) {
-            parsed.number
+        if dimension_display(text)
+            == Some(crate::design_read::parameters::DimensionDisplay::Diameter)
+        {
+            DimensionText::of(text).number
         } else {
             text
         }

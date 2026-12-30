@@ -7,6 +7,7 @@ mod xml;
 
 use std::mem::size_of;
 
+use cadmpeg_container::property_set::{is_user_pid, PID_CODE_PAGE};
 use cadmpeg_core::decode::{u64_from_index, DecodeContext};
 use cadmpeg_core::CodecError;
 use cadmpeg_ir::annotations::Annotations;
@@ -18,8 +19,6 @@ use crate::container::Section;
 
 pub(super) const USER_DEFINED_FMTID: &str = "D5CDD505-2E9C-101B-9397-08002B2CF9AE";
 
-const LAST_RESERVED_PID: u32 = 1;
-const FIRST_SYSTEM_PID: u32 = 0x8000_0000;
 pub(super) const FORMULA_PID: u32 = 0x0100_0000;
 
 pub(super) struct Root {
@@ -111,7 +110,7 @@ impl Table {
             .values
             .iter()
             .map(|value| value.pid)
-            .filter(|&pid| pid > LAST_RESERVED_PID && pid < FIRST_SYSTEM_PID)
+            .filter(|&pid| is_user_pid(pid))
             .filter(|&pid| !named(pid) && (pid & FORMULA_PID == 0 || !named(pid & !FORMULA_PID)))
             .collect();
         unnamed.sort_unstable();
@@ -133,7 +132,7 @@ fn selection<'a>(
     let stop = values.partition_point(|value| value.pid <= pid);
     match &values[start..stop] {
         [_, _, ..] => Selection::SeveralValues(pid),
-        [value] if pid > LAST_RESERVED_PID => {
+        [value] if pid > PID_CODE_PAGE => {
             let (kind, scalar) = match &value.stored {
                 Stored::Scalar { kind, value } => (*kind, Some(value)),
                 Stored::Nil(kind) => (*kind, None),

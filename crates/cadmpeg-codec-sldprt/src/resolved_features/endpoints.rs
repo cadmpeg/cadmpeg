@@ -3298,7 +3298,7 @@ fn extended_compact_96_selected_axis_endpoint_indices(
     {
         return None;
     }
-    distinct_one_based_u16_endpoint_pair(payload, offset, locus_96::ENDPOINT_FIRST)
+    one_based_u16_endpoint_pair(payload, offset, locus_96::ENDPOINT_FIRST)
 }
 
 fn current_compact_104_indexed_line_endpoint_indices(
@@ -3764,7 +3764,7 @@ fn legacy_coordinate_roster_selected_axis_endpoint_indices(
     (marker_head(payload, offset, LEGACY_SKETCH_MARKER)
         && CurveHead::at(payload, offset) == Some(CurveHead(0, Locus::Geometry, 2, 0, 0x0d))
         && zero_selector_record(payload, offset, 64, &[]))
-    .then(|| distinct_one_based_u16_endpoint_pair(payload, offset, 64))
+    .then(|| one_based_u16_endpoint_pair(payload, offset, 64))
     .flatten()
 }
 
@@ -3793,7 +3793,7 @@ fn legacy_profile_roster_selected_axis_endpoint_indices(
     {
         return None;
     }
-    distinct_one_based_u16_endpoint_pair(payload, offset, 64)
+    one_based_u16_endpoint_pair(payload, offset, 64)
 }
 
 pub(super) fn compact_legacy_curve_endpoint_indices(
@@ -4839,13 +4839,7 @@ pub(super) fn current_compact_roster_selected_axis(payload: &[u8], offset: usize
     {
         return false;
     }
-    matches!(
-        (
-            View::u16_le_at(payload, offset + 56),
-            View::u16_le_at(payload, offset + 58)
-        ),
-        (Some(_), Some(_))
-    )
+    true
 }
 
 fn compact_legacy_selected_axis_endpoint_indices(
