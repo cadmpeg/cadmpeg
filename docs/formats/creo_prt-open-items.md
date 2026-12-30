@@ -1275,7 +1275,15 @@ selecting a section or a history state by order.
 
 **Known.** Class-911 `feat_type_ptr.form` distinguishes straight/extruded construction from sketched/revolved construction. It does not declare the detailed entry treatment. `draft_choice` and `misc_choice` are separate fields; a bit position without the complete enclosing production does not identify an entry treatment. Generated conical bottom geometry alone does not identify a countersink. A positively owned entry profile can distinguish a planar shoulder from a conical entry transition. When both cylinders of a counterbore each carry two type-0 circular boundaries on axis-normal planes, `creo_prt.md` §6 selects the unique shared plane as the shoulder plane.
 
-**Need.** Bind the complete current feature parameter production and its source profile before interpreting packed choices. Preserve counterbore and countersink evidence independently. Bound each outer keyed definition before the next owner; a named sketch prototype boundary does not define the owner interval. Unresolved operands or ambiguous entry transitions must remain unresolved.
+A positional hole section's dimension-slot list can bind its linear
+rows to one feature's `dim_array` elements. A complete four-row linear table
+and two distance relations with one shared point support the assumed length
+reading in §6. No field in that production assigns a hole-length role to row 3.
+
+**Need.** Save one counterbore with its shoulder depth held constant and its
+hole termination changed between blind, through all, and up to a face. Compare
+the row-3 dimension and its complete choice production to identify the stored
+length role. Bind the complete current feature parameter production and its source profile before interpreting packed choices. Preserve counterbore and countersink evidence independently. Bound each outer keyed definition before the next owner; a named sketch prototype boundary does not define the owner interval. Unresolved operands or ambiguous entry transitions must remain unresolved.
 
 ### SP-43. Structural `e3` separator
 
@@ -1363,7 +1371,7 @@ conflict with an independently established model-feature definition.
 
 **Known.** The decoder reads the resolved frame of a datum plane or coordinate system, the resolved point of a directed hole placement, and the resolved axis of a revolve. In v11 design projection, each construction carries one unread input (`Picks::Unread`) beside its resolved value so the element is never stated as a fixed element without constraints.
 
-**Need.** Feature records whose datum constraints, hole-placement dimensions, and revolve-axis references resolve to prior entities, so the v11 constructions state their real inputs in place of the unread input. Controlled hole saves must vary the placement reference and reverse the drilling sense separately, on a blind hole and on a through hole. The compact simple-hole table names no placement face. The keyed definition frame supplies the stored drilling sense when its axis agrees with the geometry; otherwise the compact-cylinder path still records `feature.hole-direction-assumed`. The resolved frame does not state the position dimensions or their reference bindings. Compare the defining references with the resolved position and direction; these references are required to complete both constructions.
+**Need.** Feature records whose datum constraints, hole-placement dimensions, and revolve-axis references resolve to prior entities, so the v11 constructions state their real inputs in place of the unread input. Controlled hole saves must vary the placement reference and reverse the drilling sense separately, on a blind hole and on a through hole. The straight class-911 `00 d0 10 00 00` parameter-choice production states through all. Other depth-choice productions require complete ownership and start/termination semantics before projection. The compact simple-hole table names no placement face. The keyed definition frame supplies the stored drilling sense when its axis agrees with the geometry; otherwise the compact-cylinder path still records `feature.hole-direction-assumed`. The resolved frame does not state the position dimensions or their reference bindings. Compare the defining references with the resolved position and direction; these references are required to complete both constructions.
 
 ### DE-40. Chamfer dimension forms other than one distance
 
