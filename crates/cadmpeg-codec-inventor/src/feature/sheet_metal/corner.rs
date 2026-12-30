@@ -1,5 +1,6 @@
 // SPDX-License-Identifier: Apache-2.0
 //! Corner operands with explicit native construction controls.
+#![cfg_attr(not(test), deny(clippy::arithmetic_side_effects))]
 
 use std::collections::{BTreeMap, HashSet};
 
@@ -262,7 +263,7 @@ pub(in crate::feature) fn project(
         cadmpeg_ir::design::options::NativeOptions,
     >,
 ) -> Result<usize, CodecError> {
-    let mut added = 0;
+    let mut added = 0_usize;
     let sketches: HashSet<_> = index.sketches.keys().copied().collect();
     let features = crate::record_identity::record_index(&inventory.features);
     let labels = crate::label::labels_by_owner(&inventory.labels);
@@ -421,7 +422,9 @@ pub(in crate::feature) fn project(
                 let operation = Operation::Corner { bend: bend.clone() };
                 operations.insert(source.id(), operation);
                 item.neutral = true;
-                added += 1;
+                added = added.checked_add(1).ok_or_else(|| {
+                    CodecError::malformed("Inventor corner feature count overflow")
+                })?;
                 losses.extend(assumed_treatment_loss(&values, &item.node));
                 losses.extend(unchanged_edges_loss(&values, &item.node));
             }
@@ -506,7 +509,9 @@ pub(in crate::feature) fn project(
             },
         );
         item.neutral = true;
-        added += 1;
+        added = added
+            .checked_add(1)
+            .ok_or_else(|| CodecError::malformed("Inventor corner feature count overflow"))?;
         let unstated = if unstated.is_empty() {
             String::new()
         } else {

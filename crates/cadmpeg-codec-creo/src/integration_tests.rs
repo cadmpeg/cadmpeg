@@ -4,10 +4,12 @@
 use cadmpeg_test_support::bytes::{push_fields, set_fields};
 
 mod appearance;
+mod blend_edges;
 mod construction_planes;
 mod cylinder_rows;
 mod general_tolerance;
 mod hole_places;
+mod metadata;
 mod pmi;
 mod pmi_notes;
 mod revolved_rows;

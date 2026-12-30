@@ -1,6 +1,8 @@
 // SPDX-License-Identifier: Apache-2.0
 //! Typed IGES entity accessors and neutral projection.
 
+#![cfg_attr(not(test), deny(clippy::arithmetic_side_effects))]
+
 use cadmpeg_core::decode::{ArenaClass, DecodeContext};
 use cadmpeg_core::CodecError;
 use std::collections::{BTreeMap, BTreeSet, VecDeque};
@@ -262,10 +264,12 @@ fn why_at(losses: &[LossNote], at: usize, sequence: u32) -> Option<usize> {
 }
 
 fn remove_at(losses: &mut Vec<LossNote>, removed: &BTreeSet<usize>) {
-    let mut at = 0;
+    let mut at = 0_usize;
     losses.retain(|_| {
         let kept = !removed.contains(&at);
-        at += 1;
+        if let Some(next) = at.checked_add(1) {
+            at = next;
+        }
         kept
     });
 }
@@ -916,7 +920,10 @@ fn record_numbers<const N: usize>(
 ) -> Option<[f64; N]> {
     let mut values = [0.0; N];
     for (offset, slot) in values.iter_mut().enumerate() {
-        match record.number(start + offset) {
+        match start
+            .checked_add(offset)
+            .and_then(|field| record.number(field))
+        {
             Some(value) => *slot = value,
             None => {
                 push_domain_loss(

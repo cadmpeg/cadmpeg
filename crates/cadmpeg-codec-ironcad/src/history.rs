@@ -7,6 +7,8 @@
 //! body of the feature. Every other shape keeps its place, its name, and its
 //! family, and its kernel record stays retained.
 
+#![cfg_attr(not(test), deny(clippy::arithmetic_side_effects))]
+
 use std::collections::{BTreeMap, BTreeSet, HashMap};
 
 use cadmpeg_asm::brep::identity_rewrite::Qualifier;
@@ -505,10 +507,11 @@ fn state(
     if part.shapes.is_empty() {
         return Ok(());
     }
-    ctx.charge_entities(
-        u64_from_index(2 * part.shapes.len() + 1),
-        "IronCAD part features",
-    )?;
+    let feature_entities = u64_from_index(part.shapes.len())
+        .checked_mul(2)
+        .and_then(|n| n.checked_add(1))
+        .ok_or_else(|| CodecError::Malformed("IronCAD feature entity count overflows".into()))?;
+    ctx.charge_entities(feature_entities, "IronCAD part features")?;
     let whole = part.shapes.len() == 1;
     let mut members = Vec::new();
     for (at, (shape, verified)) in part.shapes.iter().zip(verified).enumerate() {

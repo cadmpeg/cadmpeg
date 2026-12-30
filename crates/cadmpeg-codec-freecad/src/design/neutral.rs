@@ -1,5 +1,6 @@
 // SPDX-License-Identifier: Apache-2.0
 //! The expression of a parameter that a `FreeCAD` formula sets.
+#![cfg_attr(not(test), deny(clippy::arithmetic_side_effects))]
 
 use std::collections::BTreeMap;
 use std::num::NonZeroI8;
@@ -10,9 +11,38 @@ use cadmpeg_ir::design::expr::{
 };
 use cadmpeg_ir::design::expr_eval::parameter_expression_matches;
 use cadmpeg_ir::design::units::{Quantity, Unit, UnitFactor, UnitSymbol, ValueKind};
+use cadmpeg_ir::report::loss::LossNote;
 
-use super::cell_content::formula::{self, Kind, Scope};
+use super::cell_content::formula::{self, Kind, Scope, Unparsed};
 use super::cell_content::neutral;
+use crate::loss::FreecadLossCode;
+
+pub(crate) fn parse_formula<'a>(
+    text: &'a str,
+    subject: impl std::fmt::Display,
+    losses: &mut Vec<LossNote>,
+) -> Result<formula::Node<'a>, Unparsed> {
+    let parsed = formula::parse(text);
+    if matches!(parsed, Err(Unparsed::Limit)) {
+        losses.push(FreecadLossCode::ParameterDependencyDropped.note(format!(
+            "{subject} has a formula larger than the reader parses; its dependencies are not stated"
+        )));
+    }
+    parsed
+}
+
+pub(crate) fn charge_dropped_dependencies(
+    subject: impl std::fmt::Display,
+    dropped: &[String],
+    losses: &mut Vec<LossNote>,
+) {
+    if !dropped.is_empty() {
+        losses.push(FreecadLossCode::ParameterDependencyDropped.note(format!(
+            "{subject} has dependencies in {} without source reference tokens",
+            dropped.join(", ")
+        )));
+    }
+}
 
 pub(crate) fn stored_unit(quantity: Quantity) -> Unit {
     let factors = [
@@ -124,8 +154,9 @@ impl<R: Clone + PartialEq> Operands<R> {
                 .iter()
                 .position(|known| known.reference == operand.reference)
                 .unwrap_or_else(|| {
+                    let index = operands.len();
                     operands.push(operand);
-                    operands.len() - 1
+                    index
                 });
             Some(match &operand.number {
                 Some(unit) => format!("(${index} / {})", one(unit)),

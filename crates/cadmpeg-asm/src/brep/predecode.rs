@@ -9,6 +9,8 @@
 //! trace is refused, preserving identical outputs, charges, and refusal sites
 //! across thread counts.
 
+#![cfg_attr(not(test), deny(clippy::arithmetic_side_effects))]
+
 use cadmpeg_core::decode::DecodeContext;
 use cadmpeg_core::CodecError;
 use cadmpeg_ir::geometry::nurbs::{NurbsCurve, NurbsSurface};
@@ -73,7 +75,14 @@ fn push_chunks<T: Copy>(
     if items.is_empty() {
         return;
     }
-    let chunk_size = items.len().div_ceil(workers).max(MIN_CHUNK_ITEMS);
+    let denom = workers.max(1);
+    let chunk_size = match items.len().checked_sub(1) {
+        Some(last) => match last.checked_div(denom).and_then(|q| q.checked_add(1)) {
+            Some(size) => size.max(MIN_CHUNK_ITEMS),
+            None => MIN_CHUNK_ITEMS,
+        },
+        None => return,
+    };
     let mut iter = items.into_iter();
     loop {
         let chunk: Vec<T> = iter.by_ref().take(chunk_size).collect();

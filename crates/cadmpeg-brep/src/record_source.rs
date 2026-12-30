@@ -1,6 +1,8 @@
 // SPDX-License-Identifier: Apache-2.0
 //! The two forms of a shape set as sources of one sequence of values.
 
+#![cfg_attr(not(test), deny(clippy::arithmetic_side_effects))]
+
 use std::fmt::Display;
 
 use cadmpeg_core::decode::{bounded_len, View};
@@ -345,8 +347,14 @@ impl<'a> BinaryCursor<'a> {
             .iter()
             .position(|byte| *byte == b'\n')
             .ok_or_else(|| CodecError::malformed(format_args!("unterminated {label}")))?;
-        let line = self.take(length + 1, label)?;
-        std::str::from_utf8(&line[..length])
+        let line_len = length
+            .checked_add(1)
+            .ok_or_else(|| Self::truncated(label))?;
+        let line = self.take(line_len, label)?;
+        let line_bytes = line
+            .strip_suffix(b"\n")
+            .ok_or_else(|| Self::truncated(label))?;
+        std::str::from_utf8(line_bytes)
             .map_err(|_| CodecError::malformed(format_args!("non-UTF-8 {label}")))
     }
 
@@ -441,7 +449,10 @@ impl RecordSource for TextLexer<'_> {
         reals: usize,
         integers: usize,
     ) -> Result<usize, CodecError> {
-        self.declared(label, (reals + integers).max(1))
+        let width = reals.checked_add(integers).ok_or_else(|| {
+            CodecError::malformed(format_args!("{label} element width overflows"))
+        })?;
+        self.declared(label, width.max(1))
     }
 
     fn bounded(&self, label: &str, count: usize, reals: usize) -> Result<(), CodecError> {
@@ -629,14 +640,23 @@ impl RecordSource for BinaryCursor<'_> {
         reals: usize,
         integers: usize,
     ) -> Result<usize, CodecError> {
-        self.count(
-            format_args!("binary {label}"),
-            (8 * reals + 4 * integers).max(1),
-        )
+        let real_bytes = reals.checked_mul(8).ok_or_else(|| {
+            CodecError::malformed(format_args!("binary {label} element width overflows"))
+        })?;
+        let int_bytes = integers.checked_mul(4).ok_or_else(|| {
+            CodecError::malformed(format_args!("binary {label} element width overflows"))
+        })?;
+        let width = real_bytes.checked_add(int_bytes).ok_or_else(|| {
+            CodecError::malformed(format_args!("binary {label} element width overflows"))
+        })?;
+        self.count(format_args!("binary {label}"), width.max(1))
     }
 
     fn bounded(&self, label: &str, count: usize, reals: usize) -> Result<(), CodecError> {
-        self.fits(count, 8 * reals, format_args!("binary {label}"))
+        let width = reals.checked_mul(8).ok_or_else(|| {
+            CodecError::malformed(format_args!("binary {label} element width overflows"))
+        })?;
+        self.fits(count, width, format_args!("binary {label}"))
     }
 
     fn real(&mut self, label: &str) -> Result<FiniteReal, CodecError> {

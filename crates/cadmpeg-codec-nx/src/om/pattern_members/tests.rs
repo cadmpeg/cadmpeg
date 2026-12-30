@@ -162,6 +162,7 @@ fn mirror_copies_require_one_owned_instance_feature() {
         operations: &operations,
         holders: vec![Some(0), Some(1), Some(2), Some(3)],
         places: BTreeMap::from([(0, 0), (1, 1), (2, 2), (3, 3)]),
+        state_len: super::STATE_LEN,
     };
     let members = history.mirror_members(1).expect("mirror members");
     assert_eq!(members.seeds, vec![0]);
@@ -189,10 +190,72 @@ fn mirror_copies_require_one_owned_instance_feature() {
         operations: &non_instance_ops,
         holders: vec![Some(0), Some(1), Some(2), Some(3)],
         places: BTreeMap::from([(0, 0), (1, 1), (2, 2), (3, 3)]),
+        state_len: super::STATE_LEN,
     };
     let bad_members = bad_history.mirror_members(1).expect("seeds still read");
     assert_eq!(bad_members.seeds, vec![0]);
     assert_eq!(bad_members.copies, None);
+}
+
+#[test]
+fn detects_legacy_14_byte_owned_row_state() {
+    let legacy_state: [u8; 14] = [3, 1, 1, 1, 1, 1, 1, 1, 1, 1, 0, 1, 0, 0];
+    let multi_row_14 = [
+        &[0xff; 9][..],
+        &[0x00, 0x00, 0x00],
+        &[0x01, 0x03],
+        &[0x33, 0x41, 0x02],
+        &legacy_state,
+        &[0x33, 0x42, 0x03],
+        &legacy_state,
+        &[0x00; 8],
+        &[0x0f],
+    ]
+    .concat();
+    let multi_row_15 = [
+        &[0xff; 9][..],
+        &[0x00, 0x00, 0x00],
+        &[0x01, 0x03],
+        &[0x18, 0x41, 0x02],
+        &STATE,
+        &[0x18, 0x42, 0x03],
+        &STATE,
+        &[0x00; 8],
+        &[0x0d],
+    ]
+    .concat();
+    assert_eq!(
+        super::owned_objects_with_len(&multi_row_14, HOLDER, super::STATE_LEN),
+        None
+    );
+    assert_eq!(
+        super::owned_objects_with_len(&multi_row_14, HOLDER, super::LEGACY_STATE_LEN),
+        Some(Owned {
+            inputs: Vec::new(),
+            results: vec![HOLDER + 1, HOLDER + 2],
+        })
+    );
+    let ops_14 = [(
+        0,
+        OperationPayload::new(&multi_row_14, 0, "Pattern Feature").unwrap(),
+    )];
+    assert_eq!(
+        super::detect_state_len(&ops_14, &[Some(HOLDER)]),
+        super::LEGACY_STATE_LEN
+    );
+    let ops_15 = [(
+        0,
+        OperationPayload::new(&multi_row_15, 0, "Pattern Feature").unwrap(),
+    )];
+    assert_eq!(
+        super::detect_state_len(&ops_15, &[Some(HOLDER)]),
+        super::STATE_LEN
+    );
+    let mixed = [ops_14[0], ops_15[0]];
+    assert_eq!(
+        super::detect_state_len(&mixed, &[Some(HOLDER), Some(HOLDER)]),
+        super::STATE_LEN
+    );
 }
 
 #[test]

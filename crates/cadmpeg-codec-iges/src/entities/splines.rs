@@ -1,6 +1,8 @@
 // SPDX-License-Identifier: Apache-2.0
 //! Piecewise parametric spline projection.
 
+#![cfg_attr(not(test), deny(clippy::arithmetic_side_effects))]
+
 use super::free_edge::{FreeEdge, FreeSpan};
 use super::geometry::{
     points_coincide, DeclaredInterval, WireProjectionInput, WireProjectionOutcome,
@@ -46,24 +48,24 @@ fn terminal_intervals(
     coefficients: &[f64],
     width: DeclaredInterval,
     precision: RealPrecision,
-) -> [DeclaredInterval; 4] {
-    let coefficient = |offset: usize| {
-        declared_interval(
+) -> Option<[DeclaredInterval; 4]> {
+    let coefficient = |offset: usize| -> Option<DeclaredInterval> {
+        Some(declared_interval(
             record,
-            coefficient_start + offset,
-            coefficients[offset],
+            coefficient_start.checked_add(offset)?,
+            *coefficients.get(offset)?,
             precision,
-        )
+        ))
     };
     let [a, b, c, d] = [
-        coefficient(0),
-        coefficient(1),
-        coefficient(2),
-        coefficient(3),
+        coefficient(0)?,
+        coefficient(1)?,
+        coefficient(2)?,
+        coefficient(3)?,
     ];
     let width_squared = width.multiply(width);
     let width_cubed = width_squared.multiply(width);
-    [
+    Some([
         a.add(b.multiply(width))
             .add(c.multiply(width_squared))
             .add(d.multiply(width_cubed)),
@@ -71,7 +73,7 @@ fn terminal_intervals(
             .add(d.multiply(width_squared).scale(3.0)),
         c.add(d.multiply(width).scale(3.0)),
         d,
-    ]
+    ])
 }
 
 type IntervalVector = [DeclaredInterval; 3];
@@ -134,23 +136,15 @@ fn power_to_bezier(coefficients: [f64; 4], width: f64) -> [f64; 4] {
 
 fn patch_bezier(coefficients: &[f64], u_width: f64, v_width: f64) -> [[f64; 4]; 4] {
     let mut u_converted = [[0.0; 4]; 4];
-    for v_power in 0..4 {
-        let converted = power_to_bezier(
-            [
-                coefficients[v_power * 4],
-                coefficients[v_power * 4 + 1],
-                coefficients[v_power * 4 + 2],
-                coefficients[v_power * 4 + 3],
-            ],
-            u_width,
-        );
-        for u_control in 0..4 {
-            u_converted[u_control][v_power] = converted[u_control];
+    for (v_power, row) in coefficients.chunks_exact(4).take(4).enumerate() {
+        let converted = power_to_bezier([row[0], row[1], row[2], row[3]], u_width);
+        for (u_slot, value) in u_converted.iter_mut().zip(converted) {
+            u_slot[v_power] = value;
         }
     }
     let mut result = [[0.0; 4]; 4];
-    for u_control in 0..4 {
-        result[u_control] = power_to_bezier(u_converted[u_control], v_width);
+    for (slot, row) in result.iter_mut().zip(u_converted) {
+        *slot = power_to_bezier(row, v_width);
     }
     result
 }
@@ -265,7 +259,16 @@ pub(super) fn project(
             );
             continue;
         };
-        let Some(breakpoints) = (5..5 + breakpoint_count)
+        let Some(breakpoint_end) = 5_usize.checked_add(breakpoint_count) else {
+            super::push_geometry_loss(
+                &mut losses,
+                entry,
+                Cause::Unreadable,
+                format_args!("breakpoint range overflows"),
+            );
+            continue;
+        };
+        let Some(breakpoints) = (5..breakpoint_end)
             .map(|index| record.number(index).and_then(FiniteReal::new))
             .collect::<Option<Vec<_>>>()
         else {
@@ -289,7 +292,15 @@ pub(super) fn project(
             );
             continue;
         }
-        let coefficient_start = 6 + segment_count;
+        let Some(coefficient_start) = 6_usize.checked_add(segment_count) else {
+            super::push_geometry_loss(
+                &mut losses,
+                entry,
+                Cause::Unreadable,
+                format_args!("coefficient start overflows"),
+            );
+            continue;
+        };
         let Some(coefficient_count) = segment_count.checked_mul(12) else {
             super::push_geometry_loss(
                 &mut losses,
@@ -299,7 +310,16 @@ pub(super) fn project(
             );
             continue;
         };
-        let Some(coefficients) = (coefficient_start..coefficient_start + coefficient_count)
+        let Some(coefficient_end) = coefficient_start.checked_add(coefficient_count) else {
+            super::push_geometry_loss(
+                &mut losses,
+                entry,
+                Cause::Unreadable,
+                format_args!("coefficient range overflows"),
+            );
+            continue;
+        };
+        let Some(coefficients) = (coefficient_start..coefficient_end)
             .map(|index| record.number(index).and_then(FiniteReal::new))
             .collect::<Option<Vec<_>>>()
         else {
@@ -325,21 +345,37 @@ pub(super) fn project(
         let mut previous_terminal_curvature = None;
         for (segment, admitted_values) in coefficients.chunks_exact(12).enumerate() {
             let values: [f64; 12] = std::array::from_fn(|index| admitted_values[index].get());
-            let width = breakpoints[segment + 1].get() - breakpoints[segment].get();
-            let width_interval = declared_interval(
-                record,
-                5 + segment + 1,
-                breakpoints[segment + 1].get(),
-                precision,
-            )
-            .subtract(declared_interval(
-                record,
-                5 + segment,
-                breakpoints[segment].get(),
-                precision,
-            ));
-            let segment_start = coefficient_start + segment * 12;
-            let intervals = [
+            let (Some(next_segment), Some(bp_index)) =
+                (segment.checked_add(1), 5_usize.checked_add(segment))
+            else {
+                continuous = false;
+                break;
+            };
+            let (Some(bp_next_index), Some(bp_low), Some(bp_high)) = (
+                bp_index.checked_add(1),
+                breakpoints.get(segment),
+                breakpoints.get(next_segment),
+            ) else {
+                continuous = false;
+                break;
+            };
+            let width = bp_high.get() - bp_low.get();
+            let width_interval = declared_interval(record, bp_next_index, bp_high.get(), precision)
+                .subtract(declared_interval(record, bp_index, bp_low.get(), precision));
+            let Some(segment_start) = segment
+                .checked_mul(12)
+                .and_then(|offset| coefficient_start.checked_add(offset))
+            else {
+                continuous = false;
+                break;
+            };
+            let (Some(y_start), Some(z_start)) =
+                (segment_start.checked_add(4), segment_start.checked_add(8))
+            else {
+                continuous = false;
+                break;
+            };
+            let (Some(ix), Some(iy), Some(iz)) = (
                 terminal_intervals(
                     record,
                     segment_start,
@@ -347,21 +383,13 @@ pub(super) fn project(
                     width_interval,
                     precision,
                 ),
-                terminal_intervals(
-                    record,
-                    segment_start + 4,
-                    &values[4..8],
-                    width_interval,
-                    precision,
-                ),
-                terminal_intervals(
-                    record,
-                    segment_start + 8,
-                    &values[8..12],
-                    width_interval,
-                    precision,
-                ),
-            ];
+                terminal_intervals(record, y_start, &values[4..8], width_interval, precision),
+                terminal_intervals(record, z_start, &values[8..12], width_interval, precision),
+            ) else {
+                continuous = false;
+                break;
+            };
+            let intervals = [ix, iy, iz];
             if !values
                 .chunks_exact(4)
                 .any(|component| component[1] != 0.0 || component[2] != 0.0 || component[3] != 0.0)
@@ -370,32 +398,17 @@ pub(super) fn project(
                 break;
             }
             if dimensions == 2
-                && (1..4).any(|power| {
-                    !declared_interval(
-                        record,
-                        segment_start + 8 + power,
-                        values[8 + power],
-                        precision,
-                    )
-                    .contains(0.0)
+                && (1_usize..4).zip(&values[9..12]).any(|(power, &value)| {
+                    z_start.checked_add(power).is_none_or(|index| {
+                        !declared_interval(record, index, value, precision).contains(0.0)
+                    })
                 })
             {
                 claim_inconsistent = true;
             }
-            let coordinate = |offset: usize| {
-                power_to_bezier(
-                    [
-                        values[offset],
-                        values[offset + 1],
-                        values[offset + 2],
-                        values[offset + 3],
-                    ],
-                    width,
-                )
-            };
-            let x = coordinate(0);
-            let y = coordinate(4);
-            let z = coordinate(8);
+            let x = power_to_bezier([values[0], values[1], values[2], values[3]], width);
+            let y = power_to_bezier([values[4], values[5], values[6], values[7]], width);
+            let z = power_to_bezier([values[8], values[9], values[10], values[11]], width);
             let Some(start_point) =
                 transform.apply_point(Point3::new(x[0] * factor, y[0] * factor, z[0] * factor))
             else {
@@ -415,16 +428,39 @@ pub(super) fn project(
                 continuous = false;
                 break;
             }
-            let starts = [0, 4, 8].map(|offset| {
-                [0, 1, 2, 3].map(|order| {
-                    declared_interval(
-                        record,
-                        segment_start + offset + order,
-                        values[offset + order],
-                        precision,
-                    )
-                })
-            });
+            let axis_intervals =
+                |axis_start: usize, axis_values: [f64; 4]| -> Option<[DeclaredInterval; 4]> {
+                    Some([
+                        declared_interval(record, axis_start, axis_values[0], precision),
+                        declared_interval(
+                            record,
+                            axis_start.checked_add(1)?,
+                            axis_values[1],
+                            precision,
+                        ),
+                        declared_interval(
+                            record,
+                            axis_start.checked_add(2)?,
+                            axis_values[2],
+                            precision,
+                        ),
+                        declared_interval(
+                            record,
+                            axis_start.checked_add(3)?,
+                            axis_values[3],
+                            precision,
+                        ),
+                    ])
+                };
+            let (Some(sx), Some(sy), Some(sz)) = (
+                axis_intervals(segment_start, [values[0], values[1], values[2], values[3]]),
+                axis_intervals(y_start, [values[4], values[5], values[6], values[7]]),
+                axis_intervals(z_start, [values[8], values[9], values[10], values[11]]),
+            ) else {
+                continuous = false;
+                break;
+            };
+            let starts = [sx, sy, sz];
             if continuity >= 1 && segment > 0 {
                 let start_derivative = starts.map(|component| component[1]);
                 let start_tangent = interval_unit_tangent(start_derivative);
@@ -447,7 +483,7 @@ pub(super) fn project(
                     }
                 }
             }
-            if segment + 1 < segment_count && continuity >= 1 {
+            if next_segment < segment_count && continuity >= 1 {
                 let terminal_derivative = intervals.map(|component| component[1]);
                 previous_terminal_tangent = interval_unit_tangent(terminal_derivative);
                 if previous_terminal_tangent.is_none() {
@@ -494,41 +530,115 @@ pub(super) fn project(
             );
             continue;
         }
-        let tail_start = coefficient_start + coefficient_count;
-        let tail = (tail_start..tail_start + 12)
-            .map(|index| record.number(index).and_then(FiniteReal::new))
-            .collect::<Option<Vec<_>>>();
-        let last_values: [f64; 12] =
-            std::array::from_fn(|index| coefficients[coefficients.len() - 12 + index].get());
-        let last_segment_start = coefficient_start + (segment_count - 1) * 12;
+        let tail_start = coefficient_end;
+        let tail = tail_start.checked_add(12).and_then(|tail_end| {
+            (tail_start..tail_end)
+                .map(|index| record.number(index).and_then(FiniteReal::new))
+                .collect::<Option<Vec<_>>>()
+        });
+        let Some(last_chunk) = coefficients.chunks_exact(12).next_back() else {
+            super::push_geometry_loss(
+                &mut losses,
+                entry,
+                Cause::Unreadable,
+                format_args!("coefficient array is empty"),
+            );
+            continue;
+        };
+        let last_values: [f64; 12] = std::array::from_fn(|index| last_chunk[index].get());
+        let (Some(last_segment), Some(last_bp_end)) = (
+            segment_count.checked_sub(1),
+            5_usize.checked_add(segment_count),
+        ) else {
+            super::push_geometry_loss(
+                &mut losses,
+                entry,
+                Cause::Unreadable,
+                format_args!("last spline segment index overflows"),
+            );
+            continue;
+        };
+        let (Some(last_segment_start), Some(last_bp_start)) = (
+            last_segment
+                .checked_mul(12)
+                .and_then(|offset| coefficient_start.checked_add(offset)),
+            5_usize.checked_add(last_segment),
+        ) else {
+            super::push_geometry_loss(
+                &mut losses,
+                entry,
+                Cause::Unreadable,
+                format_args!("last spline segment offset overflows"),
+            );
+            continue;
+        };
+        let (Some(last_y_start), Some(last_z_start)) = (
+            last_segment_start.checked_add(4),
+            last_segment_start.checked_add(8),
+        ) else {
+            super::push_geometry_loss(
+                &mut losses,
+                entry,
+                Cause::Unreadable,
+                format_args!("last spline segment offset overflows"),
+            );
+            continue;
+        };
         let last_width = declared_interval(
             record,
-            5 + segment_count,
+            last_bp_end,
             breakpoints[segment_count].get(),
             precision,
         )
         .subtract(declared_interval(
             record,
-            5 + segment_count - 1,
-            breakpoints[segment_count - 1].get(),
+            last_bp_start,
+            breakpoints[last_segment].get(),
             precision,
         ));
-        let expected_tail = [0, 4, 8].map(|offset| {
+        let (Some(tx), Some(ty), Some(tz)) = (
             terminal_intervals(
                 record,
-                last_segment_start + offset,
-                &last_values[offset..offset + 4],
+                last_segment_start,
+                &last_values[0..4],
                 last_width,
                 precision,
-            )
-        });
+            ),
+            terminal_intervals(
+                record,
+                last_y_start,
+                &last_values[4..8],
+                last_width,
+                precision,
+            ),
+            terminal_intervals(
+                record,
+                last_z_start,
+                &last_values[8..12],
+                last_width,
+                precision,
+            ),
+        ) else {
+            super::push_geometry_loss(
+                &mut losses,
+                entry,
+                Cause::Unreadable,
+                format_args!("last spline segment interval index overflows"),
+            );
+            continue;
+        };
+        let expected_tail = [tx, ty, tz];
         let tail_defect = match tail {
             None => Some("terminal derivative block is missing or unreadable"),
             Some(tail)
-                if tail.iter().enumerate().any(|(offset, actual)| {
-                    !declared_interval(record, tail_start + offset, actual.get(), precision)
-                        .overlaps(expected_tail[offset / 4][offset % 4])
-                }) =>
+                if expected_tail.iter().flatten().zip(&tail).enumerate().any(
+                    |(offset, (expected, actual))| {
+                        tail_start.checked_add(offset).is_none_or(|index| {
+                            !declared_interval(record, index, actual.get(), precision)
+                                .overlaps(*expected)
+                        })
+                    },
+                ) =>
             {
                 Some("terminal derivative block disagrees with the last polynomial")
             }
@@ -687,7 +797,16 @@ pub(super) fn project(
             );
             continue;
         };
-        let Some(u_breakpoints) = (5..5 + u_breakpoint_count)
+        let Some(u_breakpoint_end) = 5_usize.checked_add(u_breakpoint_count) else {
+            super::push_geometry_loss(
+                &mut losses,
+                entry,
+                Cause::Unreadable,
+                format_args!("u-breakpoint range overflows"),
+            );
+            continue;
+        };
+        let Some(u_breakpoints) = (5..u_breakpoint_end)
             .map(|index| record.number(index).and_then(FiniteReal::new))
             .collect::<Option<Vec<_>>>()
         else {
@@ -699,8 +818,17 @@ pub(super) fn project(
             );
             continue;
         };
-        let v_breakpoint_start = 5 + u_breakpoint_count;
-        let Some(v_breakpoints) = (v_breakpoint_start..v_breakpoint_start + v_breakpoint_count)
+        let v_breakpoint_start = u_breakpoint_end;
+        let Some(v_breakpoint_end) = v_breakpoint_start.checked_add(v_breakpoint_count) else {
+            super::push_geometry_loss(
+                &mut losses,
+                entry,
+                Cause::Unreadable,
+                format_args!("v-breakpoint range overflows"),
+            );
+            continue;
+        };
+        let Some(v_breakpoints) = (v_breakpoint_start..v_breakpoint_end)
             .map(|index| record.number(index).and_then(FiniteReal::new))
             .collect::<Option<Vec<_>>>()
         else {
@@ -732,7 +860,7 @@ pub(super) fn project(
         else {
             continue;
         };
-        let coefficient_start = v_breakpoint_start + v_breakpoint_count;
+        let coefficient_start = v_breakpoint_end;
         let Some(block_columns) = v_segments.checked_add(1) else {
             super::push_geometry_loss(
                 &mut losses,
@@ -787,17 +915,33 @@ pub(super) fn project(
                 };
                 let mut values = [0.0; 48];
                 for (offset, value) in values.iter_mut().enumerate() {
-                    let Some(coefficient) = record
-                        .number(block_start + offset)
-                        .and_then(FiniteReal::new)
+                    let Some(field_index) = block_start.checked_add(offset) else {
+                        valid = false;
+                        break 'patches;
+                    };
+                    let Some(coefficient) = record.number(field_index).and_then(FiniteReal::new)
                     else {
                         valid = false;
                         break 'patches;
                     };
                     *value = coefficient.get();
                 }
-                let u_width = u_breakpoints[u_patch + 1].get() - u_breakpoints[u_patch].get();
-                let v_width = v_breakpoints[v_patch + 1].get() - v_breakpoints[v_patch].get();
+                let (Some(u_next), Some(v_next)) = (u_patch.checked_add(1), v_patch.checked_add(1))
+                else {
+                    valid = false;
+                    break 'patches;
+                };
+                let (Some(u_low), Some(u_high), Some(v_low), Some(v_high)) = (
+                    u_breakpoints.get(u_patch),
+                    u_breakpoints.get(u_next),
+                    v_breakpoints.get(v_patch),
+                    v_breakpoints.get(v_next),
+                ) else {
+                    valid = false;
+                    break 'patches;
+                };
+                let u_width = u_high.get() - u_low.get();
+                let v_width = v_high.get() - v_low.get();
                 let coordinates = [
                     patch_bezier(&values[0..16], u_width, v_width),
                     patch_bezier(&values[16..32], u_width, v_width),
@@ -813,10 +957,25 @@ pub(super) fn project(
                             valid = false;
                             break 'patches;
                         };
-                        let u_index = u_patch * 3 + u_local;
-                        let v_index = v_patch * 3 + v_local;
-                        let index = u_index * v_count + v_index;
-                        if grid[index].is_some_and(|existing: FinitePoint3| {
+                        let (Some(u_index), Some(v_index)) = (
+                            u_patch.checked_mul(3).and_then(|v| v.checked_add(u_local)),
+                            v_patch.checked_mul(3).and_then(|v| v.checked_add(v_local)),
+                        ) else {
+                            valid = false;
+                            break 'patches;
+                        };
+                        let Some(index) = u_index
+                            .checked_mul(v_count)
+                            .and_then(|v| v.checked_add(v_index))
+                        else {
+                            valid = false;
+                            break 'patches;
+                        };
+                        let Some(slot) = grid.get_mut(index) else {
+                            valid = false;
+                            break 'patches;
+                        };
+                        if slot.is_some_and(|existing: FinitePoint3| {
                             !pieces_meet(
                                 existing.get(),
                                 point.get(),
@@ -826,7 +985,7 @@ pub(super) fn project(
                             valid = false;
                             break 'patches;
                         }
-                        grid[index] = Some(point);
+                        *slot = Some(point);
                     }
                 }
             }

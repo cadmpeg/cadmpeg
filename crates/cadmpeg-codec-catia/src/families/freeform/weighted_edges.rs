@@ -11,7 +11,7 @@ use cadmpeg_ir::document::CadIr;
 use cadmpeg_ir::eval::end_order::sense_at_vertices;
 use cadmpeg_ir::geometry::legacy_cache::FitTolerance;
 use cadmpeg_ir::geometry::nurbs::arc::RationalArc;
-use cadmpeg_ir::geometry::nurbs::{NurbsCurve, NurbsSurface, SurfaceParameterAxis};
+use cadmpeg_ir::geometry::nurbs::{NurbsCurve, SurfaceParameterAxis};
 use cadmpeg_ir::geometry::pcurve::{
     LinePcurve, Pcurve, PcurveGeometry, PcurveMetadata, PcurveNurbs,
 };
@@ -44,9 +44,7 @@ use crate::wire::bytes::{allocation_reference, AllocationReference, AllocationRe
 use crate::wire::compact_unsigned::CompactUnsigned;
 use crate::wire::records::{ConsolidatedFamily, ConsolidatedRecord, SourceExtent};
 
-const PLANE_OFFSET_TOLERANCE: f64 = 2.0e-3;
 const PARAMETER_TOLERANCE: f64 = 1.0e-9;
-const PLANE_NORMAL_TOLERANCE: f64 = 8.0 / 8_388_608.0;
 const REVOLUTION_PCURVE_FIT_TOLERANCE: f64 = 1.0e-6;
 
 struct FacePcurve {
@@ -57,6 +55,7 @@ struct FacePcurve {
     source_family: &'static str,
     isoparametric: Option<bool>,
     terminal_inferred: bool,
+    fit_tolerance: Option<FitTolerance>,
 }
 
 fn source_family(record: &ConsolidatedRecord) -> &'static str {
@@ -76,8 +75,8 @@ struct Plan {
     face_pcurves: Vec<FacePcurve>,
     curve_cache: SolvedCurveGeometry,
     curve_range: ParameterInterval,
-    plane_pcurve: Option<(usize, PcurveGeometry, ParameterInterval, usize)>,
-    plane_fit_tolerance: Option<FitTolerance>,
+    curve_fit_tolerance: Option<FitTolerance>,
+    plane_pcurve: Option<FacePcurve>,
     plane_projection_gap: Option<f64>,
 }
 
@@ -250,6 +249,12 @@ fn decode_representation_candidates(
                 .payload_bytes(data, sources)
                 .and_then(|payload| ChartSpline::read(&payload))
             {
+                if spline.inferred_degree.is_some() {
+                    refusal.push_nurbs_interiors_inferred(
+                        record.byte_offset(),
+                        [spline.inferred_degree, None],
+                    );
+                }
                 out.push(RepresentationCandidate {
                     pcurve: PcurveGeometry::Nurbs {
                         nurbs: spline.nurbs,
@@ -304,7 +309,7 @@ struct LiftedPlanContext<'a, 'r> {
     journal: &'a AllocationJournal<'a>,
     carriers: &'a super::standard_carriers::StatedCarriers<'a>,
     jets: &'a HashMap<usize, crate::wire::records::ConsolidatedPcurve>,
-    b2_revolutions: &'a HashMap<usize, (NurbsSurface, RationalArc)>,
+    b2_revolutions: &'a HashMap<usize, (SolvedSurfaceGeometry, RationalArc)>,
     face_revolution_charts: &'a HashMap<cadmpeg_ir::ids::SurfaceId, (usize, RationalArc)>,
     topology: &'a TopologyRecords<'r>,
     edge_coedges: &'a HashMap<cadmpeg_ir::ids::EdgeId, Vec<usize>>,
@@ -326,7 +331,14 @@ fn resolve_support_surface_and_chart<'a>(
     support_ref: Option<AllocationReference>,
     face_surface: Option<(&'a cadmpeg_ir::ids::SurfaceId, &'a SolvedSurfaceGeometry)>,
     refusal: &mut crate::nurbs::LaneRefusals,
-) -> Result<Option<(SolvedSurfaceGeometry, ConsolidatedCarrierChart, bool)>, CodecError> {
+) -> Result<
+    Option<(
+        std::borrow::Cow<'a, SolvedSurfaceGeometry>,
+        ConsolidatedCarrierChart,
+        bool,
+    )>,
+    CodecError,
+> {
     if let Some(sref) = support_ref {
         if let Some(raw_support) = env.journal.resolve_reference(rep_index, sref) {
             let support_rec = env
@@ -347,22 +359,22 @@ fn resolve_support_surface_and_chart<'a>(
             match (support_rec.family(), support_rec.class()) {
                 (ConsolidatedFamily::B, 0x2d) => {
                     let pos = support_rec.byte_offset();
-                    if let Some((id, SolvedSurfaceGeometry::Nurbs(nurbs))) = face_surface {
+                    if let Some((id, solved @ SolvedSurfaceGeometry::Nurbs(_))) = face_surface {
                         if let Some((_, chart)) = env
                             .face_revolution_charts
                             .get(id)
                             .filter(|(revolution, _)| *revolution == pos)
                         {
                             return Ok(Some((
-                                SolvedSurfaceGeometry::Nurbs(nurbs.clone()),
+                                std::borrow::Cow::Borrowed(solved),
                                 ConsolidatedCarrierChart::Revolution(*chart),
                                 true,
                             )));
                         }
                     }
-                    if let Some((nurbs, chart)) = env.b2_revolutions.get(&pos) {
+                    if let Some((surface, chart)) = env.b2_revolutions.get(&pos) {
                         return Ok(Some((
-                            SolvedSurfaceGeometry::Nurbs(nurbs.clone()),
+                            std::borrow::Cow::Borrowed(surface),
                             ConsolidatedCarrierChart::Revolution(*chart),
                             false,
                         )));
@@ -373,24 +385,20 @@ fn resolve_support_surface_and_chart<'a>(
                         let on_spline = matches!(surface, SolvedSurfaceGeometry::Nurbs(_));
                         let attach = !on_spline
                             || matches!(face_surface, Some((_, SolvedSurfaceGeometry::Nurbs(_))));
-                        return Ok(Some((surface, chart, attach)));
+                        return Ok(Some((std::borrow::Cow::Owned(surface), chart, attach)));
                     }
                 }
             }
         }
     }
-    if let Some((face_surface_id, SolvedSurfaceGeometry::Nurbs(nurbs))) = face_surface {
+    if let Some((face_surface_id, solved @ SolvedSurfaceGeometry::Nurbs(_))) = face_surface {
         let chart = env
             .face_revolution_charts
             .get(face_surface_id)
             .map_or(ConsolidatedCarrierChart::Identity, |(_, chart)| {
                 ConsolidatedCarrierChart::Revolution(*chart)
             });
-        return Ok(Some((
-            SolvedSurfaceGeometry::Nurbs(nurbs.clone()),
-            chart,
-            true,
-        )));
+        return Ok(Some((std::borrow::Cow::Borrowed(solved), chart, true)));
     }
     Ok(None)
 }
@@ -517,19 +525,19 @@ fn build_general_lifted_plan(
 
     // An edge without face tags states no side. The face that has the frame of
     // the surface of the record is then the side.
-    let on_face = |pcurve: &PcurveGeometry, carrier: &SurfaceGeometry, side: Option<usize>| {
-        let mut fits = side
-            .as_ref()
-            .map_or(sides, std::slice::from_ref)
-            .iter()
-            .filter_map(|&side| {
-                let (_, face) = solved_surface(side)?;
-                let face = SurfaceGeometry::Solved(face.clone());
-                let image = super::rechart_equivalent_surface_pcurve(pcurve, carrier, &face);
-                Some((image.ok()??, side))
-            });
-        fits.next().filter(|_| fits.next().is_none())
-    };
+    let on_face =
+        |pcurve: &PcurveGeometry, carrier: &SolvedSurfaceGeometry, side: Option<usize>| {
+            let mut fits = side
+                .as_ref()
+                .map_or(sides, std::slice::from_ref)
+                .iter()
+                .filter_map(|&side| {
+                    let (_, face) = solved_surface(side)?;
+                    let image = super::rechart_solved_surface_pcurve(pcurve, carrier, face);
+                    Some((image.ok()??, side))
+                });
+            fits.next().filter(|_| fits.next().is_none())
+        };
 
     for &(rep, opt_range, opt_face_tag) in candidates {
         let Some(rep_index) = journal.index(rep.source_index(), rep.source_range().start) else {
@@ -642,8 +650,7 @@ fn build_general_lifted_plan(
                 let Ok(curve_range) = ParameterInterval::new(raw_range) else {
                     continue;
                 };
-                let carrier = SurfaceGeometry::Solved(eval_surface.clone());
-                let attachable_pcurve = on_face(&pcurve_out, &carrier, coedge_index)
+                let attachable_pcurve = on_face(&pcurve_out, &eval_surface, coedge_index)
                     .filter(|&(_, side)| ir.geometry.coedges[side].pcurves.is_empty())
                     .map(|(geometry, coedge)| FacePcurve {
                         coedge,
@@ -653,6 +660,7 @@ fn build_general_lifted_plan(
                         source_pos: rep.byte_offset(),
                         source_family: source_family(rep),
                         terminal_inferred,
+                        fit_tolerance: None,
                     });
                 match &mut chosen {
                     None => {
@@ -663,8 +671,8 @@ fn build_general_lifted_plan(
                             face_pcurves: attachable_pcurve.into_iter().collect(),
                             curve_cache: geom_out,
                             curve_range,
+                            curve_fit_tolerance: None,
                             plane_pcurve: None,
-                            plane_fit_tolerance: None,
                             plane_projection_gap: None,
                         });
                         break;
@@ -683,7 +691,7 @@ fn build_general_lifted_plan(
                     }
                 }
             }
-            let Some((mut lifted, _)) = super::standard_carriers::lift_pcurve_to_3d(
+            let Some((mut lifted, fit_tolerance)) = super::standard_carriers::lift_pcurve_to_3d(
                 ctx,
                 &pcurve_raw,
                 &eval_surface,
@@ -782,21 +790,15 @@ fn build_general_lifted_plan(
                     )
                     .ok()
                     .flatten()
-                    .and_then(|image| {
-                        on_face(
-                            &image,
-                            &SurfaceGeometry::Solved(eval_surface.clone()),
-                            coedge_index,
-                        )
-                    }),
-                    _ if matches!(eval_surface, SolvedSurfaceGeometry::Plane(_)) => on_face(
-                        &pcurve_out,
-                        &SurfaceGeometry::Solved(eval_surface.clone()),
-                        coedge_index,
-                    ),
+                    .and_then(|image| on_face(&image, &eval_surface, coedge_index)),
+                    _ if matches!(*eval_surface, SolvedSurfaceGeometry::Plane(_)) => {
+                        on_face(&pcurve_out, &eval_surface, coedge_index)
+                    }
                     _ => coedge_index.map(|side| (pcurve_out, side)),
                 };
             }
+            let lifted_fit_tolerance =
+                fit_tolerance.and_then(|tol| FitTolerance::try_new(tol).ok());
             let attachable_pcurve = attached
                 .filter(|&(_, side)| ir.geometry.coedges[side].pcurves.is_empty())
                 .map(|(geometry, coedge)| FacePcurve {
@@ -807,6 +809,7 @@ fn build_general_lifted_plan(
                     source_pos: rep.byte_offset(),
                     source_family: source_family(rep),
                     terminal_inferred,
+                    fit_tolerance: lifted_fit_tolerance,
                 });
             match &mut chosen {
                 None => {
@@ -817,8 +820,8 @@ fn build_general_lifted_plan(
                         face_pcurves: attachable_pcurve.into_iter().collect(),
                         curve_cache: SolvedCurveGeometry::Nurbs(lifted),
                         curve_range,
+                        curve_fit_tolerance: lifted_fit_tolerance,
                         plane_pcurve: None,
-                        plane_fit_tolerance: None,
                         plane_projection_gap: None,
                     });
                     break;
@@ -846,7 +849,7 @@ fn line_curve(
     refusal: &mut crate::nurbs::LaneRefusals,
     data: &[u8],
     record: &ConsolidatedRecord,
-    surface: &cadmpeg_ir::geometry::nurbs::NurbsSurface,
+    geometry: &SurfaceGeometry,
     parameter_range: [f64; 2],
     endpoint_constraints: [(cadmpeg_ir::math::Point3, f64); 2],
 ) -> Result<Option<(NurbsCurve, PcurveGeometry, ParameterInterval)>, CodecError> {
@@ -863,14 +866,13 @@ fn line_curve(
     let Some(side) = chart_side_payload(payload, record.byte_offset(), operand.value()) else {
         return Ok(None);
     };
-    let geometry = SurfaceGeometry::Solved(SolvedSurfaceGeometry::Nurbs(surface.clone()));
     let mut chosen: Option<([f64; 2], bool)> = None;
     for line in side.line.readings() {
         let uv = parameter_range.map(|t| line.point(t));
         let mut lifted = Vec::new();
         for [u, v] in uv {
             let p = cadmpeg_ir::eval::finite_or_refusal(cadmpeg_ir::eval::decode::outer_refusal(
-                cadmpeg_ir::eval::decode::surface_point(ctx, &geometry, u, v),
+                cadmpeg_ir::eval::decode::surface_point(ctx, geometry, u, v),
             )?)?;
             let Some(p) = p else { break };
             lifted.push(p.get());
@@ -910,6 +912,9 @@ fn line_curve(
     let axis = match side.axis {
         ChartAxis::U => SurfaceParameterAxis::U,
         ChartAxis::V => SurfaceParameterAxis::V,
+    };
+    let SurfaceGeometry::Solved(SolvedSurfaceGeometry::Nurbs(surface)) = geometry else {
+        return Ok(None);
     };
     let Some(mut cache) = cadmpeg_ir::eval::nurbs_surface_isocurve(ctx, surface, axis, side.fixed)?
     else {
@@ -1256,7 +1261,12 @@ pub(in crate::families) fn attach_with_journal(
         else {
             continue;
         };
-        let map_payload = map_record.payload_bytes(data, sources);
+        let map_payload = map_record.payload_bytes_charged(
+            admission.context(),
+            data,
+            sources,
+            "catia_weighted_map_payload",
+        )?;
         let parsed_map = map_payload
             .as_deref()
             .filter(|_| map_record.class() == 0x25)
@@ -1358,10 +1368,12 @@ pub(in crate::families) fn attach_with_journal(
                         topology.coedge_surface(c).is_some_and(|s| {
                             source_tag(s.source_object.as_ref(), "carrier")
                                 == Some(occurrence.face_tag)
-                                && s.geometry
-                                    == SurfaceGeometry::Solved(SolvedSurfaceGeometry::Nurbs(
-                                        (*surface).clone(),
-                                    ))
+                                && matches!(
+                                    &s.geometry,
+                                    SurfaceGeometry::Solved(SolvedSurfaceGeometry::Nurbs(
+                                        face_surface
+                                    )) if face_surface == *surface
+                                )
                         })
                     })
                     .collect();
@@ -1385,12 +1397,17 @@ pub(in crate::families) fn attach_with_journal(
                             t.get().max(ir.tolerances.linear.get())
                         })
                 });
+                let Some(face_surface) =
+                    topology.coedge_surface(&ir.geometry.coedges[face_coedges[0]])
+                else {
+                    continue;
+                };
                 let Some((cache, line_geometry, interval)) = line_curve(
                     admission.context(),
                     refusal,
                     data,
                     line,
-                    surface,
+                    &face_surface.geometry,
                     range,
                     [
                         (start.position().get(), endpoint_tolerances[0]),
@@ -1415,14 +1432,14 @@ pub(in crate::families) fn attach_with_journal(
                             source_pos: line.byte_offset(),
                             source_family: "consolidated_b18",
                             terminal_inferred: false,
+                            fit_tolerance: None,
                         });
                     }
                     continue;
                 }
                 let mut curve_cache = cache;
                 let mut curve_range = interval;
-                let mut plane_pcurve = None;
-                let mut plane_fit_tolerance = None;
+                let mut plane_pcurve: Option<FacePcurve> = None;
                 let mut plane_projection_gap = None;
                 for ((other, other_range), other_occurrence) in [reps.target, reps.source]
                     .into_iter()
@@ -1452,7 +1469,12 @@ pub(in crate::families) fn attach_with_journal(
                         continue;
                     }
                     let Some((plane, _)) = support
-                        .payload_bytes(data, sources)
+                        .payload_bytes_charged(
+                            admission.context(),
+                            data,
+                            sources,
+                            "catia_weighted_support_payload",
+                        )?
                         .and_then(|payload| plane_record(&payload))
                     else {
                         continue;
@@ -1526,25 +1548,10 @@ pub(in crate::families) fn attach_with_journal(
                     else {
                         continue;
                     };
-                    let source_u = *plane.frame().reference().as_raw();
-                    let source_v = plane.frame().axis().as_raw().cross(source_u);
-                    let face_u = *face_plane.frame().reference().as_raw();
-                    let face_v = face_plane.frame().axis().as_raw().cross(face_u);
-                    let offset = plane.origin().get().vector_from(face_plane.origin().get());
-                    let face_axis = *face_plane.frame().axis().as_raw();
-                    let source_axis = *plane.frame().axis().as_raw();
-                    let compatible = source_axis.cross(face_axis).norm() <= PLANE_NORMAL_TOLERANCE
-                        && source_axis.dot(offset).abs() <= PLANE_OFFSET_TOLERANCE;
-                    let chart = ConsolidatedCarrierChart::Rigid {
-                        linear: [
-                            [source_u.dot(face_u), source_v.dot(face_u)],
-                            [source_u.dot(face_v), source_v.dot(face_v)],
-                        ],
-                        offset: [offset.dot(face_u), offset.dot(face_v)],
-                    };
-                    let mut pcurve = compatible
-                        .then(|| super::consolidated_jet_pcurve(jet, &chart, refusal))
-                        .flatten();
+                    let chart = super::plane_rigid_chart(&plane, face_plane);
+                    let compatible = chart.is_some();
+                    let mut pcurve = chart
+                        .and_then(|chart| super::consolidated_jet_pcurve(jet, &chart, refusal));
                     let mut lifted = lifted;
                     if sense == Sense::Reversed {
                         let Ok(reversed) = crate::nurbs::reverse_nurbs_curve(&lifted, other_range)
@@ -1577,39 +1584,60 @@ pub(in crate::families) fn attach_with_journal(
                     if compatible {
                         if ir.geometry.coedges[plane_coedges[0]].pcurves.is_empty() {
                             plane_pcurve = pcurve
-                                .map(|pcurve| {
-                                    (plane_coedges[0], pcurve, source_range, other.byte_offset())
+                                .map(|geometry| FacePcurve {
+                                    coedge: plane_coedges[0],
+                                    geometry,
+                                    range: source_range,
+                                    source_pos: other.byte_offset(),
+                                    source_family: source_family(other),
+                                    isoparametric: None,
+                                    terminal_inferred: false,
+                                    fit_tolerance: match &map.accuracy {
+                                        class25::Class25Accuracy::Fitted {
+                                            fit_tolerance, ..
+                                        } => FitTolerance::try_new(fit_tolerance.get()).ok(),
+                                        class25::Class25Accuracy::Elided { .. } => None,
+                                    },
                                 })
                                 .or_else(|| {
-                                    let (projected, bound) = super::weighted_plane::project_curve(
+                                    let (geometry, bound) = super::weighted_plane::project_curve(
                                         &curve_cache,
                                         face_plane,
                                         refusal,
                                     )?;
                                     plane_projection_gap = Some(bound.get());
-                                    plane_fit_tolerance = Some(bound);
-                                    Some((
-                                        plane_coedges[0],
-                                        projected,
-                                        curve_range,
-                                        line.byte_offset(),
-                                    ))
+                                    Some(FacePcurve {
+                                        coedge: plane_coedges[0],
+                                        geometry,
+                                        range: curve_range,
+                                        source_pos: line.byte_offset(),
+                                        source_family: "consolidated_b18",
+                                        isoparametric: None,
+                                        terminal_inferred: false,
+                                        fit_tolerance: Some(bound),
+                                    })
                                 });
-                            if let (None, class25::Class25Accuracy::Fitted { fit_tolerance, .. }) =
-                                (plane_projection_gap, &map.accuracy)
-                            {
-                                plane_fit_tolerance =
-                                    FitTolerance::try_new(fit_tolerance.get()).ok();
-                            }
                         }
                         break;
                     }
                     curve_cache = lifted;
                     curve_range = source_range;
                     if ir.geometry.coedges[plane_coedges[0]].pcurves.is_empty() {
-                        plane_pcurve = pcurve.map(|pcurve| {
-                            (plane_coedges[0], pcurve, source_range, other.byte_offset())
-                        });
+                        if let Some((geometry, bound)) =
+                            super::weighted_plane::project_curve(&curve_cache, face_plane, refusal)
+                        {
+                            plane_projection_gap = Some(bound.get());
+                            plane_pcurve = Some(FacePcurve {
+                                coedge: plane_coedges[0],
+                                geometry,
+                                range: curve_range,
+                                source_pos: other.byte_offset(),
+                                source_family: source_family(other),
+                                isoparametric: None,
+                                terminal_inferred: false,
+                                fit_tolerance: Some(bound),
+                            });
+                        }
                     }
                     break;
                 }
@@ -1662,14 +1690,15 @@ pub(in crate::families) fn attach_with_journal(
                             source_pos: line.byte_offset(),
                             source_family: "consolidated_b18",
                             terminal_inferred: false,
+                            fit_tolerance: None,
                         }]
                     } else {
                         Vec::new()
                     },
                     curve_cache: SolvedCurveGeometry::Nurbs(curve_cache),
                     curve_range,
+                    curve_fit_tolerance: None,
                     plane_pcurve,
-                    plane_fit_tolerance,
                     plane_projection_gap,
                 });
             }
@@ -1690,6 +1719,16 @@ pub(in crate::families) fn attach_with_journal(
             plans.push(plan);
         }
     }
+    emit_plans(ir, annotations, plans, refusal, admission)
+}
+
+fn emit_plans(
+    ir: &mut CadIr,
+    annotations: &mut AnnotationBuilder<impl AnnotationStorage>,
+    plans: Vec<Plan>,
+    refusal: &mut crate::nurbs::LaneRefusals,
+    admission: &mut crate::admission::FamilyEntityAdmission<'_, '_>,
+) -> Result<AttachResult, CodecError> {
     let count = plans.len();
     let pcurve_count = plans
         .iter()
@@ -1706,87 +1745,65 @@ pub(in crate::families) fn attach_with_journal(
         annotations.derived(&ir.geometry.edges[plan.edge].id, "carrier")?;
         let procedure = &mut ir.geometry.procedural_curves[plan.procedure];
         set_support_range(procedure, plan.curve_range);
+        if let Some(tolerance) = plan.curve_fit_tolerance {
+            procedure
+                .require_cache_fit_tolerance(tolerance)
+                .map_err(|error| CodecError::malformed(format!("fit tolerance: {error}")))?;
+        }
         annotations.derived(&procedure.id, "definition")?;
         for pcurve in &plan.face_pcurves {
             if pcurve.terminal_inferred {
                 refusal.push_pcurve_terminal_reading(pcurve.source_pos, 2);
             }
         }
-        let face_pcurves = plan.face_pcurves.into_iter().map(|pcurve| {
-            (
-                (
-                    pcurve.coedge,
-                    pcurve.geometry,
-                    pcurve.range,
-                    pcurve.source_pos,
-                ),
-                pcurve.source_family,
-                "weighted_surface_curve",
-                pcurve.isoparametric,
-                None,
-                None,
-            )
-        });
+        let face_pcurves = plan
+            .face_pcurves
+            .into_iter()
+            .map(|pcurve| (pcurve, "weighted_surface_curve", None));
         let plane_pcurves = plan.plane_pcurve.into_iter().map(|pcurve| {
-            (
-                pcurve,
-                if plan.plane_projection_gap.is_some() {
-                    "consolidated_b18"
-                } else {
-                    "consolidated_b20"
-                },
-                if plan.plane_projection_gap.is_some() {
-                    "projected_plane_curve"
-                } else {
-                    "weighted_plane_curve"
-                },
-                None,
-                plan.plane_fit_tolerance,
-                plan.plane_projection_gap,
-            )
+            let role = if plan.plane_projection_gap.is_some() {
+                "projected_plane_curve"
+            } else {
+                "weighted_plane_curve"
+            };
+            (pcurve, role, plan.plane_projection_gap)
         });
-        for (
-            (coedge_index, geometry, range, source_pos),
-            family,
-            role,
-            isoparametric,
-            fit_tolerance,
-            projection_gap,
-        ) in face_pcurves.chain(plane_pcurves)
-        {
+        for (pcurve, role, projection_gap) in face_pcurves.chain(plane_pcurves) {
             let id = crate::resource::compose_index_id(
                 &cadmpeg_ir::identity_namespace!("catia", "consolidated", "weighted-pcurve"),
                 ir.geometry.pcurves.len(),
                 cadmpeg_ir::ids::PcurveId::mint,
             )?;
-            crate::assemble::annotate(
-                annotations,
+            annotations.annotate(
                 &id,
-                family,
-                cadmpeg_core::decode::u64_from_index(source_pos),
+                format_args!("catia:{}", pcurve.source_family),
+                cadmpeg_core::decode::u64_from_index(pcurve.source_pos),
                 role,
                 cadmpeg_ir::Exactness::Derived,
             )?;
             if let Some(gap) = projection_gap {
-                refusal.push_plane_pcurve_projected(source_pos, gap);
-            } else if let Some(tolerance) = fit_tolerance {
-                refusal.push_parameter_map_pcurve_accuracy(source_pos, tolerance.get());
+                refusal.push_plane_pcurve_projected(pcurve.source_pos, gap);
+            } else if role == "weighted_plane_curve" {
+                if let Some(tolerance) = pcurve.fit_tolerance {
+                    refusal.push_parameter_map_pcurve_accuracy(pcurve.source_pos, tolerance.get());
+                }
             }
             admission.charge()?;
             ir.geometry.pcurves.push(Pcurve {
                 id: id.clone(),
-                geometry,
+                geometry: pcurve.geometry,
                 metadata: PcurveMetadata::general(
                     None,
-                    cadmpeg_ir::scalar::FiniteVector::new(range.endpoints()),
-                    fit_tolerance,
+                    cadmpeg_ir::scalar::FiniteVector::new(pcurve.range.endpoints()),
+                    pcurve.fit_tolerance,
                 ),
             });
-            let coedge = &mut ir.geometry.coedges[coedge_index];
+            let coedge = &mut ir.geometry.coedges[pcurve.coedge];
             let against = coedge.sense == Sense::Reversed;
             coedge.pcurves.push(PcurveUse {
-                isoparametric,
-                ..PcurveUse::over(id, range.endpoints(), against).map_err(CodecError::malformed)?
+                isoparametric: pcurve.isoparametric,
+                ..PcurveUse::over(id, pcurve.range.endpoints(), against)
+                    .map_err(CodecError::malformed)?
             });
             annotations.derived(&coedge.id, "pcurves")?;
         }
@@ -2407,5 +2424,165 @@ mod tests {
             None,
         );
         assert!(plan.face_pcurves.is_empty());
+    }
+
+    #[test]
+    fn weighted_surface_fit_tolerance_and_projected_plane_family_are_recorded() {
+        use super::{emit_plans, FacePcurve, Plan};
+        use cadmpeg_ir::geometry::analytic::LineCurve;
+        use cadmpeg_ir::geometry::legacy_cache::FitTolerance;
+        use cadmpeg_ir::geometry::SolvedCurveGeometry;
+        use cadmpeg_ir::math::Vector3;
+        use cadmpeg_ir::topology::{Coedge, Edge, EdgeCarrier};
+        use cadmpeg_ir::AnnotationBuilder;
+
+        let make_ir = || {
+            let mut ir = CadIr::empty();
+            let curve_id = cadmpeg_ir::ids::CurveId::mint("catia:test:curve#0").expect("id");
+            let proc_id =
+                cadmpeg_ir::ids::ProceduralCurveId::mint("catia:test:proc#0").expect("id");
+            let edge_id = cadmpeg_ir::ids::EdgeId::mint("catia:test:edge#0").expect("id");
+            let loop_id = cadmpeg_ir::ids::LoopId::mint("catia:test:loop#0").expect("id");
+            let coedge_id = cadmpeg_ir::ids::CoedgeId::mint("catia:test:coedge#0").expect("id");
+            let context = IntcurveSupportContext::without_discontinuities(
+                [IntcurveSupportSide::new(), IntcurveSupportSide::new()],
+                [0.0, 1.0],
+            )
+            .expect("context");
+            ir.geometry.curves.push(Curve::new(
+                curve_id.clone(),
+                CurveGeometry::Procedural {
+                    construction: proc_id.clone(),
+                    cache: None,
+                },
+            ));
+            ir.geometry.procedural_curves.push(ProceduralCurve::new(
+                proc_id,
+                ProceduralCurveDefinition::SurfaceCurve {
+                    family: SurfaceCurveFamily::Parametric {
+                        context,
+                        tail: None,
+                    },
+                    fit_tolerance: None,
+                },
+            ));
+            ir.geometry
+                .edges
+                .push(Edge::new(edge_id.clone(), EdgeCarrier::Curve(curve_id)));
+            ir.geometry.coedges.push(Coedge::new(
+                coedge_id.clone(),
+                loop_id,
+                edge_id,
+                coedge_id,
+                Sense::Forward,
+            ));
+            ir
+        };
+        let line = SolvedCurveGeometry::Line(
+            LineCurve::try_new(Point3::new(0.0, 0.0, 0.0), Vector3::new(1.0, 0.0, 0.0))
+                .expect("line"),
+        );
+        let pcurve = |source_family, source_pos, fit_tolerance| FacePcurve {
+            coedge: 0,
+            geometry: PcurveGeometry::Line(
+                LinePcurve::try_new(Point2::new(0.0, 0.0), Point2::new(1.0, 0.0)).expect("uv line"),
+            ),
+            range: ParameterInterval::new([0.0, 1.0]).expect("interval"),
+            source_pos,
+            source_family,
+            isoparametric: Some(true),
+            terminal_inferred: false,
+            fit_tolerance: FitTolerance::try_new(fit_tolerance).ok(),
+        };
+        let mut ir = make_ir();
+        let mut annotations = AnnotationBuilder::new();
+        let mut refusal = crate::nurbs::LaneRefusals::new();
+        let plans = vec![Plan {
+            edge: 0,
+            curve: 0,
+            procedure: 0,
+            face_pcurves: vec![pcurve("consolidated_b20", 100, 1.0e-5)],
+            curve_cache: line,
+            curve_range: ParameterInterval::new([0.0, 1.0]).expect("interval"),
+            curve_fit_tolerance: FitTolerance::try_new(1.0e-5).ok(),
+            plane_pcurve: Some(pcurve("consolidated_b20", 200, 2.0e-5)),
+            plane_projection_gap: Some(2.0e-5),
+        }];
+        crate::test_support::with_service_context(|ctx| {
+            let mut admission = crate::admission::FamilyEntityAdmission::new(ctx);
+            emit_plans(
+                &mut ir,
+                &mut annotations,
+                plans,
+                &mut refusal,
+                &mut admission,
+            )
+        })
+        .expect("emit plans");
+        assert_eq!(ir.geometry.pcurves.len(), 2);
+        assert_eq!(
+            ir.geometry.pcurves[0]
+                .metadata
+                .fit_tolerance()
+                .map(FitTolerance::get),
+            Some(1.0e-5)
+        );
+        let notes = refusal.take_notes();
+        assert!(!notes.iter().any(|n| {
+            n.code == crate::loss::CatiaLossCode::GeometryParameterMapAccuracyInferred.kind()
+        }));
+        assert!(notes.iter().any(|n| {
+            n.code == crate::loss::CatiaLossCode::GeometryPlanePcurveProjected.kind()
+                && n.message.contains("offset 200")
+        }));
+        assert_eq!(
+            annotations.annotations().exactness()[ir.geometry.pcurves[1].id.as_str()].entity(),
+            cadmpeg_ir::Exactness::Derived
+        );
+        let prov = annotations
+            .annotations()
+            .provenance
+            .get(ir.geometry.pcurves[1].id.as_str())
+            .expect("projected plane provenance");
+        assert_eq!(prov.stream(), "catia:consolidated_b20");
+        // Unprojected class-25 plane pcurve still emits GeometryParameterMapAccuracyInferred.
+        let mut ir = make_ir();
+        let mut annotations = AnnotationBuilder::new();
+        let mut refusal = crate::nurbs::LaneRefusals::new();
+        let plans = vec![Plan {
+            edge: 0,
+            curve: 0,
+            procedure: 0,
+            face_pcurves: Vec::new(),
+            curve_cache: SolvedCurveGeometry::Line(
+                LineCurve::try_new(Point3::new(0.0, 0.0, 0.0), Vector3::new(1.0, 0.0, 0.0))
+                    .expect("line"),
+            ),
+            curve_range: ParameterInterval::new([0.0, 1.0]).expect("interval"),
+            curve_fit_tolerance: FitTolerance::try_new(2.5e-5).ok(),
+            plane_pcurve: Some(pcurve("consolidated_b20", 300, 3.0e-5)),
+            plane_projection_gap: None,
+        }];
+        crate::test_support::with_service_context(|ctx| {
+            let mut admission = crate::admission::FamilyEntityAdmission::new(ctx);
+            emit_plans(
+                &mut ir,
+                &mut annotations,
+                plans,
+                &mut refusal,
+                &mut admission,
+            )
+        })
+        .expect("emit plane plan");
+        assert_eq!(
+            ir.geometry.procedural_curves[0]
+                .cache_fit_tolerance()
+                .map(FitTolerance::get),
+            Some(2.5e-5)
+        );
+        assert!(refusal.take_notes().iter().any(|n| {
+            n.code == crate::loss::CatiaLossCode::GeometryParameterMapAccuracyInferred.kind()
+                && n.message.contains("offset 300")
+        }));
     }
 }

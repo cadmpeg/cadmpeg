@@ -1348,8 +1348,8 @@ minus the result radius.
 
 When every source identifier in a `CLSID_JOffsetCns2d` record names a
 `CLSID_JMTopologyProxy` carrying tag `0xC8 0x02 vv 0x42 0x02`,
-`0xC8 0x02 vv 0x43 0x02`, `0xC8 0x02 vv 0x47 0x02` or
-`0xC8 0x04 vv 0x49 0x02` at offset 16 (or 20 when flags bit `0x80000000` is
+`0xC8 0x02 vv 0x43 0x02`, `0xC8 0x02 vv 0x47 0x02`, `0xC8 0x04 vv 0x49 0x02`
+or `0xC8 0x04 vv 0x41 0x06` at offset 16 (or 20 when flags bit `0x80000000` is
 set) and one unique embedded 2D line, circle or arc marker (`0x02 0xC0 0x13
 0x4E 0x2D ...`, `0x02 0x80 0xD2 0x2A 0x90 ...` or `0x02 0x00 0x0A 0x65 0x9D
 ...` followed by centre `f64` pair, radius `f64`, direction byte `0`/`1`, and
@@ -1359,7 +1359,9 @@ at zero offset, the derivation mode is `Project`. When every pair shares one
 non-zero signed offset along its projected source normal, the derivation mode
 is `Offset` with that signed distance. Mixed source kinds, conflicting
 derivations on one curve, conflicting offset signs and non-matching geometry
-stay unread or disagree.
+stay unread or disagree. The `0xC8 0x04 vv 0x41 0x06` projected-profile-curve
+proxy also supplies projected points and lines for `CLSID_JKeyPoint2d`,
+`CLSID_JAlignHz2d` and `CLSID_JAlignVt2d` operands.
 
 A `CLSID_JDim` profile member stores its dimension kind byte at offset 8, its
 linear orientation flags at offset 11, its radial-difference flag at offset 12,
@@ -2685,9 +2687,10 @@ The copy list is a `CLSID_JMGroup` object that the navigator does not list. It
 follows the result-group grammar of §8.3: the `u32` count `c` at offset 40,
 the header words `[1, 1, 1]` at offset 44, `c` counted ASCII entry names
 `OccFor<seed_id>\0` separated by `[1, 1]` words (ending with `[1, 1]` or `[1]`
-as in §8.3), and a form-3 list of `c` unlisted `CLSID_JMPart` objects. Each
-part is the copy of the seed named by its `OccFor<seed_id>\0` entry, has the
-function of that seed, and matches the seed list in order. When the header,
+as in §8.3), and a form-3 list of `c` unlisted `CLSID_JMPart` or
+`CLSID_JMConstruction` objects. Each entry is the copy of the seed named by its
+`OccFor<seed_id>\0` entry, matches the seed list in order and class, and for
+`CLSID_JMPart` copies has the function of that seed. When the header,
 entry names, or part count do not match, or the paired seed and copy functions
 disagree, the copy-list face links are not inferred.
 
@@ -5631,8 +5634,8 @@ CADIR has no miter field on a contour flange. Active type, side, angle kind,
 angle and cut fields stay native options. A miter marks the feature incomplete
 with `sheet-metal.contour-flange-unread`. An unknown code stays native and
 adds that loss. An unknown angle kind leaves its angle unstated. With position
-`44`, the type, side and angle slots are inactive; the angle-kind and cut-type
-codes are checked. A base feature with no end-control block keeps its readable
+`44`, the type, side, angle and cut-type slots are inactive; the angle-kind
+codes are checked and the cut-type code is retained as a native option. A base feature with no end-control block keeps its readable
 profile and scalar fields and charges `sheet-metal.contour-flange-unread`.
 When that feature also has no method slot, it keeps the document rule link.
 

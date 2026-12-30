@@ -1,5 +1,7 @@
 // SPDX-License-Identifier: Apache-2.0
 
+#![cfg_attr(not(test), deny(clippy::arithmetic_side_effects))]
+
 use super::block_reference::{BlockReferencePosition, FeatureBlockConstructionReference};
 use super::body_scalar_triple::FeatureOperationBodyScalarTriple;
 use super::extrude_32::{FeatureExtrude32Construction, FeatureExtrudePayload32Branch};
@@ -180,7 +182,9 @@ pub(in crate::native) fn feature_projected_curve_construction_payloads(
             continue;
         };
         let complete_count = match operation_kind {
-            FeatureProjectedCurveKind::Projected => field.len() >= 3 && field.len() % 2 == 1,
+            FeatureProjectedCurveKind::Projected => {
+                field.len() >= 3 && !field.len().is_multiple_of(2)
+            }
             FeatureProjectedCurveKind::Combined => matches!(field.len(), 10 | 68),
         };
         if !complete_count {
@@ -323,9 +327,11 @@ pub(in crate::native) fn feature_point_construction_scalar_lanes(
         let Ok(target_ordinal) = usize::try_from(header.token.value()) else {
             continue;
         };
-        if target_ordinal < 2 {
+        let (Some(preceding_ordinal), Some(first_ordinal)) =
+            (target_ordinal.checked_sub(2), target_ordinal.checked_sub(1))
+        else {
             continue;
-        }
+        };
         let Some((section_ordinal, block_ordinal)) =
             crate::container::OffsetBlockId::parse_canonical(expected_target)
         else {
@@ -343,8 +349,8 @@ pub(in crate::native) fn feature_point_construction_scalar_lanes(
                         return None;
                     }
                     let (_, _, records) = section.as_offset_only()?;
-                    let preceding = records.get(target_ordinal - 2)?;
-                    let target = records.get(target_ordinal - 1)?;
+                    let preceding = records.get(preceding_ordinal)?;
+                    let target = records.get(first_ordinal)?;
                     let lane = crate::om::point_feature_scalar_lane(preceding.bytes, target.bytes)?;
                     Some((ordinal, *entry, preceding, target, lane))
                 },
@@ -379,8 +385,7 @@ pub(in crate::native) fn feature_point_construction_scalar_lanes(
         );
         let operation_label = header.operation_label.clone();
         let construction_header = header.id.clone();
-        let first_block =
-            crate::container::OffsetBlockId::mint(section_ordinal, target_ordinal - 1);
+        let first_block = crate::container::OffsetBlockId::mint(section_ordinal, first_ordinal);
         let second_block = crate::container::OffsetBlockId::mint(section_ordinal, target_ordinal);
         let data_blocks = [first_block, second_block];
 
@@ -510,7 +515,7 @@ pub(super) fn class_declared_once<'a>(
     types: &[crate::om::TypeDefinition<'a>],
     index: std::num::NonZeroU8,
 ) -> Option<&'a str> {
-    let class = types.get(usize::from(index.get()) - 1)?;
+    let class = types.get(usize::from(index.get()).checked_sub(1)?)?;
     (types
         .iter()
         .filter(|entry| entry.name == class.name)

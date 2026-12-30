@@ -406,6 +406,7 @@ pub(crate) struct PlaneScan {
     pub(crate) positional_frames: Vec<OutlinePlane>,
     pub(crate) cross_section_outlines: Vec<OutlinePlane>,
     pub(crate) datums: Vec<DatumPlaneRecord>,
+    pub(crate) datum_frames: Vec<crate::datum::plane_frames::StoredPlane>,
     pub(crate) datum_cylinders: Vec<DatumCylinder>,
 }
 
@@ -1854,7 +1855,10 @@ fn two_chart_pcurves_with_modes(
 fn datum_planes(
     sections: &[ScannedSection<'_>],
     losses: &mut Vec<cadmpeg_ir::report::loss::LossNote>,
-) -> Vec<DatumPlaneRecord> {
+) -> (
+    Vec<DatumPlaneRecord>,
+    Vec<crate::datum::plane_frames::StoredPlane>,
+) {
     let datum_sections = || {
         sections
             .iter()
@@ -1864,18 +1868,33 @@ fn datum_planes(
         let (_, readings) = surface::rows_with_packed_readings(section.region);
         charge_packed_row_readings(section.section.offset(), readings, losses);
     }
-    collect_section_records(
+    let collected = collect_section_records(
         datum_sections(),
         |bytes| {
-            let mut planes = datum::planes(bytes, losses);
+            let mut planes = datum::planes_and_frames(bytes, losses);
             if let Some(plane) = datum::named_plane(bytes, losses) {
-                planes.push(plane);
+                planes.push(datum::ActiveDatumPlane::AxisAligned(plane));
             }
             planes
         },
-        |r| r.offset_in_payload,
-        |r, b| r.offset_in_payload += b,
-    )
+        |plane| match plane {
+            datum::ActiveDatumPlane::AxisAligned(record) => record.offset_in_payload,
+            datum::ActiveDatumPlane::Tilted(stored) => stored.row.offset,
+        },
+        |plane, base| match plane {
+            datum::ActiveDatumPlane::AxisAligned(record) => record.offset_in_payload += base,
+            datum::ActiveDatumPlane::Tilted(stored) => stored.row.offset += base,
+        },
+    );
+    let mut datums = Vec::new();
+    let mut datum_frames = Vec::new();
+    for plane in collected {
+        match plane {
+            datum::ActiveDatumPlane::AxisAligned(record) => datums.push(record),
+            datum::ActiveDatumPlane::Tilted(stored) => datum_frames.push(stored),
+        }
+    }
+    (datums, datum_frames)
 }
 
 fn datum_boundary_planes(
@@ -3340,7 +3359,7 @@ pub(crate) fn scan_bytes<'a>(
     let vertex_orbits = topology::vertex_orbits(&half_edges)?;
     let mut face_components = topology::face_components(&curve_topology_rows)?;
     topology::extend_component_curves(&mut face_components, &joined_topology_rows);
-    let mut datum_planes = datum_planes(sections, &mut local_work_cap_losses);
+    let (mut datum_planes, mut datum_frames) = datum_planes(sections, &mut local_work_cap_losses);
     let feature_operation_states = feature_operation_states(sections);
     let mut model_dimensions = sections
         .iter()
@@ -3508,6 +3527,14 @@ pub(crate) fn scan_bytes<'a>(
             .stored_frame()
             .is_some_and(|frame| agrees(plane.feature_id, plane.id, plane.offset_in_payload, frame))
     });
+    datum_frames.retain(|plane| {
+        agrees(
+            plane.row.feature_id,
+            plane.row.id,
+            plane.row.offset,
+            plane.frame,
+        )
+    });
     nonvisible_plane_frames.retain(|plane| {
         agrees(
             plane.row.feature_id,
@@ -3673,6 +3700,7 @@ pub(crate) fn scan_bytes<'a>(
             positional_frames: positional_frame_planes,
             cross_section_outlines: cross_section_outline_planes,
             datums: datum_planes,
+            datum_frames,
             datum_cylinders,
         },
         curves: CurveScan {

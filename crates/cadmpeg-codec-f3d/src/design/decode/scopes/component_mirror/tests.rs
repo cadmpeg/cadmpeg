@@ -40,6 +40,10 @@ struct Mirror {
     keys: &'static [&'static str],
     owner: u64,
     item_type: &'static str,
+    /// The count of the property block in front of the members of the item and
+    /// of its placement.
+    properties: Option<u32>,
+    placement_version: u32,
 }
 
 const MIRROR: Mirror = Mirror {
@@ -48,6 +52,8 @@ const MIRROR: Mirror = Mirror {
     keys: &[OUTER],
     owner: ITEM,
     item_type: ITEM_TYPE_GUID,
+    properties: None,
+    placement_version: 16,
 };
 
 fn record(bytes: &mut Vec<u8>, index: u64) {
@@ -64,9 +70,17 @@ impl Mirror {
         optional_reference(bytes, target, self.typed.then_some(guid));
     }
 
+    fn property_block(&self, bytes: &mut Vec<u8>) {
+        if let Some(count) = self.properties {
+            *bytes.last_mut().unwrap() = 1;
+            word(bytes, count);
+        }
+    }
+
     fn bytes(&self) -> Vec<u8> {
         let mut bytes = Vec::new();
         record(&mut bytes, ITEM);
+        self.property_block(&mut bytes);
         self.reference(&mut bytes, PLACEMENT, PLACEMENT_TYPE_GUID);
         bytes.extend_from_slice(&[0, 0, 1]);
         word(&mut bytes, 1);
@@ -106,11 +120,18 @@ impl Mirror {
         bytes
     }
 
-    /// The placement after the axis states: the marker, the matrix, the
-    /// fields of an empty selection, and the base level.
+    /// The placement: the members that version 4 and version 16 store around
+    /// the marker and the matrix, and the base level.
     fn placement(&self, bytes: &mut Vec<u8>) {
         record(bytes, PLACEMENT);
-        bytes.extend_from_slice(&[0; 37]);
+        self.property_block(bytes);
+        let older = self.placement_version == 4;
+        let (before, after) = match self.placement_version {
+            4 => (27, 23),
+            13 => (43, 35),
+            _ => (37, 35),
+        };
+        bytes.extend(std::iter::repeat_n(0, before));
         match self.matrix {
             None => bytes.push(1),
             Some(matrix) => {
@@ -120,9 +141,9 @@ impl Mirror {
                 }
             }
         }
-        bytes.extend_from_slice(&[0; 35]);
+        bytes.extend(std::iter::repeat_n(0, after));
         word(bytes, 2);
-        bytes.extend_from_slice(&[0; 5]);
+        bytes.extend(std::iter::repeat_n(0, if older { 4 } else { 5 }));
         word(bytes, 1);
         self.reference(bytes, SELECTION, PLANE_SELECTION_TYPE_GUID);
         bytes.extend_from_slice(&[0; 2]);
@@ -132,7 +153,7 @@ impl Mirror {
         word(bytes, 4);
         bytes.extend_from_slice(&[0; 26]);
         self.reference(bytes, 501, "5FBE538E-139B-46D4-BCAF-CC796D1E1F78");
-        bytes.extend_from_slice(&[1, 0, 0]);
+        bytes.extend_from_slice(if older { &[1, 0] } else { &[1, 0, 0] });
         self.reference(bytes, 502, "6CCF41D5-40BE-48ED-A834-18F3EAED6C57");
         bytes.push(0);
         self.reference(bytes, self.owner, ITEM_TYPE_GUID);
@@ -142,7 +163,7 @@ impl Mirror {
         let bytes = self.bytes();
         let types = StreamTypes::from_iter([
             (ITEM, (self.item_type, 0)),
-            (PLACEMENT, (PLACEMENT_TYPE_GUID, 16)),
+            (PLACEMENT, (PLACEMENT_TYPE_GUID, self.placement_version)),
             (SELECTION, (PLANE_SELECTION_TYPE_GUID, 1)),
             (IDENTITY, (IDENTITY_TYPE_GUID, 0)),
             (LOCATOR, (WIDE_PATH_LOCATOR_TYPE_GUID, 5)),
@@ -199,6 +220,36 @@ fn a_step_names_its_seed_and_the_plane_of_its_item_in_both_reference_forms() {
         assert_eq!(u64::from(plane.selection_record_index), SELECTION);
         assert_eq!(plane.identity, Some(645));
         assert_eq!(plane.placement.rows(), PLANE);
+    }
+}
+
+#[test]
+fn an_empty_property_block_and_an_older_placement_name_the_plane() {
+    for (properties, placement_version, read) in [
+        (Some(0), 16, true),
+        (None, 4, true),
+        (Some(0), 4, true),
+        (Some(1), 4, false),
+        (None, 13, true),
+        (None, 3, false),
+    ] {
+        let step = Mirror {
+            typed: true,
+            properties,
+            placement_version,
+            ..MIRROR
+        }
+        .read(1)
+        .unwrap();
+        let plane = step
+            .plane
+            .map(|plane| (plane.selection_record_index, plane.placement.rows()));
+        let held = (u32::try_from(SELECTION).unwrap(), PLANE);
+        assert_eq!(
+            plane,
+            read.then_some(held),
+            "{properties:?} {placement_version}"
+        );
     }
 }
 

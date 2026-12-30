@@ -1,6 +1,8 @@
 // SPDX-License-Identifier: Apache-2.0
 //! Decode Rhino metadata and retain object records for later geometry phases.
 
+#![cfg_attr(not(test), deny(clippy::arithmetic_side_effects))]
+
 use crate::loss::Diagnostics;
 use cadmpeg_check::checkpoint::ModelCheckpoint;
 use cadmpeg_check::draft::{DraftAccounting, ModelDraft};
@@ -728,7 +730,10 @@ impl<'a> DecodeContext<'a> {
         let objects = self.scan.objects.len();
         let orders = match &self.instance_selection {
             Some(selected) if selected.source_order < objects => {
-                selected.source_order..selected.source_order + 1
+                let end = selected.source_order.checked_add(1).ok_or_else(|| {
+                    cadmpeg_core::CodecError::malformed("Rhino selected object index overflow")
+                })?;
+                selected.source_order..end
             }
             Some(_) => 0..0,
             None => 0..objects,
@@ -2343,7 +2348,9 @@ impl<'a> DecodeContext<'a> {
             let entry = phase_families.get_mut(family).ok_or_else(|| {
                 cadmpeg_core::CodecError::malformed("Rhino warning family group missing")
             })?;
-            entry.0 += 1;
+            entry.0 = entry.0.checked_add(1).ok_or_else(|| {
+                cadmpeg_core::CodecError::malformed("Rhino warning family count overflow")
+            })?;
         }
         for (family, (count, first)) in phase_families {
             let loss = if count == 1 {
@@ -2361,11 +2368,15 @@ impl<'a> DecodeContext<'a> {
             .iter()
             .filter(|record| record.data().is_some())
             .count()
-            + self
-                .opaque_records
-                .iter()
-                .filter(|record| record.data().is_some())
-                .count();
+            .checked_add(
+                self.opaque_records
+                    .iter()
+                    .filter(|record| record.data().is_some())
+                    .count(),
+            )
+            .ok_or_else(|| {
+                cadmpeg_core::CodecError::malformed("Rhino retained byte record count overflow")
+            })?;
         let note = if self.opaque_records.is_empty() {
             format!("decoded {decoded}/{total} Rhino object records; retained metadata/digests for {} \
              records and complete bytes for {byte_records}; document cap {} bytes, per-record cap {} bytes",
@@ -3348,13 +3359,24 @@ impl<'a> DecodeContext<'a> {
             if object.framed().is_some_and(|object| {
                 matches!(object.attributes, crate::objects::AttributeState::Degraded)
             }) {
-                outcome.attribute_degraded += 1;
+                outcome.attribute_degraded =
+                    outcome.attribute_degraded.checked_add(1).ok_or_else(|| {
+                        cadmpeg_core::CodecError::malformed("Rhino class outcome count overflow")
+                    })?;
             }
             match status {
                 None if given_up
                     .contains(&cadmpeg_core::decode::u64_from_index(object.range().start)) => {}
-                None => outcome.retained += 1,
-                Some(GeometryOutcome::Decoded) => outcome.decoded += 1,
+                None => {
+                    outcome.retained = outcome.retained.checked_add(1).ok_or_else(|| {
+                        cadmpeg_core::CodecError::malformed("Rhino class outcome count overflow")
+                    })?;
+                }
+                Some(GeometryOutcome::Decoded) => {
+                    outcome.decoded = outcome.decoded.checked_add(1).ok_or_else(|| {
+                        cadmpeg_core::CodecError::malformed("Rhino class outcome count overflow")
+                    })?;
+                }
                 Some(GeometryOutcome::Failed(failure)) => {
                     outcome.failed_framed.push((source_order, failure.clone()));
                 }
@@ -3433,16 +3455,13 @@ impl std::fmt::Display for ValidationFindings<'_> {
 
 fn validation_findings(report: &cadmpeg_ir::report::check::ValidationReport) -> String {
     let mut selected = [None; 3];
-    let mut count = 0;
-    for finding in &report.findings {
-        if finding.severity < Severity::Error {
-            continue;
-        }
-        selected[count] = Some(finding);
-        count += 1;
-        if count == selected.len() {
-            break;
-        }
+    for (slot, finding) in selected.iter_mut().zip(
+        report
+            .findings
+            .iter()
+            .filter(|finding| finding.severity >= Severity::Error),
+    ) {
+        *slot = Some(finding);
     }
     format!("{}", ValidationFindings(selected))
 }
@@ -6115,7 +6134,9 @@ fn full_source_attributes(
         } else {
             let occurrence = layer_index_occurrences.entry(layer.index).or_default();
             let current = *occurrence;
-            *occurrence += 1;
+            *occurrence = occurrence.checked_add(1).ok_or_else(|| {
+                cadmpeg_core::CodecError::malformed("Rhino duplicate layer index count overflow")
+            })?;
             Some((current, layer.source.range.start))
         };
         let prefix = LayerAttributePrefix {

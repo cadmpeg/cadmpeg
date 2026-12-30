@@ -8,6 +8,8 @@
 //! equal length. A relation between two of the vertices adds nothing: the
 //! sides already meet at those points. Any other polygon record stays native.
 
+#![cfg_attr(not(test), deny(clippy::arithmetic_side_effects))]
+
 use std::collections::{HashMap, HashSet};
 
 use cadmpeg_ir::scalar::FiniteReal;
@@ -201,8 +203,9 @@ fn regular_sides(
     let sides = u32::try_from(count).ok()?;
     let turn = std::f64::consts::TAU / f64::from(sides);
     for index in 0..count {
-        edges.push(distance(ordered[index], ordered[(index + 1) % count]));
-        let mut step = angle(ordered[(index + 1) % count], center) - angle(ordered[index], center);
+        let next = index.checked_add(1)?.checked_rem(count)?;
+        edges.push(distance(ordered[index], ordered[next]));
+        let mut step = angle(ordered[next], center) - angle(ordered[index], center);
         if step <= 0.0 {
             step += std::f64::consts::TAU;
         }
@@ -262,7 +265,8 @@ fn regular_sides(
     let mut used = HashSet::new();
     for index in 0..count {
         let start = ordered[index];
-        let end = ordered[(index + 1) % count];
+        let next = index.checked_add(1)?.checked_rem(count)?;
+        let end = ordered[next];
         let side = lines.iter().find(|side| {
             !used.contains(&side.ordinal)
                 && ((near(side.ends[0], start) && near(side.ends[1], end))

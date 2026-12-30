@@ -1,5 +1,6 @@
 // SPDX-License-Identifier: Apache-2.0
 //! Sequential local-frame recovery when directory framing is unavailable.
+#![cfg_attr(not(test), deny(clippy::arithmetic_side_effects))]
 
 use std::collections::BTreeMap;
 
@@ -65,7 +66,7 @@ fn read(walk: &mut View<'_>) -> Option<EntryRecord> {
         central_start: start,
         declaration: Declaration::Local(ByteRange {
             start,
-            end: start + u64_from_index(local.name().end),
+            end: start.checked_add(u64_from_index(local.name().end))?,
         }),
         utf8_name: local.is_utf8(),
         local_header_error: None,
@@ -96,7 +97,10 @@ fn frame(
     let extra = bytes
         .get(local.extra())
         .ok_or("truncated ZIP local extra")?;
-    let data_start = record.header_start + u64_from_index(local.len());
+    let data_start = record
+        .header_start
+        .checked_add(u64_from_index(local.len()))
+        .ok_or("ZIP local header offset overflows")?;
     record.declaration = Declaration::Local(ByteRange {
         start: record.header_start,
         end: data_start,
@@ -123,8 +127,10 @@ fn frame(
         let end = u64_from_index(archive.len());
         let descriptor_end = super::parse_data_descriptor(archive, record, local, end)
             .map_err(|_| "invalid ZIP local data descriptor")?;
-        length = usize::try_from(descriptor_end - record.header_start)
-            .map_err(|_| "invalid ZIP local data descriptor")?;
+        length = descriptor_end
+            .checked_sub(record.header_start)
+            .and_then(|len| usize::try_from(len).ok())
+            .ok_or("invalid ZIP local data descriptor")?;
     }
     Ok(length)
 }
@@ -169,10 +175,10 @@ pub(crate) fn decode_name(bytes: &[u8], utf8: bool) -> String {
         return String::from_utf8_lossy(bytes).into_owned();
     }
     let decode = |byte: u8| {
-        if byte < 128 {
-            char::from(byte)
+        if let Some(index) = byte.checked_sub(128) {
+            CP437_HIGH[usize::from(index)]
         } else {
-            CP437_HIGH[usize::from(byte - 128)]
+            char::from(byte)
         }
     };
     bytes.iter().map(|byte| decode(*byte)).collect()

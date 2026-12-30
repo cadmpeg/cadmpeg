@@ -1,5 +1,6 @@
 // SPDX-License-Identifier: Apache-2.0
 //! Entity index, Directory Entry references, cycles, and validation states.
+#![cfg_attr(not(test), deny(clippy::arithmetic_side_effects))]
 
 pub(crate) mod expectation;
 use expectation::{ExpectationLabel, ReferenceExpectation};
@@ -522,7 +523,9 @@ pub(crate) fn summary_notes(graph: &BTreeMap<u32, Vec<ReferenceEdge>>) -> Vec<St
             Resolution::Resolved(_) => 4,
             Resolution::WrongType(_) => 5,
         };
-        counts[index] += 1;
+        if let Some(next) = counts[index].checked_add(1) {
+            counts[index] = next;
+        }
     }
     let mut notes = Vec::new();
     for (resolution, count) in [

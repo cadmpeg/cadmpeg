@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: Apache-2.0
 #![deny(clippy::disallowed_methods)]
 //! Fusion ASM construction-history record shapes.
+#![cfg_attr(not(test), deny(clippy::arithmetic_side_effects))]
 
 use cadmpeg_asm::history::StateLinks;
 use cadmpeg_ir::native::bytes::NativeBytes;
@@ -472,6 +473,22 @@ pub const PAGE_TARGET: usize = 256;
 pub const PAGE_MAX: usize = 512;
 pub const PAGE_MIN: usize = 64;
 
+pub(crate) const fn checked_div_ceil(value: usize, divisor: usize) -> Option<usize> {
+    if divisor == 0 {
+        return None;
+    }
+    if value == 0 {
+        return Some(0);
+    }
+    match value.checked_sub(1) {
+        Some(prev) => match prev.checked_div(divisor) {
+            Some(q) => q.checked_add(1),
+            None => None,
+        },
+        None => None,
+    }
+}
+
 pub type PagedSlots = SharedVec<i64>;
 
 pub fn chunk_vec_into_pages<T>(mut data: Vec<T>) -> Vec<Arc<Vec<T>>> {
@@ -481,15 +498,24 @@ pub fn chunk_vec_into_pages<T>(mut data: Vec<T>) -> Vec<Arc<Vec<T>>> {
     if data.len() <= PAGE_MAX {
         return vec![Arc::new(data)];
     }
-    let chunks = data.len().div_ceil(PAGE_TARGET);
+    let Some(chunks) = checked_div_ceil(data.len(), PAGE_TARGET) else {
+        return vec![Arc::new(data)];
+    };
     let mut pages = Vec::new();
     drop(pages.try_reserve(chunks));
     let mut remaining_chunks = chunks;
     while remaining_chunks > 1 {
-        let size = data.len() / remaining_chunks;
-        let at = data.len() - size;
+        let Some(size) = data.len().checked_div(remaining_chunks) else {
+            break;
+        };
+        let Some(at) = data.len().checked_sub(size) else {
+            break;
+        };
         pages.push(Arc::new(data.split_off(at)));
-        remaining_chunks -= 1;
+        let Some(next) = remaining_chunks.checked_sub(1) else {
+            break;
+        };
+        remaining_chunks = next;
     }
     if !data.is_empty() {
         pages.push(Arc::new(data));
@@ -503,11 +529,15 @@ fn rebuild_page_prefix<T>(pages: &[Arc<Vec<T>>]) -> (Vec<usize>, usize) {
         return (Vec::new(), 0);
     }
     let mut prefix = Vec::new();
-    drop(prefix.try_reserve(pages.len() + 1));
-    let mut total = 0usize;
+    if let Some(cap) = pages.len().checked_add(1) {
+        drop(prefix.try_reserve(cap));
+    }
+    let mut total = 0_usize;
     prefix.push(0);
     for page in pages {
-        total += page.len();
+        if let Some(next) = total.checked_add(page.len()) {
+            total = next;
+        }
         prefix.push(total);
     }
     (prefix, total)
@@ -569,7 +599,7 @@ impl<'a, T> Iterator for SharedVecIter<'a, T> {
     #[inline]
     fn next(&mut self) -> Option<Self::Item> {
         let item = self.inner.next()?;
-        self.remaining -= 1;
+        self.remaining = self.remaining.checked_sub(1)?;
         Some(item)
     }
 
@@ -583,7 +613,7 @@ impl<T> DoubleEndedIterator for SharedVecIter<'_, T> {
     #[inline]
     fn next_back(&mut self) -> Option<Self::Item> {
         let item = self.inner.next_back()?;
-        self.remaining -= 1;
+        self.remaining = self.remaining.checked_sub(1)?;
         Some(item)
     }
 }
@@ -746,8 +776,13 @@ impl<T> SharedVec<T> {
         if pages.len() == 1 {
             return pages[0].get(index);
         }
-        let page_idx = self.0.prefix.partition_point(|&end| end <= index) - 1;
-        pages[page_idx].get(index - self.0.prefix[page_idx])
+        let page_idx = self
+            .0
+            .prefix
+            .partition_point(|&end| end <= index)
+            .checked_sub(1)?;
+        let offset = index.checked_sub(*self.0.prefix.get(page_idx)?)?;
+        pages.get(page_idx)?.get(offset)
     }
 
     #[inline]
@@ -795,7 +830,9 @@ impl<T> SharedVec<T> {
         if page_idx == pages.len() {
             return self.0.len;
         }
-        self.0.prefix[page_idx] + pages[page_idx].partition_point(pred)
+        self.0.prefix[page_idx]
+            .checked_add(pages[page_idx].partition_point(pred))
+            .unwrap_or(self.0.len)
     }
 
     #[inline]
@@ -834,8 +871,8 @@ impl<T> SharedVec<T> {
         }
         let base = self.0.prefix[page_idx];
         match pages[page_idx].binary_search_by(compare) {
-            Ok(offset) => Ok(base + offset),
-            Err(offset) => Err(base + offset),
+            Ok(offset) => Ok(base.checked_add(offset).unwrap_or(self.0.len)),
+            Err(offset) => Err(base.checked_add(offset).unwrap_or(self.0.len)),
         }
     }
 
@@ -953,8 +990,7 @@ impl<T> SharedVec<T> {
         let mut pages = self.take_pages_for_edit();
         let mut rest = rows;
         if let Some(last) = pages.last_mut() {
-            if last.len() < PAGE_TARGET {
-                let room = PAGE_TARGET - last.len();
+            if let Some(room) = PAGE_TARGET.checked_sub(last.len()).filter(|&r| r > 0) {
                 let take = room.min(rest.len());
                 std::sync::Arc::make_mut(last).extend_from_slice(&rest[..take]);
                 rest = &rest[take..];
@@ -1118,8 +1154,9 @@ impl<T> SharedVec<T> {
         if let Some(inner) = std::sync::Arc::get_mut(&mut self.0) {
             if let Some(page) = inner.pages.first_mut() {
                 if let Some(vec) = std::sync::Arc::get_mut(page) {
-                    let missing = total.max(vec.len()) - vec.len();
-                    drop(vec.try_reserve(missing));
+                    if let Some(missing) = total.checked_sub(vec.len()) {
+                        drop(vec.try_reserve(missing));
+                    }
                 }
             }
         }
@@ -1192,9 +1229,11 @@ impl<T> std::ops::Index<usize> for SharedVec<T> {
         let page_idx = if pages.len() == 1 {
             0
         } else {
-            self.0.prefix.partition_point(|&end| end <= index) - 1
+            self.0.prefix[1..].partition_point(|&end| end <= index)
         };
-        &pages[page_idx][index - self.0.prefix[page_idx]]
+        let base = self.0.prefix[page_idx];
+        assert!(index >= base, "SharedVec index precedes page start");
+        &pages[page_idx][index.abs_diff(base)]
     }
 }
 
@@ -1209,9 +1248,11 @@ impl<T: Clone> std::ops::IndexMut<usize> for SharedVec<T> {
         let page_idx = if inner.pages.len() == 1 {
             0
         } else {
-            inner.prefix.partition_point(|&end| end <= index) - 1
+            inner.prefix[1..].partition_point(|&end| end <= index)
         };
-        let offset = index - inner.prefix[page_idx];
+        let base = inner.prefix[page_idx];
+        assert!(index >= base, "SharedVec index precedes page start");
+        let offset = index.abs_diff(base);
         &mut std::sync::Arc::make_mut(&mut inner.pages[page_idx])[offset]
     }
 }

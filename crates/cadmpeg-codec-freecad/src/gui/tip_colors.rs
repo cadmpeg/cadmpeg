@@ -4,6 +4,7 @@
 //! A Body can store one material while its visible Tip stores one for each
 //! face. The Tip's face index applies to the Body only where both stored shapes
 //! list the same faces in the same order, so the two shapes are compared.
+#![cfg_attr(not(test), deny(clippy::arithmetic_side_effects))]
 
 use std::collections::{HashMap, HashSet};
 use std::rc::Rc;
@@ -208,9 +209,11 @@ pub(super) fn bind(
                 &appearance,
                 tip,
                 |plan, _| {
+                    let offset = plan.bindings.len().checked_sub(start).ok_or_else(|| {
+                        CodecError::Malformed("GUI tip material binding offset underflows".into())
+                    })?;
                     binding_id(format_args!(
-                        "fcstd:appearance:binding#tip-material:{body_key}:{}",
-                        plan.bindings.len() - start
+                        "fcstd:appearance:binding#tip-material:{body_key}:{offset}"
                     ))
                 },
             )?;

@@ -7,7 +7,7 @@ use super::{
 };
 use crate::design::geometry::profile_notes::ProfileNotes;
 use crate::design::geometry::{
-    collinear_line_segments, line_or_arc_point, point_distance, sketch_geometry_point,
+    collinear_line_segments, curve_part, line_or_arc_point, point_distance, sketch_geometry_point,
     ProfileBoundary, ProfileGeometryWork, FULL_CIRCLE_SPAN_TOLERANCE,
 };
 use crate::design::profiles::SketchProfileBoundaryUse;
@@ -675,6 +675,38 @@ fn named_pieces(
         let named = named_directions(ring, curve, &partition)?;
         Some((partition, named))
     })
+}
+
+/// The piece that the one entry of `curve` in `ring` names. `None` when the
+/// ring has several entries of the curve, when a curve is not read, or when the
+/// curves do not cut `curve` into the pieces that the entry counts.
+pub(in crate::design) fn named_piece(
+    ring: &[(SketchEntityUse, [u32; 2])],
+    curve: &SketchEntityId,
+    entities: &[SketchEntity],
+    tolerance: f64,
+    work: &ProfileGeometryWork,
+) -> Option<PlanarSegment> {
+    if !ring
+        .len()
+        .checked_mul(ring.len())
+        .is_some_and(|count| work.arrangement.charge_by(count))
+    {
+        work.note(ProfileNotes::ARRANGEMENT_SKIPPED);
+        return None;
+    }
+    let curves = ring_curves(ring, entities, work)?;
+    let index = curves.iter().position(|(held, _)| held.id() == curve)?;
+    let (partition, named) = named_pieces(ring, &curves, index, (tolerance, AS_TOUCHED[0]))?;
+    let mut listed = partition
+        .ranges
+        .iter()
+        .zip(&named)
+        .filter(|(_, entry)| entry.is_some());
+    let (Some((&range, _)), None) = (listed.next(), listed.next()) else {
+        return None;
+    };
+    curve_part(&curves[index].0.geometry, range)
 }
 
 /// Whether two orders of the cuts divide a curve of the ring at different

@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: Apache-2.0
 //! Byte-view framing for JT file headers, tables of contents, segment headers,
 //! and segment payload decompression (ZLIB and LZMA).
+#![cfg_attr(not(test), deny(clippy::arithmetic_side_effects))]
 
 use cadmpeg_container::compression::inflate_zlib_exact_owned;
 use cadmpeg_core::bytes::{assemble_u32_be, assemble_u32_le};
@@ -252,36 +253,29 @@ pub fn parse_toc(
     if view.seek(entries_start).is_none() {
         return Ok(None);
     }
-    let Some(counted) = view.counted(u64::from(toc_count_u32), entry_len) else {
-        return Ok(None);
-    };
-    let toc_count = counted.get();
-    let Some(toc_end) = toc_start
-        .checked_add(4)
-        .and_then(|start| start.checked_add(toc_count.checked_mul(entry_len)?))
+    let Some((toc_count, mut entries_view)) =
+        view.take_counted_child(u64::from(toc_count_u32), entry_len)
     else {
         return Ok(None);
     };
-    if toc_end > document.len() {
-        return Ok(None);
-    }
+    let toc_end = entries_view.end();
     let mut entries = Vec::with_capacity(toc_count);
     for ordinal in 0..toc_count {
-        let entry_offset = view.position();
-        let Some(segment_id) = view.array::<16>() else {
+        let entry_offset = entries_view.position();
+        let Some(segment_id) = entries_view.array::<16>() else {
             return Ok(None);
         };
         let Some(segment_offset) = (if header.version.major() < 10 {
-            header.byte_order.read_u32(&mut view).map(u64::from)
+            header.byte_order.read_u32(&mut entries_view).map(u64::from)
         } else {
-            header.byte_order.read_u64(&mut view)
+            header.byte_order.read_u64(&mut entries_view)
         }) else {
             return Ok(None);
         };
-        let Some(segment_byte_len) = header.byte_order.read_u32(&mut view) else {
+        let Some(segment_byte_len) = header.byte_order.read_u32(&mut entries_view) else {
             return Ok(None);
         };
-        let Some(attributes) = view.array::<4>() else {
+        let Some(attributes) = entries_view.array::<4>() else {
             return Ok(None);
         };
         let Some(seg_start) = usize::try_from(segment_offset).ok() else {

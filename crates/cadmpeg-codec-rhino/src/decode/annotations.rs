@@ -2,6 +2,8 @@
 //! The sheets and views of a file's layouts, and the dimensions, texts,
 //! leaders, and dots that lie on them or in model space.
 
+#![cfg_attr(not(test), deny(clippy::arithmetic_side_effects))]
+
 use std::collections::BTreeSet;
 
 use cadmpeg_core::CodecError;

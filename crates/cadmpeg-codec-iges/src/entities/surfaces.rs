@@ -1,6 +1,8 @@
 // SPDX-License-Identifier: Apache-2.0
 //! Analytic and free-form surface projection.
 
+#![cfg_attr(not(test), deny(clippy::arithmetic_side_effects))]
+
 pub(super) mod offset_side;
 
 use super::composite::{
@@ -122,8 +124,8 @@ pub(super) fn type128_parameter_bound_intervals(
     precision: RealPrecision,
 ) -> Option<[DeclaredInterval; 4]> {
     let range_start = SplineLayout::<2>::declared(record)?.range_start;
-    let interval_at = |offset| {
-        let index = range_start + offset;
+    let interval_at = |offset: usize| {
+        let index = range_start.checked_add(offset)?;
         let value = record.number(index)?;
         Some(DeclaredInterval::around(
             value,
@@ -346,6 +348,9 @@ fn interval_certified_linear_bezier(
     let Some(upper) = geometry.knots().last().copied() else {
         return false;
     };
+    let Some(last_control_index) = control_count.checked_sub(1) else {
+        return false;
+    };
     if lower >= upper
         || geometry.knots()[..control_count]
             .iter()
@@ -356,7 +361,7 @@ fn interval_certified_linear_bezier(
         || geometry
             .pole_rows()
             .point_at(0)
-            .zip(geometry.pole_rows().point_at(control_count - 1))
+            .zip(geometry.pole_rows().point_at(last_control_index))
             .is_none_or(|(first, last)| {
                 let distance = first.distance(last.get());
                 !distance.is_finite() || distance <= 0.0
@@ -373,11 +378,10 @@ fn interval_certified_linear_bezier(
     let precision = global.real_precision();
     let mut coordinate_values = [Vec::new(), Vec::new(), Vec::new()];
     let mut coordinate_uncertainties = [Vec::new(), Vec::new(), Vec::new()];
-    for (offset, index) in layout.poles.enumerate() {
+    for (coordinate, index) in [0_usize, 1, 2].into_iter().cycle().zip(layout.poles) {
         let Some(value) = record.number(index) else {
             return false;
         };
-        let coordinate = offset % 3;
         coordinate_values[coordinate].push(value);
         coordinate_uncertainties[coordinate]
             .push(record.number_uncertainty(index, value, precision));
@@ -467,7 +471,14 @@ fn rails_are_translates(first: &NurbsCurve, second: &NurbsCurve, resolution: f64
         .collect();
     let remainder: f64 = apart
         .windows(2)
-        .map(|pair| (pair[1] - pair[0]).norm())
+        .map(|pair| {
+            Vector3::new(
+                pair[1].x - pair[0].x,
+                pair[1].y - pair[0].y,
+                pair[1].z - pair[0].z,
+            )
+            .norm()
+        })
         .sum();
     2.0 * remainder <= resolution
 }
@@ -640,22 +651,41 @@ fn clamped_seam_is_c1_continuous(
     else {
         return false;
     };
-    if knots.len() != count + degree + 1 {
+    let Some(expected_knots) = count
+        .checked_add(degree)
+        .and_then(|value| value.checked_add(1))
+    else {
+        return false;
+    };
+    if knots.len() != expected_knots {
         return false;
     }
-    let start = knots[0];
-    let end = knots[knots.len() - 1];
+    let (Some(&start), Some(&end)) = (knots.first(), knots.last()) else {
+        return false;
+    };
     if !start.is_finite() || !end.is_finite() || start >= end {
         return false;
     }
+    let (Some(first_inner_index), Some(last_inner_index), Some(prev2_index)) = (
+        degree.checked_add(1),
+        count.checked_sub(1),
+        count.checked_sub(2),
+    ) else {
+        return false;
+    };
     if range != [start, end]
         || knots[..=degree].iter().any(|&k| k != start)
         || knots[count..].iter().any(|&k| k != end)
     {
         return false;
     }
-    let first_span = knots[degree + 1] - start;
-    let last_span = end - knots[count - 1];
+    let (Some(&first_inner_knot), Some(&last_inner_knot)) =
+        (knots.get(first_inner_index), knots.get(last_inner_index))
+    else {
+        return false;
+    };
+    let first_span = first_inner_knot - start;
+    let last_span = end - last_inner_knot;
     if !first_span.is_finite() || !last_span.is_finite() || first_span <= 0.0 || last_span <= 0.0 {
         return false;
     }
@@ -675,8 +705,8 @@ fn clamped_seam_is_c1_continuous(
     for j in 0..other_count {
         let (p0, w0) = pole(0, j);
         let (p1, w1) = pole(1, j);
-        let (pm1, wm1) = pole(count - 1, j);
-        let (pm2, wm2) = pole(count - 2, j);
+        let (pm1, wm1) = pole(last_inner_index, j);
+        let (pm2, wm2) = pole(prev2_index, j);
         if w0 <= 0.0 || w1 <= 0.0 || wm1 <= 0.0 || wm2 <= 0.0 {
             return false;
         }
@@ -776,7 +806,7 @@ fn indicator_normal(
 fn offset_levels<'a>(
     directory: &'a [DirectoryEntry],
     records: &BTreeMap<u32, &ParameterRecord>,
-) -> BTreeMap<usize, Vec<&'a DirectoryEntry>> {
+) -> Result<BTreeMap<usize, Vec<&'a DirectoryEntry>>, CodecError> {
     let offsets: Vec<&DirectoryEntry> = directory
         .iter()
         .filter(|entry| entry.entity_type == 140 && entry.form == 0)
@@ -794,9 +824,19 @@ fn offset_levels<'a>(
             chain.push(sequence);
             next = support(sequence);
         }
-        let base = next.map_or(0, |sequence| levels[&sequence] + 1);
+        let base = match next {
+            None => 0_usize,
+            Some(sequence) => levels
+                .get(&sequence)
+                .copied()
+                .and_then(|level| level.checked_add(1))
+                .ok_or_else(|| CodecError::malformed("offset support depth overflows usize"))?,
+        };
         for (above, sequence) in chain.into_iter().rev().enumerate() {
-            levels.insert(sequence, base + above);
+            let level = base
+                .checked_add(above)
+                .ok_or_else(|| CodecError::malformed("offset support depth overflows usize"))?;
+            levels.insert(sequence, level);
         }
     }
     let mut leveled = BTreeMap::<usize, Vec<&DirectoryEntry>>::new();
@@ -806,7 +846,7 @@ fn offset_levels<'a>(
             .or_default()
             .push(entry);
     }
-    leveled
+    Ok(leveled)
 }
 
 /// The side of a support whose normal is `normal` that `indicator` states: 1
@@ -822,16 +862,19 @@ fn indicator_orientation(
     let indicator = declared_unit_vector(record, 1, indicator, precision)?;
     let values = [indicator.x, indicator.y, indicator.z];
     let contains = |candidate: Vector3| {
-        [candidate.x, candidate.y, candidate.z]
-            .into_iter()
-            .enumerate()
-            .all(|(offset, component)| {
-                super::geometry::DeclaredInterval::around(
-                    values[offset],
-                    record.number_uncertainty(offset + 1, values[offset], precision),
-                )
-                .contains(component)
-            })
+        [
+            (1_usize, values[0], candidate.x),
+            (2_usize, values[1], candidate.y),
+            (3_usize, values[2], candidate.z),
+        ]
+        .into_iter()
+        .all(|(index, value, component)| {
+            super::geometry::DeclaredInterval::around(
+                value,
+                record.number_uncertainty(index, value, precision),
+            )
+            .contains(component)
+        })
     };
     if contains(normal) {
         Some(1.0)
@@ -929,7 +972,7 @@ fn knot_bounds(solved: &SolvedSurfaceGeometry) -> Option<[Option<f64>; 4]> {
     let ends = |knots: &KnotVector, degree: u32| {
         let knots = knots.as_slice();
         let degree = usize::try_from(degree).ok()?;
-        let last = knots.len().checked_sub(degree + 1)?;
+        let last = knots.len().checked_sub(degree.checked_add(1)?)?;
         Some([knots.get(degree).copied(), knots.get(last).copied()])
     };
     let [u0, u1] = ends(surface.u_knots(), surface.u_degree())?;
@@ -1000,7 +1043,7 @@ fn stage_type128_entry(
         );
         return Ok((losses, None));
     }
-    let flags: [Option<i64>; 5] = std::array::from_fn(|offset| record.integer(5 + offset));
+    let flags: [Option<i64>; 5] = [5, 6, 7, 8, 9].map(|index| record.integer(index));
     if flags.iter().any(|flag| !matches!(flag, Some(0 | 1))) {
         super::push_attributed_loss(
             &mut losses,
@@ -1114,7 +1157,16 @@ fn stage_type128_entry(
         );
         return Ok((losses, None));
     };
-    let Some(ranges) = collect_numbers(range_start..range_start + 4) else {
+    let Some(range_end) = range_start.checked_add(4) else {
+        super::push_geometry_loss(
+            &mut losses,
+            entry,
+            Cause::Unreadable,
+            format_args!("surface parameter range position overflows"),
+        );
+        return Ok((losses, None));
+    };
+    let Some(ranges) = collect_numbers(range_start..range_end) else {
         super::push_geometry_loss(
             &mut losses,
             entry,
@@ -1130,7 +1182,8 @@ fn stage_type128_entry(
      -> Option<IncreasingParameterInterval> {
         let mut clamped = values;
         for (offset, bound) in clamped.iter_mut().enumerate() {
-            let bound_uncertainty = uncertainty(start_index + offset, bound.get());
+            let bound_index = start_index.checked_add(offset)?;
+            let bound_uncertainty = uncertainty(bound_index, bound.get());
             if bound.get() < domain[0].get()
                 && (domain[0].get() - bound.get()).abs()
                     <= bound_uncertainty + uncertainty(domain_indices[0], domain[0].get())
@@ -1145,10 +1198,22 @@ fn stage_type128_entry(
         }
         IncreasingParameterInterval::between(clamped[0], clamped[1])
     };
+    let (Some(u_dom_start), Some(u_dom_end)) = (
+        u_knot_start.checked_add(u_degree_usize),
+        u_knot_start.checked_add(u_count),
+    ) else {
+        super::push_geometry_loss(
+            &mut losses,
+            entry,
+            Cause::Unreadable,
+            format_args!("u parameter range index overflows"),
+        );
+        return Ok((losses, None));
+    };
     let Some(u_range) = clamp_range(
         range_start,
         [ranges[0], ranges[1]],
-        [u_knot_start + u_degree_usize, u_knot_start + u_count],
+        [u_dom_start, u_dom_end],
         u_domain,
     ) else {
         super::push_geometry_loss(
@@ -1159,10 +1224,23 @@ fn stage_type128_entry(
         );
         return Ok((losses, None));
     };
+    let (Some(v_range_start), Some(v_dom_start), Some(v_dom_end)) = (
+        range_start.checked_add(2),
+        v_knot_start.checked_add(v_degree_usize),
+        v_knot_start.checked_add(v_count),
+    ) else {
+        super::push_geometry_loss(
+            &mut losses,
+            entry,
+            Cause::Unreadable,
+            format_args!("v parameter range index overflows"),
+        );
+        return Ok((losses, None));
+    };
     let Some(v_range) = clamp_range(
-        range_start + 2,
+        v_range_start,
         [ranges[2], ranges[3]],
-        [v_knot_start + v_degree_usize, v_knot_start + v_count],
+        [v_dom_start, v_dom_end],
         v_domain,
     ) else {
         super::push_geometry_loss(
@@ -1182,8 +1260,43 @@ fn stage_type128_entry(
     let mut weights = if polynomial { None } else { Some(Vec::new()) };
     for u in 0..u_count {
         for v in 0..v_count {
-            let native_index = v * u_count + u;
-            let point = &native_poles[native_index * 3..native_index * 3 + 3];
+            let Some(native_index) = v.checked_mul(u_count).and_then(|base| base.checked_add(u))
+            else {
+                super::push_geometry_loss(
+                    &mut losses,
+                    entry,
+                    Cause::Unreadable,
+                    format_args!("surface pole index overflows"),
+                );
+                return Ok((losses, None));
+            };
+            let Some(pole_start) = native_index.checked_mul(3) else {
+                super::push_geometry_loss(
+                    &mut losses,
+                    entry,
+                    Cause::Unreadable,
+                    format_args!("surface pole coordinate index overflows"),
+                );
+                return Ok((losses, None));
+            };
+            let Some(pole_end) = pole_start.checked_add(3) else {
+                super::push_geometry_loss(
+                    &mut losses,
+                    entry,
+                    Cause::Unreadable,
+                    format_args!("surface pole coordinate index overflows"),
+                );
+                return Ok((losses, None));
+            };
+            let Some(point) = native_poles.get(pole_start..pole_end) else {
+                super::push_geometry_loss(
+                    &mut losses,
+                    entry,
+                    Cause::Unreadable,
+                    format_args!("surface pole coordinate index is out of bounds"),
+                );
+                return Ok((losses, None));
+            };
             let Some(pole) = transform.apply_point(Point3::new(
                 point[0].get() * factor,
                 point[1].get() * factor,
@@ -1199,7 +1312,16 @@ fn stage_type128_entry(
             };
             control_points.push(pole);
             if let Some(weights) = &mut weights {
-                weights.push(NonZeroReal::from(native_weights[native_index]));
+                let Some(&weight) = native_weights.get(native_index) else {
+                    super::push_geometry_loss(
+                        &mut losses,
+                        entry,
+                        Cause::Unreadable,
+                        format_args!("surface weight index is out of bounds"),
+                    );
+                    return Ok((losses, None));
+                };
+                weights.push(NonZeroReal::from(weight));
             }
         }
     }
@@ -2421,7 +2543,7 @@ pub(super) fn project(
         commit_type128(entry_losses, staged)?;
     }
 
-    for level in offset_levels(directory, &records).into_values() {
+    for level in offset_levels(directory, &records)?.into_values() {
         let index = ModelIndex::new_model_only(ir);
         let mut staged = Vec::new();
         for entry in level {

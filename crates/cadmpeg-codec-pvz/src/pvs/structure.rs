@@ -2,6 +2,8 @@
 //! The structure stream: definitions (§3.6, §3.7), geometry elements (§3.8),
 //! and child occurrences with their placements (§3.9, §3.10).
 
+#![cfg_attr(not(test), deny(clippy::arithmetic_side_effects))]
+
 use std::rc::Rc;
 
 use cadmpeg_core::decode::View;
@@ -59,7 +61,7 @@ pub(super) fn read(
         match child.family {
             family::DEFINITION => definitions.push(read_definition(child, pool, residue)?),
             family::APPEARANCE_PALETTE => read_palette(child, residue)?,
-            _ => residue.element(child),
+            _ => residue.element(child)?,
         }
     }
     let count = definitions.len();
@@ -81,7 +83,7 @@ pub(super) fn read(
 fn read_palette(element: &Element<'_>, residue: &mut Residue) -> Result<(), CodecError> {
     // Palette semantics (PVZ-07) remain open, so `0x2e` stays in the residue
     // while its typed `0x2f` entries are decoded and checked.
-    residue.element(element);
+    residue.element(element)?;
     if !element.is(family::APPEARANCE_PALETTE, token::DESC_CHILDREN, None) {
         return Ok(());
     }
@@ -119,7 +121,7 @@ fn read_palette(element: &Element<'_>, residue: &mut Residue) -> Result<(), Code
         };
         match parsed {
             Some(value) => residue.palette.push(value),
-            None => residue.element(entry),
+            None => residue.element(entry)?,
         }
     }
     Ok(())
@@ -183,7 +185,7 @@ fn read_definition(
                     definition.occurrences.push(occurrence);
                 }
             }
-            _ => residue.element(child),
+            _ => residue.element(child)?,
         }
     }
     Ok(definition)
@@ -233,7 +235,7 @@ fn read_occurrence(
         }
         (token::DESC_U8_LENGTH_U16_TYPE, Some(kind)) => (kind, true),
         _ => {
-            residue.element(element);
+            residue.element(element)?;
             return Ok(None);
         }
     };
@@ -281,7 +283,7 @@ fn read_occurrence(
         }
     }
     for child in element.children() {
-        residue.element(child);
+        residue.element(child)?;
     }
     Ok(Some(ChildOccurrence {
         definition,

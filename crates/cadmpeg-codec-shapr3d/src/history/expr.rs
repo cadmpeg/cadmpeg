@@ -1,5 +1,6 @@
 // SPDX-License-Identifier: Apache-2.0
 //! Variable definitions (`Type 4`) and expression AST lowering (`Type 2/5/6`).
+#![cfg_attr(not(test), deny(clippy::arithmetic_side_effects))]
 
 use std::collections::{BTreeMap, BTreeSet};
 
@@ -280,7 +281,8 @@ pub(crate) fn lower_expr_node(
     if depth > MAX_EXPR_DEPTH || *remaining == 0 || !visited.insert(node_id) {
         return None;
     }
-    *remaining -= 1;
+    *remaining = remaining.checked_sub(1)?;
+    let next_depth = depth.checked_add(1)?;
     let result = match tree.node(node_id)? {
         HistoryNode::Literal(lit) => match lit {
             TypedValue::Length(m) => Node::literal(*m, Unit::from(UnitSymbol::M)),
@@ -300,7 +302,7 @@ pub(crate) fn lower_expr_node(
             tree,
             params_by_name,
             *target_node,
-            depth + 1,
+            next_depth,
             visited,
             remaining,
             used_unverified_op,
@@ -315,7 +317,7 @@ pub(crate) fn lower_expr_node(
                     tree,
                     params_by_name,
                     *params.get(1)?,
-                    depth + 1,
+                    next_depth,
                     visited,
                     remaining,
                     used_unverified_op,
@@ -324,7 +326,7 @@ pub(crate) fn lower_expr_node(
                     tree,
                     params_by_name,
                     *params.get(2)?,
-                    depth + 1,
+                    next_depth,
                     visited,
                     remaining,
                     used_unverified_op,
@@ -343,7 +345,7 @@ pub(crate) fn lower_expr_node(
                     tree,
                     params_by_name,
                     *params.first()?,
-                    depth + 1,
+                    next_depth,
                     visited,
                     remaining,
                     used_unverified_op,
@@ -363,7 +365,7 @@ pub(crate) fn lower_expr_node(
                     tree,
                     params_by_name,
                     *params.first()?,
-                    depth + 1,
+                    next_depth,
                     visited,
                     remaining,
                     used_unverified_op,
@@ -406,7 +408,11 @@ pub(crate) fn eval_expr_node(
         state.transient = true;
         return None;
     }
-    state.remaining -= 1;
+    state.remaining = state.remaining.checked_sub(1)?;
+    let Some(next_depth) = depth.checked_add(1) else {
+        state.transient = true;
+        return None;
+    };
     let outer_transient = std::mem::replace(&mut state.transient, false);
     let result = match state.tree.node(node_id) {
         Some(HistoryNode::Literal(lit)) => match lit {
@@ -420,7 +426,7 @@ pub(crate) fn eval_expr_node(
         Some(HistoryNode::VarRef { name }) => state.values_by_name.get(name).copied(),
         Some(HistoryNode::ExprWrap { target_node, .. }) => {
             let target = *target_node;
-            eval_expr_node(state, target, depth + 1)
+            eval_expr_node(state, target, next_depth)
         }
         Some(HistoryNode::Step {
             op_name, params, ..
@@ -430,12 +436,12 @@ pub(crate) fn eval_expr_node(
             match op_name.as_str() {
                 "ArithmeticBinaryOperation" => (|| {
                     let op_code = state.tree.literal(*params.first()?)?.as_int()?;
-                    let lhs = eval_expr_node(state, *params.get(1)?, depth + 1)?;
-                    let rhs = eval_expr_node(state, *params.get(2)?, depth + 1)?;
+                    let lhs = eval_expr_node(state, *params.get(1)?, next_depth)?;
+                    let rhs = eval_expr_node(state, *params.get(2)?, next_depth)?;
                     eval_binop(op_code, lhs, rhs)
                 })(),
                 "ArithmeticNegate" => (|| {
-                    let inner = eval_expr_node(state, *params.first()?, depth + 1)?;
+                    let inner = eval_expr_node(state, *params.first()?, next_depth)?;
                     match inner {
                         EvalValue::LengthM(v) => Some(EvalValue::LengthM(-v)),
                         EvalValue::AngleRad(v) => Some(EvalValue::AngleRad(-v)),
@@ -446,7 +452,7 @@ pub(crate) fn eval_expr_node(
                 })(),
                 "ApplyUnit" => (|| {
                     let unit_code = state.tree.literal(*params.get(1)?)?.as_int()?;
-                    let inner = eval_expr_node(state, *params.first()?, depth + 1)?;
+                    let inner = eval_expr_node(state, *params.first()?, next_depth)?;
                     let scalar = inner.as_scalar_f64()?;
                     match unit_code {
                         0 => {

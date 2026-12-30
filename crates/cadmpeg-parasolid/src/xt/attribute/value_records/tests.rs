@@ -184,3 +184,43 @@ fn counted_value_frames_require_nonempty_payloads() {
         assert!(super::value_record_frame_at(&bytes, 0).is_none());
     }
 }
+
+#[test]
+fn char_values_accept_non_ascii_printable_bytes_and_reject_control_bytes() {
+    let char_record = |xmt: u16, payload: &[u8], trailer: u8| {
+        let mut bytes = vec![0x00, 0x54];
+        bytes.extend_from_slice(&(u32::try_from(payload.len()).unwrap()).to_be_bytes());
+        bytes.extend_from_slice(&xmt.to_be_bytes());
+        bytes.extend_from_slice(payload);
+        bytes.push(trailer);
+        bytes
+    };
+
+    let non_utf8 = char_record(10, b"A\xf6B", 0);
+    let records = super::entity_value_records(&non_utf8).unwrap();
+    assert!(records.strings.is_empty());
+    assert_eq!(records.raw_strings.len(), 1);
+    assert_eq!(u32::from(records.raw_strings[0].xmt), 10);
+    assert_eq!(records.raw_strings[0].value, b"A\xf6B");
+
+    let utf8_non_ascii = char_record(11, "L\u{00f6}t".as_bytes(), 0);
+    let records = super::entity_value_records(&utf8_non_ascii).unwrap();
+    assert!(records.strings.is_empty());
+    assert_eq!(records.raw_strings.len(), 1);
+    assert_eq!(records.raw_strings[0].value, "L\u{00f6}t".as_bytes());
+
+    let missing_zero = char_record(12, b"A\xf6B", 1);
+    assert!(super::entity_value_records(&missing_zero)
+        .unwrap()
+        .raw_strings
+        .is_empty());
+
+    for control in [
+        b"A\nB".as_slice(),
+        b"A\x7fB".as_slice(),
+        b"A\x01\xf6".as_slice(),
+    ] {
+        let bad = char_record(13, control, 0);
+        assert!(super::value_record_frame_at(&bad, 0).is_none());
+    }
+}

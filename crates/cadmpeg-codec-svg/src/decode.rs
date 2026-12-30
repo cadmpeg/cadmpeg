@@ -1,6 +1,8 @@
 // SPDX-License-Identifier: Apache-2.0
 //! W3C SVG inspection, dialect classification, and CADIR v11 lowering.
 
+#![cfg_attr(not(test), deny(clippy::arithmetic_side_effects))]
+
 use std::collections::BTreeMap;
 use std::f64::consts::TAU;
 
@@ -478,8 +480,8 @@ impl LowerState<'_> {
                 ) else {
                     return Ok(None);
                 };
-                let t0 = start.rem_euclid(TAU);
-                let span = (end - start).rem_euclid(TAU);
+                let t0 = f64::rem_euclid(start, TAU);
+                let span = f64::rem_euclid(end - start, TAU);
                 let t1 = t0 + if span > 0.0 { span } else { TAU };
                 let (s0, c0) = t0.portable_sin_cos();
                 let (s1, c1) = t1.portable_sin_cos();
@@ -509,8 +511,8 @@ impl LowerState<'_> {
                 match range {
                     None => (SolvedCurveGeometry::Ellipse(ellipse), None, None),
                     Some([a, b]) => {
-                        let t0 = a.rem_euclid(TAU);
-                        let span = (b - a).rem_euclid(TAU);
+                        let t0 = f64::rem_euclid(a, TAU);
+                        let span = f64::rem_euclid(b - a, TAU);
                         let t1 = t0 + if span > 0.0 { span } else { TAU };
                         let minor = [-major[1], major[0]];
                         let (s0, c0) = t0.portable_sin_cos();

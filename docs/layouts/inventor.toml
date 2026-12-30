@@ -4127,7 +4127,7 @@ anchor = "| 18 | `35df52ced011d0d20008ccbc0663dc09` |"
 
 [[record.code]]
 path = "crates/cadmpeg-codec-inventor/src/drawing/records.rs"
-contains = "const VIEW_OPERAND_TYPES: [&str; 19] = ["
+contains = "const VIEW_OPERAND_TYPES: [[u8; 16]; 19] = ["
 note = "The view has nineteen typed operand positions."
 
 [[record]]

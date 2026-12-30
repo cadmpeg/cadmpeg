@@ -1,5 +1,6 @@
 // SPDX-License-Identifier: Apache-2.0
 //! Direct product ownership across representation and assembly boundaries.
+#![cfg_attr(not(test), deny(clippy::arithmetic_side_effects))]
 
 use super::super::topology::representation_bodies::{
     visit_representation, GroupCache, RepresentationLink,
@@ -244,13 +245,14 @@ impl<'a> RepresentationOwnership<'a> {
                 if !reached.is_empty() {
                     ctx.charge_entities(u64_from_index(reached.len()), UNOWNED_OPERATION)?;
                 }
+                let index = sets.len();
                 sets.push(UnownedSummary {
                     bodies: bodies.into(),
                     mapped_owned: mapped_owned.into(),
                     related_owned: related_owned.into(),
                     children: reached.into(),
                 });
-                Ok(sets.len() - 1)
+                Ok(index)
             },
         )
     }
@@ -268,8 +270,12 @@ impl<'a> RepresentationOwnership<'a> {
         while let Some(parent) = pending.pop() {
             if reachable.insert(parent) {
                 let children = self.children.get(&parent);
+                let charge = children
+                    .map_or(0_usize, BTreeSet::len)
+                    .checked_add(1)
+                    .ok_or_else(|| CodecError::malformed("definition child count overflow"))?;
                 ctx.charge_entities(
-                    u64_from_index(1 + children.map_or(0, BTreeSet::len)),
+                    u64_from_index(charge),
                     "STEP definitions below a definition",
                 )?;
                 pending.extend(children.into_iter().flatten());

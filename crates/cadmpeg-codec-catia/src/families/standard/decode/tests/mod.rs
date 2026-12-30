@@ -105,6 +105,65 @@ fn assert_entity_refusal<T>(result: &Result<T, cadmpeg_core::CodecError>, limit:
     assert_eq!(refusal.operation, "admit CATIA family model entity");
 }
 
+#[test]
+fn tilted_great_circle_on_sphere_is_not_a_straight_pcurve() {
+    use cadmpeg_ir::geometry::analytic::{CircleCurve, SphereSurface};
+    use cadmpeg_ir::geometry::SolvedCurveGeometry;
+    use cadmpeg_ir::math::Vector3;
+    use cadmpeg_ir::scalar::PositiveLength;
+
+    let radius = 100.0_f64;
+    let tilt = std::f64::consts::FRAC_PI_4;
+    let sphere = SurfaceGeometry::Solved(cadmpeg_ir::geometry::SolvedSurfaceGeometry::Sphere(
+        SphereSurface::try_new(
+            Point3::new(0.0, 0.0, 0.0),
+            Vector3::new(0.0, 0.0, 1.0),
+            Vector3::new(1.0, 0.0, 0.0),
+            radius,
+        )
+        .expect("sphere"),
+    ));
+    let normal = Vector3::new(0.0, -tilt.sin(), tilt.cos());
+    let circle = CircleCurve::try_new(
+        Point3::new(0.0, 0.0, 0.0),
+        normal,
+        Vector3::new(1.0, 0.0, 0.0),
+        radius,
+    )
+    .expect("tilted great circle");
+    let point_at = |theta: f64| {
+        let dir = Vector3::new(1.0, 0.0, 0.0).scale(theta.cos())
+            + Vector3::new(0.0, tilt.cos(), tilt.sin()).scale(theta.sin());
+        Point3::new(dir.x * radius, dir.y * radius, dir.z * radius)
+    };
+    let start = point_at(-60.0_f64.to_radians());
+    let end = point_at(60.0_f64.to_radians());
+    let support = StandardCurveSupport {
+        pos: 0,
+        tag: 1,
+        faces: [0, 0],
+        geometry: crate::families::standard::records::StandardCurveGeometry::Circle {
+            center: FinitePoint3::new(Point3::new(0.0, 0.0, 0.0)).expect("finite"),
+            radius: PositiveLength::new(radius).expect("positive"),
+        },
+    };
+    let curve = CurveGeometry::Solved(SolvedCurveGeometry::Circle(circle));
+    let mut refusal = crate::nurbs::LaneRefusals::new();
+    let pcurve = standard_pcurve_geometry(
+        &sphere,
+        &support,
+        start,
+        end,
+        None,
+        Some(&curve),
+        &mut refusal,
+    );
+    assert!(
+        pcurve.is_none(),
+        "tilted great circle must not become a straight pcurve segment"
+    );
+}
+
 #[track_caller]
 fn assert_standard_entity_refusal(bytes: &[u8], max_entities: u64) {
     let scan = crate::test_support::scan_service(bytes.to_vec());

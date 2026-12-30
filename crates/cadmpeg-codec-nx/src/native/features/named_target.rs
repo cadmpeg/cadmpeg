@@ -1,6 +1,8 @@
 // SPDX-License-Identifier: Apache-2.0
 //! Named references owned by complete pattern payloads and extrusion profiles.
 
+#![cfg_attr(not(test), deny(clippy::arithmetic_side_effects))]
+
 use std::collections::BTreeMap;
 
 use cadmpeg_core::decode::{u64_from_index, DecodeContext};
@@ -72,11 +74,14 @@ impl TryFrom<NamedTargetWire> for FeatureConstructionNamedTarget {
         if wire.reference.value() == 0 && wire.data_block.is_some() {
             return Err("data_block: control index zero is not a target record");
         }
+        let ref_len = u64::from(wire.reference.byte_len());
+        let val_len = u64_from_index(wire.value.as_str().len());
+        let span = 12_u64
+            .checked_add(ref_len)
+            .and_then(|len| len.checked_add(val_len))
+            .ok_or("payload_offset: named-target span overflow")?;
         wire.payload_offset
-            .checked_add(
-                12 + u64::from(wire.reference.byte_len())
-                    + u64_from_index(wire.value.as_str().len()),
-            )
+            .checked_add(span)
             .ok_or("payload_offset: named-target span overflow")?;
         for offset in wire.source_offsets {
             offset
@@ -217,11 +222,22 @@ impl FeatureConstructionNamedTarget {
                 "construction owner and named target must share an operation_label".into(),
             ));
         }
-        let markers = [
-            self.payload_offset,
-            self.payload_offset + 5,
-            self.payload_offset + 7 + u64::from(self.reference.byte_len()),
-        ];
+        let ref_len = u64::from(self.reference.byte_len());
+        let second_marker = self.payload_offset.checked_add(5).ok_or_else(|| {
+            NativeConvertError::InvalidCollection(
+                "named-target envelope must fit its construction payload".into(),
+            )
+        })?;
+        let third_marker = self
+            .payload_offset
+            .checked_add(7)
+            .and_then(|offset| offset.checked_add(ref_len))
+            .ok_or_else(|| {
+                NativeConvertError::InvalidCollection(
+                    "named-target envelope must fit its construction payload".into(),
+                )
+            })?;
+        let markers = [self.payload_offset, second_marker, third_marker];
         let mut matched = [false; 3];
         let mut cursor = 0_u64;
         for id in &owner.data_blocks {
@@ -235,21 +251,36 @@ impl FeatureConstructionNamedTarget {
                 ));
             }
             for (slot, marker) in markers.iter().enumerate() {
-                if *marker >= cursor && *marker < end {
-                    if self.source_offsets[slot] != source + (*marker - cursor) {
-                        return Err(NativeConvertError::InvalidCollection(
-                            "source_offsets must follow the construction block order".into(),
-                        ));
-                    }
-                    matched[slot] = true;
+                let Some(delta) = marker.checked_sub(cursor) else {
+                    continue;
+                };
+                if *marker >= end {
+                    continue;
                 }
+                let expected = source.checked_add(delta).ok_or_else(|| {
+                    NativeConvertError::InvalidCollection(
+                        "construction data block span overflow".into(),
+                    )
+                })?;
+                if self.source_offsets[slot] != expected {
+                    return Err(NativeConvertError::InvalidCollection(
+                        "source_offsets must follow the construction block order".into(),
+                    ));
+                }
+                matched[slot] = true;
             }
             cursor = end;
         }
-        let envelope_end = self.payload_offset
-            + 12
-            + u64::from(self.reference.byte_len())
-            + u64_from_index(self.value.as_str().len());
+        let envelope_end = self
+            .payload_offset
+            .checked_add(12)
+            .and_then(|offset| offset.checked_add(ref_len))
+            .and_then(|offset| offset.checked_add(u64_from_index(self.value.as_str().len())))
+            .ok_or_else(|| {
+                NativeConvertError::InvalidCollection(
+                    "named-target envelope must fit its construction payload".into(),
+                )
+            })?;
         if !matched.into_iter().all(|value| value) || envelope_end > cursor {
             return Err(NativeConvertError::InvalidCollection(
                 "named-target envelope must fit its construction payload".into(),

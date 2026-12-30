@@ -1,5 +1,6 @@
 // SPDX-License-Identifier: Apache-2.0
 //! Body-recipe operands, operand groups, owners and persistent references.
+#![cfg_attr(not(test), deny(clippy::arithmetic_side_effects))]
 
 use cadmpeg_ir::native::bytes::NativeBytes;
 
@@ -32,6 +33,7 @@ pub struct DesignBodyRecipeOperand {
     pub context_id: DesignRelaxedGuidText,
     /// Byte offset of the context UUID's UTF-16LE code units.
     context_id_offset: u64,
+    nested_record_index_offset: u64,
     nested_index_delta: u32,
     typed_nested_reference: bool,
     /// Serialization form after the fixed `u32 2`.
@@ -140,6 +142,11 @@ impl DesignBodyRecipeOperand {
             Some(58) => true,
             _ => return Err("asset_id_offset disagrees with local reference width".into()),
         };
+        let nested_record_index_offset = u64_from_index(draft.references.len())
+            .checked_mul(12)
+            .and_then(|len| len.checked_add(26))
+            .and_then(|delta| draft.byte_offset.checked_add(delta))
+            .ok_or("nested_record_index_offset overflows")?;
         let value = Self {
             frame,
             id: draft.id,
@@ -149,6 +156,7 @@ impl DesignBodyRecipeOperand {
             asset_id: draft.asset_id,
             context_id: draft.context_id,
             context_id_offset: draft.context_id_offset,
+            nested_record_index_offset,
             nested_index_delta,
             typed_nested_reference,
             selector_tail: draft.selector_tail.map(|tail| Located {
@@ -218,7 +226,9 @@ impl DesignBodyRecipeOperand {
         self.frame.offset(0)
     }
     fn asset_id_offset(&self) -> u64 {
-        self.nested_record_index_offset() + if self.typed_nested_reference { 58 } else { 18 }
+        let base = self.nested_record_index_offset();
+        let delta: u64 = if self.typed_nested_reference { 58 } else { 18 };
+        base.checked_add(delta).unwrap_or(base)
     }
     pub fn context_id_offset(&self) -> u64 {
         self.context_id_offset
@@ -233,8 +243,7 @@ impl DesignBodyRecipeOperand {
         self.nested_index_delta == 2
     }
     fn nested_record_index_offset(&self) -> u64 {
-        self.frame
-            .offset(26 + u64_from_index(self.references.len()) * 12)
+        self.nested_record_index_offset
     }
     pub fn next_record_index(&self) -> u32 {
         self.next_record_index

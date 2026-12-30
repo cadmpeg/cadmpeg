@@ -2,6 +2,8 @@
 //! Pre-R13 (`MC0.0`, `AC1.2` through `AC1009`) file header, header variables,
 //! table directory entries, and R11/R12 auxiliary header decoding.
 
+#![cfg_attr(not(test), deny(clippy::arithmetic_side_effects))]
+
 use cadmpeg_core::decode::{index_from_u32, u64_from_index, View};
 
 use crate::legacy::sentinels::{legacy_crc16, LegacySentinel};
@@ -422,6 +424,7 @@ fn parse_early_header(root: View<'_>, version: LegacyVersion) -> Option<ParsedLe
 }
 
 fn parse_tabled_header(root: View<'_>, version: LegacyVersion) -> Option<ParsedLegacyHeader> {
+    const INITIAL_TABLE_CAP: usize = FIXED_TABLE_COUNT + 5;
     let mut cursor = root;
     cursor.seek(0x0B)?;
 
@@ -449,7 +452,7 @@ fn parse_tabled_header(root: View<'_>, version: LegacyVersion) -> Option<ParsedL
         LegacyTableKind::Ltype,
         LegacyTableKind::View,
     ];
-    let mut table_locators = Vec::with_capacity(FIXED_TABLE_COUNT + 5);
+    let mut table_locators = Vec::with_capacity(INITIAL_TABLE_CAP);
     for kind in fixed_kinds {
         table_locators.push(read_table_locator(&mut cursor, kind)?);
     }
@@ -563,7 +566,7 @@ fn parse_tabled_header(root: View<'_>, version: LegacyVersion) -> Option<ParsedL
         vars.elevation = Some(cursor.f64_le()?);
         vars.thickness = Some(cursor.f64_le()?);
         vars.viewdir = Some(read_point3(&mut cursor)?);
-        cursor.skip(6 * 24)?; // legacy alternate vpoint axes
+        cursor.skip(144)?; // legacy alternate vpoint axes
         vars.flag_3d = Some(cursor.u16_le()?);
         vars.blipmode = Some(cursor.u16_le()? != 0);
     }
@@ -879,14 +882,26 @@ pub(crate) fn probe_table_dir_looks_valid(window: &[u8], file_len: usize) -> boo
     }
     // Check that each fixed table slot has a plausible address inside the file.
     for idx in 0..FIXED_TABLE_COUNT {
-        let base = LEGACY_TABLE_DIR_OFFSET + idx * TABLE_DIR_ENTRY_LEN;
+        let Some(base) = idx
+            .checked_mul(TABLE_DIR_ENTRY_LEN)
+            .and_then(|off| LEGACY_TABLE_DIR_OFFSET.checked_add(off))
+        else {
+            return false;
+        };
         let Some(rec_size) = View::u16_le_at(window, base) else {
             return false;
         };
-        let Some(count) = View::i16_le_at(window, base + 2) else {
+        let Some(count) = base
+            .checked_add(2)
+            .and_then(|off| View::i16_le_at(window, off))
+        else {
             return false;
         };
-        let Some(addr) = View::u32_le_at(window, base + 6).map(index_from_u32) else {
+        let Some(addr) = base
+            .checked_add(6)
+            .and_then(|off| View::u32_le_at(window, off))
+            .map(index_from_u32)
+        else {
             return false;
         };
         if count < 0 {

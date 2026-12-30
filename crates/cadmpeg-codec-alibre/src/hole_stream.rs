@@ -5,6 +5,7 @@
 //! The stream is [`HEAD`], 35 little-endian `f64` values, and [`TAIL`]. The
 //! values repeat the sketch plane and the diameter of the hole in `STEP_DATA`,
 //! in centimetres, between constants.
+#![cfg_attr(not(test), deny(clippy::arithmetic_side_effects))]
 
 use cadmpeg_core::decode::View;
 
@@ -48,13 +49,17 @@ fn expected(history: &History) -> Option<[f64; VALUES]> {
     };
     let diameter = history.parameters[diameter].value / CM_TO_MM;
     let mut values = [0.0; VALUES];
-    let mut put = |at: usize, vector: Vec3| values[at..at + 3].copy_from_slice(&vector);
-    put(0, [1.0, 0.0, 0.0]);
-    put(3, [0.0, 1.0, 0.0]);
-    put(6, [0.0, 0.0, 1.0]);
-    put(12, sketch.frame.origin.map(|value| value / CM_TO_MM));
-    put(15, sketch.frame.z);
-    put(18, sketch.frame.x);
+    let mut put = |at: usize, vector: Vec3| -> Option<()> {
+        let end = at.checked_add(3)?;
+        values.get_mut(at..end)?.copy_from_slice(&vector);
+        Some(())
+    };
+    put(0, [1.0, 0.0, 0.0])?;
+    put(3, [0.0, 1.0, 0.0])?;
+    put(6, [0.0, 0.0, 1.0])?;
+    put(12, sketch.frame.origin.map(|value| value / CM_TO_MM))?;
+    put(15, sketch.frame.z)?;
+    put(18, sketch.frame.x)?;
     for (at, value) in [(24, -1.0), (25, diameter), (28, diameter), (34, -1.0)] {
         values[at] = value;
     }

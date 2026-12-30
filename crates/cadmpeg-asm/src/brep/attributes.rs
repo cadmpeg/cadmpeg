@@ -2,6 +2,8 @@
 //! Decode source attribute chains into typed attribute values, colors, names,
 //! and transforms.
 
+#![cfg_attr(not(test), deny(clippy::arithmetic_side_effects))]
+
 use crate::ids::{brep_id, IdFormat};
 use crate::sab::{AttributeBase, Record, Token};
 use crate::units::LEN_TO_MM;
@@ -47,7 +49,11 @@ pub(crate) fn attribute_chain<'r>(
         if let Some(slot) = inline.get_mut(given) {
             *slot = current;
         }
-        given += 1;
+        if given < INLINE {
+            if let Some(next) = given.checked_add(1) {
+                given = next;
+            }
+        }
         let record = lookup(current)?;
         next = attribute_next(record);
         Some((current, record))
@@ -87,12 +93,12 @@ pub(super) fn host_or_parent<T>(
 pub fn attribute_key(attribute: &SourceAttribute) -> &str {
     let s = attribute.id.as_str();
     let bytes = s.as_bytes();
-    let mut i = bytes.len();
-    while i > 0 {
-        i -= 1;
-        if bytes[i] == b'#' {
-            return &s[i + 1..];
+    let mut i: usize = bytes.len();
+    while let Some(prev) = i.checked_sub(1) {
+        if bytes[prev] == b'#' {
+            return &s[i..];
         }
+        i = prev;
     }
     s
 }

@@ -1,6 +1,8 @@
 // SPDX-License-Identifier: Apache-2.0
 //! Directory display attributes and color definitions.
 
+#![cfg_attr(not(test), deny(clippy::arithmetic_side_effects))]
+
 use super::geometry::ProjectionOutcome;
 use super::properties::{attached_properties, attached_property, PropertyRead, PropertyValue};
 use super::{mirror_flag_valid, push_attributed_loss, vertical_text_flag_valid};
@@ -214,17 +216,17 @@ fn text_font_definition(
             return None;
         }
         character_codes |= mask;
-        record.integer(cursor + 1)?;
-        record.integer(cursor + 2)?;
-        let motion_count = record.count(cursor + 3)?;
-        cursor += 4;
+        record.integer(cursor.checked_add(1)?)?;
+        record.integer(cursor.checked_add(2)?)?;
+        let motion_count = record.count(cursor.checked_add(3)?)?;
+        cursor = cursor.checked_add(4)?;
         for _ in 0..motion_count {
             record
                 .integer_or(cursor, 0)
                 .filter(|value| matches!(value, 0..=1))?;
-            record.integer(cursor + 1)?;
-            record.integer(cursor + 2)?;
-            cursor += 3;
+            record.integer(cursor.checked_add(1)?)?;
+            record.integer(cursor.checked_add(2)?)?;
+            cursor = cursor.checked_add(3)?;
         }
     }
     (cursor == parameter_end).then_some(TextFontDefinition { supersedes })
@@ -337,7 +339,11 @@ pub(super) fn project(
             let mut levels = BTreeSet::new();
             let mut valid = true;
             for index in 0..count {
-                let Some(level) = record.integer(2 + index).filter(|level| *level >= 0) else {
+                let Some(level) = 2_usize
+                    .checked_add(index)
+                    .and_then(|field| record.integer(field))
+                    .filter(|level| *level >= 0)
+                else {
                     valid = false;
                     break;
                 };
@@ -394,19 +400,26 @@ pub(super) fn project(
             let count = record.count(1).filter(|count| *count > 0);
             count.is_some_and(|count| {
                 let expected_digits = count.div_ceil(4);
+                let Some(limit) = line_font_first_digit_limit(count) else {
+                    return false;
+                };
                 (0..count).all(|index| {
-                    record
-                        .number(2 + index)
+                    2_usize
+                        .checked_add(index)
+                        .and_then(|field| record.number(field))
                         .is_some_and(|value| value.is_finite() && value > 0.0)
-                }) && record.string(2 + count).is_some_and(|pattern| {
-                    pattern.len() == expected_digits
-                        && pattern.iter().all(u8::is_ascii_hexdigit)
-                        && u8::from_str_radix(
-                            std::str::from_utf8(&pattern[..1]).unwrap_or_default(),
-                            16,
-                        )
-                        .is_ok_and(|first| first < (1_u8 << (4 - (expected_digits * 4 - count))))
-                })
+                }) && 2_usize
+                    .checked_add(count)
+                    .and_then(|field| record.string(field))
+                    .is_some_and(|pattern| {
+                        pattern.len() == expected_digits
+                            && pattern.iter().all(u8::is_ascii_hexdigit)
+                            && u8::from_str_radix(
+                                std::str::from_utf8(&pattern[..1]).unwrap_or_default(),
+                                16,
+                            )
+                            .is_ok_and(|first| first < limit)
+                    })
             })
         };
         if valid {
@@ -722,3 +735,16 @@ pub(super) fn project(
 pub(super) mod carriers;
 #[cfg(test)]
 mod tests;
+
+fn line_font_first_digit_limit(count: usize) -> Option<u8> {
+    if count == 0 {
+        return None;
+    }
+    let rem = count % 4;
+    let bits = if rem == 0 {
+        4_u32
+    } else {
+        u32::try_from(rem).ok()?
+    };
+    1_u8.checked_shl(bits)
+}

@@ -332,7 +332,12 @@ fn check(sketch: &SketchId, record: Option<&str>, context: &Context<'_>, solid: 
             None => {}
         }
         let differences = profile_check::check(sketch, loops, &curves)?;
-        if !solid || differences.is_empty() || context.outside_profile.is_empty() {
+        if solid && differences == [Difference::InternalEdge] {
+            let regions = profile_check::stored_regions(sketch, loops, &curves);
+            let targets = regions.map(|regions| region_targets(sketch, regions));
+            return Ok((differences, targets));
+        }
+        if differences.is_empty() || context.outside_profile.is_empty() {
             return Ok((differences, None));
         }
         let count = curves.len();
@@ -341,6 +346,12 @@ fn check(sketch: &SketchId, record: Option<&str>, context: &Context<'_>, solid: 
             || !profile_check::check(sketch, loops, &curves).is_ok_and(|after| after.is_empty())
         {
             return Ok((differences, None));
+        }
+        if !solid {
+            let entities = context.entities.iter().map(|entity| &entity.id);
+            let taken = entities.filter(|id| curves.contains_key(*id));
+            let targets = taken.cloned().map(PickTarget::SketchEntity);
+            return Ok((differences, Some(targets.collect())));
         }
         let regions = profile_check::stored_regions(sketch, loops, &curves);
         Ok((

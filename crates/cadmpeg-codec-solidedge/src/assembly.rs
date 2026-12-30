@@ -28,6 +28,8 @@
 //! `R` maps a row vector `p` to `p R + t`; CADIR applies a transform to a
 //! column vector, so its linear rows are the columns of `R`.
 
+#![cfg_attr(not(test), deny(clippy::arithmetic_side_effects))]
+
 mod attachments;
 mod mirror;
 mod pattern;
@@ -238,6 +240,7 @@ struct Tail {
     rotation: usize,
     translation: usize,
     unit: usize,
+    shift: usize,
 }
 
 /// The tails that precede the one of [`assembly_reference`], in reading order.
@@ -247,12 +250,14 @@ const SHIFTED_TAILS: [Tail; 2] = [
         rotation: assembly_reference_middle_tail::ROTATION,
         translation: assembly_reference_middle_tail::TRANSLATION,
         unit: assembly_reference_middle_tail::UNIT,
+        shift: assembly_reference::SITE - assembly_reference_middle_tail::SITE,
     },
     Tail {
         site: assembly_reference_early_tail::SITE,
         rotation: assembly_reference_early_tail::ROTATION,
         translation: assembly_reference_early_tail::TRANSLATION,
         unit: assembly_reference_early_tail::UNIT,
+        shift: assembly_reference::SITE - assembly_reference_early_tail::SITE,
     },
 ];
 
@@ -306,8 +311,9 @@ fn read_occurrence(cluster: &Cluster<'_>, types: &TypeTable, id: u32) -> Result<
                 let site = View::u32_le_at(bytes, tail.site)?;
                 site_check(site).ok()?;
                 let transform = placement(bytes, tail.rotation, tail.translation, tail.unit);
-                let shift = assembly_reference::SITE - tail.site;
-                transform.is_ok().then_some((site, transform, Some(shift)))
+                transform
+                    .is_ok()
+                    .then_some((site, transform, Some(tail.shift)))
             })
             .ok_or(reason)?,
     };
@@ -590,7 +596,7 @@ fn structure_item(
     let room = bytes
         .len()
         .checked_sub(next)
-        .map(|rest| rest / occurrence_structure_head::LEN);
+        .and_then(|rest| rest.checked_div(occurrence_structure_head::LEN));
     if room.is_none_or(|room| members > room) {
         return Ok(None);
     }
@@ -620,7 +626,7 @@ fn structure_flags(
     let room = bytes
         .len()
         .checked_sub(at)
-        .map(|rest| rest / occurrence_structure_head::LEN);
+        .and_then(|rest| rest.checked_div(occurrence_structure_head::LEN));
     if room.is_none_or(|room| count > room) {
         return Ok(None);
     }

@@ -2890,6 +2890,36 @@ impl ConsolidatedCarrierChart {
     }
 }
 
+// Exactness bounds for matching two plane carrier frames (matches the `f32`
+// coordinate precision used by consolidated plane records).
+const PLANE_OFFSET_TOLERANCE: f64 = 2.0e-3;
+const PLANE_NORMAL_TOLERANCE: f64 = 8.0 / 8_388_608.0;
+
+fn plane_rigid_chart(
+    source_plane: &cadmpeg_ir::geometry::analytic::PlaneSurface,
+    face_plane: &cadmpeg_ir::geometry::analytic::PlaneSurface,
+) -> Option<ConsolidatedCarrierChart> {
+    let source_u = *source_plane.frame().reference().as_raw();
+    let source_v = source_plane.frame().axis().as_raw().cross(source_u);
+    let face_u = *face_plane.frame().reference().as_raw();
+    let face_v = face_plane.frame().axis().as_raw().cross(face_u);
+    let offset = source_plane
+        .origin()
+        .get()
+        .vector_from(face_plane.origin().get());
+    let face_axis = *face_plane.frame().axis().as_raw();
+    let source_axis = *source_plane.frame().axis().as_raw();
+    let compatible = source_axis.cross(face_axis).norm() <= PLANE_NORMAL_TOLERANCE
+        && source_axis.dot(offset).abs() <= PLANE_OFFSET_TOLERANCE;
+    compatible.then_some(ConsolidatedCarrierChart::Rigid {
+        linear: [
+            [source_u.dot(face_u), source_v.dot(face_u)],
+            [source_u.dot(face_v), source_v.dot(face_v)],
+        ],
+        offset: [offset.dot(face_u), offset.dot(face_v)],
+    })
+}
+
 fn consolidated_jet_pcurve(
     pcurve: &crate::wire::records::ConsolidatedPcurve,
     chart: &ConsolidatedCarrierChart,
@@ -4041,7 +4071,7 @@ fn unique_endpoint_pair_match<T>(
     loci: [Point3; 2],
     candidates: impl Iterator<Item = (T, [Point3; 2])>,
 ) -> Option<(T, bool)> {
-    const TOLERANCE: f64 = 2e-3;
+    const TOLERANCE: f64 = crate::families::ENDPOINT_MATCH_TOLERANCE_MM;
     let mut matches = candidates.filter_map(|(identity, endpoints)| {
         let sense = EndMisses::new(loci, endpoints).within(TOLERANCE)?.sense()?;
         Some((identity, sense == Sense::Reversed))
@@ -4131,14 +4161,21 @@ fn unique_paired_surface_lift_match<'a, T>(
 
 /// The chart translation from `source` to `target` when both are the same locus.
 fn same_locus_chart_shift(source: &SurfaceGeometry, target: &SurfaceGeometry) -> Option<[f64; 2]> {
-    use SolvedSurfaceGeometry::{Cone, Cylinder, Plane};
-    if source == target {
-        return Some([0.0; 2]);
-    }
     let (SurfaceGeometry::Solved(source), SurfaceGeometry::Solved(target)) = (source, target)
     else {
         return None;
     };
+    same_locus_solved_shift(source, target)
+}
+
+fn same_locus_solved_shift(
+    source: &SolvedSurfaceGeometry,
+    target: &SolvedSurfaceGeometry,
+) -> Option<[f64; 2]> {
+    use SolvedSurfaceGeometry::{Cone, Cylinder, Plane};
+    if source == target {
+        return Some([0.0; 2]);
+    }
     let ([left, right], frames, apex_offset) = match (source, target) {
         (Plane(left), Plane(right)) => (
             [left.origin(), right.origin()],
@@ -4200,7 +4237,19 @@ fn rechart_equivalent_surface_pcurve(
     source: &SurfaceGeometry,
     target: &SurfaceGeometry,
 ) -> Result<Option<PcurveGeometry>, RechartFailure> {
-    let Some(shift) = same_locus_chart_shift(source, target) else {
+    let (SurfaceGeometry::Solved(source), SurfaceGeometry::Solved(target)) = (source, target)
+    else {
+        return Ok(None);
+    };
+    rechart_solved_surface_pcurve(pcurve, source, target)
+}
+
+fn rechart_solved_surface_pcurve(
+    pcurve: &PcurveGeometry,
+    source: &SolvedSurfaceGeometry,
+    target: &SolvedSurfaceGeometry,
+) -> Result<Option<PcurveGeometry>, RechartFailure> {
+    let Some(shift) = same_locus_solved_shift(source, target) else {
         return Ok(None);
     };
     if shift == [0.0; 2] {

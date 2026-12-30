@@ -1,6 +1,8 @@
 // SPDX-License-Identifier: Apache-2.0
 //! Text, leader, and text-dot objects as PMI presentations.
 
+#![cfg_attr(not(test), deny(clippy::arithmetic_side_effects))]
+
 use cadmpeg_core::decode::DecodeContext;
 use cadmpeg_core::CodecError;
 use cadmpeg_ir::geometry::nurbs::NurbsCurve;

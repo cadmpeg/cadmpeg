@@ -2501,6 +2501,7 @@ pub(crate) enum StatefulScalarKind {
 fn old_constant_bits(tag: u8) -> Option<u64> {
     match tag {
         0x03 => Some(0.125_f64.to_bits()),
+        0x0b => Some(0.06_f64.to_bits()),
         0x0c => Some(0.1_f64.to_bits()),
         0x0d => Some(0.25_f64.to_bits()),
         0x0e => Some(0.5_f64.to_bits()),
@@ -3151,6 +3152,44 @@ pub(crate) fn decode_grouped_frame_scalars_prefix<const N: usize>(
     }
     saw_grouped_lattice.then_some(())?;
     Some((FiniteVector::new(slots)?, view.read_len()))
+}
+
+/// Decode `count` consecutive scalar slots using the §9.1 `frame_scalar`
+/// lattice, `0xe4..=0xe6` repeat runs, and `0x00 <constant_tag> <low_byte>`
+/// constant overrides.
+pub(crate) fn decode_spline_frame_scalar_slots_prefix(
+    body: &[u8],
+    count: usize,
+) -> Option<(Vec<f64>, usize)> {
+    let mut view = View::over_retained(body);
+    let mut values = Vec::with_capacity(count.min(body.len()));
+    while values.len() < count {
+        let cursor = view.read_len();
+        let head = view.u8()?;
+        match head {
+            0xe4..=0xe6 => {
+                let &previous = values.last()?;
+                let (repeat, _) = crate::psb::repeat_run(body, cursor, |_, _| None)?;
+                let next = values.len().checked_add(repeat)?;
+                if next > count {
+                    return None;
+                }
+                values.resize(next, previous);
+            }
+            0x00 => {
+                if let Some((value, end)) = decode_old_constant_override(body, cursor) {
+                    view.seek(end)?;
+                    values.push(value);
+                } else {
+                    values.push(frame_scalar(head, &mut view)?);
+                }
+            }
+            _ => {
+                values.push(frame_scalar(head, &mut view)?);
+            }
+        }
+    }
+    Some((values, view.read_len()))
 }
 
 /// Decode a twelve-slot named prototype `local_sys` body encoded with the

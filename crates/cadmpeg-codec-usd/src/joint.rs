@@ -1,6 +1,8 @@
 // SPDX-License-Identifier: Apache-2.0
 //! Maps USD joint records to design joints and their connector frames.
 
+#![cfg_attr(not(test), deny(clippy::arithmetic_side_effects))]
+
 use cadmpeg_ir::design::construction::FrameAxis;
 use cadmpeg_ir::design::dimension::Dimension;
 use cadmpeg_ir::design::ids::FeatureId;
@@ -9,7 +11,7 @@ use cadmpeg_ir::design::ops::shared::{
     JointMotion, JointOffset,
 };
 use cadmpeg_ir::design::selection::{
-    Anchor, OccurrencePath, OrderedSelection, PickTarget, Picked, Selection, StepRef,
+    Anchor, OccurrencePath, OrderedSelection, PickTarget, Picked, Selection,
 };
 use cadmpeg_ir::design::units::Quantity;
 use cadmpeg_ir::ids::OccurrenceId;
@@ -51,6 +53,19 @@ pub(crate) fn alignment(axis: FrameAxis) -> Transform {
     }
 }
 
+/// A half turn about an axis normal to `axis`.
+pub(crate) fn half_turn(axis: FrameAxis) -> Transform {
+    const O: FiniteReal = FiniteReal::ZERO;
+    const I: FiniteReal = FiniteReal::ONE;
+    const N: FiniteReal = FiniteReal::NEG_ONE;
+    match axis {
+        FrameAxis::X => Transform::from_finite_rows([[N, O, O, O], [O, I, O, O], [O, O, N, O]]),
+        FrameAxis::Y | FrameAxis::Z => {
+            Transform::from_finite_rows([[I, O, O, O], [O, N, O, O], [O, O, N, O]])
+        }
+    }
+}
+
 pub(crate) struct Meeting {
     pub(crate) first: Transform,
     pub(crate) second: Transform,
@@ -72,7 +87,7 @@ impl Meeting {
         let along = |axis| DriveAxis::Translation { axis };
         let about = DriveAxis::Rotation { axis: FrameAxis::Z };
         let mut locked = [0.0; 4];
-        let mut unwritten = 0;
+        let mut unwritten = 0_usize;
         for (slot, (freedom, stated)) in locked.iter_mut().zip([
             (along(FrameAxis::X), literal(offset.x.as_ref(), Length::get)),
             (along(FrameAxis::Y), literal(offset.y.as_ref(), Length::get)),
@@ -81,8 +96,8 @@ impl Meeting {
         ]) {
             if motion.leaves(freedom) == Some(false) {
                 *slot = stated?;
-            } else {
-                unwritten += usize::from(stated != Some(0.0));
+            } else if let Some(next) = unwritten.checked_add(usize::from(stated != Some(0.0))) {
+                unwritten = next;
             }
         }
         let [x, y, z, angle] = locked;
@@ -312,16 +327,4 @@ pub(crate) fn from_source(
     };
     let [first, second] = sides;
     Some(Joint::new([connector(first), connector(second)], kind))
-}
-
-pub(crate) fn side(connector: &JointConnector) -> Option<(Option<OccurrenceId>, Transform)> {
-    let (path, frame) = connector.component_frame()?;
-    let body = match path {
-        None => None,
-        Some(path) => match &path.0.last()?.occurrence {
-            StepRef::Occurrence(occurrence) => Some(occurrence.clone()),
-            StepRef::Native(_) => return None,
-        },
-    };
-    Some((body, frame))
 }

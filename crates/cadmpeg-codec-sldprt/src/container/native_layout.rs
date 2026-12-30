@@ -22,7 +22,6 @@ use super::{
 pub(super) struct LayoutState<'a> {
     pub(super) blocks: &'a mut Vec<Block>,
     pub(super) unreadable: &'a mut Vec<UnreadableFrame>,
-    pub(super) oversized: &'a [OversizedFrame],
     pub(super) cells: &'a mut Vec<CacheCell>,
     pub(super) directory: &'a mut Vec<DirectoryEntry>,
     pub(super) given_up: &'a mut Vec<GivenUpPart>,
@@ -54,6 +53,13 @@ pub(crate) struct Envelope {
     pub(crate) members: BTreeSet<usize>,
     pub(crate) entries: Vec<DirectoryEntry>,
     oversized_declared: Option<u64>,
+}
+
+impl Envelope {
+    /// Whether a member declares more bytes than one expansion can have.
+    pub(super) fn is_oversized(&self) -> bool {
+        self.oversized_declared.is_some()
+    }
 }
 
 /// A local frame whose payload failed DEFLATE, size or CRC validation: its
@@ -327,10 +333,12 @@ pub(crate) fn source_envelope(
     blocks: &[Block],
     unreadable: &[UnreadableFrame],
 ) -> Result<Option<Envelope>, CodecError> {
-    source_envelope_with_oversized(bytes, blocks, unreadable, &[])
+    envelope(bytes, blocks, unreadable, &[])
 }
 
-fn source_envelope_with_oversized(
+/// The directory and the tail of a native file. The error is a directory that names a member and
+/// does not close.
+pub(super) fn envelope(
     bytes: &[u8],
     blocks: &[Block],
     unreadable: &[UnreadableFrame],
@@ -534,17 +542,17 @@ pub(super) fn validate(
     ctx: &DecodeContext<'_>,
     bytes: &[u8],
     per_expand: u64,
+    tail: Result<Option<Envelope>, CodecError>,
     state: &mut LayoutState<'_>,
 ) -> Result<usize, CodecError> {
     let LayoutState {
         blocks,
         unreadable,
-        oversized,
         cells,
         directory,
         given_up,
     } = state;
-    let tail = match source_envelope_with_oversized(bytes, blocks, unreadable, oversized) {
+    let tail = match tail {
         Ok(tail) => tail,
         Err(error) => {
             directory.clear();

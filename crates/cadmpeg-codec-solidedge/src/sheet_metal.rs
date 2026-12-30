@@ -6,6 +6,7 @@
 //! A table that does not read adds `sheet-metal.rule-unread`; a base tab that
 //! does not read stays unresolved and adds `sheet-metal.base-tab-unread`.
 //! Stored lengths are metres; the design states millimetres.
+#![cfg_attr(not(test), deny(clippy::arithmetic_side_effects))]
 
 use std::collections::{BTreeMap, BTreeSet};
 
@@ -127,7 +128,10 @@ fn read_table(bytes: &[u8]) -> Result<Table, String> {
     let count = View::u32_le_at(bytes, header::COUNT)
         .and_then(|count| usize::try_from(count).ok())
         .ok_or_else(|| "the table has no record count".to_owned())?;
-    let (rows, _) = bytes[header::LEN..].as_chunks::<{ record::LEN }>();
+    let tail = bytes
+        .get(header::LEN..)
+        .ok_or_else(|| "the table is shorter than its header".to_owned())?;
+    let (rows, _) = tail.as_chunks::<{ record::LEN }>();
     let mut table = Table {
         sheet_metal: [None; SLOTS],
         objects: [None; SLOTS],
@@ -429,10 +433,14 @@ fn wall(
     }
     let selection =
         crate::sketches::profiles_selection(ir, cluster, types, id, &tab.profiles, false, what)?;
+    let second_slot = tab
+        .first_slot
+        .checked_add(28)
+        .ok_or_else(|| "the tab slot offset overflows".to_owned())?;
     let (thickness_after, side_after) = if is_tab {
-        (tab.first_slot + 28, tab.first_slot)
+        (second_slot, tab.first_slot)
     } else {
-        (tab.first_slot, tab.first_slot + 28)
+        (tab.first_slot, second_slot)
     };
     let slots = FeatureSlots::new(cluster, types, object, end);
     let thickness = slots.scalar(thickness_after, "thickness", Double)?;
