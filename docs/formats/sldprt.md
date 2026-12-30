@@ -2965,21 +2965,32 @@ first name marker that holds their object identifier. Only a
 between the profile and the flange. A base flange with a
 `moTemplateSheetMetal_c` object before it, after its profile, starts the sheet
 and uses the thickness of that template. A base flange with no such object
-follows a flange that started the sheet. A `moSheetMetal_c` after a template
+follows a flange that started the sheet. It adds a flat wall of the same
+thickness to the existing sheet, so the decoder states it as a `Wall` with the
+one sheet-metal rule of the design and charges
+`design.sheet-wall-attachment-assumed`. Where the decoder cannot
+compare a curve of the sketch with the stored profile loops, for its kind or
+for its unknown position, the wall picks the whole sketch with
+`design.sheet-wall-profile-unchecked`. A `moSheetMetal_c` after a template
 can hold `D7`, a thickness. Where its Keywords record lists `D7`, the body's
 sheet has the thickness of the `D7` scalar in metres, which can differ from the
 thickness of the template's cells. Where its Keywords record lists no `D7`, the
-`D7` scalar is not the sheet's thickness. The stream does not tie a
-`moSheetMetal_c` to the base flange that starts its body (open item DR-1261),
-so the decoder keeps every base flange of the template of its source kind with
-`design.sheet-wall-unread` where one `moSheetMetal_c` that is not suppressed
-lists `D7` with a scalar other than the template's thickness. A template or a
+`D7` scalar is not the sheet's thickness. Where one feature of the history
+makes a sheet (a base flange that is not attached to an existing sheet, or a
+conversion of a solid; a suppressed feature makes none) and one
+`moSheetMetal_c` lists `D7`, the sheet is the body of that feature, and the
+wall has the thickness `D7`. In other parts, the stream does not tie a `moSheetMetal_c` to the base
+flange that starts its body (open item DR-1261), so the decoder keeps every
+base flange of the template of its source kind with `design.sheet-wall-unread`
+where one `moSheetMetal_c` that is not suppressed lists `D7` with a scalar
+other than the template's thickness. A template or a
 body whose value is not read marks nothing.
 
 The closing block of a base flange tail is 55 bytes: four little-endian u32
 words, five zero bytes, an f64, a u16 `0`, an f64 and sixteen zero bytes. The
 first two words are flags with the value `0` or `1`. The other two words are
-`1`. The closing block is the last block of the object. The second flag selects
+`1`, or the last word is `0x101`: its second byte is a flag of open role
+(open item EV-23). The closing block is the last block of the object. The second flag selects
 the side of a one-sided thickness against the oriented normal of the profile:
 `1` places the thickness along the normal and `0` places it against the normal.
 Where the second flag is `1`, the first flag is `0` or `1`, and one
@@ -2990,8 +3001,11 @@ different sides for one flange, the flange has no side and keeps the profile and
 the template on which the streams agree.
 The decoder types a flange of the pair `1`, `1` from its second flag alone and
 charges the loss `design.sheet-wall-first-flag-unread` for it, because the
-first flag, which a flange of two thicknesses may set, is unread; the pairs
-`0`, `1` and `0`, `0` carry no such loss.
+first flag, which a flange of two thicknesses may set, is unread. A flange
+whose last word is `0x101` has the same loss. The pairs `0`, `1` and `0`, `0`
+with a last word `1` carry no such loss. A base flange of an open profile has
+no closing block of this form: it states a depth `D2`, and a second depth `D3`,
+and stays native with `design.sheet-wall-unread` (open item EV-23).
 
 A Convert to Sheet Metal (`moSolidToSheetMetal_c`) writes its bend features
 (`moOneBend_c`) after it, and its parameters in a `moCompSheetmetalFeat_c`
