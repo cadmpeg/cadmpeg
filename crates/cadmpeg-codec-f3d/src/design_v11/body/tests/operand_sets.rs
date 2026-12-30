@@ -62,11 +62,7 @@ fn two_entities_of_a_state_with_one_witness_are_two_picks_of_a_set() {
 fn a_tangent_chain_does_not_read_the_seeds_of_an_unheld_set_as_its_result() {
     let seeds = Members::<_, Unordered>::new(vec![named(PickTarget::Native { within: None }, 101)])
         .unwrap();
-    let selection = Selection {
-        at: Anchor::Input,
-        picks: group_picks(seeds, None),
-        native: None,
-    };
+    let selection = Selection::new(Anchor::Input, group_picks(seeds, None));
     let chained = expanded(selection, true, &mut BTreeMap::default());
     assert!(matches!(chained.picks, Picks::Rule { resolved: None, .. }));
 }
@@ -87,11 +83,7 @@ fn the_edges_of_an_unheld_set_do_not_read_as_the_edges_of_its_seeds_alone() {
             (group_picks(seeds.clone(), Some(seeds.clone())), &rule),
             (Picks::Named(seeds.clone()), &rule),
         ] {
-            let selection = Selection {
-                at: Anchor::Input,
-                picks,
-                native: None,
-            };
+            let selection = Selection::new(Anchor::Input, picks);
             let ruled = ruled(selection, &rule);
             let Picks::Rule { terms, .. } = &ruled.picks else {
                 panic!("expected a rule")
