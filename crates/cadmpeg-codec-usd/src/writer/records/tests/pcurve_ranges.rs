@@ -247,7 +247,7 @@ fn unranged_pcurve_whose_ends_miss_edge_vertices_is_rejected() {
         geometry: PcurveGeometry::Nurbs {
             nurbs: PcurveNurbs::from_lanes(
                 1,
-                vec![0.0, 0.0, 1.0, 1.0],
+                vec![0.0, 0.0, 100.0, 100.0],
                 vec![Point2::new(50.0, 50.0), Point2::new(60.0, 50.0)],
                 None,
                 false,
