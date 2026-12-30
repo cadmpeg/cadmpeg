@@ -739,6 +739,13 @@ fn skipped_sibling_body_add_remove_and_source_match_between_emitters() {
                 stops_out = stops;
                 projected_ends = reader.projected_ends;
                 deferred_had_temp_body = stated_bodies.contains(&temp_body_id);
+                assert_eq!(
+                    stops_out.len(),
+                    1,
+                    "deferred stops: {:?}",
+                    stops_out.iter().map(|s| &s.reason).collect::<Vec<_>>()
+                );
+                assert_eq!(items.len(), 1, "expected one deferred item for after(a)");
                 let start = super::super::Start {
                     entry: 1,
                     history: 0,
