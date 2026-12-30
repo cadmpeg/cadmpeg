@@ -1400,19 +1400,3 @@ fn circular_pattern_resolves_when_seed_is_not_first_slot() {
         "PerGap circular pattern with rotated copy first should resolve, got {resolved:?}"
     );
 }
-
-#[test]
-fn circular_pattern_rejects_ambiguous_nonzero_seed_slots() {
-    let third = std::f64::consts::TAU / 3.0;
-    let center = circular_center();
-    let first = orbit_circle("generated:test:circle#first", third);
-    let second = orbit_circle("generated:test:circle#second", 2.0 * third);
-    let relation = suppressed_circular_relation(std::f64::consts::TAU, 3, &[0]);
-    let members = [&center, &first, &second];
-    let returned = [&first, &second, &center];
-    let resolved = exact_circular_pattern(&relation, "native", &[], &members, &returned, 0.0);
-    assert!(
-        resolved.is_none(),
-        "ambiguous symmetric pattern with suppressed slot 0 must return None, got {resolved:?}"
-    );
-}

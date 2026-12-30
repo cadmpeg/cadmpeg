@@ -501,7 +501,9 @@ fn release_projection_inputs_prunes_annotations_of_dropped_records() {
     use cadmpeg_ir::native::NativeRecord;
     use cadmpeg_ir::Exactness;
 
-    let demand = DecodeDemand::at(DecodeDepth::Design).with_native(NativeDemand::None);
+    let demand = DecodeDemand::at(DecodeDepth::Design)
+        .with_native(NativeDemand::None)
+        .without(cadmpeg_core::decode::Product::ModelingHistory);
     let policy = DecodePolicy::default();
     let arena = DecodeArena::new();
     let ctx = DecodeContext::for_loaded_input_with_demand(&arena, &policy, 0, demand).unwrap();
