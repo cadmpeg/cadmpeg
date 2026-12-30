@@ -1,6 +1,8 @@
 // SPDX-License-Identifier: Apache-2.0
 //! Rhino object-record identity and framing.
 
+#![cfg_attr(not(test), deny(clippy::arithmetic_side_effects))]
+
 use crate::chunks::{
     bounded_count, checksum_note, chunk_at, warn_checksum, ArchiveVersion, BoundedReader, Chunk,
     FramingError,

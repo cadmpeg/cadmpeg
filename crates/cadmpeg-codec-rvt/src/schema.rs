@@ -5,6 +5,8 @@
 //! names and per-class decoding plans are interned with `Arc` so element graph
 //! decoding shares names across all records in the document.
 
+#![cfg_attr(not(test), deny(clippy::arithmetic_side_effects))]
+
 use std::collections::{BTreeMap, HashMap};
 use std::sync::{Arc, OnceLock};
 
@@ -191,7 +193,8 @@ impl Schema {
         for cls in &lineage {
             for field in &cls.fields {
                 if field.flags & 2 == 0 {
-                    *name_counts.entry(field.name.as_ref()).or_insert(0) += 1;
+                    let count = name_counts.entry(field.name.as_ref()).or_insert(0);
+                    *count = (*count).checked_add(1).unwrap_or(*count);
                 }
             }
         }
@@ -407,7 +410,10 @@ impl Parser<'_, '_> {
         if self.refs >= MAX_SCHEMA_REFS {
             return Ok(Err(SchemaError("schema reference limit exceeded".into())));
         }
-        self.refs += 1;
+        let Some(next_refs) = self.refs.checked_add(1) else {
+            return Ok(Err(SchemaError("schema reference limit exceeded".into())));
+        };
+        self.refs = next_refs;
         let at = self.view.read_len();
         let raw = match self.u16() {
             Ok(v) => v,
@@ -451,9 +457,17 @@ impl Parser<'_, '_> {
                 "schema field depth or count limit exceeded".into(),
             )));
         }
-        self.total_depth += 1;
+        let Some(next_total_depth) = self.total_depth.checked_add(1) else {
+            return Ok(Err(SchemaError(
+                "schema field depth or count limit exceeded".into(),
+            )));
+        };
+        self.total_depth = next_total_depth;
         let res = self.parse_field_inner(depth);
-        self.total_depth -= 1;
+        self.total_depth = self
+            .total_depth
+            .checked_sub(1)
+            .ok_or_else(|| CodecError::Malformed("schema field depth underflow".into()))?;
         res
     }
 
@@ -461,7 +475,12 @@ impl Parser<'_, '_> {
         &mut self,
         depth: usize,
     ) -> Result<Result<SchemaField, SchemaError>, CodecError> {
-        self.fields += 1;
+        let Some(next_fields) = self.fields.checked_add(1) else {
+            return Ok(Err(SchemaError(
+                "schema field depth or count limit exceeded".into(),
+            )));
+        };
+        self.fields = next_fields;
         if let Some(ctx) = self.ctx {
             ctx.admit_optional(
                 u64_from_index(std::mem::size_of::<SchemaField>()),
@@ -520,7 +539,12 @@ impl Parser<'_, '_> {
             }
         }
         let nested = if base == 13 {
-            let inner = match self.parse_field(depth + 1)? {
+            let Some(next_depth) = depth.checked_add(1) else {
+                return Ok(Err(SchemaError(
+                    "schema field depth or count limit exceeded".into(),
+                )));
+            };
+            let inner = match self.parse_field(next_depth)? {
                 Ok(v) => v,
                 Err(e) => return Ok(Err(e)),
             };
@@ -582,11 +606,25 @@ impl Parser<'_, '_> {
                 "schema definition depth or count limit exceeded".into(),
             )));
         }
-        self.def_depth += 1;
-        self.total_depth += 1;
+        let (Some(next_def_depth), Some(next_total_depth)) = (
+            self.def_depth.checked_add(1),
+            self.total_depth.checked_add(1),
+        ) else {
+            return Ok(Err(SchemaError(
+                "schema definition depth or count limit exceeded".into(),
+            )));
+        };
+        self.def_depth = next_def_depth;
+        self.total_depth = next_total_depth;
         let res = self.parse_definition_inner();
-        self.total_depth -= 1;
-        self.def_depth -= 1;
+        self.total_depth = self
+            .total_depth
+            .checked_sub(1)
+            .ok_or_else(|| CodecError::Malformed("schema total depth underflow".into()))?;
+        self.def_depth = self
+            .def_depth
+            .checked_sub(1)
+            .ok_or_else(|| CodecError::Malformed("schema definition depth underflow".into()))?;
         res
     }
 

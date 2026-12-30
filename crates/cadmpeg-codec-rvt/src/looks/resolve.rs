@@ -32,7 +32,7 @@ pub(crate) struct ResolvedMaterial {
 
 /// Inputs supplied for one face or solid when resolving its material.
 ///
-/// The `geometry` slice populates per-face references (`painted_face_material`,
+/// The `geometry` module populates per-face references (`painted_face_material`,
 /// `solid_face_material`, `geom_tag`); this resolver applies Revit's order of
 /// precedence.
 #[derive(Debug, Clone, Copy, Default)]

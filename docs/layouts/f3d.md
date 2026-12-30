@@ -7867,6 +7867,24 @@ Parsed by:
 | 11 | 9 | `zero_run_9` | `bytes[9]` | little | spec | nine zero bytes, and a property presence byte |
 | 20 | 1 | `property_block` | `u8` | little | spec | a property presence byte at offset 20 |
 
+## `lost_reference_record_prefix`
+
+Spec §3.1 · layout: byte offsets · size: 29 B
+
+Offsets are relative to the indexed header; the marker follows the prefix.
+
+Parsed by:
+- `crates/cadmpeg-codec-f3d/src/design/decode/operands/lost_references.rs`
+
+| Offset | Size | Field | Type | Endian | Src | Meaning |
+| -----: | ---: | ----- | ---- | ------ | --- | ------- |
+| 11 | 14 | `zero_run_14` | `bytes[14]` | little | spec | fourteen zero bytes at offset 11, a u32 marker length at offset 25 |
+| 25 | 4 | `marker_length` | `u32` | little | spec | fourteen zero bytes at offset 11, a u32 marker length at offset 25 |
+
+Unstated regions:
+
+- `0..11` (11 B): The indexed header precedes this field run.
+
 ## `legacy_body_group_frame_123`
 
 Spec §3.1 · layout: byte offsets · size: 123 B
@@ -9840,45 +9858,6 @@ Parsed by:
 | 11 | 10 | `zero_run_10` | `bytes[10]` | little | spec | The identity record at the record index plus three stores ten zero bytes |
 | 21 | 51 | `selection_reference` | `bytes[51]` | little | spec | The identity record at the record index plus three stores ten zero bytes |
 | 72 | 4 | `region_group_count` | `u32` | little | spec | The identity record at the record index plus three stores ten zero bytes |
-
-Unstated regions:
-
-- `0..11` (11 B): The indexed header precedes this field run.
-
-## `typed_reference_profile_status_record`
-
-Spec §3.1 · layout: byte offsets · size: 29 B
-
-Offsets are relative to the status record indexed header; the counted typed references begin at offset 29.
-
-Parsed by:
-- `crates/cadmpeg-codec-f3d/src/design/decode/operands.rs`
-
-| Offset | Size | Field | Type | Endian | Src | Meaning |
-| -----: | ---: | ----- | ---- | ------ | --- | ------- |
-| 11 | 9 | `zero_run_9` | `bytes[9]` | little | spec | The status record at the typed-reference profile selection's record index plus two stores nine zero bytes |
-| 20 | 4 | `constant_one` | `u32` | little | spec | The status record at the typed-reference profile selection's record index plus two stores nine zero bytes |
-| 24 | 1 | `zero_byte` | `u8` | little | spec | The status record at the typed-reference profile selection's record index plus two stores nine zero bytes |
-| 25 | 4 | `lost_reference_count` | `u32` | little | spec | The status record at the typed-reference profile selection's record index plus two stores nine zero bytes |
-
-Unstated regions:
-
-- `0..11` (11 B): The indexed header precedes this field run.
-
-## `typed_reference_profile_lost_record`
-
-Spec §3.1 · layout: byte offsets · size: 51 B
-
-Offsets are relative to the lost profile-reference record indexed header.
-
-Parsed by:
-- `crates/cadmpeg-codec-f3d/src/design/decode/operands.rs`
-
-| Offset | Size | Field | Type | Endian | Src | Meaning |
-| -----: | ---: | ----- | ---- | ------ | --- | ------- |
-| 11 | 14 | `zero_run_14` | `bytes[14]` | little | spec | A lost profile-reference record consists of its eleven-byte indexed header, fourteen zero bytes, `u32 22`, and ASCII `PROFILE_REFERENCE_LOST`. |
-| 25 | 4 | `marker_length` | `u32` | little | spec | A lost profile-reference record consists of its eleven-byte indexed header, fourteen zero bytes, `u32 22`, and ASCII `PROFILE_REFERENCE_LOST`. |
-| 29 | 22 | `marker` | `bytes[22]` | little | spec | A lost profile-reference record consists of its eleven-byte indexed header, fourteen zero bytes, `u32 22`, and ASCII `PROFILE_REFERENCE_LOST`. |
 
 Unstated regions:
 

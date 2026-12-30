@@ -1,11 +1,11 @@
 // SPDX-License-Identifier: Apache-2.0
-//! Typed intermediate records for the `views` slice.
+//! Typed intermediate records for the `views` module.
 
 use std::collections::{BTreeMap, BTreeSet};
 
 use crate::ids::DocKey;
 
-/// Top-level collection of view-slice records attached to [`crate::model::RvtModel`].
+/// Top-level collection of views-module records attached to [`crate::model::RvtModel`].
 #[derive(Debug, Default)]
 pub(crate) struct ViewsData {
     pub(crate) views: BTreeMap<u64, ViewRecord>,

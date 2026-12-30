@@ -2,6 +2,8 @@
 //! Feature objects of the `Shape Contents` stream and the `Shape Data` items
 //! that define them (`ironcad.md` §6.2).
 
+#![cfg_attr(not(test), deny(clippy::arithmetic_side_effects))]
+
 use std::collections::HashMap;
 use std::ops::Range;
 
@@ -147,9 +149,12 @@ pub(crate) struct FeatureObject {
 pub(crate) fn modern(contents: &[u8]) -> Vec<ObjectItems> {
     let mut objects: Vec<ObjectItems> = Vec::new();
     let mut lead_stop = None;
-    let mut at = 0;
+    let mut at = 0_usize;
     while let Some(found) = find_from(contents, &NAME_MARKER, at) {
-        at = found + NAME_MARKER.len();
+        let Some(next_at) = found.checked_add(NAME_MARKER.len()) else {
+            break;
+        };
+        at = next_at;
         // The first name of an edge treatment is empty.
         let Some((name, after)) = marked_text(contents, found) else {
             continue;
@@ -168,13 +173,17 @@ pub(crate) fn modern(contents: &[u8]) -> Vec<ObjectItems> {
         if View::u32_le_at(contents, after) != Some(0) {
             continue;
         }
-        let Some((mut items, stop)) = modern_items(contents, after + 4) else {
+        let Some(list_start) = after.checked_add(4) else {
+            continue;
+        };
+        let Some((mut items, stop)) = modern_items(contents, list_start) else {
             continue;
         };
         let Some((id, end)) = found.checked_sub(header::LEN).and_then(|start| {
             Some((
-                View::u32_le_at(contents, start + header::ID)?,
-                usize::try_from(View::u64_le_at(contents, start + header::END)?).ok()?,
+                View::u32_le_at(contents, start.checked_add(header::ID)?)?,
+                usize::try_from(View::u64_le_at(contents, start.checked_add(header::END)?)?)
+                    .ok()?,
             ))
         }) else {
             continue;
@@ -199,22 +208,28 @@ pub(crate) fn modern(contents: &[u8]) -> Vec<ObjectItems> {
 fn modern_items(contents: &[u8], mut at: usize) -> Option<(Vec<Item>, usize)> {
     let mut items = Vec::new();
     loop {
-        contents.get(at..at.checked_add(item::LEN)?)?;
-        if View::u32_le_at(contents, at + item::TAG)? != item::TAG_VALUE {
+        let next = at.checked_add(item::LEN)?;
+        contents.get(at..next)?;
+        if View::u32_le_at(contents, at.checked_add(item::TAG)?)? != item::TAG_VALUE {
             return None;
         }
-        let next = at + item::LEN;
-        if View::u64_le_at(contents, at + item::HANDLE)? == u64::MAX {
+        if View::u64_le_at(contents, at.checked_add(item::HANDLE)?)? == u64::MAX {
             return Some((items, next));
         }
-        if View::u16_le_at(contents, at + item::COUNT)? != item::COUNT_VALUE {
+        if View::u16_le_at(contents, at.checked_add(item::COUNT)?)? != item::COUNT_VALUE {
             return None;
         }
-        if View::u32_le_at(contents, at + item::SIZE_TAG)? == SHAPE_DATA_ITEM {
-            let start = usize::try_from(View::u64_le_at(contents, at + item::DATA_OFFSET)?).ok()?;
-            let size = usize::try_from(View::u32_le_at(contents, at + item::DATA_SIZE)?).ok()?;
+        if View::u32_le_at(contents, at.checked_add(item::SIZE_TAG)?)? == SHAPE_DATA_ITEM {
+            let start = usize::try_from(View::u64_le_at(
+                contents,
+                at.checked_add(item::DATA_OFFSET)?,
+            )?)
+            .ok()?;
+            let size =
+                usize::try_from(View::u32_le_at(contents, at.checked_add(item::DATA_SIZE)?)?)
+                    .ok()?;
             items.push(Item {
-                kind: View::u16_le_at(contents, at + item::KIND)?,
+                kind: View::u16_le_at(contents, at.checked_add(item::KIND)?)?,
                 span: start..start.checked_add(size)?,
             });
         }
@@ -227,7 +242,7 @@ fn modern_items(contents: &[u8], mut at: usize) -> Option<(Vec<Item>, usize)> {
 /// another.
 pub(crate) fn legacy(contents: &[u8]) -> Vec<ObjectItems> {
     let mut objects = Vec::new();
-    let mut at = 0;
+    let mut at = 0_usize;
     let mut follows = false;
     while at < contents.len() {
         let lead = object_items(contents, at).filter(|(items, _)| !items.is_empty());
@@ -235,7 +250,10 @@ pub(crate) fn legacy(contents: &[u8]) -> Vec<ObjectItems> {
             Some((items, stop)) => (items, stop),
             None if follows => (Vec::new(), at),
             None => {
-                at += 1;
+                let Some(next) = at.checked_add(1) else {
+                    break;
+                };
+                at = next;
                 continue;
             }
         };
@@ -253,7 +271,10 @@ pub(crate) fn legacy(contents: &[u8]) -> Vec<ObjectItems> {
             at = stop;
             follows = true;
         } else {
-            at += 1;
+            let Some(next) = at.checked_add(1) else {
+                break;
+            };
+            at = next;
             follows = false;
         }
     }
@@ -569,12 +590,16 @@ fn sweep_shape(
 /// after it. A topology block of no stored length precedes it, so the table is
 /// the first position that reads as one.
 fn find_table(bytes: &[u8], wanted_kind: u32) -> Option<(ParameterTable, &[u8])> {
-    let mut at = 0;
+    let mut at = 0_usize;
     while let Some(found) = find_from(bytes, &[0xff, 0xff, 0xff], at) {
-        at = found + 1;
+        let Some(next_at) = found.checked_add(1) else {
+            break;
+        };
+        at = next_at;
         let read = found.checked_sub(1).and_then(|start| {
-            let (table, end) = ParameterTable::read(&bytes[start..])?;
-            Some((table, &bytes[start + end..]))
+            let (table, end) = ParameterTable::read(bytes.get(start..)?)?;
+            let tail = bytes.get(start.checked_add(end)?..)?;
+            Some((table, tail))
         });
         if let Some(read) = read.filter(|(table, _)| table.kind == wanted_kind) {
             return Some(read);
@@ -626,7 +651,7 @@ fn curve(bytes: &[u8], legacy: bool) -> Option<Curve> {
     if table.kind != CURVE_TABLE {
         return None;
     }
-    let edges = bytes.get(CURVE_PREFIX + end..)?;
+    let edges = bytes.get(CURVE_PREFIX.checked_add(end)?..)?;
     let count = usize::try_from(View::u32_le_at(edges, 0)?).ok()?;
     let first_edge = View::u32_le_at(edges, 4)?;
     let (x, y) = (table.reals(CURVE_X)?, table.reals(CURVE_Y)?);
@@ -768,18 +793,15 @@ fn matrix(bytes: &[u8]) -> Option<Transform> {
     if table.kind != MATRIX_TABLE {
         return None;
     }
-    let m = View::finite_f64s_le_at::<16>(bytes, end + MATRIX_WORDS)?;
+    let m = View::finite_f64s_le_at::<16>(bytes, end.checked_add(MATRIX_WORDS)?)?;
     if m[3] != 0.0 || m[7] != 0.0 || m[11] != 0.0 || m[15] != 1.0 {
         return None;
     }
-    Transform::affine([0, 1, 2].map(|column| {
-        [
-            m[column],
-            m[4 + column],
-            m[8 + column],
-            m[12 + column] * M_TO_MM,
-        ]
-    }))
+    Transform::affine([
+        [m[0], m[4], m[8], m[12] * M_TO_MM],
+        [m[1], m[5], m[9], m[13] * M_TO_MM],
+        [m[2], m[6], m[10], m[14] * M_TO_MM],
+    ])
 }
 
 fn table_frame(table: &ParameterTable) -> Option<Transform> {

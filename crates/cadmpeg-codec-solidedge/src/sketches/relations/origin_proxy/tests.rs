@@ -764,7 +764,8 @@ fn resolves_projected_2d_arc_and_offset_headers_and_rejects_invalid() {
     let line = super::resolve_projected_curve(&cluster, &types, &frame, 301).expect("alt line");
     assert!(matches!(line.curve, PlanarCurve::Line { .. }));
 
-    // Existing resolve_projected_line stays restricted to EDGE_PROXY_HEADER.
+    // Existing resolve_projected_line stays restricted to EDGE_PROXY_HEADER and
+    // PROFILE_SET_PROXY_HEADER.
     assert!(super::resolve_projected_line(&cluster, &types, &frame, 301).is_none());
 
     // Negative controls.
@@ -787,6 +788,7 @@ fn projected_curves_resolve_for_every_variant_with_the_high_bit() {
         super::EDGE_PROXY_ALT_HEADER,
         super::CSYS_AXIS_PROXY_HEADER,
         super::PROFILE_PROXY_HEADER,
+        super::PROFILE_SET_PROXY_HEADER,
     ];
     let variants = [(0x80, true), (0x8F, true), (0x93, true), (0x02, false)];
     let cases: Vec<_> = headers
@@ -822,5 +824,24 @@ fn projected_curves_resolve_for_every_variant_with_the_high_bit() {
             resolves,
             "header {header:?}, variant {variant:#04x}"
         );
+        if header == super::PROFILE_SET_PROXY_HEADER {
+            assert_eq!(
+                super::resolve_projected_point(
+                    &cluster,
+                    &types,
+                    &frame,
+                    id,
+                    super::super::SEL_START
+                )
+                .is_some(),
+                resolves,
+                "projected point header {header:?}, variant {variant:#04x}"
+            );
+            assert_eq!(
+                super::resolve_projected_line(&cluster, &types, &frame, id).is_some(),
+                resolves,
+                "projected line header {header:?}, variant {variant:#04x}"
+            );
+        }
     }
 }

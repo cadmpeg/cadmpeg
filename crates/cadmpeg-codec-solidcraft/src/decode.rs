@@ -8,6 +8,8 @@
 //! `solidcraft` native namespace, so every byte survives; each family of
 //! content that is retained without decoding is named by a loss.
 
+#![cfg_attr(not(test), deny(clippy::arithmetic_side_effects))]
+
 use std::collections::{BTreeMap, BTreeSet};
 
 use cadmpeg_core::decode::{u64_from_index, ArenaClass, DecodeContext, DecodeDepth, View};
@@ -250,7 +252,10 @@ pub(crate) fn decode_source<'a>(
         for (name, role) in package.roles() {
             if let MemberRole::Blob(blob) = role {
                 if !unread.read_blobs.contains(name) {
-                    *payloads.entry(blob.kind).or_default() += 1;
+                    let entry = payloads.entry(blob.kind).or_default();
+                    *entry = entry.checked_add(1).ok_or_else(|| {
+                        CodecError::malformed("solidcraft unread payload count overflow")
+                    })?;
                 }
             }
         }

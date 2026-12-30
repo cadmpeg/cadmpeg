@@ -1,5 +1,6 @@
 // SPDX-License-Identifier: Apache-2.0
 //! Loss accounting for entity anchor names.
+#![cfg_attr(not(test), deny(clippy::arithmetic_side_effects))]
 
 use std::collections::BTreeMap;
 
@@ -36,7 +37,7 @@ fn collect(exchange: &Exchange) -> BTreeMap<String, Names<'_>> {
             first_offset: record.span.start,
             first: Vec::new(),
         });
-        names.count += 1;
+        names.count = names.count.checked_add(1).unwrap_or(names.count);
         if names.first.len() < 5 {
             names.first.push(&anchor.name);
         }

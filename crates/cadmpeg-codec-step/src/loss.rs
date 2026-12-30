@@ -329,6 +329,24 @@ pub(crate) enum StepLossCode {
     TaskMethodLinkIncomplete,
     /// A task-method graph entity appears in a file whose declared schema lacks it.
     TaskMethodSchemaMismatch,
+    /// A design-recipe expression graph contains a dependency cycle.
+    DesignRecipeExpressionCycle,
+    /// A design-recipe expression references a missing parameter or element.
+    DesignRecipeMissingDependency,
+    /// An unsupported design-recipe expression was kept inert without executing it.
+    DesignRecipeUnsupportedExpressionInert,
+    /// A paired evaluated shape does not match the current design-recipe revision.
+    DesignRecipeStaleEvaluatedShape,
+    /// A procedural design-recipe sequence references a missing or removed operation.
+    DesignRecipeMissingOperationRef,
+    /// A PMI tolerance attachment references a missing or removed recipe operation.
+    DesignRecipeBrokenPmiAttachment,
+    /// Retained opaque recipe data was kept distinct from editable recipe data.
+    DesignRecipeOpaqueRecovery,
+    /// A target schema lacks procedural/variational design-recipe entities.
+    DesignRecipeSchemaUnavailable,
+    /// Design-recipe entities appear in a file whose declared schema lacks them.
+    DesignRecipeSchemaMismatch,
 }
 }
 
@@ -629,6 +647,17 @@ impl StepLossCode {
             Self::TaskMethodFlattened => "manufacturing.task-method-flattened",
             Self::TaskMethodLinkIncomplete => "manufacturing.task-method-link-incomplete",
             Self::TaskMethodSchemaMismatch => "manufacturing.task-method-schema-mismatch",
+            Self::DesignRecipeExpressionCycle => "design-recipe.expression-cycle",
+            Self::DesignRecipeMissingDependency => "design-recipe.missing-dependency",
+            Self::DesignRecipeUnsupportedExpressionInert => {
+                "design-recipe.unsupported-expression-inert"
+            }
+            Self::DesignRecipeStaleEvaluatedShape => "design-recipe.stale-evaluated-shape",
+            Self::DesignRecipeMissingOperationRef => "design-recipe.missing-operation-ref",
+            Self::DesignRecipeBrokenPmiAttachment => "design-recipe.broken-pmi-attachment",
+            Self::DesignRecipeOpaqueRecovery => "design-recipe.opaque-recovery",
+            Self::DesignRecipeSchemaUnavailable => "design-recipe.schema-unavailable",
+            Self::DesignRecipeSchemaMismatch => "design-recipe.schema-mismatch",
         }
     }
 
@@ -968,6 +997,15 @@ impl StepLossCode {
             Self::OperationAssociationUnavailable
             | Self::TaskMethodGraphUnavailable
             | Self::TaskMethodFlattened => LossTaxonomy::SourceAssociationOmitted,
+            Self::DesignRecipeExpressionCycle
+            | Self::DesignRecipeMissingDependency
+            | Self::DesignRecipeUnsupportedExpressionInert
+            | Self::DesignRecipeStaleEvaluatedShape
+            | Self::DesignRecipeMissingOperationRef
+            | Self::DesignRecipeBrokenPmiAttachment
+            | Self::DesignRecipeSchemaMismatch => LossTaxonomy::DecodeDiagnostic,
+            Self::DesignRecipeOpaqueRecovery => LossTaxonomy::RecordNotTyped,
+            Self::DesignRecipeSchemaUnavailable => LossTaxonomy::ParametricRecordOmitted,
         }
     }
 
@@ -1308,6 +1346,15 @@ mod tests {
                 "manufacturing.task-method-flattened",
                 "manufacturing.task-method-link-incomplete",
                 "manufacturing.task-method-schema-mismatch",
+                "design-recipe.expression-cycle",
+                "design-recipe.missing-dependency",
+                "design-recipe.unsupported-expression-inert",
+                "design-recipe.stale-evaluated-shape",
+                "design-recipe.missing-operation-ref",
+                "design-recipe.broken-pmi-attachment",
+                "design-recipe.opaque-recovery",
+                "design-recipe.schema-unavailable",
+                "design-recipe.schema-mismatch",
             ]
         );
     }

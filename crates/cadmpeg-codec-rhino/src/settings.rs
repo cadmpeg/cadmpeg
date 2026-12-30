@@ -1,6 +1,8 @@
 // SPDX-License-Identifier: Apache-2.0
 //! Bounded Rhino document properties, settings, units, and layer metadata.
 
+#![cfg_attr(not(test), deny(clippy::arithmetic_side_effects))]
+
 use crate::loss::Diagnostics;
 use std::collections::{HashMap, HashSet};
 use std::ops::Range;
@@ -339,8 +341,8 @@ const LAST_STANDARD_UNIT_VALUE: i32 = 25;
 
 const STANDARD_MILLIMETER_SCALES: [PositiveReal; 26] = {
     let mut table = [PositiveReal::ONE; 26];
-    let mut index = 0;
-    let mut value = 0;
+    let mut index = 0_usize;
+    let mut value = 0_i32;
     while value <= LAST_STANDARD_UNIT_VALUE {
         if let Some(unit) = StandardUnit::from_value(value) {
             table[index] = match PositiveReal::new(unit.millimeters_per_unit()) {
@@ -348,8 +350,12 @@ const STANDARD_MILLIMETER_SCALES: [PositiveReal; 26] = {
                 None => panic!("a standard unit scale must be finite and positive"),
             };
         }
-        index += 1;
-        value += 1;
+        if let (Some(next_index), Some(next_value)) = (index.checked_add(1), value.checked_add(1)) {
+            index = next_index;
+            value = next_value;
+        } else {
+            break;
+        }
     }
     table
 };
@@ -945,7 +951,13 @@ pub(crate) fn utf16_payload<'a>(reader: &mut BoundedReader<'a>) -> Result<&'a [u
     let count_offset = reader.position();
     let count = usize::try_from(reader.u32()?)
         .map_err(|_| FramingError::structural(reader.position(), "UTF-16 count overflow"))?;
-    if count > MAX_STRING_BYTES / 2 || count.checked_mul(2).is_none_or(|n| n > reader.remaining()) {
+    let Some(byte_len) = count.checked_mul(2) else {
+        return Err(FramingError::structural(
+            reader.position(),
+            format!("UTF-16 count {count} exceeds bounded string limit"),
+        ));
+    };
+    if count > MAX_STRING_BYTES / 2 || byte_len > reader.remaining() {
         return Err(FramingError::structural(
             reader.position(),
             format!("UTF-16 count {count} exceeds bounded string limit"),
@@ -954,14 +966,21 @@ pub(crate) fn utf16_payload<'a>(reader: &mut BoundedReader<'a>) -> Result<&'a [u
     if count == 0 {
         return Ok(&[]);
     }
-    let bytes = reader.take(count * 2)?;
-    if View::u16_le_at(bytes, (count - 1) * 2) != Some(0) {
+    let bytes = reader.take(byte_len)?;
+    let terminator_offset = byte_len.checked_sub(2).ok_or(FramingError::Overflow {
+        offset: count_offset,
+    })?;
+    if View::u16_le_at(bytes, terminator_offset) != Some(0) {
         return Err(FramingError::structural(
             count_offset,
             "UTF-16 string is missing NUL terminator",
         ));
     }
-    Ok(&bytes[..bytes.len() - 2])
+    bytes
+        .get(..terminator_offset)
+        .ok_or(FramingError::Overflow {
+            offset: count_offset,
+        })
 }
 
 /// Decodes a length-prefixed UTF-16 string.
@@ -2075,16 +2094,18 @@ pub(crate) fn read_rendering_channel(
     let chunk = rendering_chunk(reader, archive, "rendering mapping channel")?;
     rendering_checksum(checksum_note(data, &chunk, &[])?, warnings);
     let mut payload = BoundedReader::new(data, chunk.body().start, chunk.body().end)?;
+    let major_offset = payload.position();
     if payload.i32()? != 1 {
         return Err(FramingError::unsupported(
-            payload.position() - 4,
+            major_offset,
             "unsupported rendering mapping channel version",
         ));
     }
+    let minor_offset = payload.position();
     let minor = payload.i32()?;
     if minor < 0 {
         return Err(FramingError::unsupported(
-            payload.position() - 4,
+            minor_offset,
             "unsupported rendering mapping channel version",
         ));
     }
@@ -2190,10 +2211,11 @@ pub(crate) fn parse_rendering_attributes(
             let mut mapping_payload =
                 BoundedReader::new(data, mapping.body().start, mapping.body().end)?;
             let mapping_major = mapping_payload.i32()?;
+            let mapping_minor_offset = mapping_payload.position();
             let mapping_minor = mapping_payload.i32()?;
             if mapping_major != 1 || mapping_minor < 0 {
                 return Err(FramingError::unsupported(
-                    mapping_payload.position() - 4,
+                    mapping_minor_offset,
                     "unsupported rendering mapping reference version",
                 ));
             }
@@ -2777,8 +2799,17 @@ fn parse_layer(
                     )
                 };
                 let trimmed = description.trim_matches(trim);
-                let prefix = description.len() - description.trim_start_matches(trim).len();
-                let end = prefix + trimmed.len();
+                let prefix = description
+                    .len()
+                    .checked_sub(description.trim_start_matches(trim).len())
+                    .ok_or(FramingError::Overflow {
+                        offset: reader.position(),
+                    })?;
+                let end = prefix
+                    .checked_add(trimmed.len())
+                    .ok_or(FramingError::Overflow {
+                        offset: reader.position(),
+                    })?;
                 description.truncate(end);
                 description.drain(..prefix);
                 layer.description = (!description.is_empty()).then_some(description);
@@ -2959,7 +2990,10 @@ pub(crate) fn parse_metadata(
     }
     let mut layer_index_counts = std::collections::BTreeMap::<i32, usize>::new();
     for layer in &metadata.layers {
-        *layer_index_counts.entry(layer.index).or_default() += 1;
+        let count = layer_index_counts.entry(layer.index).or_insert(0_usize);
+        *count = count
+            .checked_add(1)
+            .ok_or_else(|| CodecError::malformed("layer index count overflow"))?;
     }
     for (index, count) in layer_index_counts {
         if count > 1 {
@@ -2969,19 +3003,24 @@ pub(crate) fn parse_metadata(
         }
     }
     metadata.opaque_records = opaque_records;
-    report_layer_parent_references(&metadata.layers, warnings);
+    report_layer_parent_references(&metadata.layers, warnings)?;
     Ok(metadata)
 }
 
-fn report_layer_parent_references(layers: &[LayerRecord], warnings: &mut Diagnostics) {
+fn report_layer_parent_references(
+    layers: &[LayerRecord],
+    warnings: &mut Diagnostics,
+) -> Result<(), CodecError> {
     let mut id_counts = HashMap::<Uuid, usize>::new();
 
     for layer in layers {
         if let Some(id) = layer.id.filter(|id| !id.is_nil()) {
             if let Some(count) = id_counts.get_mut(&id) {
-                *count += 1;
+                *count = count
+                    .checked_add(1)
+                    .ok_or_else(|| CodecError::malformed("layer parent UUID count overflow"))?;
             } else {
-                id_counts.insert(id, 1);
+                id_counts.insert(id, 1_usize);
             }
         }
     }
@@ -3005,6 +3044,7 @@ fn report_layer_parent_references(layers: &[LayerRecord], warnings: &mut Diagnos
             )),
         }
     }
+    Ok(())
 }
 
 fn utf16_record(

@@ -2,6 +2,8 @@
 //! Release-aware `Global/ElemTable` validation covering 28-byte (2008–2023)
 //! and 40-byte (2024+) layouts.
 
+#![cfg_attr(not(test), deny(clippy::arithmetic_side_effects))]
+
 use std::collections::HashMap;
 
 use cadmpeg_core::decode::View;
@@ -95,20 +97,29 @@ pub(crate) fn validate_elem_table(
             state.insert(id, 2);
             continue;
         };
-        diag.owner_count += 1;
+        diag.owner_count = diag.owner_count.checked_add(1).unwrap_or(diag.owner_count);
         if owner == id {
-            diag.self_owned_count += 1;
+            diag.self_owned_count = diag
+                .self_owned_count
+                .checked_add(1)
+                .unwrap_or(diag.self_owned_count);
             state.insert(id, 3);
             continue;
         }
         if !table.entries.contains_key(&owner) {
-            diag.dangling_owner_count += 1;
+            diag.dangling_owner_count = diag
+                .dangling_owner_count
+                .checked_add(1)
+                .unwrap_or(diag.dangling_owner_count);
             state.insert(id, 2);
             continue;
         }
         if let Some(&s) = state.get(&id) {
             if s == 3 {
-                diag.owner_cycle_count += 1;
+                diag.owner_cycle_count = diag
+                    .owner_cycle_count
+                    .checked_add(1)
+                    .unwrap_or(diag.owner_cycle_count);
             }
             continue;
         }
@@ -131,7 +142,10 @@ pub(crate) fn validate_elem_table(
             state.insert(node, outcome);
         }
         if outcome == 3 {
-            diag.owner_cycle_count += 1;
+            diag.owner_cycle_count = diag
+                .owner_cycle_count
+                .checked_add(1)
+                .unwrap_or(diag.owner_cycle_count);
         }
     }
 

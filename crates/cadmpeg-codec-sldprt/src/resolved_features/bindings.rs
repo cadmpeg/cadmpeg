@@ -220,15 +220,10 @@ pub(crate) fn finalize_lane_bindings(
     }
     let handles = LaneHandles::new(&lane.native_payload);
     for scalar in &mut lane.scalars {
-        let Some(entities) = scalar
-            .feature_ref
-            .as_deref()
-            .and_then(|feature| entities_by_feature.get(feature))
-        else {
-            continue;
-        };
-        let resolved =
-            resolve_scalar_operand_markers(entities.iter().copied(), &scalar.operands, &handles);
+        let feature = scalar.feature_ref.as_deref();
+        let entities = feature.and_then(|feature| entities_by_feature.get(feature));
+        let entities = entities.into_iter().flatten().copied();
+        let resolved = resolve_scalar_operand_markers(entities, &scalar.operands, &handles);
         for (operand, resolved) in scalar.operands.iter_mut().zip(resolved) {
             operand.entity_ref = resolved.map(|entity| entity.id().to_owned());
         }
@@ -323,9 +318,9 @@ pub(crate) fn bind_unresolved_detached_sketch_objects(
 }
 
 /// Give the records of each sketch object of a `Config-N` lane of `configs` to the feature whose
-/// profile, in the lane of `lanes` of the same configuration, names the object. The order of the
-/// source identifiers pairs the objects with the features first, and copies of a sketch can stand
-/// in another order.
+/// profile names the object, in that lane or in the lane of `lanes` of the same configuration. The
+/// order of the source identifiers pairs the objects with the features first, and copies of a
+/// sketch can stand in another order.
 pub(crate) fn bind_shared_sketch_objects(
     histories: &[crate::records::FeatureHistory],
     configs: &mut [FeatureInputLane],
@@ -336,11 +331,22 @@ pub(crate) fn bind_shared_sketch_objects(
     for config in configs {
         let mut beside = lanes.iter();
         let beside = beside.find(|lane| lane.configuration == config.configuration);
-        let Some(lane) = beside else {
-            continue;
-        };
-        let owners = exact.shared_sketch_owners(&lane.id, &config.id);
-        if exchange_owners(histories, config, &owners) {
+        let beside = beside.map(|lane| exact.shared_sketch_owners(&lane.id, &config.id));
+        let mut owners = exact.shared_sketch_owners(&config.id, &config.id);
+        for (sketch, name) in beside.unwrap_or_default() {
+            if !owners
+                .iter()
+                .any(|(own, by)| own.at == sketch.at && *by == name)
+            {
+                owners.push((sketch, name));
+            }
+        }
+        let records = owners.iter().filter_map(|(sketch, name)| {
+            let (record, _) = sketch.records.first()?;
+            Some((*record, *name))
+        });
+        let exchanged = exchange_owners(histories, config, &records.collect::<Vec<_>>());
+        if give_named_objects(histories, config, &owners) || exchanged {
             rebind_lane(histories, config, linear)?;
         }
     }
@@ -362,6 +368,41 @@ pub(crate) fn rebind_lane(
         lane.sketch_entities = entities;
     }
     finalize_lane_bindings(histories, lane, linear)
+}
+
+/// Give the records of each sketch object of `owners` to the one feature that names it, and tell
+/// whether a record of `lane` changed its feature.
+fn give_named_objects(
+    histories: &[crate::records::FeatureHistory],
+    lane: &mut FeatureInputLane,
+    owners: &[(&crate::carchive::reader::WalkedSketch, &str)],
+) -> bool {
+    let mut changed = false;
+    for (sketch, name) in owners {
+        let mut named = owners.iter().filter(|(other, _)| other.at == sketch.at);
+        let features = histories.iter().flat_map(|history| &history.features);
+        let mut same = features.filter(|feature| &feature.name == name);
+        let (Some(_), None, Some(feature), None) =
+            (named.next(), named.next(), same.next(), same.next())
+        else {
+            continue;
+        };
+        let span = sketch.span();
+        let within = |offset: u64| usize::try_from(offset).is_ok_and(|at| span.contains(&at));
+        let entities = lane.sketch_entities.iter_mut();
+        let entities = entities.map(|entity| (entity.offset(), &mut entity.feature_ref));
+        let references = lane.references.iter_mut();
+        let references = references.map(|named| (named.offset, &mut named.feature_ref));
+        let scalars = lane.scalars.iter_mut();
+        let scalars = scalars.map(|scalar| (scalar.offset, &mut scalar.feature_ref));
+        for (offset, owner) in entities.chain(references).chain(scalars) {
+            if within(offset) && owner.as_ref() != Some(&feature.id) {
+                *owner = Some(feature.id.clone());
+                changed = true;
+            }
+        }
+    }
+    changed
 }
 
 /// Whether the records of `lane` changed their features. `owners` holds a record of each object

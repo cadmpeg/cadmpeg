@@ -1,5 +1,6 @@
 // SPDX-License-Identifier: Apache-2.0
 //! Cosmetic thread features (`JMThreadFunction`, `docs/formats/solidedge.md` §7.2).
+#![cfg_attr(not(test), deny(clippy::arithmetic_side_effects))]
 
 use cadmpeg_core::decode::View;
 use cadmpeg_core::text::NonBlankString;
@@ -137,7 +138,7 @@ fn parse_standard_after_designation(
 pub(crate) fn parse_inline_thread(bytes: &[u8], marker_end: usize) -> Option<InlineThread> {
     let slot_count = usize::try_from(View::u32_le_at(bytes, marker_end)?).ok()?;
     let mut at = marker_end.checked_add(4)?;
-    if slot_count > bytes.len().checked_sub(at)? / 8 {
+    if slot_count > bytes.len().checked_sub(at)?.checked_div(8)? {
         return None;
     }
     for _ in 0..slot_count {
@@ -363,7 +364,7 @@ pub(crate) fn project(
     ir: &mut CadIr,
     losses: &mut Vec<LossNote>,
 ) {
-    let mut unread_selections = 0_usize;
+    let mut unread_selections = Vec::new();
     project_part_functions(
         cluster,
         types,
@@ -392,7 +393,9 @@ pub(crate) fn project(
             } else {
                 ""
             };
-            unread_selections += usize::from(read.selection_incomplete);
+            if read.selection_incomplete {
+                unread_selections.push(id);
+            }
             losses.push(SolidEdgeLossCode::FeatureThreadAssumed.note(format!(
                 "thread feature {id:#x} leaves pitch, hand, modeled flag, and the \
                  direction code unread{standard_note}"
@@ -402,9 +405,10 @@ pub(crate) fn project(
             Ok((FeatureOperation::Thread(Box::new(read.thread)), incomplete))
         },
     );
-    if unread_selections > 0 {
+    if !unread_selections.is_empty() {
         losses.push(SolidEdgeLossCode::FeatureSelectionUnread.note(format!(
-            "{unread_selections} thread feature(s) name a face proxy that does not resolve completely"
+            "{} thread feature(s) name a face proxy that does not resolve completely",
+            unread_selections.len()
         )));
     }
 }

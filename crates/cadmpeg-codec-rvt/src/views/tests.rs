@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: Apache-2.0
-//! Unit tests for the `views` slice helpers, RTF extraction, and CADIR projection.
+//! Unit tests for the `views` module helpers, RTF extraction, and CADIR projection.
 
 use std::collections::BTreeMap;
 

@@ -7,6 +7,8 @@
 //! shared from [`crate::schema::ClassPlan`]. Shared pointer cycles resolve
 //! cleanly through FIFO object registration.
 
+#![cfg_attr(not(test), deny(clippy::arithmetic_side_effects))]
+
 use std::collections::{BTreeMap, BTreeSet, HashMap, VecDeque};
 use std::sync::Arc;
 
@@ -352,7 +354,11 @@ pub(crate) fn decode_graph(
         }
         if let Some(ctx) = ctx {
             if objects.len().is_multiple_of(OBJECT_CHARGE_BATCH) {
-                let batch = OBJECT_CHARGE_BATCH.min(limits.objects - objects.len());
+                let remaining = limits
+                    .objects
+                    .checked_sub(objects.len())
+                    .ok_or_else(|| CodecError::Malformed("graph object budget underflow".into()))?;
+                let batch = OBJECT_CHARGE_BATCH.min(remaining);
                 let batch_bytes = batch
                     .checked_mul(std::mem::size_of::<GraphObject>())
                     .ok_or_else(|| CodecError::Malformed("graph object charge overflow".into()))?;
@@ -948,8 +954,13 @@ impl Cursor<'_, '_> {
                     return Ok(Err(ReadError::Malformed("container count overflow".into())));
                 };
                 let mut items = Vec::with_capacity(count_usize.min(1024));
+                let Some(next_depth) = depth.checked_add(1) else {
+                    return Ok(Err(ReadError::BudgetExceeded(
+                        "object recursion depth overflow".into(),
+                    )));
+                };
                 for _ in 0..count {
-                    match self.read_field(field, elem_mod, None, depth + 1)? {
+                    match self.read_field(field, elem_mod, None, next_depth)? {
                         Ok(v) => items.push(v),
                         Err(e) => return Ok(Err(e)),
                     }
@@ -992,7 +1003,12 @@ impl Cursor<'_, '_> {
                             "missing nested schema field".into(),
                         )));
                     };
-                    self.read_field(inner, inner.modifier, inner.array_count, depth + 1)
+                    let Some(next_depth) = depth.checked_add(1) else {
+                        return Ok(Err(ReadError::BudgetExceeded(
+                            "object recursion depth overflow".into(),
+                        )));
+                    };
+                    self.read_field(inner, inner.modifier, inner.array_count, next_depth)
                 }
                 14 => {
                     if field.references.len() != 1 {
@@ -1000,7 +1016,12 @@ impl Cursor<'_, '_> {
                             "inline object requires exactly one class reference".into(),
                         )));
                     }
-                    match self.read_class(field.references[0].tag, depth + 1)? {
+                    let Some(next_depth) = depth.checked_add(1) else {
+                        return Ok(Err(ReadError::BudgetExceeded(
+                            "object recursion depth overflow".into(),
+                        )));
+                    };
+                    match self.read_class(field.references[0].tag, next_depth)? {
                         Ok(o) => Ok(Ok(FieldValue::Object(Box::new(o)))),
                         Err(e) => Ok(Err(e)),
                     }

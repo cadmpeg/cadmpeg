@@ -5,6 +5,8 @@
 //! acts on column vectors: a point `p` maps to `M · p`. USD writes matrices
 //! for row vectors, so a `transform` op value is transposed on read.
 
+#![cfg_attr(not(test), deny(clippy::arithmetic_side_effects))]
+
 use crate::schema::{attribute, tokens, Issues};
 use crate::stage::Prim;
 use cadmpeg_ir::math::portable::Portable;

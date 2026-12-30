@@ -2,6 +2,8 @@
 //! Parser for the `0x05221962` archive header shared by `Contents` and
 //! `RevitPreview4.0`, plus typed metadata extraction from both streams.
 
+#![cfg_attr(not(test), deny(clippy::arithmetic_side_effects))]
+
 use cadmpeg_core::decode::{utf16le_lossy, DecodeContext, View};
 use cadmpeg_core::CodecError;
 
@@ -172,7 +174,10 @@ fn scan_storage_index_fields(dec: &[u8]) -> (Option<String>, Option<String>, Opt
     let mut software_version = None;
     let mut central_guid_hex = None;
     let mut off = 2_usize;
-    while off + 4 <= dec.len() {
+    while let Some(header_end) = off.checked_add(4) {
+        if header_end > dec.len() {
+            break;
+        }
         let len_u32 = View::u32_le_at(dec, off).unwrap_or(0);
         if (7..=40).contains(&len_u32) && looks_like_software_version_at(dec, off, len_u32) {
             if let Some((s, _)) = read_u16str_at(dec, off) {
@@ -181,22 +186,29 @@ fn scan_storage_index_fields(dec: &[u8]) -> (Option<String>, Option<String>, Opt
             }
         }
         // Check for a 16-byte GUID preceded by `01 00 00 00`.
-        if central_guid_hex.is_none()
-            && off + 20 <= dec.len()
-            && dec.get(off..off + 4) == Some(&[1, 0, 0, 0])
-            && dec
-                .get(off + 4..off + 20)
-                .is_some_and(|g| g.iter().any(|&b| b != 0))
-            && matches!(
-                dec.get(off + 20..off + 24),
-                Some([0xfe, 0xff, 0, 0] | [0, 0, 0, 0])
-            )
-        {
-            if let Some(g) = dec.get(off + 4..off + 20) {
-                central_guid_hex = Some(cadmpeg_core::text::lower_hex(g));
+        if central_guid_hex.is_none() {
+            if let (Some(guid_end), Some(trailer_end)) = (off.checked_add(20), off.checked_add(24))
+            {
+                if guid_end <= dec.len()
+                    && dec.get(off..header_end) == Some(&[1, 0, 0, 0])
+                    && dec
+                        .get(header_end..guid_end)
+                        .is_some_and(|g| g.iter().any(|&b| b != 0))
+                    && matches!(
+                        dec.get(guid_end..trailer_end),
+                        Some([0xfe, 0xff, 0, 0] | [0, 0, 0, 0])
+                    )
+                {
+                    if let Some(g) = dec.get(header_end..guid_end) {
+                        central_guid_hex = Some(cadmpeg_core::text::lower_hex(g));
+                    }
+                }
             }
         }
-        off += 1;
+        let Some(next_off) = off.checked_add(1) else {
+            break;
+        };
+        off = next_off;
     }
     (owner_name, software_version, central_guid_hex)
 }
@@ -220,7 +232,9 @@ fn looks_like_software_version_at(dec: &[u8], offset: usize, units: u32) -> bool
         return false;
     };
     let ascii_at = |idx: usize| -> Option<u8> {
-        let b = raw.get(idx * 2..idx * 2 + 2)?;
+        let start = idx.checked_mul(2)?;
+        let end = start.checked_add(2)?;
+        let b = raw.get(start..end)?;
         (b[1] == 0 && b[0].is_ascii()).then_some(b[0])
     };
     if unit_count >= 13 {
@@ -242,10 +256,16 @@ fn looks_like_software_version_at(dec: &[u8], offset: usize, units: u32) -> bool
             if part_len == 0 || part_len > 4 {
                 return false;
             }
-            parts += 1;
+            let Some(next_parts) = parts.checked_add(1) else {
+                return false;
+            };
+            parts = next_parts;
             part_len = 0;
         } else if ch.is_ascii_digit() {
-            part_len += 1;
+            let Some(next_part_len) = part_len.checked_add(1) else {
+                return false;
+            };
+            part_len = next_part_len;
             if part_len > 4 {
                 return false;
             }

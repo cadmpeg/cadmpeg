@@ -3,7 +3,7 @@
 //! owning entry across `structure`, `building`, `params`, `looks`, `views`,
 //! and `family`.
 //!
-//! Classes shared across slices (such as `RoomElem`, `SysPanelFamSym`,
+//! Classes shared across modules (such as `RoomElem`, `SysPanelFamSym`,
 //! `Family`, `FamilySymbol`, `MaterialElem`, `CurveElem`, and `Text3dElem`)
 //! are registered exactly once here so no record is dispatched twice outside
 //! its single table slot.
@@ -193,7 +193,7 @@ impl DispatchTable {
             structure::extract::handle_point_element(e, g, s.placement);
         });
 
-        // Combined cross-slice owners (one dispatch entry, one record read).
+        // Combined cross-module owners (one dispatch entry, one record read).
         register("SysPanelFamSym", |e, g, s| {
             structure::extract::handle_symbol(e, g, s.model, s.placement);
             building::types::handle_curtain_symbol(e, g, s.building);

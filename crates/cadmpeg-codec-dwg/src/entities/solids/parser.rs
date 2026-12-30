@@ -2,6 +2,8 @@
 //! Bit-stream parsers for `3DSOLID`, `REGION`, `BODY`, and ACIS-backed
 //! surface entities across `AutoCAD` R13 through R2018+ (`AC1012`..`AC1032`).
 
+#![cfg_attr(not(test), deny(clippy::arithmetic_side_effects))]
+
 use crate::bits::BitError;
 use crate::model::ObjectPayload;
 use crate::record::RecordStreams;
@@ -393,7 +395,7 @@ fn read_wirestruct(rec: &mut RecordStreams<'_>) -> Result<(), BitError> {
 /// followed by `ACIS BinaryFile` or `ASM BinaryFile4`/`8`).
 fn lookahead_is_inline_acis(rec: &RecordStreams<'_>) -> bool {
     let mut probe = rec.data;
-    if probe.remaining() < 16 * 8 {
+    if probe.remaining() < 128 {
         return false;
     }
     let Ok(_unk) = probe.read_b() else {
@@ -445,7 +447,11 @@ fn read_sat_v1(rec: &mut RecordStreams<'_>) -> Result<AcisPayload, BitError> {
         out.reserve(chunk.len());
         for b in chunk {
             // Legacy DWG scrambles printable ASCII SAT bytes (33..=126) with `159 - b`.
-            let plain = if (33..=126).contains(&b) { 159 - b } else { b };
+            let plain = if (33..=126).contains(&b) {
+                159_u8.checked_sub(b).ok_or(BitError::InvalidCode)?
+            } else {
+                b
+            };
             out.push(plain);
         }
     }
@@ -456,12 +462,17 @@ fn read_sat_v1(rec: &mut RecordStreams<'_>) -> Result<AcisPayload, BitError> {
 /// through its trailing end marker without double-copying large payloads.
 pub(crate) fn read_sab_v2(rec: &mut RecordStreams<'_>) -> Result<AcisPayload, BitError> {
     let start_bit = rec.data.position();
-    let max_bytes = (rec.data.remaining() / 8).min(MAX_SAB_BYTES);
+    let max_bytes = rec
+        .data
+        .remaining()
+        .checked_div(8)
+        .ok_or(BitError::LengthOverflow)?
+        .min(MAX_SAB_BYTES);
     if max_bytes == 0 {
         return Err(BitError::Eof);
     }
     let (end_len, payload) = if start_bit.is_multiple_of(8) {
-        let start_byte = start_bit / 8;
+        let start_byte = start_bit.checked_div(8).ok_or(BitError::LengthOverflow)?;
         let end_byte = start_byte
             .checked_add(max_bytes)
             .ok_or(BitError::LengthOverflow)?;
@@ -524,9 +535,10 @@ mod tests {
         w.write_bl(0);
         let bytes = w.finish();
         let mut rec = RecordStreams {
-            data: crate::bits::BitReader::new(&bytes, DwgVersion::Ac1015, 30),
+            data: crate::bits::BitReader::new(&bytes, DwgVersion::Ac1015, 30).expect("data reader"),
             strings: None,
-            handles: crate::bits::BitReader::new(&[], DwgVersion::Ac1015, 30),
+            handles: crate::bits::BitReader::new(&[], DwgVersion::Ac1015, 30)
+                .expect("handle reader"),
             raw_bytes: &bytes,
             version: DwgVersion::Ac1015,
             codepage: 30,
@@ -553,9 +565,10 @@ mod tests {
         w.write_b(false); // wireframe = 0
         let bytes = w.finish();
         let mut rec = RecordStreams {
-            data: crate::bits::BitReader::new(&bytes, DwgVersion::Ac1018, 30),
+            data: crate::bits::BitReader::new(&bytes, DwgVersion::Ac1018, 30).expect("data reader"),
             strings: None,
-            handles: crate::bits::BitReader::new(&[], DwgVersion::Ac1018, 30),
+            handles: crate::bits::BitReader::new(&[], DwgVersion::Ac1018, 30)
+                .expect("handle reader"),
             raw_bytes: &bytes,
             version: DwgVersion::Ac1018,
             codepage: 30,

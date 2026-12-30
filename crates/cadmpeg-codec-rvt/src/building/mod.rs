@@ -92,7 +92,7 @@ impl BuildingModel {
     }
 }
 
-/// Returns all `(class_name, handler)` pairs owned by the `building` slice.
+/// Returns all `(class_name, handler)` pairs owned by the `building` module.
 pub(crate) const fn dispatch_handlers() -> &'static [(&'static str, BuildingHandler)] {
     &[
         // Wall and host types

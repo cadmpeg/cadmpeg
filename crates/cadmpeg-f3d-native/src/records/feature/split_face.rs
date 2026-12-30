@@ -1,3 +1,5 @@
+#![cfg_attr(not(test), deny(clippy::arithmetic_side_effects))]
+
 use super::direction_frame::DesignDirectionFrame;
 use super::scope::DesignWorkPlaneInputSelection;
 use crate::records::feature::work_geometry::PointDirectionVersion;
@@ -113,6 +115,8 @@ impl DesignSplitFaceOperation {
     }
 
     pub fn scope_offsets_valid(&self, start: u64, end: u64) -> bool {
+        const DIRECTION_GAP: usize = crate::layout::design_hole_point_data_v1_prefix::INPUT_COUNT
+            - crate::layout::design_hole_point_data_v1_prefix::DIRECTION;
         let Some(prologue) = start.checked_add(cadmpeg_core::decode::u64_from_index(
             crate::layout::split_face_scope_prefix::LEN,
         )) else {
@@ -199,14 +203,17 @@ impl DesignSplitFaceOperation {
         else {
             return false;
         };
-        let count_after_direction = crate::layout::design_hole_point_data_v1_prefix::INPUT_COUNT
-            - crate::layout::design_hole_point_data_v1_prefix::DIRECTION
-            + if frame.version == 1 {
-                0
-            } else {
-                std::mem::size_of::<[f64; 3]>()
-            }
-            + usize::from(frame.version == 4);
+        let extra_vec = if frame.version == 1 {
+            0_usize
+        } else {
+            std::mem::size_of::<[f64; 3]>()
+        };
+        let Some(count_after_direction) = DIRECTION_GAP
+            .checked_add(extra_vec)
+            .and_then(|n| n.checked_add(usize::from(frame.version == 4)))
+        else {
+            return false;
+        };
         if direction
             .offset
             .checked_add(cadmpeg_core::decode::u64_from_index(count_after_direction))
@@ -337,17 +344,19 @@ impl DesignSplitFaceDirectionReference {
         if inline.is_some_and(|guid| !cadmpeg_core::text::is_guid_hyphenated(guid)) {
             return None;
         }
-        let typed = if inline.is_some() { 40 } else { 0 };
+        let typed = if inline.is_some() { 40_u64 } else { 0_u64 };
         match self {
-            Self::Local { .. } => Some(11 + typed),
+            Self::Local { .. } => 11_u64.checked_add(typed),
             Self::CrossSegment {
                 same_document_asset: None,
                 ..
-            } => Some(15 + typed),
+            } => 15_u64.checked_add(typed),
             Self::CrossSegment {
                 same_document_asset: Some(asset),
                 ..
-            } => (19_u64 + typed).checked_add(text_units(asset, 64)?.checked_mul(2)?),
+            } => 19_u64
+                .checked_add(typed)?
+                .checked_add(text_units(asset, 64)?.checked_mul(2)?),
             Self::CrossDocument {
                 asset_guid,
                 target_type_guid,
@@ -363,7 +372,8 @@ impl DesignSplitFaceDirectionReference {
                 {
                     return None;
                 }
-                let mut size = (24_u64 + typed)
+                let mut size = 24_u64
+                    .checked_add(typed)?
                     .checked_add(text_units(asset_guid, 64)?.checked_mul(2)?)?
                     .checked_add(text_units(link_name, 256)?.checked_mul(2)?)?
                     .checked_add(if *external_type_guid_present { 40 } else { 0 })?;

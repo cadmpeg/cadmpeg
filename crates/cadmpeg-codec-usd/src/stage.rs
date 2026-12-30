@@ -9,6 +9,8 @@
 //! did not open stay as [`External`] arcs on the prim. Attribute and metadata
 //! lookups resolve the strongest opinion over the sites.
 
+#![cfg_attr(not(test), deny(clippy::arithmetic_side_effects))]
+
 use std::collections::{BTreeMap, BTreeSet};
 
 use cadmpeg_core::decode::DecodeContext;
@@ -809,7 +811,9 @@ fn selected_variants<'l>(
         for set in &body.variant_sets {
             for variant in &set.variants {
                 if Some(&variant.name) != chosen.get(&set.name) {
-                    *unselected += 1;
+                    if let Some(next) = unselected.checked_add(1) {
+                        *unselected = next;
+                    }
                     continue;
                 }
                 let place = *places.entry(&set.name).or_insert(nodes.len());
@@ -1062,12 +1066,20 @@ impl<'l> Composer<'_, '_, 'l, '_> {
             }
             let next = selections(&expansion.sites);
             if next == chosen {
-                self.tally.unselected_variants += expansion.unselected;
+                self.tally.unselected_variants = self
+                    .tally
+                    .unselected_variants
+                    .checked_add(expansion.unselected)
+                    .ok_or_else(|| CodecError::malformed("unselected variant tally overflows"))?;
                 return Ok(expansion);
             }
             chosen = next;
         }
-        self.tally.unselected_variants += expansion.unselected.max(1);
+        self.tally.unselected_variants = self
+            .tally
+            .unselected_variants
+            .checked_add(expansion.unselected.max(1))
+            .ok_or_else(|| CodecError::malformed("unselected variant tally overflows"))?;
         Ok(expansion)
     }
 
@@ -1094,7 +1106,10 @@ impl<'l> Composer<'_, '_, 'l, '_> {
         let references = ["references", "payload"].map(|key| self.references(&node, key));
         let variants = selected_variants(&node, chosen, &mut out.unselected);
         let index = out.nodes;
-        out.nodes += 1;
+        out.nodes = out
+            .nodes
+            .checked_add(1)
+            .ok_or_else(|| CodecError::malformed("stage node count overflows"))?;
         out.sites.extend(node.into_iter().map(|site| Site {
             node: index,
             ..site

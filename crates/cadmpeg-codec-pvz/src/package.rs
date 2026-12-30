@@ -1,6 +1,8 @@
 // SPDX-License-Identifier: Apache-2.0
 //! The `.pvz` ZIP package: member roles and the one structure member.
 
+#![cfg_attr(not(test), deny(clippy::arithmetic_side_effects))]
+
 use std::collections::BTreeSet;
 
 use cadmpeg_container::ArchiveSnapshot;

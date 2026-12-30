@@ -2,6 +2,8 @@
 //! `AutoCAD` `.dwg` header detection, section-directory parsing, and container
 //! summary across R13-R15, R2004/R2010/R2013/R2018, and R2007 generations.
 
+#![cfg_attr(not(test), deny(clippy::arithmetic_side_effects))]
+
 use std::collections::BTreeMap;
 
 use cadmpeg_core::container::{ContainerEntry, ContainerRole, EntryStorage, VerbatimLabel};
@@ -53,6 +55,7 @@ pub(crate) const R2007_HEADER_LEN: usize = 0x480;
 pub(crate) const R2007_PAGE_BASE: u64 = 0x480;
 pub(crate) const R2007_DECOMPRESSED_HEADER_LEN: usize = 0x110;
 const R2007_HEADER_RS_BLOCKS: usize = 3;
+const R2007_HEADER_RS_END: usize = 0x80 + R2007_HEADER_RS_BLOCKS * RS_CODEWORD_LEN;
 const R2007_EXPECTED_HEADER_SIZE: u64 = 0x70;
 const R2007_STREAM_VERSION: u64 = 0x0006_0100;
 
@@ -495,7 +498,9 @@ fn write_zero_padding(
     while count > 0 {
         let step = count.min(ZEROS.len());
         writer.write(&ZEROS[..step])?;
-        count -= step;
+        count = count
+            .checked_sub(step)
+            .ok_or_else(|| CodecError::Malformed("zero padding count underflow".into()))?;
     }
     Ok(())
 }
@@ -636,7 +641,10 @@ fn read_r2004_logical_section<'a>(
             return Ok(None);
         }
         if start_off > written {
-            write_zero_padding(&mut writer, start_off - written)?;
+            let pad = start_off
+                .checked_sub(written)
+                .ok_or_else(|| CodecError::Malformed("R2004 page gap underflow".into()))?;
+            write_zero_padding(&mut writer, pad)?;
             written = start_off;
         }
         let Some(payload_end) = hdr_end.checked_add(data_size) else {
@@ -657,7 +665,9 @@ fn read_r2004_logical_section<'a>(
                 )));
                 return Ok(None);
             }
-            let avail = logical_len - written;
+            let avail = logical_len
+                .checked_sub(written)
+                .ok_or_else(|| CodecError::Malformed("R2004 remaining length underflow".into()))?;
             let take = scratch.len().min(avail);
             if let Some(src) = scratch.get(..take) {
                 writer.write(src)?;
@@ -666,7 +676,9 @@ fn read_r2004_logical_section<'a>(
                     .ok_or_else(|| CodecError::Malformed("R2004 written offset overflow".into()))?;
             }
         } else {
-            let avail = logical_len - written;
+            let avail = logical_len
+                .checked_sub(written)
+                .ok_or_else(|| CodecError::Malformed("R2004 remaining length underflow".into()))?;
             let take = data_size.min(avail);
             let Some(src) = payload.get(..take) else {
                 losses.push(DwgLossCode::SectionDirectoryUnreadable.note(format!(
@@ -682,7 +694,10 @@ fn read_r2004_logical_section<'a>(
         }
     }
     if written < logical_len {
-        write_zero_padding(&mut writer, logical_len - written)?;
+        let pad = logical_len
+            .checked_sub(written)
+            .ok_or_else(|| CodecError::Malformed("R2004 trailing padding underflow".into()))?;
+        write_zero_padding(&mut writer, pad)?;
     }
     Ok(Some(writer.finalize()?))
 }
@@ -705,6 +720,9 @@ fn read_r2007_logical_section<'a>(
     }
 
     let k_u64 = u64_from_index(RS_DATA_LEN);
+    let Some(k_minus_1) = k_u64.checked_sub(1) else {
+        return Ok(None);
+    };
     let mut sum_uncomp = 0_usize;
     let mut seen_pages = std::collections::BTreeSet::new();
     let mut ordered_pages: Vec<(usize, usize, SectionPageRef, PhysicalPage)> =
@@ -806,7 +824,10 @@ fn read_r2007_logical_section<'a>(
             return Ok(None);
         }
         if dst_off > written {
-            write_zero_padding(&mut writer, dst_off - written)?;
+            let pad = dst_off
+                .checked_sub(written)
+                .ok_or_else(|| CodecError::Malformed("R2007 page gap underflow".into()))?;
+            write_zero_padding(&mut writer, pad)?;
             written = dst_off;
         }
         let Some(off_usize) = index_from_u64(phys.offset) else {
@@ -826,8 +847,15 @@ fn read_r2007_logical_section<'a>(
             return Ok(None);
         };
 
-        let aligned = page_ref.data_size.checked_add(7).map_or(0, |v| v & !7);
-        let blocks_u64 = aligned.checked_add(k_u64 - 1).map_or(0, |v| v / k_u64);
+        let Some(aligned) = page_ref.data_size.checked_add(7).map(|v| v & !7) else {
+            return Ok(None);
+        };
+        let Some(blocks_u64) = aligned
+            .checked_add(k_minus_1)
+            .and_then(|v| v.checked_div(k_u64))
+        else {
+            return Ok(None);
+        };
         let Some(rs_coded_size) = blocks_u64
             .checked_mul(u64_from_index(RS_CODEWORD_LEN))
             .and_then(|v| v.checked_add(31))
@@ -899,14 +927,20 @@ fn read_r2007_logical_section<'a>(
             page_written = uncomp_usize;
         }
         if page_written < uncomp_usize {
-            write_zero_padding(&mut writer, uncomp_usize - page_written)?;
+            let pad = uncomp_usize
+                .checked_sub(page_written)
+                .ok_or_else(|| CodecError::Malformed("R2007 page padding underflow".into()))?;
+            write_zero_padding(&mut writer, pad)?;
         }
         written = written
             .checked_add(uncomp_usize)
             .ok_or_else(|| CodecError::Malformed("R2007 written offset overflow".into()))?;
     }
     if written < logical_len {
-        write_zero_padding(&mut writer, logical_len - written)?;
+        let pad = logical_len
+            .checked_sub(written)
+            .ok_or_else(|| CodecError::Malformed("R2007 trailing padding underflow".into()))?;
+        write_zero_padding(&mut writer, pad)?;
     }
     Ok(Some(writer.finalize()?))
 }
@@ -1103,9 +1137,7 @@ fn probe_header(mut cursor: View<'_>) -> Option<ProbedHeader> {
             }
             let app_info_addr = cursor.u32_le()?; // 0x2C..0x30
 
-            let rs_slice = cursor
-                .window()
-                .get(0x80..0x80 + R2007_HEADER_RS_BLOCKS * RS_CODEWORD_LEN)?;
+            let rs_slice = cursor.window().get(0x80..R2007_HEADER_RS_END)?;
             let rs_data = rs_deinterleave(rs_slice, R2007_HEADER_RS_BLOCKS, RS_SYSTEM_DATA_LEN)?;
             let mut rs_view = View::over_retained(&rs_data);
             rs_view.seek(0x18)?;
@@ -1527,7 +1559,10 @@ fn read_r2004_system_page<'a>(
     };
 
     let mut hdr_for_csum = [0_u8; 0x14];
-    if let Some(raw_hdr) = root.window().get(off_usize..off_usize + 0x10) {
+    if let Some(raw_hdr) = off_usize
+        .checked_add(0x10)
+        .and_then(|end| root.window().get(off_usize..end))
+    {
         hdr_for_csum[..0x10].copy_from_slice(raw_hdr);
         let stage1 = adler_dwg(0, &hdr_for_csum);
         let stage2 = adler_dwg(stage1, payload_view.window());
@@ -1884,7 +1919,13 @@ fn read_r2007_system_page<'a>(
         return Ok(None);
     };
     let k_u64 = u64_from_index(RS_SYSTEM_DATA_LEN);
-    let Some(blocks_u64) = total_data.checked_add(k_u64 - 1).map(|v| v / k_u64) else {
+    let Some(k_minus_1) = k_u64.checked_sub(1) else {
+        return Ok(None);
+    };
+    let Some(blocks_u64) = total_data
+        .checked_add(k_minus_1)
+        .and_then(|v| v.checked_div(k_u64))
+    else {
         losses.push(
             DwgLossCode::SectionDirectoryUnreadable
                 .note(format!("R2007 {label} Reed-Solomon block count overflow")),

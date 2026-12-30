@@ -110,7 +110,7 @@ pub(crate) fn element_spans(payload: &[u8]) -> Option<Vec<ElementSpan>> {
     array_elements(payload).map(|elements| elements.into_iter().map(|(span, _)| span).collect())
 }
 
-fn array_elements(payload: &[u8]) -> Option<Vec<(ElementSpan, Option<ModelDimension>)>> {
+pub(crate) fn array_elements(payload: &[u8]) -> Option<Vec<(ElementSpan, Option<ModelDimension>)>> {
     let mut fields = find_iter(payload, DIM_ARRAY_FIELD);
     let (Some(field), None) = (fields.next(), fields.next()) else {
         return None;

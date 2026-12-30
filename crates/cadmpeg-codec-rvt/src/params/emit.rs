@@ -32,7 +32,7 @@ type ParamRow<'a> = (
     Option<AttributeValue>,
 );
 
-/// Collected native record arenas produced by the `params` and `looks` slices.
+/// Collected native record arenas produced by the `params` and `looks` modules.
 #[derive(Default)]
 pub(crate) struct NativeArenas {
     pub(crate) categories: Vec<NativeRecord>,

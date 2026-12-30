@@ -1,5 +1,6 @@
 // SPDX-License-Identifier: Apache-2.0
 //! PRC and 3D PDF container detection, opening, and `cadmpeg inspect` summary.
+#![cfg_attr(not(test), deny(clippy::arithmetic_side_effects))]
 
 use std::collections::BTreeMap;
 
@@ -127,7 +128,9 @@ pub(crate) fn open<'a>(
                 }
                 Err(error @ CodecError::ResourceLimit(_)) => return Err(error),
                 Err(error) => {
-                    failed_stream_count += 1;
+                    failed_stream_count = failed_stream_count.checked_add(1).ok_or_else(|| {
+                        CodecError::malformed("failed PDF stream count overflows")
+                    })?;
                     let owner = match extracted.object_id {
                         Some((obj, gen_num)) => {
                             format!("obj {obj} {gen_num} (offset {})", extracted.stream_offset)
@@ -334,16 +337,18 @@ pub(crate) fn summary(
         if let Ok((mf_start, mf_end)) =
             prc::model_file_span(&stream.header, stream.view.window().len())
         {
-            entries.push(ContainerEntry {
-                name: format!("{prefix}model-file"),
-                role: ContainerRole::ModelData,
-                storage: EntryStorage::Compressed {
-                    method: CompressionMethod::Zlib,
-                    stored: Some(u64_from_index(mf_end - mf_start)),
-                    expanded: None,
-                },
-                attributes: BTreeMap::new(),
-            });
+            if let Some(mf_len) = mf_end.checked_sub(mf_start) {
+                entries.push(ContainerEntry {
+                    name: format!("{prefix}model-file"),
+                    role: ContainerRole::ModelData,
+                    storage: EntryStorage::Compressed {
+                        method: CompressionMethod::Zlib,
+                        stored: Some(u64_from_index(mf_len)),
+                        expanded: None,
+                    },
+                    attributes: BTreeMap::new(),
+                });
+            }
         }
 
         notes.push(format!(

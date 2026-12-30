@@ -1,5 +1,6 @@
 // SPDX-License-Identifier: Apache-2.0
 //! Constant-radius fillet operands and refusal causes.
+#![cfg_attr(not(test), deny(clippy::arithmetic_side_effects))]
 
 pub(super) mod variable;
 
@@ -235,27 +236,32 @@ pub(crate) fn edge_set_summary<'a>(
     else {
         return (0, Vec::new(), false);
     };
-    let (mut empty, mut listed, mut any_empty) = (0_usize, Vec::new(), false);
-    for reference in items.references() {
-        let Some(PmDcFeaturePropertyKind::FilletEdgeSet { edges, .. }) =
-            property(*reference).map(|p| &p.kind)
-        else {
-            continue;
-        };
-        let Some(collection) = property(*edges) else {
-            continue;
-        };
-        let (counts, has_empty) =
-            super::edge_selection::item_counts_and_empty(collection, &property);
-        any_empty |= has_empty;
-        if let Some(counts) = counts {
-            if counts.listed == 0 {
-                empty += 1;
-            } else {
-                listed.push(counts.empty > 0);
+    let (mut listed, mut any_empty) = (Vec::new(), false);
+    let empty = items
+        .references()
+        .iter()
+        .filter(|reference| {
+            let Some(PmDcFeaturePropertyKind::FilletEdgeSet { edges, .. }) =
+                property(**reference).map(|p| &p.kind)
+            else {
+                return false;
+            };
+            let Some(collection) = property(*edges) else {
+                return false;
+            };
+            let (counts, has_empty) =
+                super::edge_selection::item_counts_and_empty(collection, &property);
+            any_empty |= has_empty;
+            match counts {
+                Some(counts) if counts.listed == 0 => true,
+                Some(counts) => {
+                    listed.push(counts.empty > 0);
+                    false
+                }
+                None => false,
             }
-        }
-    }
+        })
+        .count();
     (empty, listed, any_empty)
 }
 

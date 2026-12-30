@@ -514,6 +514,15 @@ impl StepSchema {
         !matches!(self, Self::Ap203Edition1)
     }
 
+    /// Whether the schema defines `procedural_shape_representation_sequence`,
+    /// `explicit_constraint`, and `variational_current_representation_relationship`.
+    pub(crate) const fn supports_design_recipes(self) -> bool {
+        matches!(
+            self,
+            Self::Ap242Edition1 | Self::Ap242Edition2 | Self::Ap242Edition3
+        )
+    }
+
     /// Whether the schema holds `cartesian_transformation_operator_3d`.
     pub(crate) const fn supports_operator_3d(self) -> bool {
         !matches!(self, Self::Ap203Edition1)

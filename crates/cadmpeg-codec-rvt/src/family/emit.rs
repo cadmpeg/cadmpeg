@@ -96,7 +96,7 @@ fn unread_selection() -> OrderedSelection {
 
 const REF_PLANE_LEN_TOL_FT: f64 = 1.0e-9;
 
-/// Emits one decoded [`FamilyDoc`] into `ir` and accumulates slice statistics.
+/// Emits one decoded [`FamilyDoc`] into `ir` and accumulates module statistics.
 /// Precomputed model-definition index built once across all embedded families
 /// to avoid repeated `O(D + O)` scans inside [`emit_family_doc_indexed`].
 pub(super) struct EmitIndex {

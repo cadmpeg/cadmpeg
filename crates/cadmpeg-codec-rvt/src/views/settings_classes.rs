@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: Apache-2.0
 //! Program-settings, tracker, browser, and internal sentinel classes that no
-//! domain slice models as building geometry, families, or drawings.
+//! domain module models as building geometry, families, or drawings.
 //!
 //! All such classes receive one common, named loss report instead of inflating
 //! unread-class noise.

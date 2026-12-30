@@ -1,6 +1,8 @@
 // SPDX-License-Identifier: Apache-2.0
 //! Bounded decoding for ECMA-363 Universal 3D streams and 3D PDF containers.
 
+#![cfg_attr(not(test), deny(clippy::arithmetic_side_effects))]
+
 use std::collections::{BTreeMap, BTreeSet};
 
 use cadmpeg_core::decode::{u64_from_index, ArenaClass, DecodeContext, View};
@@ -496,7 +498,9 @@ fn emit_stream_model(
                     "u3d:model:occurrence#stream-{stream_idx}-occ-{occ_counter}"
                 ))
                 .map_err(|error| CodecError::malformed(format_args!("u3d occ id: {error}")))?;
-                occ_counter += 1;
+                occ_counter = occ_counter
+                    .checked_add(1)
+                    .ok_or_else(|| CodecError::malformed("u3d occurrence counter overflow"))?;
 
                 let mut occ = Occurrence::new(occ_id.clone(), child_id.clone(), transform);
                 if !node.name.trim().is_empty() {
@@ -617,6 +621,17 @@ fn convert_u3d_matrix(m: [f32; 16], scale_to_mm: f64) -> Option<Transform> {
     Transform::affine(rows)
 }
 
+fn tessellation_lane_bytes(vertex_count: usize, triangle_count: usize) -> Result<u64, CodecError> {
+    let positions = u64_from_index(vertex_count)
+        .checked_mul(u64_from_index(std::mem::size_of::<FinitePoint3>()));
+    let triangles =
+        u64_from_index(triangle_count).checked_mul(u64_from_index(std::mem::size_of::<[u32; 3]>()));
+    positions
+        .zip(triangles)
+        .and_then(|(p, t)| p.checked_add(t))
+        .ok_or_else(|| CodecError::malformed("u3d mesh byte accounting overflow"))
+}
+
 struct MeshEmitArgs<'a> {
     stream_idx: usize,
     mesh_idx: usize,
@@ -699,9 +714,8 @@ fn emit_mesh_with_args(
         }
     };
 
-    let lane_bytes = base_mesh.positions.len() * std::mem::size_of::<FinitePoint3>()
-        + base_mesh.triangles.len() * std::mem::size_of::<[u32; 3]>();
-    ctx.retain_bytes(u64_from_index(lane_bytes), "retain U3D base mesh")?;
+    let lane_bytes = tessellation_lane_bytes(base_mesh.positions.len(), base_mesh.triangles.len())?;
+    ctx.retain_bytes(lane_bytes, "retain U3D base mesh")?;
 
     let tess_id = TessellationId::mint(format!(
         "u3d:model:tessellation#stream-{}-mesh-{}",
@@ -738,4 +752,23 @@ fn emit_mesh_with_args(
     ctx.charge_entities(1, "U3D tessellation")?;
     ir.model.tessellations.push(tessellation);
     Ok(true)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::tessellation_lane_bytes;
+    use cadmpeg_core::CodecError;
+    use cadmpeg_ir::scalar::FinitePoint3;
+
+    #[test]
+    fn tessellation_lane_bytes_checks_overflow() {
+        let expected = 3_u64 * u64::try_from(std::mem::size_of::<FinitePoint3>()).unwrap()
+            + 2_u64 * u64::try_from(std::mem::size_of::<[u32; 3]>()).unwrap();
+        assert_eq!(tessellation_lane_bytes(3, 2).expect("valid"), expected);
+        #[cfg(target_pointer_width = "64")]
+        assert!(matches!(
+            tessellation_lane_bytes(usize::MAX, usize::MAX),
+            Err(CodecError::Malformed(_))
+        ));
+    }
 }

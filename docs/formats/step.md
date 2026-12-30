@@ -4671,3 +4671,47 @@ with role `version`, `ACTION_METHOD_WITH_ASSOCIATED_DOCUMENTS`,
 - Standalone AP242 validation registers `manufacturing_operation_links` and
   `task_method_graph_constraints` to validate received Part 21 bytes directly
   against the declared edition without a source sidecar.
+
+### Design recipes separate from evaluated shapes
+
+The reader decodes authored AP242 design recipes (`PROCEDURAL_SHAPE_REPRESENTATION`,
+`PROCEDURAL_SHAPE_REPRESENTATION_SEQUENCE`, `VARIATIONAL_REPRESENTATION`,
+`VARIATIONAL_CURRENT_REPRESENTATION_RELATIONSHIP`,
+`EXPLICIT_PROCEDURAL_SHAPE_REPRESENTATION_RELATIONSHIP`, `EXPLICIT_CONSTRAINT`
+and its geometric subtypes, `MEASURE_REPRESENTATION_ITEM` parameters with units,
+`DESCRIPTIVE_REPRESENTATION_ITEM` recipe metadata and expressions, and linked
+PMI targets) into the `step` native `design_recipes` arena.
+
+- Authored recipe steps, parameters, expressions, and constraint roles
+  (`constrained_elements` versus `reference_elements`) remain separate from
+  evaluated or baked shape representations.
+- Logical operation sequence order comes from
+  `PROCEDURAL_SHAPE_REPRESENTATION_SEQUENCE.elements` rather than Part 21
+  physical record order. Collections sort canonically by logical identity.
+- Expressions use a pure unit-aware arithmetic subset. Unsupported expressions
+  stay inert with their verbatim source text and report
+  `design-recipe.unsupported-expression-inert`. Dependency cycles report
+  `design-recipe.expression-cycle` and missing parameter or element
+  dependencies report `design-recipe.missing-dependency`.
+- Editing a driving parameter bumps the recipe revision, re-evaluates
+  dependent safe expressions independently, and marks any mismatched current
+  evaluated shape as stale (`design-recipe.stale-evaluated-shape`) until a
+  matching caller-supplied replacement shape is paired.
+- Missing or removed operation references report
+  `design-recipe.missing-operation-ref`, and any PMI tolerance attached to a
+  removed operation reports `design-recipe.broken-pmi-attachment`. Retained
+  evaluated shapes do not suppress these losses.
+- Retained opaque records remain separate from editable recipe data and report
+  `design-recipe.opaque-recovery`. Alternate results, linked feature
+  definitions, suppression states, occurrence scopes, and cross-part scopes are
+  preserved across round trip.
+- On target schemas that lack these AP242 entities (`AP203` and `AP214`), the
+  writer omits illegal entities and reports `design-recipe.schema-unavailable`.
+  Decoding design-recipe entities declared under a schema that lacks them
+  reports `design-recipe.schema-mismatch`.
+  `StepWriteOptions::design_recipe_policy` set to
+  `DesignRecipeExportPolicy::RefuseLossy` refuses export when any design-recipe
+  loss would occur.
+- Standalone AP242 validation registers `design_recipe_separation` to validate
+  received Part 21 bytes directly against the declared edition without a source
+  sidecar.
