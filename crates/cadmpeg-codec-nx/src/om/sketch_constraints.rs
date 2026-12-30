@@ -269,10 +269,14 @@ fn read_entity_refs_at(bytes: &[u8], at: &mut usize, self_idx: usize) -> EntityR
     EntityRefs::Found(refs)
 }
 
-fn parse_constraint_head(
-    bytes: &[u8],
-    self_idx: usize,
-) -> Option<(Vec<usize>, bool, Option<usize>, &[u8])> {
+struct ConstraintHead<'a> {
+    refs: Vec<usize>,
+    is_dim: bool,
+    dim_ref_idx: Option<usize>,
+    after: &'a [u8],
+}
+
+fn parse_constraint_head(bytes: &[u8], self_idx: usize) -> Option<ConstraintHead<'_>> {
     let op = find_bytes(bytes, &OWNER_MARKER)?;
     let mut at = op.checked_add(OWNER_MARKER.len())?;
     let _owner = read_model_ref(bytes, &mut at, self_idx)?;
@@ -314,7 +318,12 @@ fn parse_constraint_head(
         return None;
     }
     let after = bytes.get(at.checked_add(ver_offset)?.checked_add(1)?..)?;
-    Some((refs, is_dim, dim_ref_idx, after))
+    Some(ConstraintHead {
+        refs,
+        is_dim,
+        dim_ref_idx,
+        after,
+    })
 }
 
 fn parse_geo_code(after: &[u8]) -> Option<(u8, u8)> {
@@ -1353,7 +1362,13 @@ pub(super) fn parse_sketch_constraints(
             inc(&mut parsed.unread_count);
             continue;
         };
-        let Some((refs, is_dim, dim_ref_idx, after)) = parse_constraint_head(bytes, target) else {
+        let Some(ConstraintHead {
+            refs,
+            is_dim,
+            dim_ref_idx,
+            after,
+        }) = parse_constraint_head(bytes, target)
+        else {
             inc(&mut parsed.unread_count);
             continue;
         };

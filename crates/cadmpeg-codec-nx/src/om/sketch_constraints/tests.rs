@@ -1393,6 +1393,6 @@ fn entity_refs_ignore_trailing_list_marker_and_reject_null_after_owner() {
     assert_eq!(parsed.constraints.len(), 1);
     assert_eq!(
         parsed.constraints[0].kind,
-        ResolvedConstraintKind::Fixed(100)
+        ResolvedConstraintKind::Fixed(ResolvedConstraintOperand::Entity(100))
     );
 }
