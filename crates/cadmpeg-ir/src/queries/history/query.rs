@@ -86,10 +86,11 @@ impl CadIr {
         let mut rollback_cutoffs = BTreeMap::new();
         let mut seen_containers = BTreeSet::new();
         for container in &design.containers {
-            if seen_containers.insert(container.id()) {
-                if let Some(built) = container.built() {
-                    rollback_cutoffs.insert(container.id().clone(), built.len());
-                }
+            if !seen_containers.insert(container.id()) {
+                continue;
+            }
+            if let Some(built) = container.built() {
+                rollback_cutoffs.insert(container.id().clone(), built.len());
             }
         }
         let index = Timelines::new(design);

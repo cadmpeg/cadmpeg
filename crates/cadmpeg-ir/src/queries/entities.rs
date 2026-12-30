@@ -651,7 +651,7 @@ impl<'t> ReachGraph<'t> {
                             .map_err(|_| malformed("dense index out of range"))?;
                         self.visit_children(idx, |child| try_visit(child, &mut next_frontier))?;
                         self.visit_named(&ctx, slot, idx, |named| {
-                            try_visit(named, &mut next_frontier)
+                            try_visit(named, &mut next_frontier);
                         })
                         .map_err(malformed)?;
                     }
@@ -674,7 +674,7 @@ impl<'t> ReachGraph<'t> {
                                     .map_err(|_| malformed("dense index out of range"))?;
                                 self.visit_children(idx, |child| try_visit(child, &mut local))?;
                                 self.visit_named(&ctx, slot, idx, |named| {
-                                    try_visit(named, &mut local)
+                                    try_visit(named, &mut local);
                                 })
                                 .map_err(malformed)?;
                             }
