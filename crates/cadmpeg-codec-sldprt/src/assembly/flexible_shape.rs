@@ -11,6 +11,7 @@ use std::collections::{BTreeMap, BTreeSet};
 
 use cadmpeg_core::decode::{index_from_u32, DecodeContext, View, WorkBudget};
 use cadmpeg_core::CodecError;
+use cadmpeg_ir::geometry::analytic::PlaneSurface;
 use cadmpeg_ir::ids::OccurrenceId;
 use cadmpeg_ir::math::{Point3, Vector3};
 use cadmpeg_ir::scalar::PositiveReal;
@@ -18,9 +19,9 @@ use cadmpeg_ir::scalar::{FinitePoint3, FiniteVector3, UnitVector3};
 use memchr::memmem;
 use serde::Serialize;
 
+use crate::brep::stored_face::{stored_faces, StoredFace};
 use crate::framed_string::read_framed_string;
-
-use crate::stored::NATIVE_TO_IR;
+use crate::stored::{millimetres, NATIVE_TO_IR};
 
 /// The native arena that holds the flexible parts.
 pub(super) const ARENA: &str = "assembly_flexible_parts";
@@ -43,10 +44,14 @@ const CLASS_REFERENCE_BIT: u16 = 0x8000;
 const DISPLAY_STATE_LEAD: char = '<';
 /// The kind word of a reference to an edge.
 const EDGE_KIND: &str = "Edge";
+/// The kind word of a reference to a face.
+const FACE_KIND: &str = "Face";
 /// The bytes before the circle of an edge.
 const CIRCLE_MARK: [u8; 14] = [
     0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0, 0, 0, 0, 0, 0,
 ];
+/// The i32 `-1` before a straight edge.
+const LINE_MARK: [u8; 4] = [0xff; 4];
 /// The first descriptor of a face's triangle table.
 const TABLE_LEAD: [u8; 12] = [4, 0, 0, 0, 8, 0, 0, 0, 2, 0, 0, 0];
 
@@ -63,6 +68,13 @@ pub(super) struct ReferenceCircle {
     pub(super) radius: PositiveReal,
 }
 
+/// A straight edge in the coordinates of the assembly, in millimetres.
+#[derive(Debug, Clone, PartialEq, Serialize)]
+pub(super) struct ReferenceLine {
+    pub(super) start: FinitePoint3,
+    pub(super) end: FinitePoint3,
+}
+
 /// One reference that the part's features follow in this instance.
 #[derive(Debug, Clone, PartialEq, Serialize)]
 pub(super) struct ShapeReference {
@@ -75,6 +87,14 @@ pub(super) struct ShapeReference {
     /// The new entity, where it is a circular edge.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub(super) circle: Option<ReferenceCircle>,
+    /// The new entity, where it is a straight edge. A reference to a face can
+    /// state the edge that a sketch point on the face lies on.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub(super) line: Option<ReferenceLine>,
+    /// The plane of the new entity, where it is a flat face, in the
+    /// coordinates of the assembly, in millimetres.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub(super) plane: Option<PlaneSurface>,
 }
 
 /// The display mesh of one face, in the coordinates of the part, in
@@ -188,10 +208,10 @@ impl<'a> Sections<'a> {
         for (occurrence, name) in instances {
             ctx.charge_entities(1, "read SolidWorks flexible part")?;
             let reached = work.charge_by(entries);
-            let record = self
-                .manager()
-                .filter(|_| reached)
-                .and_then(|payload| component_record(payload, &strings, name));
+            let record = match self.manager().filter(|_| reached) {
+                Some(payload) => component_record(ctx, payload, &strings, name, work)?,
+                None => None,
+            };
             let entry = sole(
                 directory
                     .iter()
@@ -381,10 +401,63 @@ struct ComponentRecord {
     references: Option<Vec<ShapeReference>>,
 }
 
-/// The record of the flexible component `name`: its instance name, then the
+/// The strings of one component record after the name of its shape.
+struct ComponentStrings<'a> {
+    shape: &'a Text,
+    after: &'a [Text],
+    /// Where the references end.
+    end: usize,
+    follower: Follower,
+}
+
+/// What stands behind the geometry of a reference.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum Follower {
+    /// The object tag of the next reference.
+    Reference,
+    /// The name of the display state, or the next component record.
+    Name,
+    /// The rest of the section, which nothing parts from the last reference.
+    Section,
+}
+
+/// The record of the flexible component `name`, or `None` where the section
+/// holds none, or more than one. A record that `work` does not reach has no
+/// references.
+fn component_record(
+    ctx: &DecodeContext<'_>,
+    payload: &[u8],
+    strings: &[Text],
+    name: &str,
+    work: &WorkBudget,
+) -> Result<Option<ComponentRecord>, CodecError> {
+    let Some(record) = component_strings(payload, strings, name) else {
+        return Ok(None);
+    };
+    let reached = record
+        .end
+        .checked_sub(record.shape.end)
+        .is_some_and(|length| work.charge_by(length));
+    let references = if reached {
+        references(ctx, payload, &record)?
+    } else {
+        None
+    };
+    Ok(Some(ComponentRecord {
+        shape: record.shape.value.clone(),
+        references,
+    }))
+}
+
+/// The strings of the flexible component `name`: its instance name, then the
 /// name of its configuration, then the name of its shape, up to the name of
-/// its display state.
-fn component_record(payload: &[u8], strings: &[Text], name: &str) -> Option<ComponentRecord> {
+/// its display state. The last record of the section can lack that name, and
+/// then runs to the end of the section.
+fn component_strings<'a>(
+    payload: &[u8],
+    strings: &'a [Text],
+    name: &str,
+) -> Option<ComponentStrings<'a>> {
     let is_shape = |text: &Text| shape_configuration(&text.value).is_some();
     let named = strings
         .iter()
@@ -397,12 +470,23 @@ fn component_record(payload: &[u8], strings: &[Text], name: &str) -> Option<Comp
         });
     let (index, shape) = sole(named)?;
     let after = strings.get(index.checked_add(1)?..)?;
-    let end = after
+    let closing = after
         .iter()
-        .position(|text| text.value.starts_with(DISPLAY_STATE_LEAD) || is_shape(text))?;
-    Some(ComponentRecord {
-        shape: shape.value.clone(),
-        references: references(payload, after.get(..end)?, after.get(end)?.start),
+        .enumerate()
+        .find(|(_, text)| text.value.starts_with(DISPLAY_STATE_LEAD) || is_shape(text));
+    Some(match closing {
+        Some((count, text)) => ComponentStrings {
+            shape,
+            after: after.get(..count)?,
+            end: text.start,
+            follower: Follower::Name,
+        },
+        None => ComponentStrings {
+            shape,
+            after,
+            end: payload.len(),
+            follower: Follower::Section,
+        },
     })
 }
 
@@ -414,47 +498,131 @@ fn shape_configuration(shape: &str) -> Option<&str> {
         .then_some(configuration)
 }
 
-/// The references in one component record that ends at `end`, or `None` where
-/// the record states another number of them than it holds.
+/// The head of one reference.
+struct ReferenceHead<'a> {
+    /// The offset of the object tag.
+    tag: usize,
+    feature_source_id: u32,
+    feature: &'a str,
+    entity: &'a str,
+    /// The offset after the description of the entity.
+    end: usize,
+}
+
+/// The heads of the references among `strings`, or `None` where the record
+/// states another number of them than it holds.
 ///
 /// A reference is an object tag, the u32 source identifier of the feature, the
 /// feature's name, the kind of the entity, and its description. The number of
 /// references is a u16 before the tag of the first.
-fn references(payload: &[u8], strings: &[Text], end: usize) -> Option<Vec<ShapeReference>> {
+fn reference_heads<'a>(payload: &[u8], strings: &'a [Text]) -> Option<Vec<ReferenceHead<'a>>> {
     let heads = strings
         .windows(3)
         .filter_map(|window| {
             let [feature, entity, description] = window else {
                 return None;
             };
-            let adjoining = feature.end == entity.start && entity.end == description.start;
-            let tag = reference_tag(payload.get(..feature.start.checked_sub(4)?)?)?;
-            adjoining.then_some((tag, feature, entity, description.end))
-        })
-        .collect::<Vec<_>>();
-    let (first, ..) = heads.first()?;
-    let count = View::u16_le_at(payload, first.checked_sub(2)?)?;
-    if usize::from(count) != heads.len() {
-        return None;
-    }
-    heads
-        .iter()
-        .enumerate()
-        .map(|(index, (_, feature, entity, start))| {
-            let end = index
-                .checked_add(1)
-                .and_then(|next| heads.get(next))
-                .map_or(end, |(tag, ..)| *tag);
-            Some(ShapeReference {
-                feature_source_id: View::u32_le_at(payload, feature.start.checked_sub(4)?)?,
-                feature: feature.value.clone(),
-                entity: entity.value.clone(),
-                circle: (entity.value == EDGE_KIND)
-                    .then(|| circle(payload.get(*start..end)?))
-                    .flatten(),
+            if feature.end != entity.start || entity.end != description.start {
+                return None;
+            }
+            let source_id_at = feature.start.checked_sub(4)?;
+            Some(ReferenceHead {
+                tag: reference_tag(payload.get(..source_id_at)?)?,
+                feature_source_id: View::u32_le_at(payload, source_id_at)?,
+                feature: &feature.value,
+                entity: &entity.value,
+                end: description.end,
             })
         })
-        .collect()
+        .collect::<Vec<_>>();
+    let count = View::u16_le_at(payload, heads.first()?.tag.checked_sub(2)?)?;
+    (usize::from(count) == heads.len()).then_some(heads)
+}
+
+/// The references in one component record, or `None` where one of them is not
+/// found.
+fn references(
+    ctx: &DecodeContext<'_>,
+    payload: &[u8],
+    record: &ComponentStrings<'_>,
+) -> Result<Option<Vec<ShapeReference>>, CodecError> {
+    let Some(heads) = reference_heads(payload, record.after) else {
+        return Ok(None);
+    };
+    let mut references = Vec::new();
+    for (index, head) in heads.iter().enumerate() {
+        let next = index.checked_add(1).and_then(|next| heads.get(next));
+        let (end, follower) = next.map_or((record.end, record.follower), |next| {
+            (next.tag, Follower::Reference)
+        });
+        let geometry = match payload.get(head.end..end) {
+            Some(bytes) => Geometry::read(ctx, bytes, head.entity, follower)?,
+            None => Geometry::default(),
+        };
+        references.push(ShapeReference {
+            feature_source_id: head.feature_source_id,
+            feature: head.feature.to_owned(),
+            entity: head.entity.to_owned(),
+            circle: geometry.circle,
+            line: geometry.line,
+            plane: geometry.plane,
+        });
+    }
+    Ok(Some(references))
+}
+
+/// The geometry that a reference states for its new entity.
+#[derive(Default)]
+struct Geometry {
+    circle: Option<ReferenceCircle>,
+    line: Option<ReferenceLine>,
+    plane: Option<PlaneSurface>,
+}
+
+/// One geometry block in the record of a reference.
+enum Held<'a> {
+    Circle(ReferenceCircle),
+    Line(ReferenceLine),
+    Face(StoredFace<'a>),
+}
+
+impl Geometry {
+    /// The geometry in `record`, the bytes after the head of a reference to an
+    /// entity of the kind `entity`.
+    ///
+    /// Where the record runs to the end of the section, its geometry has to be
+    /// the only block there: another can belong to what follows the reference.
+    fn read(
+        ctx: &DecodeContext<'_>,
+        record: &[u8],
+        entity: &str,
+        follower: Follower,
+    ) -> Result<Self, CodecError> {
+        let is_edge = entity == EDGE_KIND;
+        if !is_edge && entity != FACE_KIND {
+            return Ok(Self::default());
+        }
+        let circles = circles(record).map(Held::Circle);
+        let lines = lines(record, follower).map(Held::Line);
+        let faces = stored_faces(record).map(Held::Face);
+        let held = if follower == Follower::Section {
+            [sole(circles.chain(lines).chain(faces)), None]
+        } else if is_edge {
+            [sole(circles.chain(lines)), None]
+        } else {
+            [sole(lines), sole(faces)]
+        };
+        let mut geometry = Self::default();
+        for block in held.into_iter().flatten() {
+            match block {
+                Held::Circle(circle) if is_edge => geometry.circle = Some(circle),
+                Held::Line(line) => geometry.line = Some(line),
+                Held::Face(face) if !is_edge => geometry.plane = face.plane(ctx)?,
+                Held::Circle(_) | Held::Face(_) => {}
+            }
+        }
+        Ok(geometry)
+    }
 }
 
 /// The offset of the object tag that ends `before`: the class declaration of
@@ -474,14 +642,14 @@ fn reference_tag(before: &[u8]) -> Option<usize> {
     (tag & CLASS_REFERENCE_BIT != 0 && tag != u16::MAX).then_some(start)
 }
 
-/// The one circle in the record of a reference: its mark, then the center,
-/// the axis and the radius as seven f64 in metres, a u32 flag `0` or `1`, and
-/// a zero u32 or the next object.
-fn circle(record: &[u8]) -> Option<ReferenceCircle> {
-    sole(memmem::find_iter(record, &CIRCLE_MARK).filter_map(|at| {
+/// The circles in the record of a reference: a mark, then the center, the axis
+/// and the radius as seven f64 in metres, a u32 flag `0` or `1`, and a zero u32
+/// or the next object.
+fn circles(record: &[u8]) -> impl Iterator<Item = ReferenceCircle> + '_ {
+    memmem::find_iter(record, &CIRCLE_MARK).filter_map(move |at| {
         at.checked_add(CIRCLE_MARK.len())
             .and_then(|start| circle_at(record, start))
-    }))
+    })
 }
 
 fn circle_at(record: &[u8], at: usize) -> Option<ReferenceCircle> {
@@ -498,6 +666,64 @@ fn circle_at(record: &[u8], at: usize) -> Option<ReferenceCircle> {
         center: FinitePoint3::new(Point3::new(center[0], center[1], center[2]))?,
         axis: UnitVector3::new(Vector3::new(axis[0], axis[1], axis[2]))?,
         radius: PositiveReal::new(radius)?,
+    })
+}
+
+/// The straight edges in the record of a reference: an i32 `-1`, the two ends of
+/// the parameter range, a point and a unit direction as eight f64, and a zero
+/// u32, or one zero byte where the next reference follows at once.
+///
+/// The range can itself start with `ff` bytes, so each offset is a candidate.
+fn lines(record: &[u8], follower: Follower) -> impl Iterator<Item = ReferenceLine> + '_ {
+    record
+        .windows(LINE_MARK.len())
+        .enumerate()
+        .filter(|(_, mark)| *mark == LINE_MARK)
+        .filter_map(move |(at, _)| {
+            let start = at.checked_add(LINE_MARK.len())?;
+            (!is_in_circle_mark(record, start)).then(|| line_at(record, start, follower))?
+        })
+}
+
+/// Whether the range that starts at `at` is the end of a circle's mark. The
+/// axis and the radius of that circle can then look like a unit direction.
+fn is_in_circle_mark(record: &[u8], at: usize) -> bool {
+    at.checked_add(size_of::<f64>()).is_some_and(|start| {
+        record
+            .get(..start)
+            .is_some_and(|before| before.ends_with(&CIRCLE_MARK))
+            && circle_at(record, start).is_some()
+    })
+}
+
+fn line_at(record: &[u8], at: usize, follower: Follower) -> Option<ReferenceLine> {
+    let mut view = View::over_retained(record);
+    view.seek(at)?;
+    let range = [view.f64_le()?, view.f64_le()?];
+    let point = [view.f64_le()?, view.f64_le()?, view.f64_le()?];
+    let direction = [view.f64_le()?, view.f64_le()?, view.f64_le()?];
+    UnitVector3::new(Vector3::from(direction))?;
+    let tail = if follower == Follower::Reference && view.remaining() == 1 {
+        u32::from(view.u8()?)
+    } else {
+        view.u32_le()?
+    };
+    if tail != 0 || range[0] == range[1] {
+        return None;
+    }
+    // The parameter is the length from the point along the direction.
+    let end = |parameter: f64| {
+        let [x, y, z] = point;
+        let [along_x, along_y, along_z] = direction;
+        millimetres([
+            x + parameter * along_x,
+            y + parameter * along_y,
+            z + parameter * along_z,
+        ])
+    };
+    Some(ReferenceLine {
+        start: end(range[0])?,
+        end: end(range[1])?,
     })
 }
 
