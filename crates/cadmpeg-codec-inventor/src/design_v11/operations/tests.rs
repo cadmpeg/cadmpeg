@@ -676,7 +676,9 @@ fn a_thread_without_a_standard_keeps_its_designation_and_class() {
         pitch: None,
         decimal_comma_assumed: false,
     });
-    let FeatureOperation::Hole(value) = admit(&record) else {
+    let (stated, reason, partial) = recorded::stated(&record, selections::SketchData::default());
+    assert!(reason.is_some() && partial);
+    let FeatureOperation::Hole(value) = stated else {
         panic!("hole");
     };
     for (key, text) in [
