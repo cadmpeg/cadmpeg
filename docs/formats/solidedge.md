@@ -3019,6 +3019,8 @@ grammar:
 - Form 1 stores the entries at offset 20. An entry is a `u32` byte count, the
   name in that number of bytes with its terminal zero byte, then the
   identifier. A count of `0` states no name.
+- Form 2 is an empty list. It stores no occurrence count: the bytes at offset
+  16 are not part of the list.
 
 The decoder reads another form as form 3 and charges
 `assembly.collection-form-assumed`. A count byte with bit `0x1` or `0x2` set
@@ -3192,6 +3194,7 @@ occurrence. A hidden occurrence keeps its entry.
 The cluster-0 object of class `Constraints Collection Object` lists the
 relations of an assembly document. The `u32` at object offset 16 is the
 relation count `n`. The collection form byte selects the entry grammar.
+Form 2 is an empty list without a relation count, as in §9.1.
 Form 3 has the entries of form 3 of the occurrence list (§9.1), with a relation
 identifier in the place of the occurrence identifier. An entry that states no
 name is five bytes long: the identifier and a zero count byte. The decoder

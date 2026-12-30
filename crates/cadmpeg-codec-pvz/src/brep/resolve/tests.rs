@@ -263,8 +263,14 @@ fn a_band_without_two_opposite_loops_has_no_winding() {
 #[test]
 fn containment_is_tested_modulo_the_period() {
     let polygon = square([6.0, 0.0], 1.0, false).points;
-    assert!(encloses(&polygon, [6.5 - TAU, 0.5], [Some(TAU), None]));
-    assert!(!encloses(&polygon, [6.5 - TAU, 0.5], [None, None]));
+    assert_eq!(
+        encloses(&polygon, [6.5 - TAU, 0.5], [Some(TAU), None]),
+        Ok(true)
+    );
+    assert_eq!(
+        encloses(&polygon, [6.5 - TAU, 0.5], [None, None]),
+        Ok(false)
+    );
 }
 
 fn coedge_on(ends: [[f64; 3]; 2], uv_ends: [[f64; 2]; 2]) -> CoedgeGeometry {
@@ -353,4 +359,15 @@ fn nesting_stops_when_the_work_budget_runs_out() {
         face_regions(&[false, false, true], &polygons, [None, None], &budget),
         None
     );
+}
+
+#[test]
+fn encloses_checks_all_overlapping_periods_on_a_helical_patch() {
+    let ribbon = [[0.0, 0.0], [2.0, 0.0], [7.0, 5.0], [5.0, 5.0]];
+    assert_eq!(encloses(&ribbon, [0.2, 0.1], [Some(TAU), None]), Ok(true));
+    assert_eq!(
+        encloses(&ribbon, [0.2 + 3.0 * TAU, 0.1], [Some(TAU), None]),
+        Ok(true)
+    );
+    assert_eq!(encloses(&ribbon, [0.2, 3.0], [Some(TAU), None]), Ok(false));
 }
