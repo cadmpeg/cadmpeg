@@ -90,6 +90,14 @@ impl JointRejection {
     }
 }
 
+fn report_physics_drops(out: &mut Vec<String>, path: &str, items: &[(&str, bool, bool)]) {
+    for &(name, authored, kept) in items {
+        if authored && !kept {
+            out.push(format!("{path}.{name}"));
+        }
+    }
+}
+
 impl super::Builder<'_, '_, '_, '_> {
     fn joint_frame(&self, data: &JointData, side: usize) -> Option<Transform> {
         let rotation = ProperRigidTransform::from_quaternion(data.rotations[side])?;
@@ -139,15 +147,6 @@ impl super::Builder<'_, '_, '_, '_> {
                 .physics_properties
                 .push(format!("{}.{name}", prim.path));
         }
-        let mut report_drops = |items: &[(&str, bool, bool)]| {
-            for &(name, authored, kept) in items {
-                if authored && !kept {
-                    self.tallies
-                        .physics_properties
-                        .push(format!("{}.{name}", prim.path));
-                }
-            }
-        };
         if schemas.contains("PhysicsRigidBodyAPI") {
             let data = crate::schema::physics::rigid_body(prim, &mut self.issues);
             let linear_velocity = data.velocity.and_then(|[x, y, z]| {
@@ -156,18 +155,22 @@ impl super::Builder<'_, '_, '_, '_> {
             let angular_velocity = data.angular_velocity.and_then(|[x, y, z]| {
                 FiniteVector3::new(Vector3::new(x.to_radians(), y.to_radians(), z.to_radians()))
             });
-            report_drops(&[
-                (
-                    "physics:velocity",
-                    data.velocity.is_some(),
-                    linear_velocity.is_some(),
-                ),
-                (
-                    "physics:angularVelocity",
-                    data.angular_velocity.is_some(),
-                    angular_velocity.is_some(),
-                ),
-            ]);
+            report_physics_drops(
+                &mut self.tallies.physics_properties,
+                &prim.path,
+                &[
+                    (
+                        "physics:velocity",
+                        data.velocity.is_some(),
+                        linear_velocity.is_some(),
+                    ),
+                    (
+                        "physics:angularVelocity",
+                        data.angular_velocity.is_some(),
+                        angular_velocity.is_some(),
+                    ),
+                ],
+            );
             self.ir.model.rigid_bodies.push(RigidBody {
                 linear_velocity,
                 angular_velocity,
@@ -217,24 +220,28 @@ impl super::Builder<'_, '_, '_, '_> {
             let center_of_mass = data.center_of_mass.and_then(|[x, y, z]| {
                 FinitePoint3::new(Point3::new(x * self.scale, y * self.scale, z * self.scale))
             });
-            report_drops(&[
-                ("physics:mass", data.mass.is_some(), mass.is_some()),
-                (
-                    "physics:density",
-                    data.density.is_some(),
-                    scaled_density.is_some(),
-                ),
-                (
-                    "physics:centerOfMass",
-                    data.center_of_mass.is_some(),
-                    center_of_mass.is_some(),
-                ),
-                (
-                    "physics:diagonalInertia",
-                    data.diagonal_inertia.is_some(),
-                    inertia.is_some(),
-                ),
-            ]);
+            report_physics_drops(
+                &mut self.tallies.physics_properties,
+                &prim.path,
+                &[
+                    ("physics:mass", data.mass.is_some(), mass.is_some()),
+                    (
+                        "physics:density",
+                        data.density.is_some(),
+                        scaled_density.is_some(),
+                    ),
+                    (
+                        "physics:centerOfMass",
+                        data.center_of_mass.is_some(),
+                        center_of_mass.is_some(),
+                    ),
+                    (
+                        "physics:diagonalInertia",
+                        data.diagonal_inertia.is_some(),
+                        inertia.is_some(),
+                    ),
+                ],
+            );
             self.ir.model.mass_properties.push(MassProperties {
                 id: crate::ids::mass_properties(&prim.path),
                 target: occurrence.clone().into(),
@@ -370,11 +377,11 @@ impl super::Builder<'_, '_, '_, '_> {
             let density = data.density.and_then(|value| {
                 PositiveReal::new(value * self.kilograms_per_unit / self.scale.powi(3))
             });
-            if data.density.is_some() && density.is_none() {
-                self.tallies
-                    .physics_properties
-                    .push(format!("{}.physics:density", material.path));
-            }
+            report_physics_drops(
+                &mut self.tallies.physics_properties,
+                &material.path,
+                &[("physics:density", data.density.is_some(), density.is_some())],
+            );
             self.ir.model.physical_materials.push(PhysicalMaterial {
                 name: Some(material.display_name().to_owned()),
                 density,
