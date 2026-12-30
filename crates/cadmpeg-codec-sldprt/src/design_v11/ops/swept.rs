@@ -87,10 +87,11 @@ impl Reader<'_> {
         self.context.read.walked_sweep(self.record)?.options?.thin
     }
 
-    pub(super) fn closed_profile(&self) -> bool {
-        self.profile_sketch()
-            .and_then(|sketch| self.context.stored.get(&sketch))
-            .is_some_and(|stored| !stored.loops.is_empty())
+    /// Whether the profile sketch is closed; `None` where no sketch of it is read.
+    pub(super) fn closed_profile(&self) -> Option<bool> {
+        let sketch = self.profile_sketch()?;
+        let stored = self.context.stored.get(&sketch)?;
+        Some(!stored.loops.is_empty())
     }
 
     fn wall(&mut self) -> Option<ThinWall> {
@@ -113,7 +114,7 @@ impl Reader<'_> {
                 let options = sweep.options;
                 options.is_some_and(|options| options.diameter_m.is_some())
             });
-        let closed = circle || self.closed_profile();
+        let closed = circle || self.closed_profile() == Some(true);
         let side = match (kind, closed) {
             (0, true) => WallSide::Outside,
             (1, true) => WallSide::Inside,

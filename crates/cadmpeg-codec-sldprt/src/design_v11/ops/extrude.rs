@@ -516,7 +516,7 @@ pub(super) fn extrude(mut reader: Reader<'_>) -> FeatureOperation {
             native_options.insert(name, NativeOption::Length(radius));
             reader.out.thin_corners.push(reader.feature.id.clone());
         }
-        if reader.context.read.wall_caps(record) && reader.closed_profile() {
+        if reader.context.read.wall_caps(record) && reader.closed_profile() != Some(false) {
             reader.unread(CAP_ENDS);
         }
     }
