@@ -26,13 +26,14 @@ pub enum CertifiedPolylineOutcome {
 /// Builds a degree-1 B-spline polyline over `range` starting from `breaks`:
 /// pops spans from a stack, checks `bound`, halves until within `tolerance` or
 /// `max_spans` is hit, and returns the resulting curve over `parameters`.
-pub fn certified_polyline<S>(
+pub fn certified_polyline<S, C>(
+    ctx: &mut C,
     range: [f64; 2],
     initial: Vec<([f64; 2], S)>,
     max_spans: usize,
     tolerance: f64,
-    mut eval: impl FnMut(f64) -> Option<Point3>,
-    mut bound: impl FnMut([f64; 2], &S) -> CertifiedBound,
+    mut eval: impl FnMut(&mut C, f64) -> Option<Point3>,
+    mut bound: impl FnMut(&mut C, [f64; 2], &S) -> CertifiedBound,
 ) -> CertifiedPolylineOutcome
 where
     S: Copy,
@@ -42,7 +43,7 @@ where
         return CertifiedPolylineOutcome::Refused;
     }
     let mut pending = initial;
-    let Some(start) = eval(range[0]) else {
+    let Some(start) = eval(ctx, range[0]) else {
         return CertifiedPolylineOutcome::Refused;
     };
     let mut points = vec![start];
@@ -53,9 +54,9 @@ where
         if h <= 0.0 || middle == a || middle == b {
             return CertifiedPolylineOutcome::Refused;
         }
-        match bound([a, b], &state) {
+        match bound(ctx, [a, b], &state) {
             CertifiedBound::Value(value) if value.is_finite() && value <= tolerance => {
-                let Some(end) = eval(b) else {
+                let Some(end) = eval(ctx, b) else {
                     return CertifiedPolylineOutcome::Refused;
                 };
                 points.push(end);
@@ -177,12 +178,13 @@ pub(super) fn fit(
         pending.push((range, bounds));
     }
     let CertifiedPolylineOutcome::Solved(curve) = certified_polyline(
+        &mut evaluate,
         range,
         pending,
         MAX_PATCHES,
         tolerance,
-        |t| evaluate(owner, t),
-        |[a, b], &bounds| {
+        |evaluate, t| evaluate(owner, t),
+        |evaluate, [a, b], &bounds| {
             let [speed, acceleration] = bounds;
             let h = b - a;
             let middle = f64::midpoint(a, b);

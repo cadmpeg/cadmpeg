@@ -115,7 +115,7 @@ fn literal_node(literal: Literal) -> Result<ExprNode<ParameterRef>, String> {
 }
 
 pub(super) fn attempt_expr<K: Ord + Clone, R>(
-    expression: &Expression,
+    expression: &Expression<R>,
     kind: Option<&ValueKind>,
     pending: &BTreeSet<K>,
     pending_key: impl Fn(&R) -> Option<&K>,

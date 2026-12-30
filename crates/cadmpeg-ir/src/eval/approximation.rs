@@ -1973,11 +1973,10 @@ fn trims_meet_vertices(
                     let (Some(first_pt), Some(second_pt)) = (place(first), place(second)) else {
                         return false;
                     };
-                    let Some(misses) =
-                        EndMisses::new([first_pt, second_pt], [start, end]).within(allowance)
-                    else {
+                    let misses = EndMisses::new([first_pt, second_pt], [start, end]);
+                    if misses.within(allowance).is_none() {
                         return false;
-                    };
+                    }
                     let (edge_start, edge_end) = if misses.along <= misses.against {
                         (start, end)
                     } else {

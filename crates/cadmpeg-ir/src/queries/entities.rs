@@ -1603,7 +1603,7 @@ pub struct State {
     pub records: Topology,
     pub(crate) names: BTreeMap<EntityRef, NameEntry>,
     pub(crate) owners: BTreeMap<BodyId, ProductDefinitionId>,
-    pub(super) members: BTreeMap<OccurrenceId, ProductDefinitionId>,
+    pub(crate) members: BTreeMap<OccurrenceId, ProductDefinitionId>,
     pub(crate) instance_bodies: BTreeMap<OccurrencePath, Vec<BodyId>>,
     pub(super) poses: BTreeMap<OccurrencePath, Transform>,
 }

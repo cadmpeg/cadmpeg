@@ -18,7 +18,6 @@ use super::resolve::ParameterRecords;
 use crate::design::configuration::{
     Arrangement, DesignConfiguration, Overrides, ParameterCaches, Stated,
 };
-use crate::design::dimension::Dimension;
 use crate::design::expr::Expression;
 use crate::design::feature::{Feature, FeatureDefinition};
 use crate::design::ids::{ConfigurationId, FeatureId, ParameterId, ParameterProgramId};
@@ -208,8 +207,10 @@ impl CadIr {
                 .filter_map(|level| level.features.get(id))
                 .collect();
             let own = entries.iter().find_map(|entry| entry.suppressed);
-            let suppressed =
-                crate::design::configuration::suppressed_in(record, own, |parameter| {
+            let suppressed = crate::design::configuration::suppressed_in::<EditError>(
+                record,
+                own,
+                |parameter| {
                     let bound = records
                         .parameter(parameter)
                         .ok_or_else(|| EditError::UnknownParameter(parameter.clone()))?;
@@ -217,7 +218,8 @@ impl CadIr {
                         Some(ParameterValue::Boolean(value)) => Some(*value),
                         _ => None,
                     })
-                })?;
+                },
+            )?;
             let definition = entries.iter().find_map(|entry| entry.definition.clone());
             states.insert(
                 id.clone(),

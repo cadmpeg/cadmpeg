@@ -6,7 +6,6 @@
 use std::collections::{BTreeMap, HashMap};
 
 use serde::de::DeserializeOwned;
-use serde_json::Value as Json;
 
 use super::configured::Levels;
 use crate::design::configuration::{
@@ -359,7 +358,7 @@ impl CadIr {
                 .and_then(|state| state.suppressed)
         });
         Ok(
-            crate::design::configuration::suppressed_in(feature, own, |parameter| {
+            crate::design::configuration::suppressed_in::<EditError>(feature, own, |parameter| {
                 self.design_parameter(parameter)?;
                 Ok(crate::design::expr_eval::boolean_parameter_value(
                     chain,

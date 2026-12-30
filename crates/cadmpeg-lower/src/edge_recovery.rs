@@ -781,12 +781,13 @@ fn certified_composition(
         .map(|span| ([span[0], span[1]], ()))
         .collect();
     let outcome = certified_polyline(
+        &mut (),
         [0.0, 1.0],
         initial,
         MAX_CERTIFIED_SPANS,
         tolerance * (1.0 - 64.0 * f64::EPSILON),
-        |fraction| candidate_point(candidate, fraction, index, work),
-        |[a, b], ()| {
+        |(), fraction| candidate_point(candidate, fraction, index, work),
+        |(), [a, b], ()| {
             let deviation = match (&bound, segment) {
                 (Some(bound), _) => {
                     let Some(middle) = uv(f64::midpoint(a, b)) else {
