@@ -6,7 +6,7 @@ use std::collections::{BTreeMap, BTreeSet};
 
 use cadmpeg_ir::design::dimension::{ParameterRef, RefTarget};
 use cadmpeg_ir::design::parameter::ParameterDefinition;
-use cadmpeg_ir::design::program::{ProgramBody, Statement};
+use cadmpeg_ir::design::program::{ParameterProgram, ProgramBody, Statement};
 use cadmpeg_ir::queries::design::{DesignRecords, MemberKey};
 use cadmpeg_ir::report::check::Finding;
 

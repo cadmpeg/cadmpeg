@@ -1067,9 +1067,10 @@ mod rollback_tests {
                 },
             ],
             scopes: vec![crate::design::scope::DesignScope {
-                definition: ProductDefinitionId::mint("test:s:definition#root").unwrap(),
                 roots: vec![root.clone()],
-                ..crate::design::scope::DesignScope::default()
+                ..crate::design::scope::DesignScope::new(
+                    ProductDefinitionId::mint("test:s:definition#root").unwrap(),
+                )
             }],
             ..crate::document::Design::default()
         };

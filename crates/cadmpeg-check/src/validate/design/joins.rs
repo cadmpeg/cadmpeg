@@ -66,7 +66,7 @@ pub(super) fn check<'a>(
                 continue;
             }
             let Some((has_any, has_solid)) =
-                input_body_presence(states, &state, &arena, &mut eval_memo)
+                input_body_presence(states, &state, ids, &mut eval_memo)
             else {
                 continue;
             };
@@ -84,7 +84,7 @@ pub(super) fn check<'a>(
                             }
                             map
                         });
-                        holds_emptied_body(states, &state, &arena, regions, &mut emptied_memo)
+                        holds_emptied_body(states, &state, ids, regions, &mut emptied_memo)
                     })
             } else {
                 has_any
@@ -110,7 +110,7 @@ pub(super) fn check<'a>(
 fn input_body_presence<'a>(
     states: &States<'a>,
     state: &Stored<'a>,
-    arena: &FastMap<&'a str, &'a Body>,
+    ids: &cadmpeg_ir::index::ModelIndex<'a>,
     memo: &mut FastMap<&'a str, Option<(bool, bool)>>,
 ) -> Option<(bool, bool)> {
     match state {
@@ -132,7 +132,7 @@ fn input_body_presence<'a>(
             }
             let result = states
                 .chain(evaluation)
-                .map(|chain| chain_body_presence(chain.layers.as_slice(), chain.bottom, arena));
+                .map(|chain| chain_body_presence(chain.layers.as_slice(), chain.bottom, ids));
             memo.insert(evaluation, result);
             result
         }
@@ -142,7 +142,7 @@ fn input_body_presence<'a>(
 fn chain_body_presence<'a>(
     layers: &[(&'a cadmpeg_ir::brep::Topology, &FastMap<&'a str, u16>)],
     bottom: Option<&Extent<'a>>,
-    arena: &FastMap<&'a str, &'a Body>,
+    ids: &cadmpeg_ir::index::ModelIndex<'a>,
 ) -> (bool, bool) {
     let mut shadowed: FastSet<&'a str> = FastSet::with_hasher(FastBuildHasher::default());
     let mut has_any = false;
@@ -182,7 +182,7 @@ fn chain_body_presence<'a>(
 fn holds_emptied_body<'a>(
     states: &States<'a>,
     state: &Stored<'a>,
-    arena: &FastMap<&'a str, &'a Body>,
+    ids: &cadmpeg_ir::index::ModelIndex<'a>,
     regions_of: &FastMap<&'a str, Vec<&'a str>>,
     memo: &mut FastMap<&'a str, bool>,
 ) -> bool {

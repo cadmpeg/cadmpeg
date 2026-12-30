@@ -162,7 +162,7 @@ impl<'a> Context<'a> {
         if let Some(path) = &target.path {
             return self.path_definition(path);
         }
-        self.entity_definition(&target.entity)
+        self.entity_definition(ids, &target.entity)
     }
 
     fn path_definition(&self, path: &OccurrencePath) -> Option<&'a str> {
@@ -173,7 +173,7 @@ impl<'a> Context<'a> {
             .flatten()
     }
 
-    fn entity_definition(&self, entity: &PmiTarget) -> Option<&'a str> {
+    fn entity_definition(&self, ids: &ModelIndex<'a>, entity: &PmiTarget) -> Option<&'a str> {
         match entity {
             PmiTarget::Body { body } => self.definition_of_body(body.as_str()),
             PmiTarget::Face { face } => {

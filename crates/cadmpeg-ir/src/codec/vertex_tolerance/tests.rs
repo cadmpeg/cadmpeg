@@ -914,8 +914,10 @@ fn transformed_unranged_curves_measure_distance() {
 
 #[test]
 fn non_similarity_transformed_parabola_minimizes_distance_in_model_space() {
+    use super::curve_distance;
     use crate::geometry::analytic::ParabolaCurve;
     use crate::geometry::{Curve, CurveGeometry, PlacedCurve, SolvedCurveGeometry};
+    use crate::ids::CurveId;
     use crate::transform::Transform;
 
     let arena = DecodeArena::new();

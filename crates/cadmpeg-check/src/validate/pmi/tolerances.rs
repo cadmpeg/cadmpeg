@@ -167,8 +167,8 @@ fn general_lookup<'a>(
             return None;
         }
     };
-    let general = context
-        .definition(definition)
+    let general = ids
+        .product_definitions(definition, cadmpeg_ir::index::StandardIndex)
         .and_then(|definition| definition.general_tolerance.as_ref());
     Some((definition, general, nominal_number))
 }

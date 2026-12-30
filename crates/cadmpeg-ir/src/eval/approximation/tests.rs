@@ -1904,6 +1904,7 @@ fn non_proportional_trim_on_circular_edge_passes_trims_meet_vertices() {
         refusal: std::cell::Cell::new(None),
         ahead: None,
     };
+    use crate::math::portable::Portable;
     let mut cyl_eval = |u: f64, v: f64| {
         Some(Point3::new(
             radius * u.portable_cos(),
@@ -1914,12 +1915,12 @@ fn non_proportional_trim_on_circular_edge_passes_trims_meet_vertices() {
     let face_ref = &ir.geometry.faces[0];
     assert!(
         trims_meet_vertices(
-            &evaluation,
+            &ir,
             &index,
             &[face_ref],
             [[0.0, FRAC_PI_2], [-1.0, 1.0]],
             1.0e-4,
-            0.0,
+            &evaluation,
             &mut cyl_eval,
         ),
         "valid non-proportional trim on radius-10 circular edge must pass"

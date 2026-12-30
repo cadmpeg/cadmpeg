@@ -122,7 +122,7 @@ struct Held<'a> {
 pub(super) fn check_design<'a>(
     ctx: &DecodeContext<'_>,
     records: std::sync::Arc<DesignRecords<'a>>,
-    ids: &ModelIndex<'_>,
+    ids: &ModelIndex<'a>,
     matchers: &Matchers<'a>,
     findings: &mut Vec<Finding>,
 ) -> Result<DesignIndex<'a>, CodecError> {
@@ -203,7 +203,8 @@ impl<'a> StateDependencies<'a> {
     pub fn new(ctx: &DecodeContext<'_>, ir: &'a CadIr) -> Result<Self, CodecError> {
         let mut index = DesignIndex::with_records(std::sync::Arc::new(DesignRecords::new(ir)));
         let _depth = ctx.enter_nested("IR design dependency order")?;
-        let (held, _) = collect(ctx, ir, &index)?;
+        let ids = ModelIndex::new_model_only(ir);
+        let (held, _) = collect(ctx, ir, &index, &ids)?;
         index.add_dependencies(&held);
         Ok(Self(index))
     }
