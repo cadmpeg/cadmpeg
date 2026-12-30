@@ -569,33 +569,25 @@ fn decode_container<'a>(
             .map(|record| (record.token.as_str(), record.ordinal)),
         &container.rse.segment_majors(),
     );
-    let assembly_projection = if ufrx_occurrences.is_empty() && !component_instances.is_empty() {
-        crate::assembly::project_component_instances(
-            ctx,
-            &component_instances,
-            &database_references,
-            &assembly_placements,
-            &assembly_groundings,
-        )?
-    } else {
-        crate::assembly::project_occurrences(
-            ctx,
-            ufrx_occurrences,
-            external_references,
-            &assembly_occurrences,
-            &assembly_placements,
-            crate::assembly::OccurrenceStates {
-                active_design_view,
-                representations: &design_view_representations,
-                visibility_off: &design_view_visibility,
-                groundings: &assembly_groundings,
-                record_ordinals: Some(&record_ordinals),
-                every_record_read: assembly_inventory.every_occurrence_record_read
-                    && assembly_placements.len() == assembly_inventory.placements.len(),
-                unread_entries: ufrx.unread_occurrence_count(),
-            },
-        )?
-    };
+    let assembly_projection = crate::assembly::project_assembly(
+        ctx,
+        ufrx_occurrences,
+        external_references,
+        &component_instances,
+        &database_references,
+        &assembly_occurrences,
+        &assembly_placements,
+        crate::assembly::OccurrenceStates {
+            active_design_view,
+            representations: &design_view_representations,
+            visibility_off: &design_view_visibility,
+            groundings: &assembly_groundings,
+            record_ordinals: Some(&record_ordinals),
+            every_record_read: assembly_inventory.every_occurrence_record_read
+                && assembly_placements.len() == assembly_inventory.placements.len(),
+            unread_entries: ufrx.unread_occurrence_count(),
+        },
+    )?;
     if let Some(root) = ir
         .model
         .product_definitions
@@ -1903,7 +1895,9 @@ fn decode_container<'a>(
             &sketch_inventory,
             (delivered >= DecodeDepth::Design).then_some(&unresolved.stated_sketch_records),
         ));
-        losses.extend(crate::sketch::curve::relation_losses(&sketch_inventory));
+        losses.extend(crate::sketch::curve::midpoint_loss(
+            unresolved.native_midpoints,
+        ));
         losses.extend(crate::sketch::curve::member_losses(
             &sketch_inventory,
             &container.rse,
@@ -2726,6 +2720,7 @@ struct UnresolvedDesign {
     assembly_face_constraints: usize,
     paired_associations: usize,
     native_spline_points: usize,
+    native_midpoints: usize,
     stated_sketch_records: std::collections::HashSet<String>,
     projected_text_members: Vec<(String, u32)>,
     projected_text_count: usize,
@@ -2856,6 +2851,7 @@ fn project_design(
             assembly_face_constraints: sketches.assembly_face_constraints,
             paired_associations: sketches.unprojected_paired,
             native_spline_points: sketches.native_spline_points,
+            native_midpoints: sketches.native_midpoints,
             stated_sketch_records: std::mem::take(&mut sketches.stated_records),
             projected_text_members: sketches.reads.projected_text_members.clone(),
             projected_text_count: sketches.reads.texts.len(),

@@ -178,6 +178,7 @@ fn members_before_rollback<'a>(
         .ok_or_else(|| CodecError::malformed("Inventor v11 rollback names no member"))
 }
 
+#[cfg(test)]
 pub(crate) fn validate_states(
     ir: &CadIr,
     limits: &cadmpeg_core::decode::ResourceLimits,

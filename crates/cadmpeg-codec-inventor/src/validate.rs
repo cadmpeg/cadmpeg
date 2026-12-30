@@ -46,117 +46,175 @@ use crate::pmdc::PmDcReference;
 use crate::record_identity::RecordIdentity;
 use crate::record_issue::RecordIssue;
 
-const ARENAS: &[&str] = &[
-    "active_carrier",
-    "assembly_groundings",
-    "assembly_occurrences",
-    "assembly_placements",
-    "assembly_record_issues",
-    "body_native_keys",
-    "database_issues",
-    "databases",
-    "design_record_issues",
-    "design_view_representations",
-    "design_view_visibility",
-    "embedded_references",
-    "external_references",
-    "feature_record_issues",
-    "edge_continuities",
-    "edge_ownerships",
-    "face_sidedness",
-    "face_native_keys",
-    "meta_sections",
-    "meta_types",
-    "mesh_surface_sentinels",
-    "properties",
-    "pm_app_default_styles",
-    "pm_app_rendering_styles",
-    "pm_dc_expressions",
-    "pm_dc_feature_dimensions",
-    "pm_dc_feature_labels",
-    "pm_dc_feature_properties",
-    "pm_dc_feature_terminators",
-    "pm_dc_features",
-    "pm_dc_kernel_entity_links",
-    "pm_dc_model_roots",
-    "pm_dc_parameter_tables",
-    "pm_dc_pattern_features",
-    "pm_dc_entity_style_links",
-    "pm_dc_parameters",
-    "pm_dc_directions",
-    "pm_dc_sketch_entities",
-    "pm_dc_sketch_constraints",
-    "pm_dc_sketches",
-    "pm_dc_transforms",
-    "pm_dc_units",
-    "pm_dc_work_planes",
-    "pm_graphics_faces",
-    "pm_graphics_style_collections",
-    "pm_graphics_primary_color_styles",
-    "presentation_record_issues",
-    "property_sections",
-    "property_set_issues",
-    "property_sets",
-    "protein",
-    "protein_assets",
-    "protein_entries",
-    "protein_rejections",
-    "revisions",
-    "rse_records",
-    "segment_bulk",
-    "segment_bulk_issues",
-    "segment_meta",
-    "segment_meta_issues",
-    "segment_pairs",
-    "segment_registry",
-    "sketch_record_issues",
-    "storage_bands",
-    "structural_issues",
-    "tolerant_coedge_parameters",
-    "tolerant_edge_tails",
-    "tolerant_vertex_tails",
-    "transform_hints",
-    "ufrx",
-    "ufrx_model_states",
-    "ufrx_occurrences",
-    "unknowns",
-    "unpaired_segments",
-    "vertex_ownerships",
-    "wire_topologies",
-];
+macro_rules! native_arenas {
+    (
+        required: [$( $rf:ident : $rn:literal => $rt:ty ),* $(,)?],
+        required_ext: [$( $ren:literal ),* $(,)?],
+        optional: [$( $of:ident : $on:literal => $ot:ty ),* $(,)?],
+        optional_ext: [$( $oen:literal ),* $(,)?],
+    ) => {
+        const ARENAS: &[&str] = &[
+            $( $rn, )*
+            $( $ren, )*
+        ];
 
-const OPTIONAL_ARENAS: &[&str] = &[
-    "component_instances",
-    "database_references",
-    "pm_dc_sketch_block_definitions",
-    "pm_dc_spatial_sketches",
-    "pm_dc_spatial_sketch_arcs",
-    "pm_dc_spatial_sketch_constraints",
-    "pm_dc_spatial_sketch_splines",
-    "pm_dc_spatial_sketch_routes",
-    "pm_dc_spatial_sketch_ellipse_arcs",
-    "pm_dc_spatial_sketch_copied_curves",
-    "pm_dc_thread_definitions",
-    "body_wrapper_links",
-    "composite_member_links",
-    "feature_history_states",
-    "history_states",
-    "pm_dc_sheet_metal_styles",
-    "pm_dc_sheet_metal_flanges",
-    "pm_dc_sheet_metal_faces",
-    "pm_app_sheet_metal_unfold_rules",
-    "pm_app_sheet_metal_unfold_selections",
-    "drawing_records",
-    "drawing_metadata_references",
-    "drawing_reference_tables",
-    "drawing_record_issues",
-    "pm_dc_pattern_operands",
-    "am_dc_constraints",
-    "am_dc_feature_items",
-    "am_dc_work_axes",
-    "am_dc_work_planes",
-    "am_dc_work_points",
-];
+        const OPTIONAL_ARENAS: &[&str] = &[
+            $( $on, )*
+            $( $oen, )*
+        ];
+
+        struct NativeData {
+            $( $rf: Vec<$rt>, )*
+            $( $of: Vec<$ot>, )*
+            protein: ProteinRecord,
+            ufrx: UfrxRecord,
+            active_carrier: ActiveCarrierRecord,
+        }
+
+        impl NativeData {
+            fn load(
+                ctx: &DecodeContext<'_>,
+                namespace: &cadmpeg_ir::native::NativeNamespace,
+            ) -> Result<Self, cadmpeg_ir::native::NativeConvertError> {
+                Ok(Self {
+                    $( $rf: namespace.arena_as_for_decode(ctx, $rn)?, )*
+                    $( $of: namespace.arena_as_for_decode(ctx, $on)?, )*
+                    protein: ProteinRecord::read(ctx, namespace)?,
+                    ufrx: UfrxRecord::read(ctx, namespace)?,
+                    active_carrier: ActiveCarrierRecord::read(namespace)?,
+                })
+            }
+
+            #[cfg(test)]
+            pub(crate) fn empty() -> Self {
+                Self {
+                    $( $rf: Vec::new(), )*
+                    $( $of: Vec::new(), )*
+                    protein: ProteinRecord::Absent { id: String::new() },
+                    ufrx: UfrxRecord::Absent { id: String::new() },
+                    active_carrier: ActiveCarrierRecord::NotApplicable { id: String::new() },
+                }
+            }
+        }
+    };
+}
+
+native_arenas! {
+    required: [
+        body_native_keys: "body_native_keys" => BodyNativeKey,
+        storage_bands: "storage_bands" => StorageBandRecord,
+        databases: "databases" => DatabaseRecord,
+        database_issues: "database_issues" => DatabaseIssueRecord,
+        registry: "segment_registry" => SegmentRegistryRecord,
+        revisions: "revisions" => RevisionRecord,
+        pairs: "segment_pairs" => SegmentPairRecord,
+        metadata: "segment_meta" => SegmentMetaRecord,
+        meta_sections: "meta_sections" => MetaSectionRecord,
+        meta_types: "meta_types" => MetaTypeRecord,
+        metadata_issues: "segment_meta_issues" => SegmentMetaIssueRecord,
+        bulk: "segment_bulk" => SegmentBulkRecord,
+        records: "rse_records" => RseRecordRecord,
+        bulk_issues: "segment_bulk_issues" => SegmentBulkIssueRecord,
+        unpaired: "unpaired_segments" => UnpairedSegmentRecord,
+        structural_issues: "structural_issues" => StructuralIssueRecord,
+        property_sets: "property_sets" => PropertySetRecord,
+        property_sections: "property_sections" => PropertySectionRecord,
+        properties: "properties" => PropertyRecord,
+        property_issues: "property_set_issues" => PropertySetIssueRecord,
+        protein_assets: "protein_assets" => ProteinAssetRecord,
+        protein_rejections: "protein_rejections" => ProteinRejectionRecord,
+        assembly_occurrences: "assembly_occurrences" => AssemblyOccurrenceRecord,
+        assembly_placements: "assembly_placements" => AssemblyPlacementRecord,
+        design_view_representations: "design_view_representations" => crate::native::DesignViewRepresentationRecord,
+        design_view_visibility: "design_view_visibility" => crate::native::DesignViewVisibilityOffRecord,
+        assembly_groundings: "assembly_groundings" => crate::native::AssemblyGroundingRecord,
+        assembly_record_issues: "assembly_record_issues" => RecordIssue,
+        pm_app_default_styles: "pm_app_default_styles" => PmAppDefaultStyleRecord,
+        pm_app_rendering_styles: "pm_app_rendering_styles" => PmAppRenderingStyleRecord,
+        pm_graphics_faces: "pm_graphics_faces" => PmGraphicsFaceRecord,
+        pm_graphics_style_collections: "pm_graphics_style_collections" => PmGraphicsStyleCollectionRecord,
+        pm_graphics_primary_color_styles: "pm_graphics_primary_color_styles" => PmGraphicsPrimaryColorStyleRecord,
+        face_native_keys: "face_native_keys" => FaceNativeKey,
+        presentation_record_issues: "presentation_record_issues" => RecordIssue,
+        pm_dc_parameters: "pm_dc_parameters" => PmDcParameter,
+        pm_dc_expressions: "pm_dc_expressions" => PmDcExpression,
+        pm_dc_units: "pm_dc_units" => PmDcUnit,
+        pm_dc_parameter_tables: "pm_dc_parameter_tables" => crate::design::scope::PmDcParameterTable,
+        pm_dc_model_roots: "pm_dc_model_roots" => crate::design::scope::PmDcModelRoot,
+        design_record_issues: "design_record_issues" => RecordIssue,
+        pm_dc_sketches: "pm_dc_sketches" => PmDcSketch,
+        pm_dc_sketch_entities: "pm_dc_sketch_entities" => PmDcSketchEntity,
+        pm_dc_sketch_constraints: "pm_dc_sketch_constraints" => PmDcSketchConstraint,
+        pm_dc_transforms: "pm_dc_transforms" => PmDcTransform,
+        pm_dc_directions: "pm_dc_directions" => PmDcDirection,
+        sketch_record_issues: "sketch_record_issues" => RecordIssue,
+        pm_dc_features: "pm_dc_features" => PmDcFeature,
+        pm_dc_pattern_features: "pm_dc_pattern_features" => PmDcPatternFeature,
+        pm_dc_feature_terminators: "pm_dc_feature_terminators" => PmDcFeatureTerminator,
+        pm_dc_feature_properties: "pm_dc_feature_properties" => PmDcFeatureProperty,
+        pm_dc_feature_dimensions: "pm_dc_feature_dimensions" => crate::feature::revolve::Dimension,
+        pm_dc_feature_labels: "pm_dc_feature_labels" => PmDcFeatureLabel,
+        pm_dc_entity_style_links: "pm_dc_entity_style_links" => PmDcEntityStyleLink,
+        pm_dc_kernel_entity_links: "pm_dc_kernel_entity_links" => PmDcKernelEntityLink,
+        pm_dc_work_planes: "pm_dc_work_planes" => PmDcWorkPlane,
+        feature_record_issues: "feature_record_issues" => RecordIssue,
+        unknowns: "unknowns" => NativeUnknownRecord,
+    ],
+    required_ext: [
+        "active_carrier",
+        "edge_continuities",
+        "edge_ownerships",
+        "embedded_references",
+        "external_references",
+        "face_sidedness",
+        "mesh_surface_sentinels",
+        "protein",
+        "protein_entries",
+        "tolerant_coedge_parameters",
+        "tolerant_edge_tails",
+        "tolerant_vertex_tails",
+        "transform_hints",
+        "ufrx",
+        "ufrx_model_states",
+        "ufrx_occurrences",
+        "vertex_ownerships",
+        "wire_topologies",
+    ],
+    optional: [
+        component_instances: "component_instances" => crate::native::ComponentInstanceRecord,
+        database_references: "database_references" => crate::native::DatabaseReferenceRecord,
+        pm_dc_sketch_block_definitions: "pm_dc_sketch_block_definitions" => crate::sketch::block::PmDcBlockDefinition,
+        pm_dc_spatial_sketches: "pm_dc_spatial_sketches" => crate::sketch::spatial::Record,
+        pm_dc_spatial_sketch_arcs: "pm_dc_spatial_sketch_arcs" => crate::sketch::spatial::LocatedArc,
+        pm_dc_spatial_sketch_constraints: "pm_dc_spatial_sketch_constraints" => crate::sketch::spatial::LocatedConstraint,
+        pm_dc_spatial_sketch_splines: "pm_dc_spatial_sketch_splines" => crate::sketch::spatial::LocatedSpline,
+        pm_dc_spatial_sketch_routes: "pm_dc_spatial_sketch_routes" => crate::sketch::spatial::LocatedRoute,
+        pm_dc_spatial_sketch_ellipse_arcs: "pm_dc_spatial_sketch_ellipse_arcs" => crate::sketch::spatial::LocatedEllipseArc,
+        pm_dc_spatial_sketch_copied_curves: "pm_dc_spatial_sketch_copied_curves" => crate::sketch::spatial::LocatedCopiedCurve,
+        pm_dc_thread_definitions: "pm_dc_thread_definitions" => crate::feature::thread::Definition,
+        feature_history_states: "feature_history_states" => crate::feature::history_states::FeatureHistoryState,
+        pm_dc_sheet_metal_styles: "pm_dc_sheet_metal_styles" => crate::feature::sheet_metal::style::Style,
+        pm_dc_sheet_metal_flanges: "pm_dc_sheet_metal_flanges" => crate::feature::sheet_metal::flange::Flange,
+        pm_dc_sheet_metal_faces: "pm_dc_sheet_metal_faces" => crate::feature::sheet_metal::flange::Flange,
+        pm_app_sheet_metal_unfold_rules: "pm_app_sheet_metal_unfold_rules" => crate::feature::sheet_metal::unfold::Rule,
+        pm_app_sheet_metal_unfold_selections: "pm_app_sheet_metal_unfold_selections" => crate::feature::sheet_metal::unfold::Selection,
+        pm_dc_pattern_operands: "pm_dc_pattern_operands" => crate::feature::pattern::NativeOperand,
+        body_wrapper_links: "body_wrapper_links" => crate::feature::body_selection::WrapperLink,
+        composite_member_links: "composite_member_links" => crate::feature::composite::MemberLink,
+        history_states: "history_states" => crate::design_v11::evaluations::HistoryState,
+        am_dc_constraints: "am_dc_constraints" => crate::native::AssemblyConstraintRecord,
+        am_dc_feature_items: "am_dc_feature_items" => crate::record_identity::Located<crate::assembly::features::FeatureItemPayload>,
+        am_dc_work_axes: "am_dc_work_axes" => PmDcFeatureProperty,
+        am_dc_work_planes: "am_dc_work_planes" => PmDcWorkPlane,
+        am_dc_work_points: "am_dc_work_points" => PmDcFeatureProperty,
+    ],
+    optional_ext: [
+        "drawing_records",
+        "drawing_metadata_references",
+        "drawing_reference_tables",
+        "drawing_record_issues",
+    ],
+}
 
 pub(crate) fn validate_native(
     ctx: &DecodeContext<'_>,
@@ -245,9 +303,12 @@ pub(crate) fn validate_native(
     validate_protein_assets(&data, &mut findings);
     validate_protein_rejections(&data, &mut findings);
     validate_protein_record_coverage(&data, &mut findings);
-    validate_ufrx(ir, &data, &mut findings);
-    validate_assembly(ctx, ir, &data, &mut findings)?;
+    let joined = validate_ufrx(ir, &data, &mut findings);
+    validate_assembly(ctx, ir, &data, &joined, &mut findings)?;
     validate_presentation(ir, &data, &stored, &mut findings);
+    validate_body_links(ir, &data, &mut findings);
+    validate_history_and_am_dc(&data, &stored, &mut findings);
+    validate_optional_presence(&data, &mut findings);
     for issue in &data.structural_issues {
         findings.push(finding(
             Check::NativeLinks,
@@ -265,10 +326,278 @@ pub(crate) fn validate_native(
             )
         });
     }
-    if document_kind(ir) == Some("part") && ir.scope().design {
-        findings.extend(crate::design_v11::validate_states(ir, &ctx.policy().limits));
-    }
     Ok(findings)
+}
+
+fn validate_body_links(ir: &CadIr, data: &NativeData, findings: &mut Vec<Finding>) {
+    unique(
+        findings,
+        data.body_native_keys.iter().map(BodyNativeKey::id),
+        "ASM body-native-key id",
+    );
+    unique(
+        findings,
+        data.body_native_keys
+            .iter()
+            .filter_map(|record| Some((record.source_brep.as_deref(), record.asm_body_key?))),
+        "ASM non-null body Design key",
+    );
+    let neutral_bodies = ir
+        .geometry
+        .bodies
+        .iter()
+        .map(|body| &body.id)
+        .collect::<HashSet<_>>();
+    for record in &data.body_native_keys {
+        if !neutral_bodies.contains(&record.body) {
+            findings.push(finding(
+                Check::NativeLinks,
+                "Inventor ASM body-native-key record does not resolve to a neutral body".into(),
+                Some(record.id()),
+            ));
+        }
+    }
+    if data.body_wrapper_links.is_empty() && data.composite_member_links.is_empty() {
+        return;
+    }
+    let property_ids = data
+        .pm_dc_feature_properties
+        .iter()
+        .map(crate::record_identity::Located::id)
+        .collect::<HashSet<_>>();
+    let link_ids = data
+        .pm_dc_kernel_entity_links
+        .iter()
+        .map(crate::record_identity::Located::id)
+        .collect::<HashSet<_>>();
+    unique(
+        findings,
+        data.body_wrapper_links
+            .iter()
+            .map(|record| record.id.as_str()),
+        "body wrapper link id",
+    );
+    for record in &data.body_wrapper_links {
+        if !property_ids.contains(&record.wrapper) || !link_ids.contains(&record.link) {
+            findings.push(finding(
+                Check::NativeLinks,
+                "Inventor body wrapper link does not resolve to its property and kernel link"
+                    .into(),
+                Some(record.id.clone()),
+            ));
+        }
+    }
+    unique(
+        findings,
+        data.composite_member_links
+            .iter()
+            .map(|record| record.id.as_str()),
+        "composite member link id",
+    );
+    for record in &data.composite_member_links {
+        if !property_ids.contains(&record.set) || !link_ids.contains(&record.link) {
+            findings.push(finding(
+                Check::NativeLinks,
+                "Inventor composite member link does not resolve to its set and kernel link".into(),
+                Some(record.id.clone()),
+            ));
+        }
+    }
+}
+
+fn validate_history_and_am_dc(
+    data: &NativeData,
+    stored: &StoredTypes<'_>,
+    findings: &mut Vec<Finding>,
+) {
+    unique(
+        findings,
+        data.history_states.iter().map(|state| state.id.as_str()),
+        "history state id",
+    );
+    unique(
+        findings,
+        data.history_states.iter().map(|state| state.ordinal),
+        "history state ordinal",
+    );
+    unique(
+        findings,
+        data.history_states.iter().map(|state| state.identifier),
+        "history state identifier",
+    );
+    unique(
+        findings,
+        data.am_dc_constraints
+            .iter()
+            .map(|record| record.id.as_str()),
+        "AmDc constraint id",
+    );
+    unique(
+        findings,
+        data.am_dc_constraints
+            .iter()
+            .map(|record| (record.segment_token.as_str(), record.record_ordinal)),
+        "AmDc constraint record key",
+    );
+    for record in &data.am_dc_constraints {
+        if stored.type_at(record.segment_token.as_str(), record.record_ordinal)
+            != Some(record.type_id.as_str())
+        {
+            findings.push(finding(
+                Check::NativeLinks,
+                "Inventor AmDc constraint does not resolve to its RSe record".into(),
+                Some(record.id.clone()),
+            ));
+        }
+    }
+    records::repeated_records(findings, &data.am_dc_feature_items, "AmDc feature item");
+    for item in &data.am_dc_feature_items {
+        if !stored.stores(&item.identity) {
+            findings.push(finding(
+                Check::NativeLinks,
+                "Inventor AmDc feature item does not resolve to its RSe record".into(),
+                Some(item.id()),
+            ));
+        }
+    }
+    check_records(
+        findings,
+        stored,
+        "AmDc work plane",
+        &data.am_dc_work_planes,
+        |plane, references| references.extend([plane.header.next, plane.header.context]),
+        |_| true,
+    );
+    check_records(
+        findings,
+        stored,
+        "AmDc work axis",
+        &data.am_dc_work_axes,
+        add_property_references,
+        |_| true,
+    );
+    check_records(
+        findings,
+        stored,
+        "AmDc work point",
+        &data.am_dc_work_points,
+        add_property_references,
+        |_| true,
+    );
+}
+
+fn validate_optional_presence(data: &NativeData, findings: &mut Vec<Finding>) {
+    if data.records.is_empty() {
+        return;
+    }
+    let segments = data
+        .metadata
+        .iter()
+        .map(|meta| {
+            (
+                meta.token.as_str(),
+                (
+                    meta.kind.as_str(),
+                    crate::rse::meta_version_major(&meta.header_values),
+                ),
+            )
+        })
+        .collect::<HashMap<_, _>>();
+    let feature_issues = data
+        .feature_record_issues
+        .iter()
+        .map(|issue| (issue.segment_token.as_str(), issue.record_ordinal))
+        .collect::<HashSet<_>>();
+    let sketch_issues = data
+        .sketch_record_issues
+        .iter()
+        .map(|issue| (issue.segment_token.as_str(), issue.record_ordinal))
+        .collect::<HashSet<_>>();
+    let missing = |type_ids: &[[u8; 16]],
+                   am_dc: bool,
+                   issues: &HashSet<(&str, u32)>,
+                   version_ok: fn(u8) -> bool| {
+        data.records.iter().any(|record| {
+            let Some(&(kind, major)) = segments.get(record.token.as_str()) else {
+                return false;
+            };
+            let kind_ok = kind == "pm_dc" || (am_dc && kind == "am_dc");
+            kind_ok
+                && version_ok(major)
+                && !issues.contains(&(record.token.as_str(), record.ordinal))
+                && type_ids
+                    .iter()
+                    .any(|id| crate::pmdc::type_id_eq(record.type_id.as_str(), *id))
+        })
+    };
+    let spatial_version = |v: u8| matches!(v, 15..=31);
+    let checks: [(&str, bool, bool); 5] = [
+        (
+            "pm_dc_sheet_metal_flanges",
+            data.pm_dc_sheet_metal_flanges.is_empty(),
+            missing(
+                &[
+                    crate::feature::sheet_metal::flange::TYPE,
+                    crate::feature::sheet_metal::flange::CONTOUR_TYPE,
+                ],
+                false,
+                &feature_issues,
+                crate::pmdc::record_version_supported,
+            ),
+        ),
+        (
+            "pm_dc_sheet_metal_styles",
+            data.pm_dc_sheet_metal_styles.is_empty(),
+            missing(
+                &[crate::feature::sheet_metal::style::TYPE],
+                false,
+                &feature_issues,
+                |v| {
+                    crate::pmdc::record_version_supported(v)
+                        && crate::feature::sheet_metal::style::prefix_len(v).is_some()
+                },
+            ),
+        ),
+        (
+            "pm_dc_thread_definitions",
+            data.pm_dc_thread_definitions.is_empty(),
+            missing(
+                &[crate::feature::thread::TYPE],
+                false,
+                &feature_issues,
+                crate::pmdc::record_version_supported,
+            ),
+        ),
+        (
+            "pm_dc_spatial_sketches",
+            data.pm_dc_spatial_sketches.is_empty(),
+            missing(
+                &[crate::sketch::spatial::TYPE],
+                true,
+                &sketch_issues,
+                spatial_version,
+            ),
+        ),
+        (
+            "pm_dc_sketch_block_definitions",
+            data.pm_dc_sketch_block_definitions.is_empty(),
+            missing(
+                &[crate::sketch::block::DEFINITION_TYPE],
+                false,
+                &sketch_issues,
+                crate::pmdc::record_version_supported,
+            ),
+        ),
+    ];
+    for (arena, empty, needed) in checks {
+        if empty && needed {
+            findings.push(finding(
+                Check::NativeLinks,
+                format!("Inventor optional arena {arena} is empty despite readable source records"),
+                None,
+            ));
+        }
+    }
 }
 
 fn validate_design(data: &NativeData, stored: &StoredTypes<'_>, findings: &mut Vec<Finding>) {
@@ -1217,7 +1546,10 @@ fn validate_presentation(
         .collect::<HashSet<_>>();
     for record in &data.pm_app_default_styles {
         let key = (record.segment_token.as_str(), record.record_ordinal);
-        if stored.type_at(key.0, key.1) != Some("cdecfb11d1116b250008ebbb21eddc09") {
+        if !stored
+            .type_at(key.0, key.1)
+            .is_some_and(|t| crate::pmdc::type_id_eq(t, crate::presentation::DEFAULT_STYLE_TYPE))
+        {
             findings.push(finding(
                 Check::NativeLinks,
                 "Inventor PmApp default style does not resolve to its RSe record".into(),
@@ -1241,7 +1573,10 @@ fn validate_presentation(
     }
     for record in &data.pm_app_rendering_styles {
         let key = (record.segment_token.as_str(), record.record_ordinal);
-        if stored.type_at(key.0, key.1) != Some("6fd85967d2113878600094b70b02ecb0") {
+        if !stored
+            .type_at(key.0, key.1)
+            .is_some_and(|t| crate::pmdc::type_id_eq(t, crate::presentation::RENDERING_STYLE_TYPE))
+        {
             findings.push(finding(
                 Check::NativeLinks,
                 "Inventor PmApp rendering style does not resolve to its RSe record".into(),
@@ -1251,7 +1586,10 @@ fn validate_presentation(
     }
     for record in &data.pm_graphics_faces {
         let key = (record.segment_token.as_str(), record.record_ordinal);
-        if stored.type_at(key.0, key.1) != Some("a3e99451d2119b2860006ab72c39cdb0") {
+        if !stored
+            .type_at(key.0, key.1)
+            .is_some_and(|t| crate::pmdc::type_id_eq(t, crate::presentation::GRAPHICS_FACE_TYPE))
+        {
             findings.push(finding(
                 Check::NativeLinks,
                 "Inventor PmGraphics face does not resolve to its RSe record".into(),
@@ -1286,7 +1624,9 @@ fn validate_presentation(
         if record.styles.index() != 0 {
             let collection = target(record.segment_token.as_str(), record.styles.index())
                 .and_then(|ordinal| stored.type_at(record.segment_token.as_str(), ordinal));
-            if collection != Some("0786eb48d2110c076000f99ac5361ab0") {
+            if !collection.is_some_and(|t| {
+                crate::pmdc::type_id_eq(t, crate::presentation::GRAPHICS_STYLE_COLLECTION_TYPE)
+            }) {
                 findings.push(finding(
                     Check::NativeLinks,
                     "Inventor PmGraphics face style reference does not resolve to a style collection"
@@ -1298,7 +1638,9 @@ fn validate_presentation(
     }
     for record in &data.pm_graphics_style_collections {
         let key = (record.segment_token(), record.record_ordinal());
-        if stored.type_at(key.0, key.1) != Some("0786eb48d2110c076000f99ac5361ab0") {
+        if !stored.type_at(key.0, key.1).is_some_and(|t| {
+            crate::pmdc::type_id_eq(t, crate::presentation::GRAPHICS_STYLE_COLLECTION_TYPE)
+        }) {
             findings.push(finding(
                 Check::NativeLinks,
                 "Inventor PmGraphics style collection does not resolve to its RSe record".into(),
@@ -1322,7 +1664,9 @@ fn validate_presentation(
     }
     for record in &data.pm_graphics_primary_color_styles {
         let key = (record.segment_token.as_str(), record.record_ordinal);
-        if stored.type_at(key.0, key.1) != Some("0f5648afd411c78d1000d58dc04a0ab5") {
+        if !stored.type_at(key.0, key.1).is_some_and(|t| {
+            crate::pmdc::type_id_eq(t, crate::presentation::GRAPHICS_PRIMARY_COLOR_STYLE_TYPE)
+        }) {
             findings.push(finding(
                 Check::NativeLinks,
                 "Inventor PmGraphics primary-color style does not resolve to its RSe record".into(),
@@ -1351,7 +1695,10 @@ fn validate_active_carrier(data: &NativeData, findings: &mut Vec<Finding>) {
         let resolves = data.records.iter().any(|record| {
             record.token.as_str() == segment_token
                 && record.ordinal == *record_ordinal
-                && record.type_id == "5c5945f6d5113313100060a6bba647b5"
+                && crate::pmdc::type_id_eq(
+                    record.type_id.as_str(),
+                    crate::kernel::KERNEL_RECORD_TYPE_ID,
+                )
         });
         if !resolves {
             findings.push(finding(
@@ -1360,208 +1707,6 @@ fn validate_active_carrier(data: &NativeData, findings: &mut Vec<Finding>) {
                 Some(id.clone()),
             ));
         }
-    }
-}
-
-struct NativeData {
-    storage_bands: Vec<StorageBandRecord>,
-    databases: Vec<DatabaseRecord>,
-    database_issues: Vec<DatabaseIssueRecord>,
-    registry: Vec<SegmentRegistryRecord>,
-    revisions: Vec<RevisionRecord>,
-    pairs: Vec<SegmentPairRecord>,
-    metadata: Vec<SegmentMetaRecord>,
-    meta_sections: Vec<MetaSectionRecord>,
-    meta_types: Vec<MetaTypeRecord>,
-    metadata_issues: Vec<SegmentMetaIssueRecord>,
-    bulk: Vec<SegmentBulkRecord>,
-    records: Vec<RseRecordRecord>,
-    bulk_issues: Vec<SegmentBulkIssueRecord>,
-    unpaired: Vec<UnpairedSegmentRecord>,
-    structural_issues: Vec<StructuralIssueRecord>,
-    property_sets: Vec<PropertySetRecord>,
-    property_sections: Vec<PropertySectionRecord>,
-    properties: Vec<PropertyRecord>,
-    property_issues: Vec<PropertySetIssueRecord>,
-    protein: ProteinRecord,
-    protein_assets: Vec<ProteinAssetRecord>,
-    protein_rejections: Vec<ProteinRejectionRecord>,
-    ufrx: UfrxRecord,
-    assembly_occurrences: Vec<AssemblyOccurrenceRecord>,
-    assembly_placements: Vec<AssemblyPlacementRecord>,
-    design_view_representations: Vec<crate::native::DesignViewRepresentationRecord>,
-    design_view_visibility: Vec<crate::native::DesignViewVisibilityOffRecord>,
-    assembly_groundings: Vec<crate::native::AssemblyGroundingRecord>,
-    component_instances: Vec<crate::native::ComponentInstanceRecord>,
-    database_references: Vec<crate::native::DatabaseReferenceRecord>,
-    assembly_record_issues: Vec<RecordIssue>,
-    pm_app_default_styles: Vec<PmAppDefaultStyleRecord>,
-    pm_app_rendering_styles: Vec<PmAppRenderingStyleRecord>,
-    pm_graphics_faces: Vec<PmGraphicsFaceRecord>,
-    pm_graphics_style_collections: Vec<PmGraphicsStyleCollectionRecord>,
-    pm_graphics_primary_color_styles: Vec<PmGraphicsPrimaryColorStyleRecord>,
-    face_native_keys: Vec<FaceNativeKey>,
-    feature_history_states: Vec<crate::feature::history_states::FeatureHistoryState>,
-    presentation_record_issues: Vec<RecordIssue>,
-    pm_dc_parameters: Vec<PmDcParameter>,
-    pm_dc_expressions: Vec<PmDcExpression>,
-    pm_dc_units: Vec<PmDcUnit>,
-    pm_dc_parameter_tables: Vec<crate::design::scope::PmDcParameterTable>,
-    pm_dc_model_roots: Vec<crate::design::scope::PmDcModelRoot>,
-    design_record_issues: Vec<RecordIssue>,
-    pm_dc_sketches: Vec<PmDcSketch>,
-    pm_dc_sketch_block_definitions: Vec<crate::sketch::block::PmDcBlockDefinition>,
-    pm_dc_spatial_sketches: Vec<crate::sketch::spatial::Record>,
-    pm_dc_spatial_sketch_arcs: Vec<crate::sketch::spatial::LocatedArc>,
-    pm_dc_spatial_sketch_constraints: Vec<crate::sketch::spatial::LocatedConstraint>,
-    pm_dc_spatial_sketch_splines: Vec<crate::sketch::spatial::LocatedSpline>,
-    pm_dc_spatial_sketch_routes: Vec<crate::sketch::spatial::LocatedRoute>,
-    pm_dc_spatial_sketch_ellipse_arcs: Vec<crate::sketch::spatial::LocatedEllipseArc>,
-    pm_dc_spatial_sketch_copied_curves: Vec<crate::sketch::spatial::LocatedCopiedCurve>,
-    pm_dc_sketch_entities: Vec<PmDcSketchEntity>,
-    pm_dc_sketch_constraints: Vec<PmDcSketchConstraint>,
-    pm_dc_transforms: Vec<PmDcTransform>,
-    pm_dc_directions: Vec<PmDcDirection>,
-    sketch_record_issues: Vec<RecordIssue>,
-    pm_dc_features: Vec<PmDcFeature>,
-    pm_dc_pattern_features: Vec<PmDcPatternFeature>,
-    pm_dc_pattern_operands: Vec<crate::feature::pattern::NativeOperand>,
-    pm_dc_feature_terminators: Vec<PmDcFeatureTerminator>,
-    pm_dc_feature_properties: Vec<PmDcFeatureProperty>,
-    pm_dc_sheet_metal_styles: Vec<crate::feature::sheet_metal::style::Style>,
-    pm_dc_sheet_metal_flanges: Vec<crate::feature::sheet_metal::flange::Flange>,
-    pm_dc_sheet_metal_faces: Vec<crate::feature::sheet_metal::flange::Flange>,
-    pm_app_sheet_metal_unfold_rules: Vec<crate::feature::sheet_metal::unfold::Rule>,
-    pm_app_sheet_metal_unfold_selections: Vec<crate::feature::sheet_metal::unfold::Selection>,
-    pm_dc_feature_dimensions: Vec<crate::feature::revolve::Dimension>,
-    pm_dc_feature_labels: Vec<PmDcFeatureLabel>,
-    pm_dc_thread_definitions: Vec<crate::feature::thread::Definition>,
-    pm_dc_entity_style_links: Vec<PmDcEntityStyleLink>,
-    pm_dc_kernel_entity_links: Vec<PmDcKernelEntityLink>,
-    pm_dc_work_planes: Vec<PmDcWorkPlane>,
-    feature_record_issues: Vec<RecordIssue>,
-    active_carrier: ActiveCarrierRecord,
-    unknowns: Vec<NativeUnknownRecord>,
-}
-
-impl NativeData {
-    fn load(
-        ctx: &DecodeContext<'_>,
-        namespace: &cadmpeg_ir::native::NativeNamespace,
-    ) -> Result<Self, cadmpeg_ir::native::NativeConvertError> {
-        namespace.arena_as_for_decode::<BodyNativeKey>(ctx, "body_native_keys")?;
-        namespace.arena_as_for_decode::<crate::feature::body_selection::WrapperLink>(
-            ctx,
-            "body_wrapper_links",
-        )?;
-        namespace.arena_as_for_decode::<crate::feature::composite::MemberLink>(
-            ctx,
-            "composite_member_links",
-        )?;
-        Ok(Self {
-            storage_bands: namespace.arena_as_for_decode(ctx, "storage_bands")?,
-            databases: namespace.arena_as_for_decode(ctx, "databases")?,
-            database_issues: namespace.arena_as_for_decode(ctx, "database_issues")?,
-            registry: namespace.arena_as_for_decode(ctx, "segment_registry")?,
-            revisions: namespace.arena_as_for_decode(ctx, "revisions")?,
-            pairs: namespace.arena_as_for_decode(ctx, "segment_pairs")?,
-            metadata: namespace.arena_as_for_decode(ctx, "segment_meta")?,
-            meta_sections: namespace.arena_as_for_decode(ctx, "meta_sections")?,
-            meta_types: namespace.arena_as_for_decode(ctx, "meta_types")?,
-            metadata_issues: namespace.arena_as_for_decode(ctx, "segment_meta_issues")?,
-            bulk: namespace.arena_as_for_decode(ctx, "segment_bulk")?,
-            records: namespace.arena_as_for_decode(ctx, "rse_records")?,
-            bulk_issues: namespace.arena_as_for_decode(ctx, "segment_bulk_issues")?,
-            unpaired: namespace.arena_as_for_decode(ctx, "unpaired_segments")?,
-            structural_issues: namespace.arena_as_for_decode(ctx, "structural_issues")?,
-            property_sets: namespace.arena_as_for_decode(ctx, "property_sets")?,
-            property_sections: namespace.arena_as_for_decode(ctx, "property_sections")?,
-            properties: namespace.arena_as_for_decode(ctx, "properties")?,
-            property_issues: namespace.arena_as_for_decode(ctx, "property_set_issues")?,
-            protein: ProteinRecord::read(ctx, namespace)?,
-            protein_assets: namespace.arena_as_for_decode(ctx, "protein_assets")?,
-            protein_rejections: namespace.arena_as_for_decode(ctx, "protein_rejections")?,
-            ufrx: UfrxRecord::read(ctx, namespace)?,
-            assembly_occurrences: namespace.arena_as_for_decode(ctx, "assembly_occurrences")?,
-            assembly_placements: namespace.arena_as_for_decode(ctx, "assembly_placements")?,
-            design_view_representations: namespace
-                .arena_as_for_decode(ctx, "design_view_representations")?,
-            design_view_visibility: namespace.arena_as_for_decode(ctx, "design_view_visibility")?,
-            assembly_groundings: namespace.arena_as_for_decode(ctx, "assembly_groundings")?,
-            component_instances: namespace.arena_as_for_decode(ctx, "component_instances")?,
-            database_references: namespace.arena_as_for_decode(ctx, "database_references")?,
-            assembly_record_issues: namespace.arena_as_for_decode(ctx, "assembly_record_issues")?,
-            pm_app_default_styles: namespace.arena_as_for_decode(ctx, "pm_app_default_styles")?,
-            pm_app_rendering_styles: namespace
-                .arena_as_for_decode(ctx, "pm_app_rendering_styles")?,
-            pm_graphics_faces: namespace.arena_as_for_decode(ctx, "pm_graphics_faces")?,
-            pm_graphics_style_collections: namespace
-                .arena_as_for_decode(ctx, "pm_graphics_style_collections")?,
-            pm_graphics_primary_color_styles: namespace
-                .arena_as_for_decode(ctx, "pm_graphics_primary_color_styles")?,
-            face_native_keys: namespace.arena_as_for_decode(ctx, "face_native_keys")?,
-            feature_history_states: namespace.arena_as_for_decode(ctx, "feature_history_states")?,
-            presentation_record_issues: namespace
-                .arena_as_for_decode(ctx, "presentation_record_issues")?,
-            pm_dc_parameters: namespace.arena_as_for_decode(ctx, "pm_dc_parameters")?,
-            pm_dc_expressions: namespace.arena_as_for_decode(ctx, "pm_dc_expressions")?,
-            pm_dc_units: namespace.arena_as_for_decode(ctx, "pm_dc_units")?,
-            pm_dc_parameter_tables: namespace.arena_as_for_decode(ctx, "pm_dc_parameter_tables")?,
-            pm_dc_model_roots: namespace.arena_as_for_decode(ctx, "pm_dc_model_roots")?,
-            design_record_issues: namespace.arena_as_for_decode(ctx, "design_record_issues")?,
-            pm_dc_sketches: namespace.arena_as_for_decode(ctx, "pm_dc_sketches")?,
-            pm_dc_sketch_block_definitions: namespace
-                .arena_as_for_decode(ctx, "pm_dc_sketch_block_definitions")?,
-            pm_dc_spatial_sketches: namespace.arena_as_for_decode(ctx, "pm_dc_spatial_sketches")?,
-            pm_dc_spatial_sketch_arcs: namespace
-                .arena_as_for_decode(ctx, "pm_dc_spatial_sketch_arcs")?,
-            pm_dc_spatial_sketch_constraints: namespace
-                .arena_as_for_decode(ctx, "pm_dc_spatial_sketch_constraints")?,
-            pm_dc_spatial_sketch_splines: namespace
-                .arena_as_for_decode(ctx, "pm_dc_spatial_sketch_splines")?,
-            pm_dc_spatial_sketch_routes: namespace
-                .arena_as_for_decode(ctx, "pm_dc_spatial_sketch_routes")?,
-            pm_dc_spatial_sketch_ellipse_arcs: namespace
-                .arena_as_for_decode(ctx, "pm_dc_spatial_sketch_ellipse_arcs")?,
-            pm_dc_spatial_sketch_copied_curves: namespace
-                .arena_as_for_decode(ctx, "pm_dc_spatial_sketch_copied_curves")?,
-            pm_dc_sketch_entities: namespace.arena_as_for_decode(ctx, "pm_dc_sketch_entities")?,
-            pm_dc_sketch_constraints: namespace
-                .arena_as_for_decode(ctx, "pm_dc_sketch_constraints")?,
-            pm_dc_transforms: namespace.arena_as_for_decode(ctx, "pm_dc_transforms")?,
-            pm_dc_directions: namespace.arena_as_for_decode(ctx, "pm_dc_directions")?,
-            sketch_record_issues: namespace.arena_as_for_decode(ctx, "sketch_record_issues")?,
-            pm_dc_features: namespace.arena_as_for_decode(ctx, "pm_dc_features")?,
-            pm_dc_pattern_features: namespace.arena_as_for_decode(ctx, "pm_dc_pattern_features")?,
-            pm_dc_pattern_operands: namespace.arena_as_for_decode(ctx, "pm_dc_pattern_operands")?,
-            pm_dc_feature_terminators: namespace
-                .arena_as_for_decode(ctx, "pm_dc_feature_terminators")?,
-            pm_dc_feature_properties: namespace
-                .arena_as_for_decode(ctx, "pm_dc_feature_properties")?,
-            pm_dc_sheet_metal_styles: namespace
-                .arena_as_for_decode(ctx, "pm_dc_sheet_metal_styles")?,
-            pm_dc_sheet_metal_flanges: namespace
-                .arena_as_for_decode(ctx, "pm_dc_sheet_metal_flanges")?,
-            pm_dc_sheet_metal_faces: namespace
-                .arena_as_for_decode(ctx, "pm_dc_sheet_metal_faces")?,
-            pm_app_sheet_metal_unfold_rules: namespace
-                .arena_as_for_decode(ctx, "pm_app_sheet_metal_unfold_rules")?,
-            pm_app_sheet_metal_unfold_selections: namespace
-                .arena_as_for_decode(ctx, "pm_app_sheet_metal_unfold_selections")?,
-            pm_dc_feature_dimensions: namespace
-                .arena_as_for_decode(ctx, "pm_dc_feature_dimensions")?,
-            pm_dc_feature_labels: namespace.arena_as_for_decode(ctx, "pm_dc_feature_labels")?,
-            pm_dc_thread_definitions: namespace
-                .arena_as_for_decode(ctx, "pm_dc_thread_definitions")?,
-            pm_dc_entity_style_links: namespace
-                .arena_as_for_decode(ctx, "pm_dc_entity_style_links")?,
-            pm_dc_kernel_entity_links: namespace
-                .arena_as_for_decode(ctx, "pm_dc_kernel_entity_links")?,
-            pm_dc_work_planes: namespace.arena_as_for_decode(ctx, "pm_dc_work_planes")?,
-            feature_record_issues: namespace.arena_as_for_decode(ctx, "feature_record_issues")?,
-            active_carrier: ActiveCarrierRecord::read(namespace)?,
-            unknowns: namespace.arena_as_for_decode(ctx, "unknowns")?,
-        })
     }
 }
 
@@ -2028,7 +2173,11 @@ fn validate_protein_record_coverage(data: &NativeData, findings: &mut Vec<Findin
     }
 }
 
-fn validate_ufrx(ir: &CadIr, data: &NativeData, findings: &mut Vec<Finding>) {
+fn validate_ufrx(
+    ir: &CadIr,
+    data: &NativeData,
+    findings: &mut Vec<Finding>,
+) -> HashMap<u32, JoinedOccurrences> {
     unique(
         findings,
         data.ufrx
@@ -2147,6 +2296,7 @@ fn validate_ufrx(ir: &CadIr, data: &NativeData, findings: &mut Vec<Finding>) {
             ));
         }
     }
+    joined
 }
 
 /// The `UFRxDoc` occurrences that join one external reference.
@@ -2280,6 +2430,7 @@ fn validate_assembly(
     ctx: &DecodeContext<'_>,
     ir: &CadIr,
     data: &NativeData,
+    joined: &HashMap<u32, JoinedOccurrences>,
     findings: &mut Vec<Finding>,
 ) -> Result<(), CodecError> {
     unique(
@@ -2323,7 +2474,6 @@ fn validate_assembly(
         }
     }
     if is_assembly_document(ir) && !data.ufrx.external_references().is_empty() {
-        let joined = joined_occurrences(ir, data);
         // An occurrence that names no external reference is declared by none.
         let recorded = recorded_occurrences(data);
         let unreferenced = data
@@ -2337,13 +2487,13 @@ fn validate_assembly(
         let references = data.ufrx.external_references();
         let declared = references
             .iter()
-            .map(|reference| joined_to(reference, &joined).declared_records(reference))
+            .map(|reference| joined_to(reference, joined).declared_records(reference))
             .chain([cadmpeg_core::decode::u64_from_index(unreferenced)])
             .sum::<u64>();
         let recorded = cadmpeg_core::decode::u64_from_index(data.assembly_occurrences.len());
         let unread = data.ufrx.unread_occurrence_count();
-        if recorded + unrecorded_unread_count(references, &joined, unread) < declared
-            || recorded > declared + exempt_unread_count(references, &joined, unread)
+        if recorded + unrecorded_unread_count(references, joined, unread) < declared
+            || recorded > declared + exempt_unread_count(references, joined, unread)
         {
             findings.push(finding(
                 Check::NativeLinks,
@@ -2372,34 +2522,25 @@ fn validate_assembly(
             .map(|record| (record.token.as_str(), record.ordinal)),
         &segment_majors(data),
     );
-    let mut projected =
-        if data.ufrx.occurrences().is_empty() && !data.component_instances.is_empty() {
-            crate::assembly::project_component_instances(
-                ctx,
-                &data.component_instances,
-                &data.database_references,
-                &data.assembly_placements,
-                &data.assembly_groundings,
-            )?
-        } else {
-            crate::assembly::project_occurrences(
-                ctx,
-                data.ufrx.occurrences(),
-                data.ufrx.external_references(),
-                &data.assembly_occurrences,
-                &data.assembly_placements,
-                crate::assembly::OccurrenceStates {
-                    active_design_view,
-                    representations: &data.design_view_representations,
-                    visibility_off: &data.design_view_visibility,
-                    groundings: &data.assembly_groundings,
-                    record_ordinals: Some(&record_ordinals),
-                    // Decides only the cause of an occurrence that is left out.
-                    every_record_read: false,
-                    unread_entries: data.ufrx.unread_occurrence_count(),
-                },
-            )?
-        };
+    let mut projected = crate::assembly::project_assembly(
+        ctx,
+        data.ufrx.occurrences(),
+        data.ufrx.external_references(),
+        &data.component_instances,
+        &data.database_references,
+        &data.assembly_occurrences,
+        &data.assembly_placements,
+        crate::assembly::OccurrenceStates {
+            active_design_view,
+            representations: &data.design_view_representations,
+            visibility_off: &data.design_view_visibility,
+            groundings: &data.assembly_groundings,
+            record_ordinals: Some(&record_ordinals),
+            // Decides only the cause of an occurrence that is left out.
+            every_record_read: false,
+            unread_entries: data.ufrx.unread_occurrence_count(),
+        },
+    )?;
     projected
         .occurrences
         .sort_by(|left, right| left.id.as_str().cmp(right.id.as_str()));
@@ -2555,62 +2696,18 @@ pub(crate) fn sketch_constraint_references(
             references.push(*value);
         }
     }
+    references.extend(
+        crate::sketch::operand_references(&constraint.kind)
+            .into_iter()
+            .map(|(_, reference)| reference),
+    );
     match constraint.kind {
-        PmDcSketchConstraintKind::Coincident { first, second }
-        | PmDcSketchConstraintKind::Parallel { first, second, .. }
-        | PmDcSketchConstraintKind::Perpendicular { first, second, .. }
-        | PmDcSketchConstraintKind::Tangent { first, second, .. } => {
-            references.extend([first, second]);
+        PmDcSketchConstraintKind::HorizontalDistance { parameter, .. }
+        | PmDcSketchConstraintKind::VerticalDistance { parameter, .. } => {
+            references.push(parameter);
         }
-        PmDcSketchConstraintKind::Horizontal { entity, .. }
-        | PmDcSketchConstraintKind::Vertical { entity, .. } => {
-            references.push(entity);
-        }
-        PmDcSketchConstraintKind::HorizontalDistance {
-            first,
-            second,
-            parameter,
-            ..
-        }
-        | PmDcSketchConstraintKind::VerticalDistance {
-            first,
-            second,
-            parameter,
-            ..
-        } => references.extend([first, second, parameter]),
-        PmDcSketchConstraintKind::Radius { entity, .. }
-        | PmDcSketchConstraintKind::CircleParameter { entity, .. } => {
-            references.push(entity);
-        }
-        PmDcSketchConstraintKind::Diameter {
-            reference, entity, ..
-        } => references.extend([reference, entity]),
-        PmDcSketchConstraintKind::CircleCenter { entity, center } => {
-            references.extend([entity, center]);
-        }
-        PmDcSketchConstraintKind::EqualRadius { first, second }
-        | PmDcSketchConstraintKind::EqualLength { first, second }
-        | PmDcSketchConstraintKind::Distance { first, second, .. }
-        | PmDcSketchConstraintKind::Angle { first, second, .. }
-        | PmDcSketchConstraintKind::HorizontalAlignment { first, second }
-        | PmDcSketchConstraintKind::VerticalAlignment { first, second }
-        | PmDcSketchConstraintKind::Collinear { first, second, .. } => {
-            references.extend([first, second]);
-        }
-        PmDcSketchConstraintKind::SplinePoint { spline, point } => {
-            references.extend([spline, point]);
-        }
-        PmDcSketchConstraintKind::Midpoint { entity, point, .. } => {
-            references.extend([entity, point]);
-        }
-        PmDcSketchConstraintKind::Fix { entity } => references.push(entity),
-        PmDcSketchConstraintKind::Symmetric {
-            first,
-            second,
-            axis,
-        } => references.extend([first, second, axis]),
-        PmDcSketchConstraintKind::EqualDistance { first, second } => {
-            references.extend(first.iter().chain(&second));
+        PmDcSketchConstraintKind::Diameter { reference, .. } => {
+            references.push(reference);
         }
         PmDcSketchConstraintKind::BlockGroup { ref members } => {
             references.extend(members.references());
@@ -2619,12 +2716,9 @@ pub(crate) fn sketch_constraint_references(
             reference, vertex, ..
         } => references.extend([reference, vertex[0], vertex[1]]),
         PmDcSketchConstraintKind::PolygonRelation {
-            first,
-            second,
-            reference,
-            polygon,
-            ..
-        } => references.extend([first, second, reference, polygon[0], polygon[1]]),
+            reference, polygon, ..
+        } => references.extend([reference, polygon[0], polygon[1]]),
+        _ => {}
     }
     references
 }
@@ -2659,92 +2753,6 @@ fn fillet_continuity_type_error<'a>(
         .and_then(type_at)
         .is_some_and(|type_id| type_id != boolean_type)
         .then_some("Inventor PmDc fillet continuity is not a Boolean record")
-}
-
-#[cfg(test)]
-impl NativeData {
-    pub(crate) fn empty() -> Self {
-        Self {
-            storage_bands: Vec::new(),
-            databases: Vec::new(),
-            database_issues: Vec::new(),
-            registry: Vec::new(),
-            revisions: Vec::new(),
-            pairs: Vec::new(),
-            metadata: Vec::new(),
-            meta_sections: Vec::new(),
-            meta_types: Vec::new(),
-            metadata_issues: Vec::new(),
-            bulk: Vec::new(),
-            records: Vec::new(),
-            bulk_issues: Vec::new(),
-            unpaired: Vec::new(),
-            structural_issues: Vec::new(),
-            property_sets: Vec::new(),
-            property_sections: Vec::new(),
-            pm_dc_spatial_sketches: Vec::new(),
-            pm_dc_spatial_sketch_arcs: Vec::new(),
-            pm_dc_spatial_sketch_constraints: Vec::new(),
-            pm_dc_spatial_sketch_splines: Vec::new(),
-            pm_dc_spatial_sketch_routes: Vec::new(),
-            pm_dc_spatial_sketch_ellipse_arcs: Vec::new(),
-            pm_dc_spatial_sketch_copied_curves: Vec::new(),
-            properties: Vec::new(),
-            property_issues: Vec::new(),
-            protein: ProteinRecord::Absent { id: String::new() },
-            protein_assets: Vec::new(),
-            protein_rejections: Vec::new(),
-            ufrx: UfrxRecord::Absent { id: String::new() },
-            assembly_occurrences: Vec::new(),
-            assembly_placements: Vec::new(),
-            design_view_representations: Vec::new(),
-            design_view_visibility: Vec::new(),
-            assembly_groundings: Vec::new(),
-            component_instances: Vec::new(),
-            database_references: Vec::new(),
-            assembly_record_issues: Vec::new(),
-            pm_app_default_styles: Vec::new(),
-            pm_app_rendering_styles: Vec::new(),
-            pm_graphics_faces: Vec::new(),
-            pm_graphics_style_collections: Vec::new(),
-            pm_graphics_primary_color_styles: Vec::new(),
-            face_native_keys: Vec::new(),
-            feature_history_states: Vec::new(),
-            presentation_record_issues: Vec::new(),
-            pm_dc_parameters: Vec::new(),
-            pm_dc_expressions: Vec::new(),
-            pm_dc_units: Vec::new(),
-            pm_dc_parameter_tables: Vec::new(),
-            pm_dc_model_roots: Vec::new(),
-            design_record_issues: Vec::new(),
-            pm_dc_sketches: Vec::new(),
-            pm_dc_sketch_block_definitions: Vec::new(),
-            pm_dc_sketch_entities: Vec::new(),
-            pm_dc_sketch_constraints: Vec::new(),
-            pm_dc_transforms: Vec::new(),
-            pm_dc_directions: Vec::new(),
-            sketch_record_issues: Vec::new(),
-            pm_dc_features: Vec::new(),
-            pm_dc_pattern_features: Vec::new(),
-            pm_dc_pattern_operands: Vec::new(),
-            pm_dc_feature_terminators: Vec::new(),
-            pm_dc_feature_properties: Vec::new(),
-            pm_dc_sheet_metal_styles: Vec::new(),
-            pm_dc_sheet_metal_flanges: Vec::new(),
-            pm_dc_sheet_metal_faces: Vec::new(),
-            pm_app_sheet_metal_unfold_rules: Vec::new(),
-            pm_app_sheet_metal_unfold_selections: Vec::new(),
-            pm_dc_feature_dimensions: Vec::new(),
-            pm_dc_feature_labels: Vec::new(),
-            pm_dc_thread_definitions: Vec::new(),
-            pm_dc_entity_style_links: Vec::new(),
-            pm_dc_kernel_entity_links: Vec::new(),
-            pm_dc_work_planes: Vec::new(),
-            feature_record_issues: Vec::new(),
-            active_carrier: ActiveCarrierRecord::NotApplicable { id: String::new() },
-            unknowns: Vec::new(),
-        }
-    }
 }
 
 #[cfg(test)]

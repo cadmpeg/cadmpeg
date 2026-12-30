@@ -38,13 +38,13 @@ const HISTORY_STATES: &str = "history_states";
 
 /// One history state that an evaluation or a current state states: the
 /// native record its `native_ref` names.
-#[derive(Serialize)]
-struct HistoryState {
-    id: String,
+#[derive(serde::Serialize, serde::Deserialize)]
+pub(crate) struct HistoryState {
+    pub(crate) id: String,
     /// Position in the chain, oldest state first.
-    ordinal: u32,
+    pub(crate) ordinal: u32,
     /// Identifier that the source assigns to the state.
-    identifier: i64,
+    pub(crate) identifier: i64,
 }
 
 impl HistoryState {

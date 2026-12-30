@@ -277,7 +277,8 @@ fn coincident_polygon_side_lines_choose_deterministically() {
     // Point the polygon relations that named ref 8 to ref 23 instead.
     for constraint in &mut inventory.constraints {
         constraint.edit(|payload| {
-            let PmDcSketchConstraintKind::PolygonRelation { first, second, .. } = &mut payload.kind
+            let super::super::PmDcSketchConstraintKind::PolygonRelation { first, second, .. } =
+                &mut payload.kind
             else {
                 return;
             };

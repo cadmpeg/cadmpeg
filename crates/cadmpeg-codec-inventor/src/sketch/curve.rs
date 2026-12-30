@@ -246,47 +246,51 @@ pub(crate) fn member_losses(
     losses
 }
 
+#[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord)]
+enum MemberLossKey {
+    Box,
+    Group,
+    Other([u8; 16]),
+}
+
 pub(super) fn member_loss_counts<'a>(
     unresolved: &HashSet<(&str, u32)>,
     admitted: &HashSet<(&str, u32)>,
     records: impl IntoIterator<Item = (&'a str, u32, [u8; 16])>,
 ) -> Vec<LossNote> {
     let mut counts = BTreeMap::new();
-    let mut box_members = 0usize;
-    let mut group_members = 0usize;
     let mut seen = HashSet::new();
     for (token, ordinal, record_type) in records {
         if unresolved.contains(&(token, ordinal)) {
             seen.insert((token, ordinal));
-            if super::box_member::is_box_member_type(record_type)
+            let key = if super::box_member::is_box_member_type(record_type)
                 && admitted.contains(&(token, ordinal))
             {
-                box_members += 1;
+                MemberLossKey::Box
             } else if super::group_member::is_group_member_type(record_type)
                 && admitted.contains(&(token, ordinal))
             {
-                group_members += 1;
+                MemberLossKey::Group
             } else {
-                *counts.entry(record_type).or_insert(0usize) += 1;
+                MemberLossKey::Other(record_type)
+            };
+            *counts.entry(key).or_insert(0usize) += 1;
+        }
+    }
+    let mut losses = counts
+        .into_iter()
+        .map(|(key, count)| match key {
+            MemberLossKey::Box => super::box_member::member_loss(count),
+            MemberLossKey::Group => super::group_member::member_loss(count),
+            MemberLossKey::Other(record_type) if super::text::is_text_member_type(record_type) => {
+                super::text::member_loss(record_type, count)
             }
-        }
-    }
-    let mut losses = Vec::new();
-    if box_members != 0 {
-        losses.push(super::box_member::member_loss(box_members));
-    }
-    if group_members != 0 {
-        losses.push(super::group_member::member_loss(group_members));
-    }
-    losses.extend(counts.into_iter().map(|(record_type, count)| {
-        if super::text::is_text_member_type(record_type) {
-            return super::text::member_loss(record_type, count);
-        }
-        InventorLossCode::SketchMemberNative.note(format!(
-            "Retained {count} Inventor sketch member record(s) of type {}: byte grammar and curve operands remain unresolved.",
-            crate::pmdc::type_id_string(record_type),
-        ))
-    }));
+            MemberLossKey::Other(record_type) => InventorLossCode::SketchMemberNative.note(format!(
+                "Retained {count} Inventor sketch member record(s) of type {}: byte grammar and curve operands remain unresolved.",
+                crate::pmdc::type_id_string(record_type),
+            )),
+        })
+        .collect::<Vec<_>>();
     let missing = unresolved.iter().filter(|key| !seen.contains(*key)).count();
     losses.extend(
         InventorLossCode::SketchMemberNative.counted(missing, |missing| {
@@ -328,38 +332,10 @@ pub(crate) fn midpoint_supported(
         )
 }
 
-pub(crate) fn relation_losses(inventory: &SketchInventory) -> Vec<LossNote> {
-    if !inventory.constraints.iter().any(|constraint| {
-        matches!(
-            constraint.kind,
-            super::PmDcSketchConstraintKind::Midpoint { .. }
-        )
-    }) {
-        return Vec::new();
-    }
-    let sources = crate::record_identity::record_index(&inventory.entities);
-    let mut losses = Vec::new();
-    let mut native_count = 0usize;
-    for constraint in &inventory.constraints {
-        let super::PmDcSketchConstraintKind::Midpoint { entity, .. } = constraint.kind else {
-            continue;
-        };
-        let curve = entity
-            .record_ordinal()
-            .and_then(|ordinal| sources.get(&(constraint.identity.segment_token.as_str(), ordinal)))
-            .and_then(Option::as_ref)
-            .and_then(|source| super::read_geometry(source, &sources));
-        if curve
-            .as_ref()
-            .is_none_or(|curve| !midpoint_supported(constraint, curve.planar.as_ref()))
-        {
-            native_count += 1;
-        }
-    }
-    losses.extend(InventorLossCode::SketchMidpointCurveNative.counted(native_count, |native_count| format!(
-            "Retained {native_count} Inventor midpoint relation(s): control values or curve locus semantics remain unresolved."
-        )));
-    losses
+pub(crate) fn midpoint_loss(count: usize) -> Option<LossNote> {
+    InventorLossCode::SketchMidpointCurveNative.counted(count, |count| format!(
+        "Retained {count} Inventor midpoint relation(s): control values or curve locus semantics remain unresolved."
+    ))
 }
 
 #[cfg(test)]

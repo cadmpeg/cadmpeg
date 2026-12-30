@@ -734,8 +734,14 @@ fn join_findings_of(
         .into(),
     ));
     let mut findings = Vec::new();
-    super::validate_ufrx(&ir, &data, &mut findings);
-    super::validate_assembly(&crate::native::test_ctx(), &ir, &data, &mut findings)?;
+    let joined = super::validate_ufrx(&ir, &data, &mut findings);
+    super::validate_assembly(
+        &crate::native::test_ctx(),
+        &ir,
+        &data,
+        &joined,
+        &mut findings,
+    )?;
     Ok(findings
         .into_iter()
         .map(|finding| finding.message)
@@ -920,5 +926,155 @@ fn a_circular_count_word_is_not_a_record_link() -> TestResult {
     let reference = PmDcReference::new(8, true).ok_or("record reference")?;
     assert_eq!(circular_pattern_link_findings(value)?, 0);
     assert_eq!(circular_pattern_link_findings(reference)?, 1);
+    Ok(())
+}
+
+fn empty_native_ir(
+    document_kind: &str,
+) -> TestResult<(
+    cadmpeg_core::decode::DecodeContext<'static>,
+    cadmpeg_ir::native::NativeToken,
+    cadmpeg_ir::document::CadIr,
+)> {
+    let mut ir = cadmpeg_ir::document::CadIr::empty();
+    ir.source = Some(cadmpeg_ir::SourceMeta::classified(
+        cadmpeg_core::dialect::DialectLayers::of(cadmpeg_core::dialect::DialectMatch::admitted(
+            cadmpeg_core::dialect_id!("inventor:cfb3-rse31-meta8"),
+        )),
+        [(
+            cadmpeg_core::nonblank_literal!("document_kind"),
+            document_kind.to_owned(),
+        )]
+        .into(),
+    ));
+    let token = ir.native.token(cadmpeg_ir::codec_id!("inventor"));
+    let ctx = crate::native::test_ctx();
+    let namespace = ir.native.own_mut(token);
+    for arena in super::ARENAS {
+        match *arena {
+            "protein" => namespace.set_arena(
+                &ctx,
+                arena,
+                &[crate::native::protein::ProteinRecord::Absent { id: String::new() }],
+            )?,
+            "ufrx" => namespace.set_arena(
+                &ctx,
+                arena,
+                &[crate::native::ufrx::UfrxRecord::Absent { id: String::new() }],
+            )?,
+            "active_carrier" => namespace.set_arena(
+                &ctx,
+                arena,
+                &[crate::native::ActiveCarrierRecord::NotApplicable { id: String::new() }],
+            )?,
+            _ => namespace.set_arena::<serde_json::Value>(&ctx, arena, &[])?,
+        }
+    }
+    Ok((ctx, token, ir))
+}
+
+#[test]
+fn validate_native_rejects_dangling_body_native_key() -> TestResult {
+    let (ctx, token, mut ir) = empty_native_ir("part")?;
+    ir.native.own_mut(token).set_arena(
+        &ctx,
+        "body_native_keys",
+        &[cadmpeg_asm::brep::records::BodyNativeKey {
+            source_namespace: cadmpeg_asm::brep::records::identity::NativeRecordNamespace::new(
+                cadmpeg_asm::asm_format!("inventor"),
+            ),
+            record_index: 1,
+            body: cadmpeg_ir::ids::BodyId::mint("inventor:geometry:body#missing")?,
+            body_ordinal: 0,
+            source_brep: None,
+            asm_body_key: Some(7),
+        }],
+    )?;
+    let findings = super::validate_native(&ctx, token, &ir)?;
+    assert!(
+        findings
+            .iter()
+            .any(|f| f.message.contains("body-native-key")),
+        "expected body-native-key finding, got {findings:?}"
+    );
+    Ok(())
+}
+
+#[test]
+fn validate_native_rejects_invalid_am_dc_constraints_and_missing_flanges() -> TestResult {
+    let (ctx, token, mut ir) = empty_native_ir("part")?;
+    ir.native.own_mut(token).set_arena(
+        &ctx,
+        "am_dc_constraints",
+        &[cadmpeg_core::json!({"invalid": true})],
+    )?;
+    let findings = super::validate_native(&ctx, token, &ir)?;
+    assert!(
+        !findings.is_empty(),
+        "expected validate_native to reject invalid am_dc_constraints payload"
+    );
+
+    let (ctx, token, mut ir) = empty_native_ir("part")?;
+    let mut meta = segment_meta("seg", "0".repeat(32).as_str(), 22);
+    meta.kind = "pm_dc".to_owned();
+    let record = cadmpeg_core::json!({
+        "id": "inventor:rse:record#seg-0",
+        "token": "seg",
+        "ordinal": 0,
+        "selector": 0,
+        "type_index": 0,
+        "type_id": crate::pmdc::type_id_string(crate::feature::sheet_metal::flange::TYPE),
+        "payload_offset": 0,
+        "payload_len": 0,
+        "payload_sha256": "0".repeat(64),
+        "trailing_payload_len": 0,
+    });
+    ir.native
+        .own_mut(token)
+        .set_arena(&ctx, "segment_meta", &[meta])?;
+    ir.native
+        .own_mut(token)
+        .set_arena(&ctx, "rse_records", &[record])?;
+    let findings = super::validate_native(&ctx, token, &ir)?;
+    assert!(
+        findings
+            .iter()
+            .any(|f| f.message.contains("pm_dc_sheet_metal_flanges")),
+        "expected missing pm_dc_sheet_metal_flanges finding, got {findings:?}"
+    );
+    Ok(())
+}
+
+#[test]
+fn validate_native_does_not_emit_duplicate_state_admission_errors() -> TestResult {
+    let (ctx, token, mut ir) = empty_native_ir("part")?;
+    let scope = cadmpeg_ir::ids::ProductDefinitionId::mint("inventor:product:definition#part")?;
+    let id = cadmpeg_ir::design::ids::EvaluationId::mint("inventor:test:evaluation#a")?;
+    ir.design
+        .scopes
+        .push(cadmpeg_ir::design::scope::DesignScope::new(scope.clone()));
+    ir.design
+        .evaluations
+        .push(cadmpeg_ir::design::evaluation::Evaluation {
+            content: Some(cadmpeg_ir::design::evaluation::StateContent {
+                base: cadmpeg_ir::design::evaluation::StateBase::Evaluation(id.clone()),
+                delta: cadmpeg_ir::design::evaluation::StateDelta::default(),
+            }),
+            ..cadmpeg_ir::design::evaluation::Evaluation::new(
+                id,
+                scope,
+                cadmpeg_ir::design::refs::Evaluated::State(
+                    cadmpeg_ir::design::refs::Position::Base,
+                ),
+                cadmpeg_ir::design::evaluation::EvaluationStatus::Current,
+            )
+        });
+    let findings = super::validate_native(&ctx, token, &ir)?;
+    assert!(
+        findings
+            .iter()
+            .all(|f| f.rule.as_str() != "inventor/design_v11.state-admission"),
+        "validate_native must not duplicate neutral Check::Design state checks: {findings:?}"
+    );
     Ok(())
 }

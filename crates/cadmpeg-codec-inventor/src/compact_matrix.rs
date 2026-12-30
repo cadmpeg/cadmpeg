@@ -25,6 +25,30 @@ struct CompactMatrixWire {
     matrix: [[f64; 4]; 4],
 }
 
+pub(crate) fn decode_masked_matrix<const N: usize>(
+    value_mask: u16,
+    zero_mask: u16,
+    mut explicit: impl FnMut(usize) -> Result<FiniteReal, CodecError>,
+) -> Result<[[FiniteReal; N]; N], CodecError> {
+    let cells = N * N;
+    if cells < 16 && (value_mask | zero_mask) >> cells != 0 {
+        return Err(CodecError::malformed(format_args!(
+            "compact matrix mask names a cell outside its {N}-by-{N} matrix"
+        )));
+    }
+    let mut matrix = [[FiniteReal::ZERO; N]; N];
+    for (index, value) in matrix.iter_mut().flatten().enumerate() {
+        let bit = 1u16 << index;
+        *value = match (value_mask & bit != 0, zero_mask & bit != 0) {
+            (false, false) => explicit(index)?,
+            (true, false) => FiniteReal::ONE,
+            (false, true) => FiniteReal::ZERO,
+            (true, true) => FiniteReal::ONE.negated(),
+        };
+    }
+    Ok(matrix)
+}
+
 impl CompactMatrix {
     pub(crate) fn masks(&self) -> (u16, u16) {
         (self.value_mask, self.zero_mask)
@@ -33,18 +57,9 @@ impl CompactMatrix {
     pub(crate) fn try_new(
         value_mask: u16,
         zero_mask: u16,
-        mut explicit: impl FnMut(usize) -> Result<FiniteReal, CodecError>,
+        explicit: impl FnMut(usize) -> Result<FiniteReal, CodecError>,
     ) -> Result<Self, CodecError> {
-        let mut matrix = [[FiniteReal::ZERO; 4]; 4];
-        for (index, value) in matrix.iter_mut().flatten().enumerate() {
-            let bit = 1u16 << index;
-            *value = match (value_mask & bit != 0, zero_mask & bit != 0) {
-                (false, false) => explicit(index)?,
-                (true, false) => FiniteReal::ONE,
-                (false, true) => FiniteReal::ZERO,
-                (true, true) => FiniteReal::ONE.negated(),
-            };
-        }
+        let matrix = decode_masked_matrix(value_mask, zero_mask, explicit)?;
         Ok(Self {
             value_mask,
             zero_mask,

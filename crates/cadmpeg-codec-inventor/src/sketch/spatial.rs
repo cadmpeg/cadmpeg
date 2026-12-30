@@ -23,7 +23,7 @@ use crate::{
         PmDcReferenceList,
     },
     reader::Cursor,
-    record_identity::{push_record, Located, RecordPayload, RecordTypeId},
+    record_identity::{push_parsed, Located, RecordPayload, RecordTypeId},
     record_issue::{RecordIssue, RecordIssueFamily},
     rse::{RseInventory, SegmentKind},
 };
@@ -327,31 +327,27 @@ pub(crate) fn inventory(
             .collect::<HashMap<_, _>>();
         let mut admitted = HashSet::new();
         for record in table.records.iter().filter(|record| record.type_id == TYPE) {
-            match parse(record.payload, version) {
-                Ok(payload) => {
-                    push_record(
-                        ctx,
-                        &mut inventory.records,
-                        payload,
-                        token,
-                        record,
-                        "admit Inventor spatial sketch record",
-                    )?;
-                    admitted.insert(record.ordinal);
-                }
-                Err(error) => {
-                    RecordIssue::admit(
-                        ctx,
-                        &mut inventory.issues,
-                        RecordIssueFamily::Sketch {
-                            type_id: RecordTypeId::from_bytes(TYPE),
-                        },
-                        token,
-                        record.ordinal,
-                        "admit Inventor spatial sketch issue",
-                        error,
-                    )?;
-                }
+            if let Err(error) = push_parsed(
+                ctx,
+                &mut inventory.records,
+                parse(record.payload, version),
+                token,
+                record,
+                "admit Inventor spatial sketch record",
+            ) {
+                RecordIssue::admit(
+                    ctx,
+                    &mut inventory.issues,
+                    RecordIssueFamily::Sketch {
+                        type_id: RecordTypeId::from_bytes(TYPE),
+                    },
+                    token,
+                    record.ordinal,
+                    "admit Inventor spatial sketch issue",
+                    error,
+                )?;
+            } else {
+                admitted.insert(record.ordinal);
             }
         }
         let mut seen = HashSet::new();
@@ -373,60 +369,46 @@ pub(crate) fn inventory(
                     continue;
                 }
                 let result = match member.type_id {
-                    ARC_TYPE => parse_arc(member.payload, version).and_then(|payload| {
-                        push_record(
-                            ctx,
-                            &mut inventory.arcs,
-                            payload,
-                            token,
-                            member,
-                            "admit Inventor spatial sketch arc",
-                        )
-                    }),
-                    SPLINE_TYPE => parse_spline(ctx, member.payload, version).and_then(|payload| {
-                        push_record(
-                            ctx,
-                            &mut inventory.splines,
-                            payload,
-                            token,
-                            member,
-                            "admit Inventor spatial sketch spline",
-                        )
-                    }),
-                    ROUTE_TYPE => parse_route(member.payload, version).and_then(|payload| {
-                        push_record(
-                            ctx,
-                            &mut inventory.routes,
-                            payload,
-                            token,
-                            member,
-                            "admit Inventor spatial sketch route line",
-                        )
-                    }),
-                    ELLIPSE_ARC_TYPE => {
-                        parse_ellipse_arc(member.payload, version).and_then(|payload| {
-                            push_record(
-                                ctx,
-                                &mut inventory.ellipse_arcs,
-                                payload,
-                                token,
-                                member,
-                                "admit Inventor spatial sketch ellipse arc",
-                            )
-                        })
-                    }
-                    COPIED_CURVE_TYPE => {
-                        parse_copied_curve(member.payload, version).and_then(|payload| {
-                            push_record(
-                                ctx,
-                                &mut inventory.copied_curves,
-                                payload,
-                                token,
-                                member,
-                                "admit Inventor spatial sketch copied curve",
-                            )
-                        })
-                    }
+                    ARC_TYPE => push_parsed(
+                        ctx,
+                        &mut inventory.arcs,
+                        parse_arc(member.payload, version),
+                        token,
+                        member,
+                        "admit Inventor spatial sketch arc",
+                    ),
+                    SPLINE_TYPE => push_parsed(
+                        ctx,
+                        &mut inventory.splines,
+                        parse_spline(ctx, member.payload, version),
+                        token,
+                        member,
+                        "admit Inventor spatial sketch spline",
+                    ),
+                    ROUTE_TYPE => push_parsed(
+                        ctx,
+                        &mut inventory.routes,
+                        parse_route(member.payload, version),
+                        token,
+                        member,
+                        "admit Inventor spatial sketch route line",
+                    ),
+                    ELLIPSE_ARC_TYPE => push_parsed(
+                        ctx,
+                        &mut inventory.ellipse_arcs,
+                        parse_ellipse_arc(member.payload, version),
+                        token,
+                        member,
+                        "admit Inventor spatial sketch ellipse arc",
+                    ),
+                    COPIED_CURVE_TYPE => push_parsed(
+                        ctx,
+                        &mut inventory.copied_curves,
+                        parse_copied_curve(member.payload, version),
+                        token,
+                        member,
+                        "admit Inventor spatial sketch copied curve",
+                    ),
                     POINT_ON_CURVE_TYPE | FIXED_TYPE | CENTER_POINT_TYPE => {
                         let kind = if member.type_id == POINT_ON_CURVE_TYPE {
                             ConstraintKind::PointOnCurve
@@ -435,16 +417,14 @@ pub(crate) fn inventory(
                         } else {
                             ConstraintKind::CenterPoint
                         };
-                        parse_constraint(member.payload, version, kind).and_then(|payload| {
-                            push_record(
-                                ctx,
-                                &mut inventory.constraints,
-                                payload,
-                                token,
-                                member,
-                                "admit Inventor spatial sketch constraint",
-                            )
-                        })
+                        push_parsed(
+                            ctx,
+                            &mut inventory.constraints,
+                            parse_constraint(member.payload, version, kind),
+                            token,
+                            member,
+                            "admit Inventor spatial sketch constraint",
+                        )
                     }
                     _ => {
                         *inventory
@@ -457,7 +437,18 @@ pub(crate) fn inventory(
                 match result {
                     Ok(()) => {}
                     Err(error @ CodecError::ResourceLimit(_)) => return Err(error),
-                    Err(_) => {
+                    Err(error) => {
+                        RecordIssue::admit(
+                            ctx,
+                            &mut inventory.issues,
+                            RecordIssueFamily::Sketch {
+                                type_id: RecordTypeId::from_bytes(member.type_id),
+                            },
+                            token,
+                            member.ordinal,
+                            "admit Inventor spatial sketch issue",
+                            error,
+                        )?;
                         *inventory
                             .unread_members
                             .entry(crate::pmdc::type_id_string(member.type_id))
@@ -496,12 +487,37 @@ fn parse(source: View<'_>, version: u8) -> Result<Payload, CodecError> {
     )
 }
 
+struct SpatialEntityHead {
+    header: PmDcContentHeader,
+    entity_flags: u32,
+    values: Vec<u32>,
+    points: PmDcReferenceList,
+}
+
+impl SpatialEntityHead {
+    fn read(
+        cursor: &mut Cursor<'_>,
+        version: u8,
+        flags_field: &'static str,
+        points_field: &'static str,
+    ) -> Result<Self, CodecError> {
+        Ok(Self {
+            header: content_header(cursor, version)?,
+            entity_flags: cursor.u32(flags_field)?,
+            values: entity_values(cursor, version, "spatial entity value")?,
+            points: reference_list(cursor, 2, points_field)?,
+        })
+    }
+}
+
 fn parse_arc(source: View<'_>, version: u8) -> Result<ArcPayload, CodecError> {
     let mut cursor = Cursor::new(source);
-    let header = content_header(&mut cursor, version)?;
-    let entity_flags = cursor.u32("spatial arc entity flags")?;
-    let values = entity_values(&mut cursor, version, "spatial entity value")?;
-    let points = reference_list(&mut cursor, 2, "spatial arc points")?;
+    let head = SpatialEntityHead::read(
+        &mut cursor,
+        version,
+        "spatial arc entity flags",
+        "spatial arc points",
+    )?;
     let center = cursor.f64_array("spatial arc center")?;
     let normal = cursor.f64_array("spatial arc normal")?;
     let direction = cursor.f64_array("spatial arc direction")?;
@@ -512,10 +528,10 @@ fn parse_arc(source: View<'_>, version: u8) -> Result<ArcPayload, CodecError> {
     cursor.finish("spatial arc")?;
     Ok(ArcPayload {
         save_version_major: version,
-        header,
-        entity_flags,
-        values,
-        points,
+        header: head.header,
+        entity_flags: head.entity_flags,
+        values: head.values,
+        points: head.points,
         center,
         normal,
         direction,
@@ -591,19 +607,21 @@ fn parse_spline(
     version: u8,
 ) -> Result<SplinePayload, CodecError> {
     let mut cursor = Cursor::new(source);
-    let header = content_header(&mut cursor, version)?;
-    let entity_flags = cursor.u32("spatial spline entity flags")?;
-    let values = entity_values(&mut cursor, version, "spatial entity value")?;
-    let points = reference_list(&mut cursor, 2, "spatial spline point list")?;
+    let head = SpatialEntityHead::read(
+        &mut cursor,
+        version,
+        "spatial spline entity flags",
+        "spatial spline point list",
+    )?;
     let state = cursor.u32("spatial spline state")?;
     let curve = stored_curve(ctx, &mut cursor)?;
     let (tail_len, tail_sha256) = retained_tail(cursor);
     Ok(SplinePayload {
         save_version_major: version,
-        header,
-        entity_flags,
-        values,
-        points,
+        header: head.header,
+        entity_flags: head.entity_flags,
+        values: head.values,
+        points: head.points,
         state,
         curve,
         tail_len,
@@ -613,10 +631,12 @@ fn parse_spline(
 
 fn parse_route(source: View<'_>, version: u8) -> Result<RoutePayload, CodecError> {
     let mut cursor = Cursor::new(source);
-    let header = content_header(&mut cursor, version)?;
-    let entity_flags = cursor.u32("spatial route entity flags")?;
-    let values = entity_values(&mut cursor, version, "spatial entity value")?;
-    let points = reference_list(&mut cursor, 2, "spatial route point list")?;
+    let head = SpatialEntityHead::read(
+        &mut cursor,
+        version,
+        "spatial route entity flags",
+        "spatial route point list",
+    )?;
     let marker = crate::pmdc::frame_marker(&mut cursor, "spatial route frame marker")?;
     let origin = cursor.f64_array("spatial route origin")?;
     let span = cursor.f64_array("spatial route span")?;
@@ -624,10 +644,10 @@ fn parse_route(source: View<'_>, version: u8) -> Result<RoutePayload, CodecError
     cursor.finish("spatial route")?;
     Ok(RoutePayload {
         save_version_major: version,
-        header,
-        entity_flags,
-        values,
-        points,
+        header: head.header,
+        entity_flags: head.entity_flags,
+        values: head.values,
+        points: head.points,
         marker,
         origin,
         span,
@@ -637,10 +657,12 @@ fn parse_route(source: View<'_>, version: u8) -> Result<RoutePayload, CodecError
 
 fn parse_ellipse_arc(source: View<'_>, version: u8) -> Result<EllipseArcPayload, CodecError> {
     let mut cursor = Cursor::new(source);
-    let header = content_header(&mut cursor, version)?;
-    let entity_flags = cursor.u32("spatial ellipse arc entity flags")?;
-    let values = entity_values(&mut cursor, version, "spatial entity value")?;
-    let points = reference_list(&mut cursor, 2, "spatial ellipse arc point list")?;
+    let head = SpatialEntityHead::read(
+        &mut cursor,
+        version,
+        "spatial ellipse arc entity flags",
+        "spatial ellipse arc point list",
+    )?;
     let center = cursor.f64_array("spatial ellipse arc center")?;
     let major_direction = cursor.f64_array("spatial ellipse arc major direction")?;
     let minor_direction = cursor.f64_array("spatial ellipse arc minor direction")?;
@@ -651,10 +673,10 @@ fn parse_ellipse_arc(source: View<'_>, version: u8) -> Result<EllipseArcPayload,
     cursor.finish("spatial ellipse arc")?;
     Ok(EllipseArcPayload {
         save_version_major: version,
-        header,
-        entity_flags,
-        values,
-        points,
+        header: head.header,
+        entity_flags: head.entity_flags,
+        values: head.values,
+        points: head.points,
         center,
         major_direction,
         minor_direction,
@@ -667,18 +689,20 @@ fn parse_ellipse_arc(source: View<'_>, version: u8) -> Result<EllipseArcPayload,
 
 fn parse_copied_curve(source: View<'_>, version: u8) -> Result<CopiedCurvePayload, CodecError> {
     let mut cursor = Cursor::new(source);
-    let header = content_header(&mut cursor, version)?;
-    let entity_flags = cursor.u32("spatial copied curve entity flags")?;
-    let values = entity_values(&mut cursor, version, "spatial entity value")?;
-    let points = reference_list(&mut cursor, 2, "spatial copied curve point list")?;
+    let head = SpatialEntityHead::read(
+        &mut cursor,
+        version,
+        "spatial copied curve entity flags",
+        "spatial copied curve point list",
+    )?;
     let value = cursor.u32("spatial copied curve value")?;
     let (tail_len, tail_sha256) = retained_tail(cursor);
     Ok(CopiedCurvePayload {
         save_version_major: version,
-        header,
-        entity_flags,
-        values,
-        points,
+        header: head.header,
+        entity_flags: head.entity_flags,
+        values: head.values,
+        points: head.points,
         value,
         tail_len,
         tail_sha256,
