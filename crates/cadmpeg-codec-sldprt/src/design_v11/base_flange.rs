@@ -111,7 +111,7 @@ fn wall(
     if !context.sketch_of.values().any(|stated| stated == sketch) {
         return Err("the flange's profile sketch is not stated");
     }
-    let profile = swept::profile(sketch, context, true)?;
+    let profile = swept::profile(sketch, None, context, true)?;
     if !matches!(&profile.differences, Ok(differences) if differences.is_empty()) {
         return Err("the flange's profile sketch does not close the stored profile loops");
     }

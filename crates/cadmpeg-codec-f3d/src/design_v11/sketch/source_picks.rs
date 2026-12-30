@@ -126,7 +126,7 @@ impl<'a> SourcePicks<'a> {
         });
         let sources = held.flatten().filter_map(|(sketch, (scope, derivation))| {
             let stream = native_stream(&derivation.id)?;
-            // A feature of an archive member states no component.
+            // The model owner of a feature of an archive member is not used here.
             let component = components
                 .get(sketch)
                 .copied()

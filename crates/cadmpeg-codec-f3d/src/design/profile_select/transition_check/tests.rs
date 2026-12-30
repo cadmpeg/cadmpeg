@@ -65,6 +65,7 @@ fn stored(outline: &[usize], named: &[usize], closed: &[usize], complete: bool) 
             .iter()
             .map(|index| [circle(*index)].into_iter().collect())
             .collect(),
+        first_exteriors: Vec::new(),
         picked_holes: Vec::new(),
         hole_lost: Vec::new(),
         sides: FastMap::default(),

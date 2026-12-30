@@ -2,9 +2,11 @@
 
 mod document_links;
 mod flexible;
+mod flexible_shape;
 mod joints;
 mod listed;
 mod mates;
+mod nested_visibility;
 mod occurrences;
 mod part_model;
 mod placements;

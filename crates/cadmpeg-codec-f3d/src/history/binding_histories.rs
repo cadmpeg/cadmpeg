@@ -11,6 +11,41 @@ use cadmpeg_f3d_native::history_records::fast_map::FastMap;
 use cadmpeg_f3d_native::history_records::{AsmDeltaState, AsmHistoricalTopology, AsmHistory};
 use cadmpeg_f3d_native::records::feature::scope::DesignParameterScope;
 
+pub(super) struct ScopeStates {
+    pub(super) history: usize,
+    pub(super) state: usize,
+    pub(super) previous: usize,
+}
+
+pub(super) fn previous_state(
+    scope: &DesignParameterScope,
+    lookup: &cadmpeg_f3d_native::history_records::states::StateLookup<'_>,
+    history: Option<usize>,
+) -> Option<i64> {
+    scope
+        .previous_history_state_id()
+        .or_else(|| lookup.previous(history, scope.history_state_id()?))
+}
+
+pub(super) fn scope_states(
+    scope: &DesignParameterScope,
+    scope_histories: &std::collections::HashMap<String, String>,
+    lookup: &cadmpeg_f3d_native::history_records::states::StateLookup<'_>,
+) -> Option<ScopeStates> {
+    let bound = match scope_histories.get(&scope.id) {
+        Some(name) => Some(lookup.named(name)?),
+        None => None,
+    };
+    let state_id = scope.history_state_id()?;
+    let previous = previous_state(scope, lookup, bound)?;
+    let (history, state, previous) = lookup.pair(bound, state_id, previous)?;
+    Some(ScopeStates {
+        history,
+        state,
+        previous,
+    })
+}
+
 pub(super) fn checkpoint_chunk_len(
     history_len: usize,
     item_count: usize,

@@ -1240,6 +1240,7 @@ fn unprojected_sketch_relation_records(
                 .as_deref()
                 .is_some_and(|feature_ref| sketch_feature_refs.contains(feature_ref))
                 && !record_markers.contains(marker.id())
+                && !read.row_relations.slot_records.contains(marker.id())
                 && crate::resolved_features::typed_relations::marker_owns_constraint(
                     marker,
                     &markers_by_id,
@@ -1263,8 +1264,8 @@ fn unprojected_sketch_relation_records(
             .collect::<HashSet<_>>();
         let unowned = |row: &&crate::design_read::relations::UnownedRow| {
             let of_sketch = row.feature.as_deref();
-            of_sketch.is_none_or(|feature| sketch_feature_refs.contains(feature))
-                && !constraint_ids.contains(row.id.as_str())
+            let counts = of_sketch.is_none_or(|feature| sketch_feature_refs.contains(feature));
+            row.applied && counts && !constraint_ids.contains(row.id.as_str())
         };
         let walked = read.row_relations.unowned.get(&lane.id);
         let walked = walked.map(|rows| rows.iter().filter(unowned).count());
@@ -1426,8 +1427,10 @@ fn active_body_streams<'a>(scan: &'a ContainerScan<'_>) -> Vec<ActiveParasolidSi
 /// MFC `CString` header (4) + flag (4) + pad (1) + span (4) + zero (1) +
 /// chain length (4).
 const MIN_LOCAL_BODY_ENTRY_LEN: usize = 18;
+/// The same without the name: one body of an entry.
+const MIN_LOCAL_BODY_LEN: usize = 14;
 
-/// One entry of a `Config-<N>-FeatureBodies/LocalBodies` section (spec §3.3).
+/// One body of a `Config-<N>-FeatureBodies/LocalBodies` section (spec §3.3).
 #[derive(Debug, PartialEq, Eq)]
 struct LocalBodyEntry {
     /// The Imported feature that owns the body; `None` where the name is not
@@ -1437,7 +1440,25 @@ struct LocalBodyEntry {
     flag: u32,
 }
 
-/// The entries of a `LocalBodies` section, by the offset of their streams.
+/// The offset of the stream, the state flag and the end of the body of a `LocalBodies` entry at
+/// `at`.
+fn local_body(payload: &[u8], at: usize) -> Option<(usize, u32, usize)> {
+    let flag = View::u32_le_at(payload, at)?;
+    let pad = *payload.get(at.checked_add(4)?)?;
+    let section_span = View::u32_le_at(payload, at.checked_add(5)?)?;
+    let zero = *payload.get(at.checked_add(9)?)?;
+    let chain_len_at = at.checked_add(10)?;
+    let chain_len = View::u32_le_at(payload, chain_len_at)?;
+    if pad != 0 || zero != 0 || section_span != chain_len.checked_add(5)? {
+        return None;
+    }
+    let next = chain_len_at
+        .checked_add(4)?
+        .checked_add(usize::try_from(chain_len).ok()?)?;
+    (next <= payload.len()).then_some((chain_len_at, flag, next))
+}
+
+/// The bodies of a `LocalBodies` section, by the offset of their streams.
 fn local_bodies_entries(payload: &[u8]) -> Option<BTreeMap<usize, LocalBodyEntry>> {
     let entry_count = usize::try_from(View::u32_le_at(payload, 0)?).ok()?;
     if entry_count > payload.len() / MIN_LOCAL_BODY_ENTRY_LEN {
@@ -1448,23 +1469,26 @@ fn local_bodies_entries(payload: &[u8]) -> Option<BTreeMap<usize, LocalBodyEntry
     for _ in 0..entry_count {
         let feature = crate::framed_string::text_at(payload, pos).map(|(name, _)| name);
         pos = crate::framed_string::text_range(payload, pos)?.end;
-        let flag = View::u32_le_at(payload, pos)?;
-        let pad = *payload.get(pos.checked_add(4)?)?;
-        let section_span = View::u32_le_at(payload, pos.checked_add(5)?)?;
-        let zero = *payload.get(pos.checked_add(9)?)?;
-        let chain_len_at = pos.checked_add(10)?;
-        let chain_len = View::u32_le_at(payload, chain_len_at)?;
-        if pad != 0 || zero != 0 || section_span != chain_len.checked_add(5)? {
+        let body = |(stream, flag)| {
+            let feature = feature.clone();
+            (stream, LocalBodyEntry { feature, flag })
+        };
+        if let Some((stream, flag, next)) = local_body(payload, pos) {
+            entries.extend([body((stream, flag))]);
+            pos = next;
+            continue;
+        }
+        let bodies = usize::try_from(View::u32_le_at(payload, pos.checked_add(4)?)?).ok()?;
+        let listed = View::u32_le_at(payload, pos)? == 0 && bodies != 0;
+        if !listed || bodies > payload.len() / MIN_LOCAL_BODY_LEN {
             return None;
         }
-        let next = chain_len_at
-            .checked_add(4)?
-            .checked_add(usize::try_from(chain_len).ok()?)?;
-        if next > payload.len() {
-            return None;
+        pos = pos.checked_add(8)?;
+        for _ in 0..bodies {
+            let (stream, flag, next) = local_body(payload, pos)?;
+            entries.extend([body((stream, flag))]);
+            pos = next;
         }
-        entries.insert(chain_len_at, LocalBodyEntry { feature, flag });
-        pos = next;
     }
     (pos == payload.len()).then_some(entries)
 }
@@ -3373,8 +3397,14 @@ fn build_ir(
             &read.sketches,
             &histories,
         );
+        let chosen = |name: &str| {
+            let mut lanes = sketch_lanes.iter();
+            lanes.any(|lane| exact_profiles.selection(&lane.id, name).is_some())
+        };
         pmi_losses.extend(crate::history::bind::reused_contours_note(
             &read.nodes,
+            &histories,
+            chosen,
             &read.sketches,
         ));
         crate::resolved_features::component_paths::project_dissected_sketches(
@@ -3897,6 +3927,7 @@ fn build_ir(
             )
         });
     }
+    crate::appearance::face_colors::bind(&mut ir);
     ctx.admit_entities(
         u64_from_index(ir.entity_count()),
         admitted_entities,

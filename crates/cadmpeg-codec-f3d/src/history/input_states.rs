@@ -58,6 +58,8 @@ const MM_PER_CM: f64 = 10.0;
 const EPS_HOLE_PLACEMENT_MM: f64 = 1.0e-6;
 
 const EPS_HOLE_PLACEMENT_AXIS: f64 = 1.0e-9;
+/// Sine bound matching cosine tolerance `EPS_HOLE_PLACEMENT_AXIS`: `sqrt(eps * (2 - eps))`.
+const HOLE_PLACEMENT_AXIS_SINE: f64 = 4.472_135_953_881_545_5e-5;
 
 type Requests = BTreeMap<i64, BTreeSet<(DesignGroupEntity, i64)>>;
 
@@ -654,7 +656,10 @@ fn drilled_with_direction(
             _ => None,
         });
     if normal.is_none_or(|normal| {
-        (normal.dot(*axis.as_raw()).abs() - 1.0).abs() > EPS_HOLE_PLACEMENT_AXIS
+        UnitVector3::normalized(normal).is_none_or(|normal| {
+            cadmpeg_ir::topology::parallel::directions(normal, axis, HOLE_PLACEMENT_AXIS_SINE)
+                .is_none()
+        })
     }) {
         return false;
     }

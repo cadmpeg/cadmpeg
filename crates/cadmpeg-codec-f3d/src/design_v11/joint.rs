@@ -270,11 +270,14 @@ impl<'a> Places<'a> {
         self.reached(&self.occurrences[last].id, owner)
     }
 
-    fn reached(
+    fn reached<'o>(
         &self,
         occurrence: &OccurrenceId,
-        owner: &'a ProductDefinitionId,
-    ) -> Option<NamedPlace<'a>> {
+        owner: &'o ProductDefinitionId,
+    ) -> Option<NamedPlace<'o>>
+    where
+        'a: 'o,
+    {
         let mut named = NamedPlace::at(owner);
         for step in self.path(occurrence, owner)?.0 {
             let StepRef::Occurrence(id) = &step.occurrence else {
@@ -347,6 +350,53 @@ impl<'a> Places<'a> {
             (Some(path), None) => Ok(Some(path)),
             _ => Err(()),
         }
+    }
+
+    /// The one place of `home` below `owner`. An occurrence that is out of the
+    /// product counts only where `home` has no other one below `owner`.
+    fn present_place(
+        &self,
+        home: &ProductDefinitionId,
+        owner: &ProductDefinitionId,
+    ) -> Option<OccurrencePath> {
+        let mut paths = self
+            .placements
+            .of(home)
+            .iter()
+            .filter(|occurrence| occurrence.suppressed != Some(true))
+            .filter_map(|occurrence| self.path(&occurrence.id, owner));
+        match (paths.next(), paths.next()) {
+            (Some(path), None) => Some(path),
+            (None, _) => self.placement(home, owner).ok()?,
+            _ => None,
+        }
+    }
+
+    /// The transform from the frame of `home` to the frame of `own`, where each
+    /// of them has one place: `home` below `own`, or both below `assembly`.
+    pub(super) fn between(
+        &self,
+        home: &ProductDefinitionId,
+        own: &ProductDefinitionId,
+        assembly: &ProductDefinitionId,
+    ) -> Option<Transform> {
+        let place = |held, owner| {
+            if held == owner {
+                return Some(Transform::identity());
+            }
+            let path = self.present_place(held, owner)?;
+            let StepRef::Occurrence(last) = &path.0.last()?.occurrence else {
+                return None;
+            };
+            self.reached(last, owner)?.placement
+        };
+        place(home, own).or_else(|| {
+            place(own, assembly)?
+                .try_inverse_affine()
+                .ok()?
+                .compose(place(home, assembly)?)
+                .ok()
+        })
     }
 
     fn reach(&self, operand: &Operand) -> Option<(OccurrenceId, Vec<String>)> {

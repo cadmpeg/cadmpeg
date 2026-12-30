@@ -1361,7 +1361,8 @@ impl AsmIncrementalEngine {
         let s3a_out = self.run_wave_subphase3a_and_shells(
             &plans,
             steps,
-            &mut s1_out,
+            (&s1_out.snap_surfaces, &s1_out.snap_pcurves),
+            &mut s1_out.dirty_restate,
             &s2_out,
             (workers, &checkpoint, &minter),
         )?;
@@ -1388,6 +1389,22 @@ impl AsmIncrementalEngine {
         let mid_out =
             Self::run_wave_regions_restate_post_edges(&mid_inputs, workers, &checkpoint, &minter)?;
 
+        // Release immutable wave overlay borrows of `self.state` before folding.
+        let s1_batches = s1_out.batches;
+        let s2_batches = s2_out.batches;
+        let s3a_batches = s3a_out.batches;
+        let dirty_restate_all = s3a_out.dirty_restate;
+        drop(s1_out.snap_points);
+        drop(s1_out.snap_vertices);
+        drop(s1_out.snap_surfaces);
+        drop(s1_out.snap_pcurves);
+        drop(s2_out.snap_curves);
+        drop(s3a_out.snap_edges);
+        drop(s3a_out.snap_coedges);
+        drop(s3a_out.snap_loops);
+        drop(s3a_out.snap_faces);
+        drop(s3a_out.snap_shells);
+
         // -------------------------------------------------------------------
         // Wave Subphase 3b(Bodies) + 4b(Attributes) (Parallel across `0..M`)
         // -------------------------------------------------------------------
@@ -1404,24 +1421,15 @@ impl AsmIncrementalEngine {
         // Strict Sequential Fold `0..M` (bit-identical to `apply_step`!)
         // -------------------------------------------------------------------
         let mut results = Vec::with_capacity(step_count);
-        let mut s1_iter = s1_out.batches.into_iter();
-        let mut s2_iter = s2_out.batches.into_iter();
-        let mut s3a_iter = s3a_out.batches.into_iter();
+        let mut s1_iter = s1_batches.into_iter();
+        let mut s2_iter = s2_batches.into_iter();
+        let mut s3a_iter = s3a_batches.into_iter();
         let mut s3b_reg_iter = mid_out.regions.into_iter();
         let mut s3b_body_iter = late_out.bodies.into_iter();
         let mut s4a_iter = mid_out.restate.into_iter();
         let mut s4b_iter = late_out.s4b_batches.into_iter();
         let mut s4c_iter = mid_out.post_edges.into_iter();
-        let mut dirty_restate_iter = s3a_out.dirty_restate.into_iter();
-        let mut snap_points = s1_out.snap_points.into_iter();
-        let mut snap_vertices = s1_out.snap_vertices.into_iter();
-        let mut snap_surfaces = s1_out.snap_surfaces.into_iter();
-        let mut snap_pcurves = s1_out.snap_pcurves.into_iter();
-        let mut snap_curves = s2_out.snap_curves.into_iter();
-        let mut snap_edges = s3a_out.snap_edges.into_iter();
-        let mut snap_coedges = s3a_out.snap_coedges.into_iter();
-        let mut snap_loops = s3a_out.snap_loops.into_iter();
-        let mut snap_faces = s3a_out.snap_faces.into_iter();
+        let mut dirty_restate_iter = dirty_restate_all.into_iter();
 
         for (idx, (step_input, plan0)) in steps.iter().zip(plans).enumerate() {
             let Ok(step_u32) = u32::try_from(idx) else {
@@ -1440,17 +1448,6 @@ impl AsmIncrementalEngine {
                 s4a_restate: s4a_iter.next().unwrap_or_default(),
                 s4b: s4b_iter.next().unwrap_or_default(),
                 s4c_post_edges: s4c_iter.next().unwrap_or_default(),
-                units: WaveStepUnits {
-                    points: next_step_snapshot(&mut snap_points)?,
-                    vertices: next_step_snapshot(&mut snap_vertices)?,
-                    surfaces: next_step_snapshot(&mut snap_surfaces)?,
-                    pcurves: next_step_snapshot(&mut snap_pcurves)?,
-                    curves: next_step_snapshot(&mut snap_curves)?,
-                    edges: next_step_snapshot(&mut snap_edges)?,
-                    coedges: next_step_snapshot(&mut snap_coedges)?,
-                    loops: next_step_snapshot(&mut snap_loops)?,
-                    faces: next_step_snapshot(&mut snap_faces)?,
-                },
             };
             let output =
                 self.fold_precomputed_wave_step(step_input, &checkpoint, &minter, pre, workers)?;
@@ -1569,14 +1566,14 @@ impl AsmIncrementalEngine {
         Ok(plans)
     }
 
-    fn run_wave_subphase1(
-        &self,
+    fn run_wave_subphase1<'a>(
+        &'a self,
         plans: &mut [PlannedStep0],
         steps: &[WaveStepInput<'_>],
         workers: usize,
         checkpoint: &DecodeCheckpoint,
         minter: &ScopeMinter,
-    ) -> Result<WaveS1Output, CodecError> {
+    ) -> Result<WaveS1Output<'a>, CodecError> {
         enum S1Job {
             Point(usize, i64),
             Vertex(usize, i64),
@@ -1654,38 +1651,24 @@ impl AsmIncrementalEngine {
             }
         }
 
-        let mut run_points = self.state.point_units.clone();
-        let mut run_vertices = self.state.vertex_units.clone();
-        let mut run_surfaces = self.state.surface_units.clone();
-        let mut run_pcurves = self.state.raw_pcurve_units.clone();
-        let mut snap_points = Vec::with_capacity(step_count);
-        let mut snap_vertices = Vec::with_capacity(step_count);
-        let mut snap_surfaces = Vec::with_capacity(step_count);
-        let mut snap_pcurves = Vec::with_capacity(step_count);
+        let mut snap_points = WaveSlotHistory::new(&self.state.point_units);
+        let mut snap_vertices = WaveSlotHistory::new(&self.state.vertex_units);
+        let mut snap_surfaces = WaveSlotHistory::new(&self.state.surface_units);
+        let mut snap_pcurves = WaveSlotHistory::new(&self.state.raw_pcurve_units);
         let mut dirty_restate = Vec::with_capacity(step_count);
 
-        for (plan0, batch) in plans.iter_mut().zip(&batches) {
+        for (step_idx, (plan0, batch)) in plans.iter_mut().zip(&batches).enumerate() {
             for (slot, res) in &batch.points {
-                if res.emitted.is_some() {
-                    run_points.insert(*slot, Arc::clone(res));
-                } else {
-                    run_points.remove(*slot);
-                }
+                let next_val = res.emitted.is_some().then(|| Arc::clone(res));
+                snap_points.record(step_idx, *slot, next_val);
             }
             for (slot, res) in &batch.vertices {
-                if res.emitted.is_some() {
-                    run_vertices.insert(*slot, Arc::clone(res));
-                } else {
-                    run_vertices.remove(*slot);
-                }
+                let next_val = res.emitted.is_some().then(|| Arc::clone(res));
+                snap_vertices.record(step_idx, *slot, next_val);
             }
             let mut faces_added = false;
             for (slot, res_opt) in &batch.surfaces {
-                if let Some(res) = res_opt {
-                    run_surfaces.insert(*slot, Arc::clone(res));
-                } else {
-                    run_surfaces.remove(*slot);
-                }
+                snap_surfaces.record(step_idx, *slot, res_opt.as_ref().map(Arc::clone));
                 if let Some(faces) = plan0.graph.surface_faces.get(*slot) {
                     for f in faces.iter() {
                         plan0.delta.dirty_faces.push(f);
@@ -1700,13 +1683,11 @@ impl AsmIncrementalEngine {
             let mut coedges_added = false;
             let mut curves_added = false;
             for (slot, res_opt) in &batch.pcurves {
-                let old_decoded = run_pcurves.get(*slot).is_some_and(|u| u.pcurve_decoded);
+                let old_decoded = snap_pcurves
+                    .get_latest(*slot)
+                    .is_some_and(|u| u.pcurve_decoded);
                 let new_decoded = res_opt.as_ref().is_some_and(|r| r.pcurve_decoded);
-                if let Some(res) = res_opt {
-                    run_pcurves.insert(*slot, Arc::clone(res));
-                } else {
-                    run_pcurves.remove(*slot);
-                }
+                snap_pcurves.record(step_idx, *slot, res_opt.as_ref().map(Arc::clone));
                 if old_decoded != new_decoded || new_decoded {
                     if let Some(coedges) = plan0.graph.pcurve_coedges_rev.get(*slot) {
                         for ce in coedges.iter() {
@@ -1729,10 +1710,6 @@ impl AsmIncrementalEngine {
             if curves_added {
                 sort_dedup(&mut plan0.delta.dirty_curves);
             }
-            snap_points.push(run_points.clone());
-            snap_vertices.push(run_vertices.clone());
-            snap_surfaces.push(run_surfaces.clone());
-            snap_pcurves.push(run_pcurves.clone());
             dirty_restate.push(restate_set);
         }
 
@@ -1746,15 +1723,15 @@ impl AsmIncrementalEngine {
         })
     }
 
-    fn run_wave_subphase2(
-        &self,
+    fn run_wave_subphase2<'a>(
+        &'a self,
         plans: &mut [PlannedStep0],
         steps: &[WaveStepInput<'_>],
-        s1_out: &WaveS1Output,
+        s1_out: &WaveS1Output<'_>,
         workers: usize,
         checkpoint: &DecodeCheckpoint,
         minter: &ScopeMinter,
-    ) -> Result<WaveS2Output, CodecError> {
+    ) -> Result<WaveS2Output<'a>, CodecError> {
         enum S2Job {
             Curve(usize, i64),
             SavedEdge(usize, i64),
@@ -1779,22 +1756,26 @@ impl AsmIncrementalEngine {
 
         let tables: Vec<&SubtypeTable> = steps.iter().map(|s| s.token_table).collect();
         let outs = parallel_map(&jobs, workers, checkpoint, |lctx, job| match *job {
-            S2Job::Curve(k, cv) => {
-                let surface_units = &snap_surfaces[k];
-                let pcurve_units = &snap_pcurves[k];
-                Ok(S2Out::Curve(
-                    k,
+            S2Job::Curve(k, cv) => Ok(S2Out::Curve(
+                k,
+                cv,
+                Arc::new(compute_curve_unit(
+                    lctx,
+                    &plans[k].graph,
                     cv,
-                    Arc::new(compute_curve_unit(
-                        lctx,
-                        &plans[k].graph,
-                        cv,
-                        (tables[k], None, minter),
-                        |si| surface_units.get(si).and_then(|u| u.raw_geometry.as_ref()),
-                        |pi| pcurve_units.get(pi).and_then(|u| u.raw_nurbs.as_ref()),
-                    )?),
-                ))
-            }
+                    (tables[k], None, minter),
+                    |si| {
+                        snap_surfaces
+                            .get_at(k, si)
+                            .and_then(|u| u.raw_geometry.as_ref())
+                    },
+                    |pi| {
+                        snap_pcurves
+                            .get_at(k, pi)
+                            .and_then(|u| u.raw_nurbs.as_ref())
+                    },
+                )?),
+            )),
             S2Job::SavedEdge(k, e) => Ok(S2Out::SavedEdge(
                 k,
                 e,
@@ -1811,16 +1792,12 @@ impl AsmIncrementalEngine {
             }
         }
 
-        let mut run_curves = self.state.curve_units.clone();
-        let mut snap_curves = Vec::with_capacity(step_count);
-        for (plan0, batch) in plans.iter_mut().zip(&batches) {
+        let mut snap_curves = WaveSlotHistory::new(&self.state.curve_units);
+        for (step_idx, (plan0, batch)) in plans.iter_mut().zip(&batches).enumerate() {
             let mut edges_added = false;
             for (cv_slot, res) in &batch.curves {
-                if res.curve_decoded || res.sticky_undecoded {
-                    run_curves.insert(*cv_slot, Arc::clone(res));
-                } else {
-                    run_curves.remove(*cv_slot);
-                }
+                let active = res.curve_decoded || res.sticky_undecoded;
+                snap_curves.record(step_idx, *cv_slot, active.then(|| Arc::clone(res)));
                 if let Some(edges) = plan0.graph.curve_edges_rev.get(*cv_slot) {
                     for e in edges.iter() {
                         plan0.delta.dirty_edges.push(e);
@@ -1836,7 +1813,6 @@ impl AsmIncrementalEngine {
                 sort_dedup(&mut plan0.delta.dirty_edges);
                 sort_dedup(&mut plan0.delta.dirty_coedges);
             }
-            snap_curves.push(run_curves.clone());
         }
 
         Ok(WaveS2Output {
@@ -1845,14 +1821,18 @@ impl AsmIncrementalEngine {
         })
     }
 
-    fn run_wave_subphase3a_and_shells(
-        &self,
+    fn run_wave_subphase3a_and_shells<'a>(
+        &'a self,
         plans: &[PlannedStep0],
         steps: &[WaveStepInput<'_>],
-        s1_out: &mut WaveS1Output,
-        s2_out: &WaveS2Output,
+        (snap_surfaces, snap_pcurves): (
+            &WaveSlotHistory<'_, Arc<SurfaceUnitResult>>,
+            &WaveSlotHistory<'_, Arc<RawPcurveUnitResult>>,
+        ),
+        dirty_restate: &mut [FastSet<i64>],
+        s2_out: &WaveS2Output<'_>,
         exec: (usize, &DecodeCheckpoint, &ScopeMinter),
-    ) -> Result<WaveS3aOutput, CodecError> {
+    ) -> Result<WaveS3aOutput<'a>, CodecError> {
         enum S3aJob {
             Edge(usize, i64),
             Coedge(usize, i64),
@@ -1869,10 +1849,7 @@ impl AsmIncrementalEngine {
         }
 
         let (workers, checkpoint, minter) = exec;
-        let snap_surfaces = &s1_out.snap_surfaces;
-        let snap_pcurves = &s1_out.snap_pcurves;
         let snap_curves = &s2_out.snap_curves;
-        let dirty_restate = &mut s1_out.dirty_restate;
         let step_count = plans.len();
         let mut jobs = Vec::<S3aJob>::new();
         for (k, plan0) in plans.iter().enumerate() {
@@ -1899,7 +1876,7 @@ impl AsmIncrementalEngine {
                 let g = &plans[k].graph;
                 let cv_unit = g
                     .ref_at_slot(e, 8)
-                    .and_then(|cv| snap_curves[k].get(cv).map(Arc::as_ref));
+                    .and_then(|cv| snap_curves.get_at(k, cv).map(Arc::as_ref));
                 Ok(S3aOut::Edge(
                     k,
                     e,
@@ -1911,7 +1888,7 @@ impl AsmIncrementalEngine {
                 let pc_unit = g
                     .record(ce)
                     .and_then(coedge_pcurve_ref)
-                    .and_then(|pc| snap_pcurves[k].get(pc).map(Arc::as_ref));
+                    .and_then(|pc| snap_pcurves.get_at(k, pc).map(Arc::as_ref));
                 Ok(S3aOut::Coedge(
                     k,
                     ce,
@@ -1937,7 +1914,7 @@ impl AsmIncrementalEngine {
                 let g = &plans[k].graph;
                 let su = g
                     .ref_at_slot(f, 7)
-                    .and_then(|s| snap_surfaces[k].get(s).map(Arc::as_ref));
+                    .and_then(|s| snap_surfaces.get_at(k, s).map(Arc::as_ref));
                 Ok(S3aOut::Face(
                     k,
                     f,
@@ -1963,16 +1940,11 @@ impl AsmIncrementalEngine {
             }
         }
 
-        let mut run_edges = self.state.edge_units.clone();
-        let mut run_coedges = self.state.coedge_units.clone();
-        let mut run_loops = self.state.loop_units.clone();
-        let mut run_faces = self.state.face_units.clone();
-        let mut run_shells = self.state.shell_units.clone();
-        let mut snap_edges = Vec::with_capacity(step_count);
-        let mut snap_coedges = Vec::with_capacity(step_count);
-        let mut snap_loops = Vec::with_capacity(step_count);
-        let mut snap_faces = Vec::with_capacity(step_count);
-        let mut snap_shells = Vec::with_capacity(step_count);
+        let mut snap_edges = WaveSlotHistory::new(&self.state.edge_units);
+        let mut snap_coedges = WaveSlotHistory::new(&self.state.coedge_units);
+        let mut snap_loops = WaveSlotHistory::new(&self.state.loop_units);
+        let mut snap_faces = WaveSlotHistory::new(&self.state.face_units);
+        let mut snap_shells = WaveSlotHistory::new(&self.state.shell_units);
         let mut dirty_regions_all = Vec::with_capacity(step_count);
         let mut dirty_restate_all = Vec::with_capacity(step_count);
         let mut dirty_post_edges_all = Vec::with_capacity(step_count);
@@ -1980,21 +1952,18 @@ impl AsmIncrementalEngine {
         for k in 0..step_count {
             let plan0 = &plans[k];
             let batch = &batches[k];
-            let restate = std::mem::take(&mut dirty_restate[k]);
-            let mut restate = restate;
+            let mut restate = std::mem::take(&mut dirty_restate[k]);
             let mut post_edges = FastSet::default();
 
-            // Edges first (reads pre-step-k `run_coedges`, matching `execute_single_step`).
+            // Edges first (reads pre-step-k `snap_coedges`, matching `execute_single_step`).
             for (e_slot, res) in &batch.edges {
-                if res.raw_edge.is_some() || res.dangling_curve_stat || res.tedge_tol_unresolved {
-                    run_edges.insert(*e_slot, Arc::clone(res));
-                } else {
-                    run_edges.remove(*e_slot);
-                }
+                let keep =
+                    res.raw_edge.is_some() || res.dangling_curve_stat || res.tedge_tol_unresolved;
+                snap_edges.record(k, *e_slot, keep.then(|| Arc::clone(res)));
                 post_edges.insert(*e_slot);
                 if let Some(coedges) = plan0.graph.edge_coedges_rev.get(*e_slot) {
                     for ce in coedges.iter() {
-                        if let Some(cu) = run_coedges.get(ce) {
+                        if let Some(cu) = snap_coedges.get_latest(ce) {
                             if let Some(pc) = cu.pcurve_slot {
                                 restate.insert(pc);
                             }
@@ -2004,7 +1973,7 @@ impl AsmIncrementalEngine {
             }
             // Coedges second.
             for (ce_slot, res) in &batch.coedges {
-                if let Some(old) = run_coedges.remove(*ce_slot) {
+                if let Some(old) = snap_coedges.get_latest(*ce_slot) {
                     if let Some(old_pc) = old.pcurve_slot {
                         restate.insert(old_pc);
                     }
@@ -2012,20 +1981,18 @@ impl AsmIncrementalEngine {
                 if let Some(pc) = res.pcurve_slot {
                     restate.insert(pc);
                 }
-                if res.raw_coedge.is_some() {
-                    run_coedges.insert(*ce_slot, Arc::clone(res));
-                }
+                snap_coedges.record(
+                    k,
+                    *ce_slot,
+                    res.raw_coedge.is_some().then(|| Arc::clone(res)),
+                );
             }
-            // Loops third (reads post-coedge `run_coedges`).
+            // Loops third (reads post-coedge `snap_coedges`).
             for (lp_slot, res) in &batch.loops {
-                if res.emitted.is_some() {
-                    run_loops.insert(*lp_slot, Arc::clone(res));
-                } else {
-                    run_loops.remove(*lp_slot);
-                }
+                snap_loops.record(k, *lp_slot, res.emitted.is_some().then(|| Arc::clone(res)));
                 if let Some(coedges) = plan0.graph.loop_coedges_rev.get(*lp_slot) {
                     for ce in coedges.iter() {
-                        if let Some(cu) = run_coedges.get(ce) {
+                        if let Some(cu) = snap_coedges.get_latest(ce) {
                             if let Some(pc) = cu.pcurve_slot {
                                 restate.insert(pc);
                             }
@@ -2035,11 +2002,7 @@ impl AsmIncrementalEngine {
             }
             // Faces fourth.
             for (f_slot, res) in &batch.faces {
-                if res.emitted.is_some() {
-                    run_faces.insert(*f_slot, Arc::clone(res));
-                } else {
-                    run_faces.remove(*f_slot);
-                }
+                snap_faces.record(k, *f_slot, res.emitted.is_some().then(|| Arc::clone(res)));
                 if let Some(walk) = plan0.graph.face_walks.get(*f_slot) {
                     for &(pc, _) in walk.pcurve_uses.iter() {
                         restate.insert(pc);
@@ -2047,11 +2010,11 @@ impl AsmIncrementalEngine {
                 }
             }
             // Point/vertex reverse deps for Subphase 4a & 4c.
-            mark_vertex_restate_deps(
+            mark_vertex_restate_deps_with(
                 &plan0.graph,
                 &plan0.delta.dirty_points,
                 &plan0.delta.dirty_vertices,
-                &run_coedges,
+                |ce| snap_coedges.get_latest(ce).and_then(|cu| cu.pcurve_slot),
                 &mut post_edges,
                 &mut restate,
             );
@@ -2059,31 +2022,28 @@ impl AsmIncrementalEngine {
             let mut dirty_regions: FastSet<i64> =
                 plan0.delta.dirty_regions.iter().copied().collect();
             for (shell_slot, outcome) in &batch.shells {
-                if let Some(old) = run_shells.remove(*shell_slot) {
-                    if let ShellUnitOutcome::Emitted { region_slot, .. } = *old {
+                if let Some(old) = snap_shells.get_latest(*shell_slot) {
+                    if let ShellUnitOutcome::Emitted { region_slot, .. } = **old {
                         dirty_regions.insert(region_slot);
                     }
                 }
                 match outcome.as_ref() {
                     ShellUnitOutcome::Emitted { region_slot, .. } => {
                         dirty_regions.insert(*region_slot);
-                        run_shells.insert(*shell_slot, Arc::clone(outcome));
+                        snap_shells.record(k, *shell_slot, Some(Arc::clone(outcome)));
                     }
                     ShellUnitOutcome::RetainedUnknown => {
-                        run_shells.insert(*shell_slot, Arc::clone(outcome));
+                        snap_shells.record(k, *shell_slot, Some(Arc::clone(outcome)));
                         if let Some(reg) = plan0.graph.ref_at_slot(*shell_slot, 7) {
                             dirty_regions.insert(reg);
                         }
                     }
-                    ShellUnitOutcome::Absent => {}
+                    ShellUnitOutcome::Absent => {
+                        snap_shells.record(k, *shell_slot, None);
+                    }
                 }
             }
 
-            snap_edges.push(run_edges.clone());
-            snap_coedges.push(run_coedges.clone());
-            snap_loops.push(run_loops.clone());
-            snap_faces.push(run_faces.clone());
-            snap_shells.push(run_shells.clone());
             dirty_regions_all.push(into_sorted_vec(dirty_regions));
             dirty_restate_all.push(into_sorted_vec(restate));
             dirty_post_edges_all.push(into_sorted_vec(post_edges));
@@ -2103,7 +2063,7 @@ impl AsmIncrementalEngine {
     }
 
     fn run_wave_regions_restate_post_edges(
-        inputs: &WaveMidInputs<'_>,
+        inputs: &WaveMidInputs<'_, '_>,
         workers: usize,
         checkpoint: &DecodeCheckpoint,
         minter: &ScopeMinter,
@@ -2151,13 +2111,12 @@ impl AsmIncrementalEngine {
 
         let outs = parallel_map(&jobs, workers, checkpoint, |lctx, job| match *job {
             WaveMidJob::Region(k, r) => {
-                let shell_units = &snap_shells[k];
                 let res = compute_region_unit(
                     &plans[k].graph,
                     r,
                     |s| {
                         matches!(
-                            shell_units.get(s).map(Arc::as_ref),
+                            snap_shells.get_at(k, s).map(Arc::as_ref),
                             Some(ShellUnitOutcome::Emitted { .. })
                         )
                     },
@@ -2166,31 +2125,31 @@ impl AsmIncrementalEngine {
                 Ok(WaveMidOut::Region(k, r, Arc::new(res)))
             }
             WaveMidJob::Restate(k, pc_slot) => {
-                let Some(raw_pc_unit) = snap_pcurves[k].get(pc_slot) else {
+                let Some(raw_pc_unit) = snap_pcurves.get_at(k, pc_slot) else {
                     return Ok(WaveMidOut::Restate(k, None));
                 };
                 let Some((pc_order_key, raw_pcurve)) = &raw_pc_unit.raw_pcurve else {
                     return Ok(WaveMidOut::Restate(k, None));
                 };
                 let graph = &plans[k].graph;
-                let coedge_units = &snap_coedges[k];
                 let mut ref_coedges: Vec<(i64, &CoedgeUnitResult)> = Vec::new();
                 if let Some(ce_set) = graph.pcurve_coedges_rev.get(pc_slot) {
                     for ce_slot in ce_set.iter() {
-                        if let Some(cu) = coedge_units.get(ce_slot) {
+                        if let Some(cu) = snap_coedges.get_at(k, ce_slot) {
                             if cu.raw_coedge.is_some() {
                                 ref_coedges.push((ce_slot, cu.as_ref()));
                             }
                         }
                     }
                 }
-                let lookups = RestateUnitLookups {
-                    loops: &snap_loops[k],
-                    faces: &snap_faces[k],
-                    surfaces: &snap_surfaces[k],
-                    edges: &snap_edges[k],
-                    vertices: &snap_vertices[k],
-                    points: &snap_points[k],
+                let lookups = WaveRestateUnitLookups {
+                    step: k,
+                    loops: snap_loops,
+                    faces: snap_faces,
+                    surfaces: snap_surfaces,
+                    edges: snap_edges,
+                    vertices: snap_vertices,
+                    points: snap_points,
                 };
                 let restate = compute_pcurve_restate(
                     lctx,
@@ -2205,12 +2164,12 @@ impl AsmIncrementalEngine {
                 ))
             }
             WaveMidJob::PostEdge(k, e_slot) => {
-                let row = compute_post_edge_row(
+                let row = compute_post_edge_row_with(
                     &plans[k].graph,
-                    &snap_edges[k],
-                    &snap_vertices[k],
-                    &snap_points[k],
-                    &snap_curves[k],
+                    |s| snap_edges.get_at(k, s).map(Arc::as_ref),
+                    |s| snap_vertices.get_at(k, s).map(Arc::as_ref),
+                    |s| snap_points.get_at(k, s).map(Arc::as_ref),
+                    |s| snap_curves.get_at(k, s).map(Arc::as_ref),
                     e_slot,
                     minter,
                 )?;
@@ -2356,7 +2315,6 @@ impl AsmIncrementalEngine {
             s4a_restate,
             s4b,
             s4c_post_edges,
-            units,
         } = pre;
         let PlannedStep0 {
             graph,
@@ -2458,11 +2416,15 @@ impl AsmIncrementalEngine {
         manifest.set_changed_slots(delta.changed_slots.clone());
         let mut pending = PendingArenaEdits::default();
 
-        // Subphase 1 fold.
+        // Subphase 1 fold (in-place `O(Δ)` updates).
 
-        let old_points = std::mem::replace(&mut self.state.point_units, units.points);
         for (slot, res) in s1.points {
-            if let Some(old) = old_points.get(slot) {
+            let old = if res.emitted.is_some() {
+                self.state.point_units.insert(slot, Arc::clone(&res))
+            } else {
+                self.state.point_units.remove(slot)
+            };
+            if let Some(old) = old {
                 if let Some((old_key, _)) = &old.emitted {
                     pending.points.push((*old_key, None));
                 }
@@ -2472,9 +2434,13 @@ impl AsmIncrementalEngine {
             }
         }
 
-        let old_vertices = std::mem::replace(&mut self.state.vertex_units, units.vertices);
         for (slot, res) in s1.vertices {
-            if let Some(old) = old_vertices.get(slot) {
+            let old = if res.emitted.is_some() {
+                self.state.vertex_units.insert(slot, Arc::clone(&res))
+            } else {
+                self.state.vertex_units.remove(slot)
+            };
+            if let Some(old) = old {
                 if let Some((old_key, _)) = &old.emitted {
                     pending.vertices.push((*old_key, None));
                 }
@@ -2484,9 +2450,12 @@ impl AsmIncrementalEngine {
             }
         }
 
-        let old_surfaces = std::mem::replace(&mut self.state.surface_units, units.surfaces);
         for (slot, res_opt) in s1.surfaces {
-            if let Some(old) = old_surfaces.get(slot) {
+            let old = match &res_opt {
+                Some(res) => self.state.surface_units.insert(slot, Arc::clone(res)),
+                None => self.state.surface_units.remove(slot),
+            };
+            if let Some(old) = old {
                 self.state.unit_trace_totals.remove_trace(&old.trace);
                 self.state.stats.remove(&old.stats);
                 if let Some(face_stat) = &old.unknown_face_stat {
@@ -2559,11 +2528,14 @@ impl AsmIncrementalEngine {
             }
         }
 
-        let old_pcurves = std::mem::replace(&mut self.state.raw_pcurve_units, units.pcurves);
         for (slot, res_opt) in s1.pcurves {
-            if let Some(old) = old_pcurves.get(slot) {
+            let old = match &res_opt {
+                Some(res) => self.state.raw_pcurve_units.insert(slot, Arc::clone(res)),
+                None => self.state.raw_pcurve_units.remove(slot),
+            };
+            if let Some(old) = old {
                 self.state.unit_trace_totals.remove_trace(&old.trace);
-                apply_raw_pcurve_stats(&mut self.state.stats, old, false);
+                apply_raw_pcurve_stats(&mut self.state.stats, &old, false);
                 if let Some((k, _)) = &old.raw_pcurve {
                     pending.pcurves.push((*k, None));
                 }
@@ -2579,9 +2551,14 @@ impl AsmIncrementalEngine {
 
         // Subphase 2 fold.
 
-        let old_curves = std::mem::replace(&mut self.state.curve_units, units.curves);
         for (cv_slot, res) in s2.curves {
-            if let Some(old) = old_curves.get(cv_slot) {
+            let active = res.curve_decoded || res.sticky_undecoded;
+            let old = if active {
+                self.state.curve_units.insert(cv_slot, Arc::clone(&res))
+            } else {
+                self.state.curve_units.remove(cv_slot)
+            };
+            if let Some(old) = old {
                 self.state.unit_trace_totals.remove_trace(&old.trace);
                 self.state.stats.remove(&old.stats);
                 for (k, _) in &old.curves {
@@ -2597,7 +2574,6 @@ impl AsmIncrementalEngine {
                     pending.procedural_curves.push((*k, None));
                 }
             }
-            let active = res.curve_decoded || res.sticky_undecoded;
             if active {
                 self.state.unit_trace_totals.add_trace(&res.trace);
                 self.state.stats.merge(&res.stats);
@@ -2651,9 +2627,15 @@ impl AsmIncrementalEngine {
         let mut face_name_delta_bytes: i128 = 0;
         let mut dirty_bodies_for_kind = FastSet::default();
 
-        let old_edges = std::mem::replace(&mut self.state.edge_units, units.edges);
         for (e_slot, res) in s3a.edges {
-            if let Some(old) = old_edges.get(e_slot) {
+            let keep =
+                res.raw_edge.is_some() || res.dangling_curve_stat || res.tedge_tol_unresolved;
+            let old = if keep {
+                self.state.edge_units.insert(e_slot, Arc::clone(&res))
+            } else {
+                self.state.edge_units.remove(e_slot)
+            };
+            if let Some(old) = old {
                 if old.dangling_curve_stat {
                     stats_sub_kind(
                         &mut self.state.stats.procedural_curve_kinds,
@@ -2707,9 +2689,13 @@ impl AsmIncrementalEngine {
             }
         }
 
-        let old_coedges = std::mem::replace(&mut self.state.coedge_units, units.coedges);
         for (ce_slot, res) in s3a.coedges {
-            if let Some(old) = old_coedges.get(ce_slot) {
+            let old = if res.raw_coedge.is_some() {
+                self.state.coedge_units.insert(ce_slot, Arc::clone(&res))
+            } else {
+                self.state.coedge_units.remove(ce_slot)
+            };
+            if let Some(old) = old {
                 self.state.stats.remove(&old.stats);
                 self.unlink_coedge_body_contrib(ce_slot, &mut dirty_bodies_for_kind);
                 if let Some((k, _)) = &old.raw_coedge {
@@ -2747,10 +2733,14 @@ impl AsmIncrementalEngine {
             }
         }
 
-        let old_loops = std::mem::replace(&mut self.state.loop_units, units.loops);
         for (lp_slot, res) in s3a.loops {
+            let old = if res.emitted.is_some() {
+                self.state.loop_units.insert(lp_slot, Arc::clone(&res))
+            } else {
+                self.state.loop_units.remove(lp_slot)
+            };
             let mut old_face_opt = None;
-            if let Some(old) = old_loops.get(lp_slot) {
+            if let Some(old) = old {
                 if let Some((k, _)) = &old.emitted {
                     pending.loops.push((*k, None));
                     old_face_opt = old.face_slot;
@@ -2772,10 +2762,14 @@ impl AsmIncrementalEngine {
             }
         }
 
-        let old_faces = std::mem::replace(&mut self.state.face_units, units.faces);
         for (f_slot, res) in s3a.faces {
             let old_face_body = self.unlink_face_body_contrib(f_slot, &mut dirty_bodies_for_kind);
-            if let Some(old) = old_faces.get(f_slot) {
+            let old = if res.emitted.is_some() {
+                self.state.face_units.insert(f_slot, Arc::clone(&res))
+            } else {
+                self.state.face_units.remove(f_slot)
+            };
+            if let Some(old) = old {
                 face_name_delta_bytes -= i128::from(old.name_retained_bytes);
                 if let Some((k, _)) = &old.emitted {
                     pending.faces.push((*k, None));
@@ -5356,6 +5350,138 @@ impl PcurveRestateLookup for RestateUnitLookups<'_> {
     }
 }
 
+struct WaveRestateUnitLookups<'a, 'b> {
+    step: usize,
+    loops: &'a WaveSlotHistory<'b, Arc<LoopUnitResult>>,
+    faces: &'a WaveSlotHistory<'b, Arc<FaceUnitResult>>,
+    surfaces: &'a WaveSlotHistory<'b, Arc<SurfaceUnitResult>>,
+    edges: &'a WaveSlotHistory<'b, Arc<EdgeUnitResult>>,
+    vertices: &'a WaveSlotHistory<'b, Arc<VertexUnitResult>>,
+    points: &'a WaveSlotHistory<'b, Arc<PointUnitResult>>,
+}
+
+impl PcurveRestateLookup for WaveRestateUnitLookups<'_, '_> {
+    fn loop_by_id(&self, id: &LoopId) -> Option<&Loop> {
+        parse_entity_slot(id.as_str())
+            .and_then(|s| self.loops.get_at(self.step, s))
+            .and_then(|u| u.emitted.as_ref().map(|(_, v)| v.as_ref()))
+    }
+
+    fn face_by_id(&self, id: &FaceId) -> Option<&Face> {
+        parse_entity_slot(id.as_str())
+            .and_then(|s| self.faces.get_at(self.step, s))
+            .and_then(|u| u.emitted.as_ref().map(|(_, v)| v.as_ref()))
+    }
+
+    fn surface_by_id(&self, id: &SurfaceId) -> Option<&Surface> {
+        parse_entity_slot(id.as_str())
+            .and_then(|s| self.surfaces.get_at(self.step, s))
+            .and_then(|u| u.primary_surface.as_deref())
+    }
+
+    fn edge_by_id(&self, id: &EdgeId) -> Option<&Edge> {
+        parse_entity_slot(id.as_str())
+            .and_then(|s| self.edges.get_at(self.step, s))
+            .and_then(|u| u.raw_edge.as_ref().map(|(_, v)| v.as_ref()))
+    }
+
+    fn vertex_by_id(&self, id: &VertexId) -> Option<&Vertex> {
+        parse_entity_slot(id.as_str())
+            .and_then(|s| self.vertices.get_at(self.step, s))
+            .and_then(|u| u.emitted.as_ref().map(|(_, v)| v.as_ref()))
+    }
+
+    fn point_by_id(&self, id: &PointId) -> Option<&Point> {
+        parse_entity_slot(id.as_str())
+            .and_then(|s| self.points.get_at(self.step, s))
+            .and_then(|u| u.emitted.as_ref().map(|(_, v)| v.as_ref()))
+    }
+}
+
+enum StepSlotHistory<V> {
+    One(usize, Option<V>),
+    Many(Vec<(usize, Option<V>)>),
+}
+
+/// Per-wave `O(Δ)` versioned overlay over an immutable base [`SlotPagedMap`],
+/// avoiding per-step `SlotPagedMap` clones and `SuperChunk`/`Leaf` `CoW` copies
+/// across wave subphases.
+struct WaveSlotHistory<'a, V> {
+    base: &'a SlotPagedMap<V>,
+    overlay: FastMap<i64, StepSlotHistory<V>>,
+}
+
+impl<'a, V: Clone> WaveSlotHistory<'a, V> {
+    fn new(base: &'a SlotPagedMap<V>) -> Self {
+        Self {
+            base,
+            overlay: FastMap::default(),
+        }
+    }
+
+    #[inline]
+    fn record(&mut self, step: usize, slot: i64, value: Option<V>) {
+        if let Some(history) = self.overlay.get_mut(&slot) {
+            match history {
+                StepSlotHistory::One(last_step, last_val) => {
+                    if *last_step == step {
+                        *last_val = value;
+                    } else {
+                        let prev = (*last_step, last_val.take());
+                        *history = StepSlotHistory::Many(vec![prev, (step, value)]);
+                    }
+                }
+                StepSlotHistory::Many(entries) => {
+                    if let Some((last_step, last_val)) = entries.last_mut() {
+                        if *last_step == step {
+                            *last_val = value;
+                            return;
+                        }
+                    }
+                    entries.push((step, value));
+                }
+            }
+        } else {
+            self.overlay.insert(slot, StepSlotHistory::One(step, value));
+        }
+    }
+
+    #[inline]
+    fn get_at(&self, step: usize, slot: i64) -> Option<&V> {
+        if let Some(history) = self.overlay.get(&slot) {
+            return match history {
+                StepSlotHistory::One(entry_step, val) => {
+                    if *entry_step <= step {
+                        val.as_ref()
+                    } else {
+                        self.base.get(slot)
+                    }
+                }
+                StepSlotHistory::Many(entries) => {
+                    for &(entry_step, ref val) in entries.iter().rev() {
+                        if entry_step <= step {
+                            return val.as_ref();
+                        }
+                    }
+                    self.base.get(slot)
+                }
+            };
+        }
+        self.base.get(slot)
+    }
+
+    #[inline]
+    fn get_latest(&self, slot: i64) -> Option<&V> {
+        if let Some(history) = self.overlay.get(&slot) {
+            return match history {
+                StepSlotHistory::One(_, val) => val.as_ref(),
+                StepSlotHistory::Many(entries) => entries.last().and_then(|(_, val)| val.as_ref()),
+            };
+        }
+        self.base.get(slot)
+    }
+}
+
 /// Per-step Subphase 0 planning snapshot captured once across `0..M`.
 struct PlannedStep0 {
     graph: LiveSlotGraph,
@@ -5400,47 +5526,47 @@ struct WaveS4bBatch {
 
 type PostEdgeRow = (i64, bool, Option<(OrderKey, Arc<Edge>, Option<Arc<Curve>>)>);
 
-struct WaveS1Output {
+struct WaveS1Output<'a> {
     batches: Vec<WaveS1Batch>,
-    snap_points: Vec<SlotPagedMap<Arc<PointUnitResult>>>,
-    snap_vertices: Vec<SlotPagedMap<Arc<VertexUnitResult>>>,
-    snap_surfaces: Vec<SlotPagedMap<Arc<SurfaceUnitResult>>>,
-    snap_pcurves: Vec<SlotPagedMap<Arc<RawPcurveUnitResult>>>,
+    snap_points: WaveSlotHistory<'a, Arc<PointUnitResult>>,
+    snap_vertices: WaveSlotHistory<'a, Arc<VertexUnitResult>>,
+    snap_surfaces: WaveSlotHistory<'a, Arc<SurfaceUnitResult>>,
+    snap_pcurves: WaveSlotHistory<'a, Arc<RawPcurveUnitResult>>,
     dirty_restate: Vec<FastSet<i64>>,
 }
 
-struct WaveS2Output {
+struct WaveS2Output<'a> {
     batches: Vec<WaveS2Batch>,
-    snap_curves: Vec<SlotPagedMap<Arc<CurveUnitResult>>>,
+    snap_curves: WaveSlotHistory<'a, Arc<CurveUnitResult>>,
 }
 
-struct WaveS3aOutput {
+struct WaveS3aOutput<'a> {
     batches: Vec<WaveS3aBatch>,
-    snap_edges: Vec<SlotPagedMap<Arc<EdgeUnitResult>>>,
-    snap_coedges: Vec<SlotPagedMap<Arc<CoedgeUnitResult>>>,
-    snap_loops: Vec<SlotPagedMap<Arc<LoopUnitResult>>>,
-    snap_faces: Vec<SlotPagedMap<Arc<FaceUnitResult>>>,
-    snap_shells: Vec<SlotPagedMap<Arc<ShellUnitOutcome>>>,
+    snap_edges: WaveSlotHistory<'a, Arc<EdgeUnitResult>>,
+    snap_coedges: WaveSlotHistory<'a, Arc<CoedgeUnitResult>>,
+    snap_loops: WaveSlotHistory<'a, Arc<LoopUnitResult>>,
+    snap_faces: WaveSlotHistory<'a, Arc<FaceUnitResult>>,
+    snap_shells: WaveSlotHistory<'a, Arc<ShellUnitOutcome>>,
     dirty_regions: Vec<Vec<i64>>,
     dirty_restate: Vec<Vec<i64>>,
     dirty_post_edges: Vec<Vec<i64>>,
 }
 
-struct WaveMidInputs<'a> {
+struct WaveMidInputs<'a, 'b> {
     plans: &'a [PlannedStep0],
     dirty_regions: &'a [Vec<i64>],
     dirty_restate: &'a [Vec<i64>],
     dirty_post_edges: &'a [Vec<i64>],
-    snap_points: &'a [SlotPagedMap<Arc<PointUnitResult>>],
-    snap_vertices: &'a [SlotPagedMap<Arc<VertexUnitResult>>],
-    snap_surfaces: &'a [SlotPagedMap<Arc<SurfaceUnitResult>>],
-    snap_pcurves: &'a [SlotPagedMap<Arc<RawPcurveUnitResult>>],
-    snap_curves: &'a [SlotPagedMap<Arc<CurveUnitResult>>],
-    snap_edges: &'a [SlotPagedMap<Arc<EdgeUnitResult>>],
-    snap_coedges: &'a [SlotPagedMap<Arc<CoedgeUnitResult>>],
-    snap_loops: &'a [SlotPagedMap<Arc<LoopUnitResult>>],
-    snap_faces: &'a [SlotPagedMap<Arc<FaceUnitResult>>],
-    snap_shells: &'a [SlotPagedMap<Arc<ShellUnitOutcome>>],
+    snap_points: &'a WaveSlotHistory<'b, Arc<PointUnitResult>>,
+    snap_vertices: &'a WaveSlotHistory<'b, Arc<VertexUnitResult>>,
+    snap_surfaces: &'a WaveSlotHistory<'b, Arc<SurfaceUnitResult>>,
+    snap_pcurves: &'a WaveSlotHistory<'b, Arc<RawPcurveUnitResult>>,
+    snap_curves: &'a WaveSlotHistory<'b, Arc<CurveUnitResult>>,
+    snap_edges: &'a WaveSlotHistory<'b, Arc<EdgeUnitResult>>,
+    snap_coedges: &'a WaveSlotHistory<'b, Arc<CoedgeUnitResult>>,
+    snap_loops: &'a WaveSlotHistory<'b, Arc<LoopUnitResult>>,
+    snap_faces: &'a WaveSlotHistory<'b, Arc<FaceUnitResult>>,
+    snap_shells: &'a WaveSlotHistory<'b, Arc<ShellUnitOutcome>>,
 }
 
 struct WaveMidOutput {
@@ -5466,31 +5592,6 @@ struct PrecomputedWaveStep {
     s4a_restate: Vec<(i64, OrderKey, PcurveRestateOutput)>,
     s4b: WaveS4bBatch,
     s4c_post_edges: Vec<PostEdgeRow>,
-    units: WaveStepUnits,
-}
-
-/// The unit maps of the engine state after one wave step, as the wave
-/// subphases built them while they ran the steps in order.
-struct WaveStepUnits {
-    points: SlotPagedMap<Arc<PointUnitResult>>,
-    vertices: SlotPagedMap<Arc<VertexUnitResult>>,
-    surfaces: SlotPagedMap<Arc<SurfaceUnitResult>>,
-    pcurves: SlotPagedMap<Arc<RawPcurveUnitResult>>,
-    curves: SlotPagedMap<Arc<CurveUnitResult>>,
-    edges: SlotPagedMap<Arc<EdgeUnitResult>>,
-    coedges: SlotPagedMap<Arc<CoedgeUnitResult>>,
-    loops: SlotPagedMap<Arc<LoopUnitResult>>,
-    faces: SlotPagedMap<Arc<FaceUnitResult>>,
-}
-
-fn next_step_snapshot<V>(
-    snapshots: &mut std::vec::IntoIter<SlotPagedMap<V>>,
-) -> Result<SlotPagedMap<V>, AsmStepError> {
-    snapshots.next().ok_or_else(|| {
-        AsmStepError::Codec(CodecError::malformed(
-            "ASM wave holds no unit snapshot for a step",
-        ))
-    })
 }
 
 /// One attribute to build: its slot, its place in the arena, the slot of the
@@ -5673,8 +5774,28 @@ fn compute_post_edge_row(
     e_slot: i64,
     minter: &ScopeMinter,
 ) -> Result<PostEdgeRow, CodecError> {
+    compute_post_edge_row_with(
+        graph,
+        |s| edge_units.get(s).map(Arc::as_ref),
+        |s| vertex_units.get(s).map(Arc::as_ref),
+        |s| point_units.get(s).map(Arc::as_ref),
+        |s| curve_units.get(s).map(Arc::as_ref),
+        e_slot,
+        minter,
+    )
+}
+
+fn compute_post_edge_row_with<'a>(
+    graph: &LiveSlotGraph,
+    edge_unit_at: impl Fn(i64) -> Option<&'a EdgeUnitResult>,
+    vertex_unit_at: impl Fn(i64) -> Option<&'a VertexUnitResult>,
+    point_unit_at: impl Fn(i64) -> Option<&'a PointUnitResult>,
+    curve_unit_at: impl Fn(i64) -> Option<&'a CurveUnitResult>,
+    e_slot: i64,
+    minter: &ScopeMinter,
+) -> Result<PostEdgeRow, CodecError> {
     let now_collapsed = is_edge_collapsed(graph, e_slot);
-    let Some(edge_unit) = edge_units.get(e_slot) else {
+    let Some(edge_unit) = edge_unit_at(e_slot) else {
         return Ok((e_slot, now_collapsed, None));
     };
     let Some((e_key, raw_edge)) = &edge_unit.raw_edge else {
@@ -5682,9 +5803,9 @@ fn compute_post_edge_row(
     };
     let mut final_edge = (**raw_edge).clone();
     let position_of = |v_id: &VertexId| {
-        let v_unit = vertex_units.get(parse_entity_slot(v_id.as_str())?)?;
+        let v_unit = vertex_unit_at(parse_entity_slot(v_id.as_str())?)?;
         let (_, vertex) = v_unit.emitted.as_ref()?;
-        let p_unit = point_units.get(parse_entity_slot(vertex.point.as_str())?)?;
+        let p_unit = point_unit_at(parse_entity_slot(vertex.point.as_str())?)?;
         let (_, pt) = p_unit.emitted.as_ref()?;
         Some(pt.position())
     };
@@ -5701,7 +5822,14 @@ fn compute_post_edge_row(
     }
     let domain = final_edge
         .curve()
-        .and_then(|curve| find_emitted_curve_in(curve_units, curve))
+        .and_then(|curve| {
+            let slot = parse_entity_slot(curve.as_str())?;
+            let cu = curve_unit_at(slot)?;
+            cu.curves
+                .iter()
+                .find(|(_, c)| &c.id == curve)
+                .map(|(_, c)| Arc::clone(c))
+        })
         .and_then(|curve| entity::nurbs_domain(&curve));
     if let Some(domain) = domain {
         if let Some(carrier) = entity::clamped_edge_carrier(&final_edge, domain)? {
@@ -5867,20 +5995,6 @@ fn expand_delta_to_whole_on_graph(
         }
     }
     delta.sort_dedup_all();
-}
-
-fn find_emitted_curve_in(
-    curve_units: &SlotPagedMap<Arc<CurveUnitResult>>,
-    curve_id: &CurveId,
-) -> Option<Arc<Curve>> {
-    let slot = parse_entity_slot(curve_id.as_str())?;
-    let cu = curve_units.get(slot)?;
-    for (_, c) in &cu.curves {
-        if &c.id == curve_id {
-            return Some(Arc::clone(c));
-        }
-    }
-    None
 }
 
 fn apply_raw_pcurve_stats(stats: &mut Stats, unit: &RawPcurveUnitResult, add: bool) {
@@ -6076,6 +6190,24 @@ fn mark_vertex_restate_deps(
     dirty_post_edges: &mut FastSet<i64>,
     dirty_restate_pcurves: &mut FastSet<i64>,
 ) {
+    mark_vertex_restate_deps_with(
+        graph,
+        dirty_points,
+        dirty_vertices,
+        |ce| coedge_units.get(ce).and_then(|cu| cu.pcurve_slot),
+        dirty_post_edges,
+        dirty_restate_pcurves,
+    );
+}
+
+fn mark_vertex_restate_deps_with(
+    graph: &LiveSlotGraph,
+    dirty_points: &[i64],
+    dirty_vertices: &[i64],
+    coedge_pcurve_slot: impl Fn(i64) -> Option<i64>,
+    dirty_post_edges: &mut FastSet<i64>,
+    dirty_restate_pcurves: &mut FastSet<i64>,
+) {
     let from_points = dirty_points
         .iter()
         .filter_map(|&pt| graph.point_vertices_rev.get(pt))
@@ -6086,7 +6218,7 @@ fn mark_vertex_restate_deps(
                 dirty_post_edges.insert(e);
                 if let Some(coedges) = graph.edge_coedges_rev.get(e) {
                     for ce in coedges.iter() {
-                        if let Some(pc) = coedge_units.get(ce).and_then(|cu| cu.pcurve_slot) {
+                        if let Some(pc) = coedge_pcurve_slot(ce) {
                             dirty_restate_pcurves.insert(pc);
                         }
                     }

@@ -79,13 +79,16 @@ pub(crate) fn decode_inline_meshes(
                 bytes.get(frame.start..frame.end),
                 u32::try_from(frame.entity_id),
             ) else {
+                unread.push(&named(frame.entity_id));
                 continue;
             };
-            let Some(geometry) = mesh(window).filter(|geometry| {
-                stored.get(&u64::from(geometry.scope_record_index)) == Some(&record_index)
-            }) else {
+            let Some(geometry) = mesh(window) else {
+                unread.push(&named(frame.entity_id));
                 continue;
             };
+            if stored.get(&u64::from(geometry.scope_record_index)) != Some(&record_index) {
+                continue;
+            }
             ctx.retain_bytes(u64_from_index(window.len()), "retain an F3D inline mesh")?;
             let byte_offset = u64_from_index(frame.start);
             let stream = cadmpeg_f3d_native::ids::native_scope(&entry.name);

@@ -3,8 +3,8 @@
 use cadmpeg_core::decode::{DecodeArena, DecodeContext, DecodePolicy};
 
 use super::{
-    step, StreamTypes, IDENTITY_TYPE_GUID, ITEM_TYPE_GUID, PLACEMENT_TYPE_GUID,
-    PLANE_SELECTION_TYPE_GUID, POSITION_PATH_WRAPPER_TYPE_GUID, TYPED_OCCURRENCE_PATH_TYPE_GUID,
+    step, StreamTypes, IDENTITY_TYPE_GUID, ITEM_TYPE_GUID, PATH_WRAPPER_TYPE_GUID,
+    PLACEMENT_TYPE_GUID, PLANE_SELECTION_TYPE_GUID, TYPED_OCCURRENCE_PATH_TYPE_GUID,
     WIDE_PATH_LOCATOR_TYPE_GUID,
 };
 use crate::test_support::{indexed_header, lp_utf16, optional_reference};
@@ -87,7 +87,7 @@ impl Mirror {
             u64::from(SCOPE),
             "66E375EA-40F1-4115-8D83-0F23DD30593E",
         );
-        self.reference(&mut bytes, WRAPPER, POSITION_PATH_WRAPPER_TYPE_GUID);
+        self.reference(&mut bytes, WRAPPER, PATH_WRAPPER_TYPE_GUID);
         bytes.extend_from_slice(&[0; 6]);
 
         record(&mut bytes, PATH);
@@ -147,7 +147,7 @@ impl Mirror {
             (IDENTITY, (IDENTITY_TYPE_GUID, 0)),
             (LOCATOR, (WIDE_PATH_LOCATOR_TYPE_GUID, 5)),
             (PATH, (TYPED_OCCURRENCE_PATH_TYPE_GUID, 4)),
-            (WRAPPER, (POSITION_PATH_WRAPPER_TYPE_GUID, 1)),
+            (WRAPPER, (PATH_WRAPPER_TYPE_GUID, 1)),
         ]);
         let construction = DesignDerivedInstanceConstruction {
             reference: DesignDerivedInstanceReference::plain(ITEM),

@@ -17,7 +17,7 @@ fn correct_quarter(body: &[u8], frame: &mut PcurveScalarFrame) -> Option<()> {
     let mut previous = None;
     for token in frame.tokens.iter_mut().flatten() {
         let value = match body.get(token.offset)? {
-            0x0d => 0.25,
+            0x0d => scalar::named_constant(0x0d)?,
             0xe4..=0xe7 => previous?,
             _ => token.value,
         };

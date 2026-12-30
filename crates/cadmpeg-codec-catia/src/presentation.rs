@@ -185,6 +185,7 @@ pub(crate) fn places(
             let population = families.body_population(&body.id);
             let chain = population
                 .and_then(|population| tree?.chain_at(*families.population_starts.get(population)?))
+                .or_else(|| tree?.chain_for_allocation_end(families.e5_allocation(&body.id)?))
                 .unwrap_or_default();
             let outside =
                 population.is_none() && matches!(body.kind, BodyKind::Solid | BodyKind::Sheet);
