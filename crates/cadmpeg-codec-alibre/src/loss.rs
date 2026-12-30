@@ -62,6 +62,7 @@ pub(crate) enum AlibreLossCode {
     HistoryHolePositionUnresolved,
     HistoryStreamUnread,
     HistoryRecordUnread,
+    HistoryIntegerRounded,
     HistoryReferenceMissing,
     HistoryPresentationUnmapped,
     HistoryParameterEquationUnmapped,
@@ -82,6 +83,8 @@ pub(crate) enum AlibreLossCode {
     AssemblyMemberDocumentMismatch,
     AssemblyReferenceMismatch,
     AssemblyRecordUnreadable,
+    /// A component file states no document GUID to compare with its reference.
+    AssemblyMemberDocumentUnchecked,
     /// An inclusion lists members that state a GUID (attribute 5 or 6) which the occurrence does not carry.
     AssemblyMemberGuidUnmapped,
     AssemblyUnitUnverified,
@@ -241,6 +244,7 @@ impl AlibreLossCode {
             Self::HistoryHolePositionUnresolved => history("history.hole-position-unresolved"),
             Self::HistoryStreamUnread => history("history.stream-unread"),
             Self::HistoryRecordUnread => history("history.record-unread"),
+            Self::HistoryIntegerRounded => history("history.integer-rounded"),
             Self::HistoryReferenceMissing => history("history.reference-missing"),
             Self::HistoryPresentationUnmapped => history("history.presentation-unmapped"),
             Self::HistoryParameterEquationUnmapped => {
@@ -301,6 +305,10 @@ impl AlibreLossCode {
             ),
             Self::AssemblyReferenceMismatch => warning(
                 "assembly.reference-mismatch",
+                LossTaxonomy::MetadataNotTransferred,
+            ),
+            Self::AssemblyMemberDocumentUnchecked => warning(
+                "assembly.member-document-unchecked",
                 LossTaxonomy::MetadataNotTransferred,
             ),
             Self::AssemblyRecordUnreadable => warning(
@@ -439,6 +447,7 @@ mod tests {
                 "history.hole-position-unresolved",
                 "history.stream-unread",
                 "history.record-unread",
+                "history.integer-rounded",
                 "history.reference-missing",
                 "history.presentation-unmapped",
                 "history.parameter-equation-unmapped",
@@ -459,6 +468,7 @@ mod tests {
                 "assembly.member-document-mismatch",
                 "assembly.reference-mismatch",
                 "assembly.record-unreadable",
+                "assembly.member-document-unchecked",
                 "assembly.member-guid-unmapped",
                 "assembly.unit-unverified",
                 "assembly.datums-unread",

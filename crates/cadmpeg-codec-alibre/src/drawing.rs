@@ -468,6 +468,9 @@ pub(crate) fn decode_drawing<'a>(
                 if let Some(message) = part.unread.message() {
                     losses.push(AlibreLossCode::DrawingStreamUnread.note(message));
                 }
+                if let Some(message) = part.rounded_message() {
+                    losses.push(AlibreLossCode::HistoryIntegerRounded.note(message));
+                }
                 Some(extract_step_meta(&part)?)
             }
             Err(CodecError::Malformed(reason)) => {

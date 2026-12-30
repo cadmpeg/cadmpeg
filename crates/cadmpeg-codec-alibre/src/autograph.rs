@@ -69,6 +69,8 @@ pub(crate) struct Autograph {
     fillets: BTreeMap<u32, FilletRecord>,
     pieces: BTreeMap<u32, PieceRecord>,
     signatures: BTreeMap<u32, Target>,
+    /// Whether every record of the stream read.
+    pub(crate) complete: bool,
 }
 
 fn number(text: &str) -> Option<u32> {
@@ -181,39 +183,62 @@ pub(crate) fn fillet(head: &str, target: &str) -> Option<FilletRecord> {
 }
 
 impl Autograph {
+    /// Reads every record that is whole. A damaged record costs itself, and a
+    /// cut frame ends the stream. `None` when the stream holds damage and no
+    /// record at all.
     pub(crate) fn parse(mut stream: View<'_>) -> Option<Self> {
-        let mut parsed = Self::default();
+        let mut parsed = Self {
+            complete: true,
+            ..Self::default()
+        };
+        let mut read = false;
         while stream.remaining() > 0 {
-            let length = usize::try_from(stream.u32_le()?).ok()?;
-            let text = stream.take(length)?;
-            let text = std::str::from_utf8(text).ok()?;
-            let open = text.find(['{', '['])?;
-            let id: u32 = text
-                .strip_prefix('#')?
-                .get(..open.checked_sub(1)?)?
-                .parse()
-                .ok()?;
-            let body = text.get(open.checked_add(1)?..)?;
-            let opener = text.as_bytes().get(open)?;
-            if *opener == b'{' {
-                let body = body.strip_suffix('}')?;
-                let (head, tail) = body.split_once('[').unwrap_or((body, ""));
-                if let Some(record) = face(head) {
-                    parsed.faces.insert(id, record);
-                } else if let Some(record) = piece(head, tail) {
-                    parsed.pieces.insert(id, record);
-                } else if let Some(record) = fillet(head, tail) {
-                    parsed.fillets.insert(id, record);
-                }
+            let text = stream
+                .u32_le()
+                .and_then(|length| usize::try_from(length).ok())
+                .and_then(|length| stream.take(length));
+            let Some(text) = text else {
+                parsed.complete = false;
+                break;
+            };
+            if parsed.record(text).is_some() {
+                read = true;
             } else {
-                let body = body.strip_suffix(']')?;
-                let target = number(body).map(Target::Face).or_else(|| edge(body));
-                if let Some(target) = target {
-                    parsed.signatures.insert(id, target);
-                }
+                parsed.complete = false;
             }
         }
-        Some(parsed)
+        (parsed.complete || read).then_some(parsed)
+    }
+
+    /// Admits one record. A record of an unknown class reads and adds nothing.
+    fn record(&mut self, text: &[u8]) -> Option<()> {
+        let text = std::str::from_utf8(text).ok()?;
+        let open = text.find(['{', '['])?;
+        let id: u32 = text
+            .strip_prefix('#')?
+            .get(..open.checked_sub(1)?)?
+            .parse()
+            .ok()?;
+        let body = text.get(open.checked_add(1)?..)?;
+        let opener = text.as_bytes().get(open)?;
+        if *opener == b'{' {
+            let body = body.strip_suffix('}')?;
+            let (head, tail) = body.split_once('[').unwrap_or((body, ""));
+            if let Some(record) = face(head) {
+                self.faces.insert(id, record);
+            } else if let Some(record) = piece(head, tail) {
+                self.pieces.insert(id, record);
+            } else if let Some(record) = fillet(head, tail) {
+                self.fillets.insert(id, record);
+            }
+        } else {
+            let body = body.strip_suffix(']')?;
+            let target = number(body).map(Target::Face).or_else(|| edge(body));
+            if let Some(target) = target {
+                self.signatures.insert(id, target);
+            }
+        }
+        Some(())
     }
 
     pub(crate) fn face(&self, record: u32) -> Option<&FaceRecord> {

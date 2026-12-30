@@ -245,6 +245,9 @@ pub(crate) fn decode_assembly<'a>(
     if let Some(message) = part.unread.message() {
         losses.push(AlibreLossCode::AssemblyRecordUnreadable.note(message));
     }
+    if let Some(message) = part.rounded_message() {
+        losses.push(AlibreLossCode::HistoryIntegerRounded.note(message));
+    }
     losses.extend(model_losses(&model));
     let settings = crate::presentation::read(&part);
     losses.extend(settings.note());
@@ -952,9 +955,14 @@ fn decode_file<'a>(
     wants_datums: bool,
 ) -> Result<FileDecode, CodecError> {
     let container = AlibreContainer::open(ctx, view)?;
-    if let (Some(expected), Some(actual)) = (expected, container.document_guid(ctx)?) {
-        if !actual.eq_ignore_ascii_case(expected) {
-            return Ok(FileDecode::OtherDocument(actual));
+    let mut unchecked = None;
+    if let Some(expected) = expected {
+        match container.document_guid(ctx)? {
+            Some(actual) if !actual.eq_ignore_ascii_case(expected) => {
+                return Ok(FileDecode::OtherDocument(actual));
+            }
+            Some(_) => {}
+            None => unchecked = Some(expected),
         }
     }
     let mut facts = Facts {
@@ -962,7 +970,7 @@ fn decode_file<'a>(
         reference: own_reference(ctx, &container)?,
         ..Facts::default()
     };
-    let decoded = match container.kind() {
+    let mut decoded = match container.kind() {
         DocumentKind::Part => crate::decode::decode_part(ctx, token, view, &container, &mut facts)?,
         DocumentKind::Assembly => decode_assembly(
             ctx,
@@ -980,6 +988,14 @@ fn decode_file<'a>(
             ));
         }
     };
+    if let Some(expected) = unchecked {
+        decoded.body.losses.push(
+            AlibreLossCode::AssemblyMemberDocumentUnchecked.note(format!(
+                "the component file of the definition {id} states no document GUID and is placed \
+                 for the reference to the document {expected}"
+            )),
+        );
+    }
     Ok(FileDecode::Decoded(Box::new(decoded), Box::new(facts)))
 }
 
