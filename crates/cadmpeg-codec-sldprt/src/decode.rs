@@ -2234,7 +2234,9 @@ fn merge_virtual_component_bodies(
                 if unread.is_some() {
                     return None;
                 }
-                cadmpeg_core::agreement::unanimous(streams.iter().map(|stream| stream.site_key()))
+                cadmpeg_core::agreement::unanimous(
+                    streams.iter().map(container::ActiveParasolidSite::site_key),
+                )
             });
         decoded.losses.extend(unread);
         let Some(site) = site else {

@@ -672,7 +672,7 @@ fn four_endpoint_refs_at_three_positions_count_as_assumed() {
         point("p1b", Point2::new(2.0, 2.0)),
         point("p2", Point2::new(6.0, 0.0)),
         arc("a0", "p0", "p1a"),
-        arc("a1", "p1a", "p1b"),
+        arc("a1", "p0", "p1b"),
         arc("a2", "p1b", "p2"),
     ];
     let assumed = super::resolve_connected_marker_arcs(&mut entities, EPS_ARC_CONNECT);
@@ -755,17 +755,16 @@ fn lane_sketch_plane_frames_does_not_restore_ambiguous_source_id() {
             .collect(),
         ..crate::test_support::history::history(Vec::new())
     };
-    let nodes = ["first", "second"]
+    let nodes = [("first", 0.0), ("second", 10.0)]
         .into_iter()
-        .enumerate()
-        .map(|(i, id)| Node {
+        .map(|(id, z)| Node {
             id: mint::<FeatureId>(&format!("synthetic:test:id#{id}")),
             name: Some(id.into()),
             suppressed: false,
             native_ref: id.into(),
             role: Role::Plane(Plane::Placed {
                 frame: OrthogonalPlaneFrame::new(
-                    Point3::new(0.0, 0.0, i as f64 * 10.0),
+                    Point3::new(0.0, 0.0, z),
                     Vector3::new(0.0, 0.0, 1.0),
                     Vector3::new(1.0, 0.0, 0.0),
                 )
