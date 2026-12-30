@@ -96,7 +96,6 @@ impl TypedSurface {
 pub(crate) enum DecodedSurface {
     Typed {
         geometry: TypedSurface,
-        derived: bool,
     },
     Procedural {
         geometry: NurbsSurface,
@@ -253,14 +252,10 @@ pub(crate) fn decode(
     ) {
         DecodedSurface::Typed {
             geometry: TypedSurface::Nurbs(read_nurbs_surface(&mut reader, scale)?),
-            derived: true,
         }
     } else if class == PLANE_SURFACE {
         let geometry = read_plane_surface_with_parameterization(&mut reader, scale)?;
-        DecodedSurface::Typed {
-            geometry,
-            derived: scale != MillimeterScale::IDENTITY,
-        }
+        DecodedSurface::Typed { geometry }
     } else if class == CLIPPING_PLANE_SURFACE {
         read_clipping_plane_surface(data, &mut reader, scale, archive, &mut warnings)?
     } else if matches!(class, REV_SURFACE | REV_SURFACE_LEGACY) {
@@ -322,10 +317,7 @@ fn read_clipping_plane_surface(
         warnings,
     )?;
     reader.advance_past(&outer)?;
-    Ok(DecodedSurface::Typed {
-        geometry,
-        derived: scale != MillimeterScale::IDENTITY,
-    })
+    Ok(DecodedSurface::Typed { geometry })
 }
 
 fn read_clipping_plane(

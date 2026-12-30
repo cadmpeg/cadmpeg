@@ -1602,7 +1602,6 @@ fn surface_carrier(surface: NurbsSurface) -> RawBrepCarrier {
     RawBrepCarrier::Decoded(DecodedGeometry::Surface {
         surface: DecodedSurface::Typed {
             geometry: TypedSurface::Nurbs(surface),
-            derived: true,
         },
         warnings: Diagnostics::new(),
     })
