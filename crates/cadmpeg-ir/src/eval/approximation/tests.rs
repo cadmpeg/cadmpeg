@@ -1444,7 +1444,7 @@ fn certified_projection_sets_samples_ran_out_when_budget_refuses() {
 
 #[test]
 fn surface_fit_at_far_angle_matches_origin_within_tolerance() {
-    use crate::geometry::nurbs::{NurbsPoles3, NurbsSurface};
+    use crate::geometry::nurbs::{NurbsPoleGrid, NurbsSurface, NurbsSurfaceAxis};
     use crate::math::portable::Portable;
 
     let radius = 10.0_f64;
@@ -1470,15 +1470,11 @@ fn surface_fit_at_far_angle_matches_origin_within_tolerance() {
             &mut cyl,
         )
         .expect("cylinder fits");
+        let [u_knots, v_knots] = grid.knots;
         let surface = NurbsSurface::new(
-            3,
-            3,
-            grid.knots[0],
-            grid.knots[1],
-            NurbsPoles3::Polynomial {
-                points: grid.rows.into_iter().flatten().collect(),
-            },
-            false,
+            NurbsSurfaceAxis::new(3, u_knots, false),
+            NurbsSurfaceAxis::new(3, v_knots, false),
+            NurbsPoleGrid::Polynomial { rows: grid.rows },
             false,
         )
         .unwrap();
@@ -1486,7 +1482,7 @@ fn surface_fit_at_far_angle_matches_origin_within_tolerance() {
         for i in 0..=80 {
             let u = start + span * (f64::from(i) + 0.37) / 81.0;
             let v = 10.0 * (f64::from(i % 20) + 0.41) / 20.0;
-            let actual = crate::eval::decode::nurbs_surface_point_at(
+            let actual = crate::eval::decode::nurbs_surface_point(
                 EvaluationAdmission::Standard,
                 &surface,
                 u,
@@ -1515,7 +1511,7 @@ fn surface_fit_at_far_angle_matches_origin_within_tolerance() {
 
 #[test]
 fn narrow_sharp_bend_between_probes_exceeds_sampled_tolerance() {
-    use crate::geometry::nurbs::{NurbsPoles3, NurbsSurface};
+    use crate::geometry::nurbs::{NurbsPoleGrid, NurbsSurface, NurbsSurfaceAxis};
 
     // Place a narrow Gaussian ridge strictly between PROBES (0, 0.125, 0.5, 0.875, 1.0)
     // of every seed patch on [0, 1].
@@ -1539,22 +1535,18 @@ fn narrow_sharp_bend_between_probes_exceeds_sampled_tolerance() {
         &mut bump,
     )
     .expect("sampled fit succeeds");
+    let [u_knots, v_knots] = grid.knots;
     let surface = NurbsSurface::new(
-        3,
-        3,
-        grid.knots[0],
-        grid.knots[1],
-        NurbsPoles3::Polynomial {
-            points: grid.rows.into_iter().flatten().collect(),
-        },
-        false,
+        NurbsSurfaceAxis::new(3, u_knots, false),
+        NurbsSurfaceAxis::new(3, v_knots, false),
+        NurbsPoleGrid::Polynomial { rows: grid.rows },
         false,
     )
     .unwrap();
     let mut max_err = 0.0_f64;
     for i in 0..=200 {
         let u = f64::from(i) / 200.0;
-        let actual = crate::eval::decode::nurbs_surface_point_at(
+        let actual = crate::eval::decode::nurbs_surface_point(
             EvaluationAdmission::Standard,
             &surface,
             u,
@@ -1578,7 +1570,6 @@ fn two_faces_on_one_procedural_surface_with_one_bad_trim_keeps_the_surface() {
     use crate::geometry::{ProceduralSurface, SurfaceGeometry};
     use crate::ids::{CoedgeId, LoopId, ProceduralSurfaceId};
     use crate::math::Vector3;
-    use crate::scalar::UnitVector3;
 
     let mut ir = crate::examples::unit_cube().unwrap();
     let face_index = ir
@@ -1599,7 +1590,7 @@ fn two_faces_on_one_procedural_surface_with_one_bad_trim_keeps_the_surface() {
                 let Some(e) = ir.geometry.edges.iter().find(|e| e.id == c.edge) else {
                     return false;
                 };
-                e.vertices().iter().all(|vid| {
+                e.vertices().all(|vid| {
                     let Some(v) = ir.geometry.vertices.iter().find(|v| &v.id == vid) else {
                         return false;
                     };
@@ -1627,7 +1618,7 @@ fn two_faces_on_one_procedural_surface_with_one_bad_trim_keeps_the_surface() {
             ExtrusionSurfaceConstruction::try_new(
                 directrix,
                 None,
-                UnitVector3::new(Vector3::new(0.0, 1.0, 0.0)).unwrap(),
+                Vector3::new(0.0, 1.0, 0.0),
                 None,
                 None,
             )
