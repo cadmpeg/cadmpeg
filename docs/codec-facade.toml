@@ -110,6 +110,7 @@ names = [
     "ConfigurationControlExportPolicy",
     "KinematicsExportPolicy",
     "HarnessExportPolicy",
+    "AdditiveManufacturingExportPolicy",
     "Ap242XmlSchemaVersion",
     "StepSchema",
     "RegionShells",

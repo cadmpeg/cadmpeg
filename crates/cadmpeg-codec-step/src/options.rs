@@ -194,6 +194,10 @@ pub struct StepWriteOptions {
     /// cut lengths, and groupings when the target schema cannot represent them
     /// losslessly.
     pub harness_policy: HarnessExportPolicy,
+    /// Policy for exporting AP242 additive manufacturing build layouts when
+    /// the target schema cannot carry AP242 Edition 3/4 build setup entities
+    /// losslessly.
+    pub additive_manufacturing_policy: AdditiveManufacturingExportPolicy,
     /// Options for AP242 BO-Model XML and Domain Model XML package exports.
     pub xml: StepXmlWriteOptions,
 }
@@ -301,6 +305,26 @@ impl HarnessExportPolicy {
     }
 }
 
+/// Policy for exporting AP242 additive manufacturing build layouts to target
+/// schemas that cannot carry AP242 Edition 3/4 additive build setup entities.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
+pub enum AdditiveManufacturingExportPolicy {
+    /// Emit named loss notes for reduced or unrepresentable build setup items and continue.
+    #[default]
+    BestEffort,
+    /// Refuse export when any additive build setup, placement, platform,
+    /// support, or process-metadata association cannot be transferred losslessly.
+    RefuseLossy,
+}
+
+impl AdditiveManufacturingExportPolicy {
+    /// Returns `true` when lossy additive manufacturing export must be refused.
+    #[must_use]
+    pub const fn refuse_lossy(self) -> bool {
+        matches!(self, Self::RefuseLossy)
+    }
+}
+
 /// The roles of the shells of one solid region.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct RegionShells {
@@ -348,6 +372,7 @@ impl Default for StepWriteOptions {
             configuration_control_policy: ConfigurationControlExportPolicy::BestEffort,
             kinematics_policy: KinematicsExportPolicy::BestEffort,
             harness_policy: HarnessExportPolicy::BestEffort,
+            additive_manufacturing_policy: AdditiveManufacturingExportPolicy::BestEffort,
             xml: StepXmlWriteOptions::default(),
         }
     }

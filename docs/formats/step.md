@@ -4861,3 +4861,49 @@ metadata items are present).
 - Standalone AP242 validation registers `electrical_wire_harness` to validate
   received Part 21 bytes directly against declared AP242 editions without a
   source sidecar.
+
+### Additive manufacturing build layout exchange
+
+The reader decodes AP242 Edition 3/4 additive manufacturing build layouts
+(design product definitions with distinct exact B-rep and tessellated shape
+carriers, build platforms and support structures typed explicitly as
+`process_resource`, build placements carrying build-space transforms, explicit
+orientations, and source revisions, and separate process metadata) into the
+`step` native `additive_manufacturing` arena (populated only when explicit
+`ADDITIVE_MANUFACTURING_*` entities or `cadmpeg.additive.v1:` metadata items
+are present).
+
+- Every collection is sorted canonically by logical identity while preserving
+  duplicate placement, support, and product identifiers so ambiguity is
+  diagnosed explicitly.
+- Build platforms and support structures are strictly separated from the
+  delivered product assembly and counted separately from product instances.
+  The downstream delivered-product BOM never includes a build plate or support
+  structure as a purchased or delivered component, even when a placement target
+  is removed or a support reference becomes ambiguous.
+- Moving a build placement updates only that placement's build-space transform
+  while preserving its explicit orientation, source revision, support
+  association, sibling placements, and shared product definition.
+- Design links, process metadata, exact shape carriers, and tessellated shape
+  carriers remain distinct across round-trip; conflating exact and tessellated
+  carriers emits `additive.shape-role-conflated`.
+- Missing placement targets emit `additive.missing-placement-target` and
+  missing, ambiguous, or duplicate support references emit
+  `additive.ambiguous-support-target`, naming the exact affected build object
+  (for example `placement:B` or `support:S1`).
+- AP242 Edition 3 and Edition 4 legally carry `ADDITIVE_MANUFACTURING_SETUP`,
+  `ADDITIVE_MANUFACTURING_SETUP_RELATIONSHIP`,
+  `ADDITIVE_MANUFACTURING_BUILD_PLATE_RELATIONSHIP`,
+  `ADDITIVE_MANUFACTURING_SETUP_WORKPIECE_RELATIONSHIP`,
+  `ADDITIVE_MANUFACTURING_SUPPORT_STRUCTURE_GEOMETRY_RELATIONSHIP`, and
+  `ADDITIVE_MANUFACTURING_FEATURE`. Earlier declared schemas (`AP203`, `AP214`,
+  `AP242-E1`, `AP242-E2`) do not define those entities and emit
+  `additive.schema-mismatch` on read.
+- Exporting additive build layouts to targets lacking AP242 Edition 3/4
+  additive setup support emits `additive.schema-unavailable` and
+  `additive.setup-reduced` notes naming the reduced build setup objects;
+  `StepWriteOptions::additive_manufacturing_policy` set to
+  `AdditiveManufacturingExportPolicy::RefuseLossy` refuses any lossy export.
+- Standalone AP242 validation registers `additive_manufacturing_build_setup`
+  to validate received Part 21 bytes directly across AP242 `E1`..`E4` editions
+  without a source sidecar.

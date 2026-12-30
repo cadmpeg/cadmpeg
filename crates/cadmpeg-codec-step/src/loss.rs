@@ -405,6 +405,18 @@ pub(crate) enum StepLossCode {
     HarnessSchemaUnavailable,
     /// Electrical wire harness records or XML schema declarations mismatch the declared schema.
     HarnessSchemaMismatch,
+    /// A build placement references a missing or ambiguous product definition or build platform.
+    AdditiveMissingPlacementTarget,
+    /// A support structure references a missing, ambiguous, or duplicate build placement or support ID.
+    AdditiveAmbiguousSupportTarget,
+    /// A product definition conflates exact B-rep and tessellated shape representation carriers.
+    AdditiveShapeRoleConflated,
+    /// An additive build setup was reduced on export or carries invalid setup parameters.
+    AdditiveSetupReduced,
+    /// A target schema lacks AP242 Edition 3/4 additive manufacturing build setup entities.
+    AdditiveSchemaUnavailable,
+    /// AP242 Edition 3/4 additive manufacturing entities appear under an earlier declared schema.
+    AdditiveSchemaMismatch,
 }
 }
 
@@ -749,6 +761,12 @@ impl StepLossCode {
             Self::HarnessMappingUnsupported => "harness.mapping-unsupported",
             Self::HarnessSchemaUnavailable => "harness.schema-unavailable",
             Self::HarnessSchemaMismatch => "harness.schema-mismatch",
+            Self::AdditiveMissingPlacementTarget => "additive.missing-placement-target",
+            Self::AdditiveAmbiguousSupportTarget => "additive.ambiguous-support-target",
+            Self::AdditiveShapeRoleConflated => "additive.shape-role-conflated",
+            Self::AdditiveSetupReduced => "additive.setup-reduced",
+            Self::AdditiveSchemaUnavailable => "additive.schema-unavailable",
+            Self::AdditiveSchemaMismatch => "additive.schema-mismatch",
         }
     }
 
@@ -1126,6 +1144,13 @@ impl StepLossCode {
             | Self::HarnessGroupingUnrepresentable
             | Self::HarnessSchemaMismatch => LossTaxonomy::DecodeDiagnostic,
             Self::HarnessMappingUnsupported | Self::HarnessSchemaUnavailable => {
+                LossTaxonomy::SourceAssociationOmitted
+            }
+            Self::AdditiveMissingPlacementTarget
+            | Self::AdditiveAmbiguousSupportTarget
+            | Self::AdditiveShapeRoleConflated
+            | Self::AdditiveSchemaMismatch => LossTaxonomy::DecodeDiagnostic,
+            Self::AdditiveSetupReduced | Self::AdditiveSchemaUnavailable => {
                 LossTaxonomy::SourceAssociationOmitted
             }
         }
@@ -1506,6 +1531,12 @@ mod tests {
                 "harness.mapping-unsupported",
                 "harness.schema-unavailable",
                 "harness.schema-mismatch",
+                "additive.missing-placement-target",
+                "additive.ambiguous-support-target",
+                "additive.shape-role-conflated",
+                "additive.setup-reduced",
+                "additive.schema-unavailable",
+                "additive.schema-mismatch",
             ]
         );
     }
