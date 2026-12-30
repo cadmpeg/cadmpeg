@@ -154,15 +154,16 @@ fn a_hole_that_touches_the_longest_side_stays_outside_the_face() {
         &mut builder,
         [[0.25, 0.25], [1.75, 0.25], [1.75, 1.75], [0.25, 1.75]],
     );
-    // Clockwise, with one corner on the middle of the first side of `outer`.
+    // Clockwise, with one corner on the middle of each side of `outer`, so
+    // the hole touches the longest side, whichever of them that is.
     let hole = square_ring(
         &mut builder,
-        [[1.0, 0.25], [0.75, 0.5], [1.0, 0.75], [1.25, 0.5]],
+        [[1.0, 0.25], [0.25, 1.0], [1.0, 1.75], [1.75, 1.0]],
     );
     builder.face(&surface, Sense::Forward, &[outer, hole], false);
     let report = measure(&builder.finish(BodyKind::Sheet), &faces());
     let measures = only_face(&report).measures();
-    assert_measured(measures.area(), 2.25 - 0.125, 4.0);
+    assert_measured(measures.area(), 2.25 - 1.125, 4.0);
 }
 
 #[test]
