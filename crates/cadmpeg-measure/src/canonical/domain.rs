@@ -189,10 +189,7 @@ impl<'ir> Carrier<'ir> {
                     });
                 }
             }
-            Chart::Procedural(procedural) => {
-                procedural.surface = &surface.id;
-                procedural.normal_reversed = offset_base_normal_reversed(owners, surface);
-            }
+            Chart::Procedural(procedural) => procedural.surface = &surface.id,
             _ => return Ok(None),
         }
         carrier.surface = surface;
@@ -273,7 +270,6 @@ impl<'ir> Carrier<'ir> {
         procedural: Option<&'ir ProceduralSurface>,
         body: Placement,
     ) -> Option<(&'static str, ProceduralChart<'ir>)> {
-        let normal_reversed = offset_base_normal_reversed(owners, surface);
         let chart = |periods, seeds, seed_counts, clamps, linear_v| ProceduralChart {
             surface: &surface.id,
             placement: body,
@@ -282,7 +278,6 @@ impl<'ir> Carrier<'ir> {
             seed_counts,
             clamps,
             linear_v,
-            normal_reversed,
         };
         match definition? {
             ProceduralSurfaceDefinition::LinearSweep(sweep) => {
@@ -508,16 +503,6 @@ pub(crate) fn sampled_blend_facing_away(
         toward,
     )
     .map_or(geometry.clone(), SolvedSurfaceGeometry::Nurbs))
-}
-
-fn offset_base_normal_reversed(owners: &Owners<'_, '_>, surface: &Surface) -> bool {
-    cadmpeg_ir::eval::swept::offset_base(&owners.index, &surface.id).is_some_and(|(base, _)| {
-        let mut solved = base.geometry.solved();
-        while let Some(SolvedSurfaceGeometry::Transformed(placed)) = solved {
-            solved = Some(placed.basis());
-        }
-        matches!(solved, Some(SolvedSurfaceGeometry::Nurbs(nurbs)) if nurbs.normal_reversed())
-    })
 }
 
 #[cfg(test)]

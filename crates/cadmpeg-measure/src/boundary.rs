@@ -845,7 +845,6 @@ pub(crate) fn declared_normal(face: &Face, chart: Option<&Chart<'_>>) -> NormalR
         != match chart {
             Some(Chart::Nurbs(nurbs)) => nurbs.surface.normal_reversed(),
             Some(Chart::Canal(canal)) => canal.normal_reversed,
-            Some(Chart::Procedural(procedural)) => procedural.normal_reversed,
             _ => false,
         };
     if reversed {

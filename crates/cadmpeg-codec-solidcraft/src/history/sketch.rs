@@ -259,12 +259,7 @@ fn uv([u, v]: [f64; 2]) -> Value {
 }
 
 fn angle_of(centre: [f64; 2], at: [f64; 2]) -> f64 {
-    let turn = (at[1] - centre[1]).portable_atan2(at[0] - centre[0]);
-    if turn < 0.0 {
-        turn + TAU
-    } else {
-        turn
-    }
+    cadmpeg_ir::numeric::planar::planar_angle_turn(at[0] - centre[0], at[1] - centre[1])
 }
 
 fn distance(a: [f64; 2], b: [f64; 2]) -> f64 {

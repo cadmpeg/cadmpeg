@@ -134,6 +134,24 @@ pub fn planar_angle(along: f64, across: f64) -> f64 {
     across.portable_atan2(along)
 }
 
+/// Wraps a negative angle in `[-2π, 0)` into `[0, 2π)`.
+#[inline]
+#[must_use]
+pub fn wrap_angle_tau(turn: f64) -> f64 {
+    if turn < 0.0 {
+        turn + std::f64::consts::TAU
+    } else {
+        turn
+    }
+}
+
+/// The angle from the positive axis to `(along, across)`, wrapped into `[0, 2π)`.
+#[inline]
+#[must_use]
+pub fn planar_angle_turn(along: f64, across: f64) -> f64 {
+    wrap_angle_tau(planar_angle(along, across))
+}
+
 /// The range of the arc about `center` that runs counterclockwise from the
 /// direction of `from` to the direction of `to`: the end lies above the start
 /// by at most one turn. Two points in one direction span the full turn.

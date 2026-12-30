@@ -86,13 +86,10 @@ fn frame_axis(frame: &Frame) -> V3 {
 }
 
 fn angle(offset: V3, reference: V3, transverse: V3, radii: [f64; 2]) -> f64 {
-    let turn =
-        (dot(offset, transverse) / radii[1]).portable_atan2(dot(offset, reference) / radii[0]);
-    if turn < 0.0 {
-        turn + TAU
-    } else {
-        turn
-    }
+    cadmpeg_ir::numeric::planar::planar_angle_turn(
+        dot(offset, reference) / radii[0],
+        dot(offset, transverse) / radii[1],
+    )
 }
 
 fn projected([x, y, z, weight]: [f64; 4]) -> Option<V3> {
@@ -338,12 +335,9 @@ impl Turn {
         let axis = unit(self.axis)?;
         let transverse = cross(axis, self.reference);
         let relative = |p: V3| {
-            let turn = angle(sub(p, self.centre), self.reference, transverse, self.radii) - start;
-            if turn < 0.0 {
-                turn + TAU
-            } else {
-                turn
-            }
+            cadmpeg_ir::numeric::planar::wrap_angle_tau(
+                angle(sub(p, self.centre), self.reference, transverse, self.radii) - start,
+            )
         };
         let middle_turn = relative(middle);
         let mut end_turn = relative(end);

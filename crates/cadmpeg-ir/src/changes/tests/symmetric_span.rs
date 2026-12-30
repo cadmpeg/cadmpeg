@@ -68,17 +68,7 @@ fn unit(x: f64, y: f64, z: f64) -> UnitVector3 {
 
 fn ortho_axes(normal: UnitVector3) -> (UnitVector3, UnitVector3) {
     let n: Vector3 = normal.into();
-    let cand = if n.x.abs() < 0.9 {
-        Vector3::new(1.0, 0.0, 0.0)
-    } else {
-        Vector3::new(0.0, 1.0, 0.0)
-    };
-    let u = Vector3::new(
-        cand.y * n.z - cand.z * n.y,
-        cand.z * n.x - cand.x * n.z,
-        cand.x * n.y - cand.y * n.x,
-    );
-    let u_unit = unit(u.x, u.y, u.z);
+    let u_unit = crate::scalar::reference::ReferenceRule::SLDPRT_MATE.direction(normal);
     let vu: Vector3 = u_unit.into();
     let v = Vector3::new(
         n.y * vu.z - n.z * vu.y,

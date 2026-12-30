@@ -262,8 +262,12 @@ impl<'a> ModelTables<'a> {
         let mut high = f64::NEG_INFINITY;
         let mut section = Vec::new();
         let mut arcs = Vec::new();
-        let section_angle =
-            |local: Vector3| (local.dot(transverse) / ratio).portable_atan2(local.dot(reference));
+        let section_angle = |local: Vector3| {
+            cadmpeg_ir::numeric::planar::planar_angle(
+                local.dot(reference),
+                local.dot(transverse) / ratio,
+            )
+        };
         // The points past `low` and `high` that an edge or an offset can reach.
         let (mut below, mut above) = (f64::INFINITY, f64::NEG_INFINITY);
         for use_ in self.faces_over(surface_id) {

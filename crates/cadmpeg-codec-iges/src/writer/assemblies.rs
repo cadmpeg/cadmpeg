@@ -34,7 +34,7 @@ struct Graph<'a> {
 }
 
 impl<'a> Graph<'a> {
-    fn new(_ctx: &DecodeContext<'_>, ir: &'a CadIr) -> Result<Self, CodecError> {
+    fn new(ir: &'a CadIr) -> Result<Self, CodecError> {
         let mut graph = Self {
             definitions: BTreeMap::new(),
             occurrences: BTreeMap::new(),
@@ -189,7 +189,7 @@ pub(super) fn synthesize(
         synthesis.losses.append(&mut metadata);
         return Ok(synthesis);
     }
-    let graph = Graph::new(ctx, ir)?;
+    let graph = Graph::new(ir)?;
     let mut writer = AssemblyWriter {
         ctx,
         token,
@@ -731,7 +731,7 @@ mod tests {
                     None,
                 ));
             }
-            with_service_context(&[], |ctx| match Graph::new(ctx, &ir) {
+            with_service_context(&[], |_ctx| match Graph::new(&ir) {
                 Err(CodecError::Malformed(_)) => {}
                 Err(other) => panic!("wrong refusal: {other}"),
                 Ok(_) => panic!("defective graph admitted"),

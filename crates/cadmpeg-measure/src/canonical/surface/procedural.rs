@@ -36,7 +36,6 @@ pub(crate) struct ProceduralChart<'ir> {
     pub(crate) seed_counts: [u32; 2],
     pub(crate) clamps: [Option<[f64; 2]>; 2],
     pub(crate) linear_v: bool,
-    pub(crate) normal_reversed: bool,
 }
 
 pub(super) fn skipped(failure: &MeasureFailure) -> bool {

@@ -1510,11 +1510,15 @@ fn normalize(v: Vec3) -> Option<Vec3> {
 }
 
 fn fallback_x_for_z(z: Vec3) -> Vec3 {
-    if z[0].abs() < 0.9 {
-        [1.0, 0.0, 0.0]
-    } else {
-        [0.0, 1.0, 0.0]
-    }
+    let Some(unit) =
+        cadmpeg_ir::scalar::UnitVector3::normalized(cadmpeg_ir::math::Vector3::from(z))
+    else {
+        return [1.0, 0.0, 0.0];
+    };
+    let x = *cadmpeg_ir::scalar::reference::ReferenceRule::IFC_PLANE
+        .direction(unit)
+        .as_raw();
+    [x.x, x.y, x.z]
 }
 
 fn orthonormal_xy_from_z(z: Vec3, hint_x: Vec3) -> (Vec3, Vec3) {
@@ -1524,11 +1528,7 @@ fn orthonormal_xy_from_z(z: Vec3, hint_x: Vec3) -> (Vec3, Vec3) {
         hint_x[1] - proj * z[1],
         hint_x[2] - proj * z[2],
     ];
-    let x = normalize(ortho_x).unwrap_or_else(|| {
-        let fb = fallback_x_for_z(z);
-        let p = dot(fb, z);
-        normalize([fb[0] - p * z[0], fb[1] - p * z[1], fb[2] - p * z[2]]).unwrap_or([1.0, 0.0, 0.0])
-    });
+    let x = normalize(ortho_x).unwrap_or_else(|| fallback_x_for_z(z));
     let y = normalize(cross(z, x)).unwrap_or([0.0, 1.0, 0.0]);
     (x, y)
 }
