@@ -2,6 +2,7 @@
 //! Stable Autodesk Revit transfer-loss vocabulary.
 
 use cadmpeg_ir::report::loss::{LossKind, LossNamespace, LossNote, LossTaxonomy};
+use cadmpeg_ir::report::Severity;
 
 const NAMESPACE: LossNamespace<'static> = cadmpeg_ir::loss_namespace!("rvt");
 
@@ -283,7 +284,12 @@ impl RvtLossCode {
 
     pub(crate) fn note(self, message: impl Into<String>) -> LossNote {
         let (code, taxonomy) = self.descriptor();
-        LossNote::new(LossKind::namespaced(NAMESPACE, code, taxonomy), message)
+        // A recovered container deviation is malformed input (CADIR §3.2).
+        let floor = matches!(self, Self::ContainerNoncanonical).then_some(Severity::Warning);
+        LossNote::new(
+            LossKind::namespaced(NAMESPACE, code, taxonomy).with_strict_floor(floor),
+            message,
+        )
     }
 
     #[cfg(test)]
@@ -454,5 +460,14 @@ mod tests {
             assert!(variant.matches(&note));
             assert!(seen.insert(text), "duplicate loss code {text}");
         }
+    }
+
+    #[test]
+    fn a_container_deviation_pins_a_strict_floor() {
+        let note = RvtLossCode::ContainerNoncanonical.note("detail");
+        assert_eq!(
+            note.code.strict_floor(),
+            Some(cadmpeg_ir::report::Severity::Warning)
+        );
     }
 }
