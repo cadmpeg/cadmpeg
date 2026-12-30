@@ -153,7 +153,7 @@ fn read_legacy_basic_text<'a>(
     persistence: &'a crate::legacy::Persistence,
     notes: &mut Notes,
 ) -> Option<LegacyBasicText<'a>> {
-    let root = crate::uniqueness::exactly_one(
+    let root = cadmpeg_core::decode::exactly_one(
         persistence
             .objects
             .iter()
@@ -165,7 +165,7 @@ fn read_legacy_basic_text<'a>(
         .string_values
         .iter()
         .filter(|row| row.parent == Some(root.offset) && row.name == "mat_name_ptr");
-    if let Some(row) = exactly_one(mat_rows) {
+    if let Some(row) = cadmpeg_core::decode::exactly_one(mat_rows) {
         if let Some(value) = row.payload.scalar() {
             match value {
                 crate::legacy::StringValue::Null => {}

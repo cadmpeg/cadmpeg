@@ -878,7 +878,7 @@ impl Persistence {
             .objects
             .iter()
             .filter(|object| object.name == "unit_arr" && object.payload.is_complete());
-        let array = exactly_one(arrays)?;
+        let array = cadmpeg_core::decode::exactly_one(arrays)?;
         let first = *tree.elements(array)?.first()?;
         let unit_type = self.unique_integer_scalar(first.offset, "unit_type")?;
         if unit_type != LEGACY_LENGTH_UNIT_TYPE

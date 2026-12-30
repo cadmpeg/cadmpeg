@@ -1697,7 +1697,7 @@ pub(crate) fn equation_table(
     let mut view =
         View::over_retained(payload).child(table.checked_add(b"eqtn_arr\0".len())?, end)?;
     psb::skip_wrapper(&mut view, &[0xf2], &[])?;
-    let mut cursor = table
+    let cursor = table
         .checked_add(b"eqtn_arr\0".len())?
         .checked_add(view.read_len())?;
     let (declared_count, entity_ref, mut cursor) = array_count_and_entity_ref(payload, cursor)?;

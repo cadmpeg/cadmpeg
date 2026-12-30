@@ -662,7 +662,7 @@ fn unique_support_tangent_cylinder_frame(
                     .filter(|other| *other != *index)
                     .all(|other| normal[other].abs() <= EPS_CYLINDER_GEOMETRY)
         });
-        let axis_index = exactly_one(axis_indices)?;
+        let axis_index = cadmpeg_core::decode::exactly_one(axis_indices)?;
         let plane_offset = dot(normal, plane.origin);
         let candidates = || {
             [

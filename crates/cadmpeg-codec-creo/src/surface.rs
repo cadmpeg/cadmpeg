@@ -8398,7 +8398,7 @@ fn plane_frame(slots: &[Option<f64>]) -> PlaneFrame {
     {
         return PlaneFrame::without_directions(origin);
     }
-    let mut pairs = [(0, 1), (0, 2), (1, 2)]
+    let pairs = [(0, 1), (0, 2), (1, 2)]
         .into_iter()
         .filter(|(first, second)| {
             scalar::valid_equal_scale_orthogonal_directions(supports[*first], supports[*second])

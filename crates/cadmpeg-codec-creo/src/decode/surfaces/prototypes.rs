@@ -477,7 +477,7 @@ pub(in super::super) fn first_instance_nonvisible_plane_frames(
                 .map_or(*end, |(next, _)| next.offset);
             row.offset < relative && relative < next
         });
-        let Some((_, (local_row, _))) = exactly_one(owners) else {
+        let Some((_, (local_row, _))) = cadmpeg_core::decode::exactly_one(owners) else {
             continue;
         };
         let Some(offset) = section.offset().checked_add(local_row.offset) else {
@@ -857,7 +857,7 @@ pub(in super::super) fn transfer_positional_spline_replays(
             .iter()
             .enumerate()
             .filter(|(_, section)| section.contains(row.offset));
-        let Some((section_index, section)) = exactly_one(sections) else {
+        let Some((section_index, section)) = cadmpeg_core::decode::exactly_one(sections) else {
             continue;
         };
         let Some(payload) = crate::container::section_region(&scan.framing.data, section) else {

@@ -171,7 +171,7 @@ pub(in super::super) fn feature_is_first_material_operation(
             .section_transforms
             .iter()
             .filter(|transform| transform.feature_id == Some(candidate));
-        let Some(transform) = exactly_one(transforms) else {
+        let Some(transform) = cadmpeg_core::decode::exactly_one(transforms) else {
             continue;
         };
         let Some(definition) =

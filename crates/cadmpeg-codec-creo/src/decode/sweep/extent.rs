@@ -889,7 +889,7 @@ pub(in super::super) fn generated_rectilinear_plane_extent(
             if section_flip {
                 section_normal = section_normal.map(|component| -component);
             }
-            let mut axial_families = families.iter().filter(|family| {
+            let axial_families = families.iter().filter(|family| {
                 Vector3::from(section_normal)
                     .dot(*family.normal.as_raw())
                     .abs()
@@ -909,7 +909,7 @@ pub(in super::super) fn generated_rectilinear_plane_extent(
         SectionPlaneEvidence::Missing => {}
     }
 
-    let mut candidates = families.iter().filter_map(|family| {
+    let candidates = families.iter().filter_map(|family| {
         let (direction, length) =
             rectilinear_family_extent(family, start_reversed, station_tolerance)?;
         Some((direction.map(|component| component * length), length))
