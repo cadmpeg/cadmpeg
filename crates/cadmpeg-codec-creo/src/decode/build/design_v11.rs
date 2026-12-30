@@ -90,6 +90,30 @@ pub(super) fn project(
     parameters::omit_measured_display(ir);
     project_scope(ctx, ir, definition, &timeline, &owners, &names, occurrences)?;
     ir.separate_unproduced_bodies();
+    for record in &timeline {
+        if let Operation::ClassStep(step) = &record.operation {
+            let mut codes = step.losses();
+            if !codes.contains(&crate::loss::CreoLossCode::FeatureClassOperandsUnresolved)
+                && ir
+                    .design
+                    .features
+                    .iter()
+                    .any(|feature| feature.id == record.id && feature.unstated.is_some())
+            {
+                codes.push(crate::loss::CreoLossCode::FeatureClassOperandsUnresolved);
+            }
+            for code in codes {
+                let detail = match code {
+                    crate::loss::CreoLossCode::FeatureDivideToolInferred =>
+                        "The only sketch reference is assumed to be the dividing tool",
+                    crate::loss::CreoLossCode::FeatureThreadFacesInferred =>
+                        "The external cylinder and plane are assumed to be the threaded face and start plane",
+                    _ => "Class-only feature operands remain unread",
+                };
+                losses.push(code.note(format!("{detail}: {}", record.id)));
+            }
+        }
+    }
     let unread_directions = ir
         .design
         .features

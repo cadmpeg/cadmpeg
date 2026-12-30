@@ -1615,6 +1615,35 @@ A qualified four-row common-point length is an assumption with
 `feature.hole-length-inferred`; incomplete relations, invalid radii, and lengths below the
 measured span or a second relation for the same dimension refuse that inference. Missing counterbore sizes charge `feature.hole-section-unresolved`.
 
+## Class-only designated areas
+
+Class `1242` states a designated-area mark and retains its related face and
+closed sketch-loop references. Synthetic cases cover complete loops, unread
+loops, incomplete counted lists, conflicting sketch owners, repeated entries
+and wrong attributes. A
+mark whose curves bound another feature stays native. Sketch ownership and
+timeline order use the existing joins and listings. No support level changes.
+
+## Class-only geometry and annotation steps
+
+Classes `932`, `962`, `1266`, `920` and `1234` now state imported geometry,
+face splits, separated regions, ribs and annotation nodes when their geometry
+conditions hold. Synthetic cases cover each accepted rule and each refusal.
+Surface-relation cases refuse competing entries even when one source is unread.
+Annotation cases refuse nonvisible surfaces. Split projection marks an unread
+target selection as partial. Repeated definition classes retain
+distinct sketch identities and the existing native operation path.
+The dividing sketch is an assumption with a path-specific loss. Unread bodies,
+boundaries and rib sizes retain an operand loss. Existing listings and sketch
+ownership remain in use. Class `1052` has no rule in this change.
+
+## Class-only cosmetic threads
+
+Class `1070` retains metric symbol sizes as cosmetic thread data. Synthetic
+cases cover symbol counts, truncation, repeated sets, other units, cylinder
+admission, unread faces and inferred cylinder/plane roles. Inferred roles
+carry their own loss. Length, hand and standard remain unread.
+
 ### Section scalar positions
 
 Variable, dimension, and saved-entity fields use the bounded section scalar

@@ -109,7 +109,7 @@ fn is_typed(value: &RowValue, operation: &Operation) -> bool {
     )
 }
 
-fn integer(value: u32) -> NativeOption {
+pub(super) fn integer(value: u32) -> NativeOption {
     NativeOption::Integer(Dimension::Literal(i64::from(value)))
 }
 
