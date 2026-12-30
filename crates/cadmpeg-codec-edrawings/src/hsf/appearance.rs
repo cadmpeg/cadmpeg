@@ -238,7 +238,7 @@ impl<'a> AppearanceContext<'a> {
             }
             None => MaterialsXml::default(),
         };
-        let index = index_tree(tree, structure);
+        let index = index_tree(tree, structure, losses)?;
         let (active_state_entries, ambiguous_active) = build_active_state_map(structure, matcher)?;
         let body_by_path: BTreeMap<u32, usize> = structure
             .bodies
@@ -920,7 +920,11 @@ fn insert_rgb_props(
     insert_prop(map, &format!("{prefix}.b"), Some(b));
 }
 
-fn index_tree<'a>(tree: &'a SegmentTree<'a>, structure: &Structure) -> TreeIndex<'a> {
+fn index_tree<'a>(
+    tree: &'a SegmentTree<'a>,
+    structure: &Structure,
+    losses: &mut Vec<LossNote>,
+) -> Result<TreeIndex<'a>, CodecError> {
     let mut index = TreeIndex {
         tree,
         seg_app: HashMap::new(),
@@ -938,9 +942,16 @@ fn index_tree<'a>(tree: &'a SegmentTree<'a>, structure: &Structure) -> TreeIndex
         active_config: structure.active_config,
         body_by_seg: &body_by_seg,
         palette: None,
+        palette_drops: 0,
         index: &mut index,
     };
-    visit_index(&mut visit, tree.root(), VisitScope::default());
+    visit_index(&mut visit, tree.root(), VisitScope::default())?;
+    if visit.palette_drops > 0 {
+        losses.push(EdrawingsLossCode::AppearanceFaceColourReduced.note(format!(
+            "{} indexed face colour records referenced a missing or out-of-range colour map and were dropped",
+            visit.palette_drops
+        )));
+    }
 
     index.images.insert_reopened(tree);
 
@@ -968,7 +979,7 @@ fn index_tree<'a>(tree: &'a SegmentTree<'a>, structure: &Structure) -> TreeIndex
         );
         index.style_by_child = style_by_child;
     }
-    index
+    Ok(index)
 }
 
 fn collect_style_index<'a>(
@@ -1003,6 +1014,7 @@ struct VisitState<'a, 't, 'b> {
     active_config: Option<SegmentId>,
     body_by_seg: &'b BTreeMap<SegmentId, usize>,
     palette: Option<Rc<[[u8; 3]]>>,
+    palette_drops: usize,
     index: &'t mut TreeIndex<'a>,
 }
 
@@ -1013,7 +1025,11 @@ struct VisitScope {
     in_inactive_config: bool,
 }
 
-fn visit_index(visit: &mut VisitState<'_, '_, '_>, seg_id: SegmentId, scope: VisitScope) {
+fn visit_index(
+    visit: &mut VisitState<'_, '_, '_>,
+    seg_id: SegmentId,
+    scope: VisitScope,
+) -> Result<(), CodecError> {
     let VisitScope {
         enclosing_body,
         enclosing_sub,
@@ -1021,7 +1037,7 @@ fn visit_index(visit: &mut VisitState<'_, '_, '_>, seg_id: SegmentId, scope: Vis
     } = scope;
     let tree = visit.tree;
     let Some(segment) = tree.segment(seg_id) else {
-        return;
+        return Ok(());
     };
     let is_root = seg_id == tree.root();
     let inactive = in_inactive_config
@@ -1066,12 +1082,12 @@ fn visit_index(visit: &mut VisitState<'_, '_, '_>, seg_id: SegmentId, scope: Vis
             in_inactive_config: true,
         };
         for &child in &segment.children {
-            visit_index(visit, child, next_scope);
+            visit_index(visit, child, next_scope)?;
         }
         if let Some(prev) = saved_palette {
             visit.palette = prev;
         }
-        return;
+        return Ok(());
     }
 
     let sub = if let (Some(b_idx), true) = (enclosing_body, enclosing_sub.is_none()) {
@@ -1116,11 +1132,16 @@ fn visit_index(visit: &mut VisitState<'_, '_, '_>, seg_id: SegmentId, scope: Vis
             }
             RecordKind::ColourByIndex { mask, index: ci } => {
                 if mask & FACE_MASK != 0 {
-                    if let Some(palette) = visit.palette.as_deref() {
-                        if let Some(&rgb) = palette.get(usize::from(ci)) {
+                    match visit
+                        .palette
+                        .as_deref()
+                        .and_then(|palette| palette.get(usize::from(ci)))
+                    {
+                        Some(&rgb) => {
                             let app = visit.index.seg_app.entry(seg_id).or_default();
                             app.indexed_colour = app.indexed_colour.or(Some(rgb_u8_to_f64(rgb)));
                         }
+                        None => bump(&mut visit.palette_drops, "palette drop count overflow")?,
                     }
                 }
             }
@@ -1216,11 +1237,12 @@ fn visit_index(visit: &mut VisitState<'_, '_, '_>, seg_id: SegmentId, scope: Vis
         in_inactive_config: inactive,
     };
     for &child in &segment.children {
-        visit_index(visit, child, next_scope);
+        visit_index(visit, child, next_scope)?;
     }
     if let Some(prev) = saved_palette {
         visit.palette = prev;
     }
+    Ok(())
 }
 
 fn bump_by(count: &mut usize, delta: usize, what: &'static str) -> Result<(), CodecError> {
