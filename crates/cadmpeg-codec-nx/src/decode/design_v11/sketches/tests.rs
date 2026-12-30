@@ -24,6 +24,7 @@ fn entity(key: &str, kind: SketchEntityKind) -> SketchEntityRecord {
     SketchEntityRecord {
         id: SketchEntityId::mint(format!("nx:feature-history:sketch-entity#{key}")).unwrap(),
         content: SketchEntityContent::Native(kind),
+        roles: Vec::new(),
         native_ref: Some(format!("nx:feature-history:point#{key}")),
         source_offset: 0,
     }
@@ -197,6 +198,7 @@ fn a_solved_planar_sketch_states_plane_name_and_free_curves_without_native_loss(
     let solved_entity = |key: &str, curve: PlanarCurve| SketchEntityRecord {
         id: SketchEntityId::mint(format!("nx:feature-history:sketch-entity#{key}")).unwrap(),
         content: SketchEntityContent::Solved(curve),
+        roles: Vec::new(),
         native_ref: None,
         source_offset: 100,
     };
@@ -359,6 +361,7 @@ fn ellipse_entity_projects_and_validates_in_neutral_ir() {
                 ],
                 range: None,
             }),
+            roles: Vec::new(),
             native_ref: None,
             source_offset: 100,
         }],
@@ -401,6 +404,7 @@ fn decoded_constraints_lower_and_charge_unread_honestly() {
     let mk_ent = |id: &SketchEntityId, curve: PlanarCurve| SketchEntityRecord {
         id: id.clone(),
         content: SketchEntityContent::Solved(curve),
+        roles: Vec::new(),
         native_ref: None,
         source_offset: 100,
     };
@@ -533,4 +537,169 @@ fn decoded_constraints_lower_and_charge_unread_honestly() {
         charged_kind(&partial_losses, &NxLossCode::SketchConstraintsUnread.kind()),
         ["The decoder does not read every constraint or dimension of the 1 NX sketch(es)."]
     );
+}
+
+#[test]
+fn coincident_concentric_distance_and_vertex_roles_lower_cleanly() {
+    use cadmpeg_ir::design::construction::FrameValue;
+    use cadmpeg_ir::design::ids::SketchConstraintId;
+    use cadmpeg_ir::design::ops::sketch::PlanarCurve;
+    use cadmpeg_ir::math::{Point2, Point3};
+    use cadmpeg_ir::scalar::{
+        FinitePoint2, FinitePoint3, NonNegativeLength, PositiveLength, UnitVector3,
+    };
+
+    use crate::native::operation::{
+        SketchConstraintKind, SketchConstraintOperand, SketchConstraintRecord,
+    };
+    use crate::om::sketch_constraints::{DistanceDirection, SketchVertexRole};
+
+    let plane = FrameValue {
+        origin: FinitePoint3::new(Point3::new(0.0, 0.0, 0.0)).unwrap(),
+        x_axis: UnitVector3::X_AXIS,
+        y_axis: UnitVector3::Y_AXIS,
+        z_axis: UnitVector3::Z_AXIS,
+    };
+    let l1 = SketchEntityId::mint("nx:feature-history:sketch-entity#l1").unwrap();
+    let v1s = SketchEntityId::mint("nx:feature-history:sketch-entity#v1s").unwrap();
+    let v1e = SketchEntityId::mint("nx:feature-history:sketch-entity#v1e").unwrap();
+    let c1 = SketchEntityId::mint("nx:feature-history:sketch-entity#c1").unwrap();
+    let c2 = SketchEntityId::mint("nx:feature-history:sketch-entity#c2").unwrap();
+    let c1c = SketchEntityId::mint("nx:feature-history:sketch-entity#c1c").unwrap();
+    let mk_con = |k: &str, kind: SketchConstraintKind| SketchConstraintRecord {
+        id: SketchConstraintId::mint(format!("nx:feature-history:sketch-constraint#{k}")).unwrap(),
+        kind,
+        source_offset: 200,
+    };
+    let entities = vec![
+        SketchEntityRecord {
+            id: l1.clone(),
+            content: SketchEntityContent::Solved(PlanarCurve::Line {
+                start: FinitePoint2::new(Point2 { u: 0.0, v: 0.0 }).unwrap(),
+                end: FinitePoint2::new(Point2 { u: 10.0, v: 0.0 }).unwrap(),
+            }),
+            roles: Vec::new(),
+            native_ref: None,
+            source_offset: 100,
+        },
+        SketchEntityRecord {
+            id: v1s.clone(),
+            content: SketchEntityContent::Solved(PlanarCurve::Point(
+                FinitePoint2::new(Point2 { u: 0.0, v: 0.0 }).unwrap(),
+            )),
+            roles: vec![(l1.clone(), SketchVertexRole::Start)],
+            native_ref: None,
+            source_offset: 101,
+        },
+        SketchEntityRecord {
+            id: v1e.clone(),
+            content: SketchEntityContent::Solved(PlanarCurve::Point(
+                FinitePoint2::new(Point2 { u: 10.0, v: 0.0 }).unwrap(),
+            )),
+            roles: vec![(l1.clone(), SketchVertexRole::End)],
+            native_ref: None,
+            source_offset: 102,
+        },
+        SketchEntityRecord {
+            id: c1.clone(),
+            content: SketchEntityContent::Solved(PlanarCurve::Circle {
+                center: FinitePoint2::new(Point2 { u: 0.0, v: 0.0 }).unwrap(),
+                radius: PositiveLength::new(5.0).unwrap(),
+            }),
+            roles: Vec::new(),
+            native_ref: None,
+            source_offset: 103,
+        },
+        SketchEntityRecord {
+            id: c2.clone(),
+            content: SketchEntityContent::Solved(PlanarCurve::Circle {
+                center: FinitePoint2::new(Point2 { u: 0.0, v: 0.0 }).unwrap(),
+                radius: PositiveLength::new(8.0).unwrap(),
+            }),
+            roles: Vec::new(),
+            native_ref: None,
+            source_offset: 104,
+        },
+        SketchEntityRecord {
+            id: c1c.clone(),
+            content: SketchEntityContent::Solved(PlanarCurve::Point(
+                FinitePoint2::new(Point2 { u: 0.0, v: 0.0 }).unwrap(),
+            )),
+            roles: vec![(c1.clone(), SketchVertexRole::Center)],
+            native_ref: None,
+            source_offset: 105,
+        },
+    ];
+    let constraints = vec![
+        mk_con(
+            "coin-pt",
+            SketchConstraintKind::Coincident(
+                SketchConstraintOperand::Entity(v1s.clone()),
+                SketchConstraintOperand::Entity(c1c.clone()),
+            ),
+        ),
+        mk_con(
+            "coin-crv",
+            SketchConstraintKind::Coincident(
+                SketchConstraintOperand::Entity(v1s.clone()),
+                SketchConstraintOperand::Entity(l1.clone()),
+            ),
+        ),
+        mk_con(
+            "conc",
+            SketchConstraintKind::Concentric(c1.clone(), c2.clone()),
+        ),
+        mk_con(
+            "dist-a",
+            SketchConstraintKind::Distance {
+                a: SketchConstraintOperand::Entity(v1s.clone()),
+                b: SketchConstraintOperand::Entity(v1e.clone()),
+                along: DistanceDirection::Aligned,
+                value: NonNegativeLength::new(10.0).unwrap(),
+            },
+        ),
+        mk_con(
+            "dist-h",
+            SketchConstraintKind::Distance {
+                a: SketchConstraintOperand::Entity(v1s.clone()),
+                b: SketchConstraintOperand::Entity(v1e.clone()),
+                along: DistanceDirection::Horizontal,
+                value: NonNegativeLength::new(10.0).unwrap(),
+            },
+        ),
+        mk_con(
+            "dist-v",
+            SketchConstraintKind::Distance {
+                a: SketchConstraintOperand::Entity(v1s.clone()),
+                b: SketchConstraintOperand::Entity(c1c.clone()),
+                along: DistanceDirection::Vertical,
+                value: NonNegativeLength::new(0.0).unwrap(),
+            },
+        ),
+    ];
+    let record = SketchRecord {
+        id: SketchId::mint(SKETCH).unwrap(),
+        name: None,
+        plane: Some(plane),
+        native_ref: "nx:feature-history:operation-label#vtx".to_owned(),
+        entities,
+        entities_unprojected: false,
+        constraints,
+        constraint_list_decoded: true,
+        unread_constraint_count: 0,
+        frame: None,
+    };
+    let (ir, losses) = projected(operation("vtx", "SKETCH", Definition::Sketch(record)));
+    assert_eq!(ir.design.sketch_constraints.len(), 6);
+    assert_eq!(
+        charged_kind(&losses, &NxLossCode::SketchConstraintsUnread.kind()),
+        Vec::<&str>::new()
+    );
+    let findings = cadmpeg_check::validate::validate_neutral(&ir)
+        .unwrap()
+        .findings
+        .into_iter()
+        .filter(|f| f.check == cadmpeg_ir::report::check::Check::Design)
+        .collect::<Vec<_>>();
+    assert!(findings.is_empty(), "unexpected findings: {findings:?}");
 }

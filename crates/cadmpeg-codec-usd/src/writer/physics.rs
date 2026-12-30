@@ -36,9 +36,10 @@ use cadmpeg_ir::scalar::PositiveReal;
 use cadmpeg_ir::transform::Transform;
 use cadmpeg_ir::CadIr;
 
-use super::text::{api_schemas, float, floats, quoted, unsigned_zero, Names};
+use super::text::{api_schemas, float, floats, quoted, Names};
 use super::Writer;
 use crate::schema::physics::STILL;
+use cadmpeg_ir::math::normalize_zero;
 use chain::Chain;
 use coupling::Couplings;
 
@@ -81,13 +82,13 @@ impl Velocity {
         if let Some(linear) = self.linear {
             lines.push(format!(
                 "vector3f physics:velocity = {}",
-                floats(&super::turned(turn, linear))
+                floats(&super::turned(turn, linear).map(normalize_zero))
             ));
         }
         if let Some(angular) = self.angular {
             lines.push(format!(
                 "vector3f physics:angularVelocity = {}",
-                floats(&super::turned(turn, angular))
+                floats(&super::turned(turn, angular).map(normalize_zero))
             ));
         }
         lines
@@ -166,6 +167,18 @@ fn stepped(frame: Transform, step: Transform, scale: f64) -> Option<Transform> {
     frame.compose(Transform::affine(rows)?).ok()
 }
 
+/// `frame`, in the coordinates that `place` puts in the document, moved by
+/// `aside` in the document.
+fn aside_in(frame: Transform, aside: Vector3, place: Transform) -> Option<Transform> {
+    let inward = place.try_inverse_affine().ok()?;
+    let Vector3 { x, y, z } = inward.apply_vector(aside)?.get();
+    let mut rows = frame.affine_rows();
+    for (row, value) in rows.iter_mut().zip([x, y, z]) {
+        row[3] += value;
+    }
+    Transform::affine(rows)
+}
+
 /// The rotation of `transform`, which can also scale uniformly. `None` where
 /// it shears, mirrors or scales unequally.
 fn quaternion(transform: &Transform) -> Option<[f64; 4]> {
@@ -232,7 +245,10 @@ fn mass_lines(
             Some(text) => lines.push(format!("float3 physics:diagonalInertia = {text}")),
             None => *unwritten_properties += 1,
         }
-        lines.push(format!("quatf physics:principalAxes = {}", floats(&axes)));
+        lines.push(format!(
+            "quatf physics:principalAxes = {}",
+            floats(&axes.map(normalize_zero))
+        ));
     } else {
         unwritten.push(mass.id.clone());
     }
@@ -242,6 +258,27 @@ fn mass_lines(
 type GenericAxisBounds = (&'static str, [Option<f64>; 2]);
 
 impl Plan {
+    /// The component that `joint` moves, with its frame: where it can be either
+    /// one, the one that `other` does not move against.
+    fn moving(&self, joint: &FeatureId, other: &FeatureId) -> Option<(&OccurrenceId, &Transform)> {
+        let [first, second] = &self.attached.get(joint)?.sides;
+        let base = |side: &&(Option<OccurrenceId>, Transform)| {
+            let other = self.attached.get(other);
+            other.is_some_and(|other| other.sides.iter().any(|(on, _)| *on == side.0))
+        };
+        let sides = if self.child_first.contains(joint) {
+            [first, second]
+        } else {
+            [second, first]
+        };
+        let mut held = sides
+            .into_iter()
+            .filter(|(component, _)| component.is_some());
+        let only = held.clone().find(|side| !base(side));
+        let (component, frame) = only.or_else(|| held.next())?;
+        Some((component.as_ref()?, frame))
+    }
+
     pub(super) fn is_empty(&self) -> bool {
         self.occurrences.is_empty()
             && self.bodies.is_empty()
@@ -679,6 +716,7 @@ impl Plan {
             })
             .collect();
         if !attached.is_empty() {
+            couplings.put_beside(ir, &resolved, |joint| child_first.contains(joint));
             couplings.follow(
                 ir,
                 length,
@@ -1055,14 +1093,14 @@ fn literals<Q>(bounds: &Bounds<Q>, value: impl Fn(&Q) -> f64) -> [Option<f64>; 2
 }
 
 fn finite_float(value: f64) -> Option<String> {
-    value.is_finite().then(|| float(unsigned_zero(value)))
+    value.is_finite().then(|| float(normalize_zero(value)))
 }
 
 fn finite_floats<const N: usize>(values: [f64; N]) -> Option<String> {
     values
         .iter()
         .all(|value| value.is_finite())
-        .then(|| floats(&values.map(unsigned_zero)))
+        .then(|| floats(&values.map(normalize_zero)))
 }
 
 impl Writer<'_, '_> {
@@ -1142,7 +1180,7 @@ impl Writer<'_, '_> {
         };
         self.out.line(&format!(
             "quatf physics:localRot{side} = {}",
-            floats(&rotation.map(unsigned_zero))
+            floats(&rotation.map(normalize_zero))
         ));
     }
 
@@ -1191,12 +1229,23 @@ impl Writer<'_, '_> {
         let mut sides = Vec::new();
         let mut scales = attached.scales;
         let mut places = attached.places;
-        for (((component, frame), step), scale) in
-            attached.sides.iter().zip([first, second]).zip(scales)
+        let aside = self.physics.couplings.aside(&feature.id);
+        for ((((component, frame), step), scale), place) in attached
+            .sides
+            .iter()
+            .zip([first, second])
+            .zip(scales)
+            .zip(places)
         {
             let Some(mut frame) = stepped(*frame, step, scale) else {
                 return false;
             };
+            if let Some(aside) = aside {
+                let Some(moved) = place.and_then(|place| aside_in(frame, aside, place)) else {
+                    return false;
+                };
+                frame = moved;
+            }
             let body = match component {
                 Some(id) => match self.paths.get(id) {
                     Some(path) => Some(path.clone()),
@@ -1244,10 +1293,36 @@ impl Writer<'_, '_> {
                 half_turn.compose(back).ok()?.compose(half_turn).ok()
             });
         }
-        if child_first || (joint_type == "PhysicsFixedJoint" && sides[1].0.is_none()) {
+        let on = |side: usize, member: &FeatureId| {
+            let component = &attached.sides[side].0;
+            let member = self.physics.attached.get(member);
+            member.is_some_and(|member| member.sides.iter().any(|(on, _)| on == component))
+        };
+        let coupled_last = coupling
+            .as_ref()
+            .is_some_and(|prim| !on(0, &prim.members[0]) && on(1, &prim.members[0]));
+        if child_first
+            || coupled_last
+            || (joint_type == "PhysicsFixedJoint" && sides[1].0.is_none())
+        {
             sides.swap(0, 1);
             scales.swap(0, 1);
             places.swap(0, 1);
+        }
+        // PhysX couples nothing where a body is not on the joint of its side.
+        for (side, prim) in coupling.iter().flat_map(|prim| [(0, prim), (1, prim)]) {
+            let [own, other] = [&prim.members[side], &prim.members[1 - side]];
+            if on(if coupled_last { 1 - side } else { side }, own) {
+                continue;
+            }
+            let Some((component, frame)) = self.physics.moving(own, other) else {
+                return false;
+            };
+            let Some(path) = self.paths.get(component) else {
+                return false;
+            };
+            sides[side] = (Some(path.clone()), *frame);
+            apart = None;
         }
         // The coordinate that is the zero of the prim, and its value in the
         // units of the limits.
@@ -1559,7 +1634,7 @@ impl Writer<'_, '_> {
                             crate::joint::real_option_factor(name, self.millimetres_per_unit, 1.0)
                                 .and_then(|factor| crate::joint::to_scene(v, factor))
                                 .map(|scene| {
-                                    format!("float {name} = {}", float(unsigned_zero(scene)))
+                                    format!("float {name} = {}", float(normalize_zero(scene)))
                                 })
                         })
                     }
@@ -1691,10 +1766,10 @@ impl Writer<'_, '_> {
                 let direction = cadmpeg_ir::math::Vector3::from(direction);
                 self.out.line(&format!(
                     "vector3f physics:gravityDirection = {}",
-                    floats(&super::turned(
-                        self.turn,
-                        [direction.x, direction.y, direction.z]
-                    ))
+                    floats(
+                        &super::turned(self.turn, [direction.x, direction.y, direction.z])
+                            .map(normalize_zero)
+                    )
                 ));
             }
             if let Some(magnitude) = scene.gravity_magnitude {

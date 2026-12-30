@@ -146,6 +146,8 @@ pub(crate) struct Walk {
     pub(crate) helices: Vec<reader::HelixWords>,
     /// The references of points, in stream order.
     pub(crate) point_references: Vec<reader::WalkedPoint>,
+    /// The number of the feature of each dome read whose closing option bytes are zero.
+    pub(crate) plain_domes: Vec<u32>,
     pub(crate) mirrors: Vec<reader::WalkedMirror>,
     /// The fill patterns, in stream order.
     pub(crate) fills: Vec<reader::WalkedFill>,
@@ -536,6 +538,7 @@ fn finish(
         plane_references: r.plane_references,
         helices: r.helices,
         point_references: r.point_references,
+        plain_domes: r.plain_domes,
         mirrors: r.mirrors,
         fills: r.fills,
         starts: r.starts,
