@@ -1,6 +1,8 @@
 // SPDX-License-Identifier: Apache-2.0
 //! Exact path-feature construction scopes.
 
+#![cfg_attr(not(test), deny(clippy::arithmetic_side_effects))]
+
 use super::fixed_parameters::{revolve_angle_owner, RevolveAngleRule};
 use super::parameter_scope::{parameter_scope_label_bytes, parameter_scope_payload_length};
 use super::shared_frames::exact_fixed_scalar;
@@ -111,32 +113,33 @@ fn two_angle_prologue(
     scope: &DesignParameterScope,
     start: usize,
 ) -> Option<TwoAnglePrologue> {
+    let at = |delta: usize| start.checked_add(delta);
     match (
         one_body_revolve_length(bytes, scope)?,
         scope.reference_members().len(),
     ) {
         (372, 7)
-            if bytes.get(start + two_sided_revolve::MARKER) == Some(&1)
-                && View::u32_le_at(bytes, start + two_sided_revolve::ZERO_VALUE) == Some(0) =>
+            if bytes.get(at(two_sided_revolve::MARKER)?) == Some(&1)
+                && View::u32_le_at(bytes, at(two_sided_revolve::ZERO_VALUE)?) == Some(0) =>
         {
             Some(MARKED_TWO_ANGLES)
         }
         (388, 9)
-            if bytes.get(start + marked_symmetric::MARKER) == Some(&1)
-                && View::u32_le_at(bytes, start + marked_symmetric::ZERO_VALUE) == Some(0)
-                && joins_cuts_or_intersects(bytes, start + marked_symmetric::OPERATION)
-                && bytes.get(start + marked_symmetric::SYMMETRIC) == Some(&1) =>
+            if bytes.get(at(marked_symmetric::MARKER)?) == Some(&1)
+                && View::u32_le_at(bytes, at(marked_symmetric::ZERO_VALUE)?) == Some(0)
+                && joins_cuts_or_intersects(bytes, at(marked_symmetric::OPERATION)?)
+                && bytes.get(at(marked_symmetric::SYMMETRIC)?) == Some(&1) =>
         {
             Some(MARKED_SYMMETRIC)
         }
         (length @ (UNMARKED_SYMMETRIC_LENGTH | UNMARKED_SYMMETRIC_NULL_SLOT_LENGTH), 9)
             if (length == UNMARKED_SYMMETRIC_NULL_SLOT_LENGTH
                 || tail_second_reference(bytes, scope).is_some())
-                && bytes.get(
-                    start + unmarked_symmetric::ZERO_RUN..start + unmarked_symmetric::OPERATION,
-                ) == Some(&[0; 10])
-                && joins_cuts_or_intersects(bytes, start + unmarked_symmetric::OPERATION)
-                && bytes.get(start + unmarked_symmetric::SYMMETRIC)
+                && bytes
+                    .get(at(unmarked_symmetric::ZERO_RUN)?..at(unmarked_symmetric::OPERATION)?)
+                    == Some(&[0; 10])
+                && joins_cuts_or_intersects(bytes, at(unmarked_symmetric::OPERATION)?)
+                && bytes.get(at(unmarked_symmetric::SYMMETRIC)?)
                     == Some(&unmarked_symmetric::SYMMETRIC_VALUE) =>
         {
             Some(UNMARKED_SYMMETRIC)
@@ -160,31 +163,31 @@ fn two_sided_revolve_construction(
         return None;
     }
     let start = usize::try_from(scope.byte_offset()).ok()?;
+    let at = |delta: usize| start.checked_add(delta);
     let prologue = two_angle_prologue(bytes, scope, start)?;
     let symmetric = match (
-        bytes.get(start + prologue.symmetric)?,
-        bytes.get(start + prologue.two_sides)?,
+        bytes.get(at(prologue.symmetric)?)?,
+        bytes.get(at(prologue.two_sides)?)?,
     ) {
         (1, 0) => true,
         (0, 1) => false,
         _ => return None,
     };
-    if View::u32_le_at(bytes, start + prologue.extent_kind) != Some(2)
-        || bytes.get(start + prologue.direction_kind) != Some(&0)
+    if View::u32_le_at(bytes, at(prologue.extent_kind)?) != Some(2)
+        || bytes.get(at(prologue.direction_kind)?) != Some(&0)
         || prologue
             .project_axis
-            .is_some_and(|at| !matches!(bytes.get(start + at), Some(0 | 1)))
+            .is_some_and(|offset| !matches!(at(offset).and_then(|pos| bytes.get(pos)), Some(0 | 1)))
     {
         return None;
     }
-    let solid = match bytes.get(start + prologue.solid)? {
+    let solid = match bytes.get(at(prologue.solid)?)? {
         0 => false,
         1 => true,
         _ => return None,
     };
-    let opposite_record_index =
-        marked_record_reference(bytes, start + prologue.opposite_reference)?;
-    let angle_record_index = marked_record_reference(bytes, start + prologue.angle_reference)?;
+    let opposite_record_index = marked_record_reference(bytes, at(prologue.opposite_reference)?)?;
+    let angle_record_index = marked_record_reference(bytes, at(prologue.angle_reference)?)?;
     let owner = |index, ordinal, rule| {
         revolve_angle_owner(scope, parameter_owners, Some(index), ordinal, rule)
     };
@@ -217,7 +220,7 @@ fn two_sided_revolve_construction(
         };
         (None, Some(side))
     };
-    let operation_offset = start + prologue.operation;
+    let operation_offset = at(prologue.operation)?;
     Some(DesignPathFeatureConstruction::Revolve(
         path_features::DesignRevolveConstruction {
             operation: extrude_operation_at(bytes, operation_offset)?,
@@ -277,7 +280,7 @@ pub(super) fn referenced_revolve_reference_loss(
             targets
                 .side_one
                 .offset
-                .checked_sub(u64::try_from(MARKED_REFERENCE_LEN + 1).ok()?)?,
+                .checked_sub(u64::try_from(const { MARKED_REFERENCE_LEN + 1 }).ok()?)?,
         )
         .ok()?;
         let reference = marked_record_reference(bytes, reference_at)?;
@@ -293,7 +296,7 @@ pub(super) fn referenced_revolve_reference_loss(
     let start = usize::try_from(scope.byte_offset()).ok()?;
     if solid_flag_before_angle(
         bytes,
-        start + revolve::SOLID,
+        start.checked_add(revolve::SOLID)?,
         construction.angle_record_index,
     )
     .is_some()
@@ -357,19 +360,20 @@ fn revolve_result_body_nodes(bytes: &[u8], scope: &DesignParameterScope) -> Opti
     let word = |at: usize, value: u32| (View::u32_le_at(bytes, at)? == value).then_some(());
     let slot = |at: usize| {
         if bytes.get(at)? == &0 {
-            Some((false, at + 1))
+            Some((false, at.checked_add(1)?))
         } else {
-            ordered(at).map(|()| (true, at + MARKED_REFERENCE_LEN))
+            let next = at.checked_add(MARKED_REFERENCE_LEN)?;
+            ordered(at).map(|()| (true, next))
         }
     };
 
     let (opposite_angle, angle_owner) =
         slot(start.checked_add(two_sided_revolve::OPPOSITE_ANGLE_REFERENCE_MARKER)?)?;
-    let axis_group = angle_owner + MARKED_REFERENCE_LEN;
+    let axis_group = angle_owner.checked_add(MARKED_REFERENCE_LEN)?;
     ordered(axis_group)?;
-    let (side_two_target, start_record) = slot(axis_group + MARKED_REFERENCE_LEN)?;
+    let (side_two_target, start_record) = slot(axis_group.checked_add(MARKED_REFERENCE_LEN)?)?;
     ordered(start_record)?;
-    let (side_one_target, profile_count) = slot(start_record + MARKED_REFERENCE_LEN)?;
+    let (side_one_target, profile_count) = slot(start_record.checked_add(MARKED_REFERENCE_LEN)?)?;
     if !matches!(
         (
             opposite_angle,
@@ -385,19 +389,19 @@ fn revolve_result_body_nodes(bytes: &[u8], scope: &DesignParameterScope) -> Opti
         return None;
     }
     word(profile_count, 1)?;
-    ordered(profile_count + 4)?;
-    let zero_word = profile_count + 4 + MARKED_REFERENCE_LEN;
+    ordered(profile_count.checked_add(4)?)?;
+    let zero_word = profile_count.checked_add(const { 4 + MARKED_REFERENCE_LEN })?;
     word(zero_word, 0)?;
 
-    let (nodes, nodes_end) = located_references_at(bytes, zero_word + 4, false)?;
+    let (nodes, nodes_end) = located_references_at(bytes, zero_word.checked_add(4)?, false)?;
     let guid_text = nodes_end.checked_add(12)?;
-    let guid_end = guid_text.checked_add(usize::try_from(NULL_GUID_UNITS).ok()? * 2)?;
+    let guid_end = guid_text.checked_add(usize::try_from(NULL_GUID_UNITS).ok()?.checked_mul(2)?)?;
     if guid_end.checked_add(3)? != end {
         return None;
     }
     word(nodes_end, 0)?;
-    word(nodes_end + 4, 0)?;
-    word(nodes_end + 8, NULL_GUID_UNITS)?;
+    word(nodes_end.checked_add(4)?, 0)?;
+    word(nodes_end.checked_add(8)?, NULL_GUID_UNITS)?;
     u32::try_from(nodes.len()).ok()
 }
 
@@ -426,6 +430,7 @@ fn referenced_angle_revolve_construction(
     if design_feature_family(&scope.kind())? != DesignFeatureFamily::Revolve {
         return None;
     }
+    let at = |delta: usize| start.checked_add(delta);
     let (operation, project_axis, solid, zero_flags, angle_reference) = match (
         one_body_revolve_length(bytes, scope)?,
         scope.reference_members().len(),
@@ -435,24 +440,24 @@ fn referenced_angle_revolve_construction(
                 (
                     length,
                     count,
-                    extrude_operation_at(bytes, start + referenced_revolve::OPERATION)
+                    extrude_operation_at(bytes, at(referenced_revolve::OPERATION)?)
                 ),
                 (350 | 351, 6, Some(DesignExtrudeOperation::NewBody))
             ) || (referenced_boolean_revolve_frame(length, count)
                 || (length, count) == (372, 8))
-                && joins_cuts_or_intersects(bytes, start + referenced_revolve::OPERATION)
+                && joins_cuts_or_intersects(bytes, at(referenced_revolve::OPERATION)?)
                 || (length, count) == (361, 6)
-                    && extrude_operation_at(bytes, start + referenced_revolve::OPERATION)
+                    && extrude_operation_at(bytes, at(referenced_revolve::OPERATION)?)
                         == Some(DesignExtrudeOperation::NewBody)
                     && tail_second_reference(bytes, scope).is_some()
                 || (length, count) == (383, 8)
-                    && joins_cuts_or_intersects(bytes, start + referenced_revolve::OPERATION)
+                    && joins_cuts_or_intersects(bytes, at(referenced_revolve::OPERATION)?)
                     && tail_second_reference(bytes, scope).is_some())
-                && bytes.get(start + referenced_revolve::MARKER) == Some(&1)
-                && View::u32_le_at(bytes, start + referenced_revolve::ZERO_VALUE) == Some(0)
-                && View::u32_le_at(bytes, start + referenced_revolve::EXTENT_KIND) == Some(2)
+                && bytes.get(at(referenced_revolve::MARKER)?) == Some(&1)
+                && View::u32_le_at(bytes, at(referenced_revolve::ZERO_VALUE)?) == Some(0)
+                && View::u32_le_at(bytes, at(referenced_revolve::EXTENT_KIND)?) == Some(2)
                 && matches!(
-                    bytes.get(start + referenced_revolve::DIRECTION_KIND),
+                    bytes.get(at(referenced_revolve::DIRECTION_KIND)?),
                     Some(&(0 | 1))
                 ) =>
         {
@@ -466,12 +471,12 @@ fn referenced_angle_revolve_construction(
         }
         (length @ (369 | 379), 8)
             if (length == 369 || tail_second_reference(bytes, scope).is_some())
-                && bytes.get(
-                    start + unmarked_revolve::ZERO_RUN..start + unmarked_revolve::OPERATION,
-                )? == [0; 10]
-                && View::u32_le_at(bytes, start + unmarked_revolve::EXTENT_KIND)
+                && bytes
+                    .get(at(unmarked_revolve::ZERO_RUN)?..at(unmarked_revolve::OPERATION)?)?
+                    == [0; 10]
+                && View::u32_le_at(bytes, at(unmarked_revolve::EXTENT_KIND)?)
                     == Some(unmarked_revolve::EXTENT_KIND_VALUE)
-                && bytes.get(start + unmarked_revolve::DIRECTION_KIND)
+                && bytes.get(at(unmarked_revolve::DIRECTION_KIND)?)
                     == Some(&unmarked_revolve::DIRECTION_KIND_VALUE) =>
         {
             (
@@ -484,17 +489,17 @@ fn referenced_angle_revolve_construction(
         }
         _ => return None,
     };
-    if !matches!(bytes.get(start + project_axis), Some(0 | 1))
-        || bytes.get(start + zero_flags..start + angle_reference)? != [0; 3]
+    if !matches!(bytes.get(at(project_axis)?), Some(0 | 1))
+        || bytes.get(at(zero_flags)?..at(angle_reference)?)? != [0; 3]
     {
         return None;
     }
-    let solid = match bytes.get(start + solid)? {
+    let solid = match bytes.get(at(solid)?)? {
         0 => false,
         1 => true,
         _ => return None,
     };
-    let angle_record_index = marked_record_reference(bytes, start + angle_reference)?;
+    let angle_record_index = marked_record_reference(bytes, at(angle_reference)?)?;
     let angle = revolve_angle_owner(
         scope,
         parameter_owners,
@@ -503,13 +508,13 @@ fn referenced_angle_revolve_construction(
         RevolveAngleRule::Any,
     )?;
     // Direction kind 1 is read for a full turn, whose swept solid is the same in each direction (DR-657).
-    if bytes.get(start + referenced_revolve::DIRECTION_KIND) == Some(&1)
+    if bytes.get(at(referenced_revolve::DIRECTION_KIND)?) == Some(&1)
         && (angle.evaluated_value().get().abs() - std::f64::consts::TAU).abs()
             > crate::design::geometry::FULL_CIRCLE_SPAN_TOLERANCE
     {
         return None;
     }
-    one_sided_revolve(bytes, start + operation, angle, Some(solid))
+    one_sided_revolve(bytes, at(operation)?, angle, Some(solid))
 }
 
 /// A one-sided fixed-angle `Revolve`. A negative angle turns the other way.
@@ -550,8 +555,8 @@ fn solid_flag_before_angle(bytes: &[u8], at: usize, angle_record_index: u32) -> 
         1 => true,
         _ => return None,
     };
-    let mut reference = at.checked_add(revolve::LEN - revolve::SOLID)?;
-    if bytes.get(at + 1..reference)? != [0; 3] {
+    let mut reference = at.checked_add(const { revolve::LEN - revolve::SOLID })?;
+    if bytes.get(at.checked_add(1)?..reference)? != [0; 3] {
         return None;
     }
     let (target, _) = cadmpeg_f3d_native::bytes::take_reference(bytes, &mut reference)?.local()?;
@@ -568,16 +573,17 @@ fn typed_unmarked_u32_one_revolve_construction(
     parameter_owners: &[DesignParameterOwner],
     start: usize,
 ) -> Option<path_features::DesignRevolveConstruction> {
+    let at = |delta: usize| start.checked_add(delta);
     if design_feature_family(&scope.kind())? != DesignFeatureFamily::Revolve
-        || bytes.get(
-            start + typed_unmarked_u32_one::ZERO_RUN_10..start + typed_unmarked_u32_one::OPERATION,
-        ) != Some(&[0; 10])
-        || View::u32_le_at(bytes, start + typed_unmarked_u32_one::EXTENT_KIND) != Some(2)
-        || bytes.get(start + typed_unmarked_u32_one::DIRECTION_KIND) != Some(&0)
+        || bytes
+            .get(at(typed_unmarked_u32_one::ZERO_RUN_10)?..at(typed_unmarked_u32_one::OPERATION)?)
+            != Some(&[0; 10])
+        || View::u32_le_at(bytes, at(typed_unmarked_u32_one::EXTENT_KIND)?) != Some(2)
+        || bytes.get(at(typed_unmarked_u32_one::DIRECTION_KIND)?) != Some(&0)
     {
         return None;
     }
-    let operation_offset = start + typed_unmarked_u32_one::OPERATION;
+    let operation_offset = at(typed_unmarked_u32_one::OPERATION)?;
     let operation = extrude_operation_at(bytes, operation_offset)?;
     match (
         parameter_scope_payload_length(scope)?,
@@ -590,7 +596,7 @@ fn typed_unmarked_u32_one_revolve_construction(
     }
     let angle_record_index = cadmpeg_f3d_native::bytes::typed_local_reference_target(
         bytes,
-        start + typed_unmarked_u32_one::ANGLE_REFERENCE,
+        at(typed_unmarked_u32_one::ANGLE_REFERENCE)?,
     )?;
     if !scope.names_record(angle_record_index) {
         return None;
@@ -604,7 +610,7 @@ fn typed_unmarked_u32_one_revolve_construction(
     )?;
     let solid = solid_flag_before_angle(
         bytes,
-        start + typed_unmarked_u32_one::SOLID,
+        at(typed_unmarked_u32_one::SOLID)?,
         angle_record_index,
     )?;
     one_sided_revolve(bytes, operation_offset, angle, Some(solid))
@@ -633,14 +639,15 @@ fn to_object_revolve_construction(
         (433, 12) => (ToObjectPrologue::Unmarked, true, true),
         _ => return None,
     };
+    let at = |delta: usize| start.checked_add(delta);
     let (operation, project_axis, solid, zero_flags, owner_reference, axis_reference, side_two_at) =
         match prologue {
             ToObjectPrologue::Marked => {
-                if bytes.get(start + marked_to_object::MARKER) != Some(&1)
-                    || View::u32_le_at(bytes, start + marked_to_object::ZERO_VALUE) != Some(0)
-                    || View::u32_le_at(bytes, start + marked_to_object::EXTENT_KIND)
+                if bytes.get(at(marked_to_object::MARKER)?) != Some(&1)
+                    || View::u32_le_at(bytes, at(marked_to_object::ZERO_VALUE)?) != Some(0)
+                    || View::u32_le_at(bytes, at(marked_to_object::EXTENT_KIND)?)
                         != Some(marked_to_object::EXTENT_KIND_VALUE)
-                    || bytes.get(start + marked_to_object::DIRECTION_KIND)
+                    || bytes.get(at(marked_to_object::DIRECTION_KIND)?)
                         != Some(&marked_to_object::DIRECTION_KIND_VALUE)
                 {
                     return None;
@@ -656,12 +663,12 @@ fn to_object_revolve_construction(
                 )
             }
             ToObjectPrologue::Unmarked => {
-                if bytes.get(
-                    start + unmarked_to_object::ZERO_RUN..start + unmarked_to_object::OPERATION,
-                )? != [0; 10]
-                    || View::u32_le_at(bytes, start + unmarked_to_object::EXTENT_KIND)
+                if bytes
+                    .get(at(unmarked_to_object::ZERO_RUN)?..at(unmarked_to_object::OPERATION)?)?
+                    != [0; 10]
+                    || View::u32_le_at(bytes, at(unmarked_to_object::EXTENT_KIND)?)
                         != Some(unmarked_to_object::EXTENT_KIND_VALUE)
-                    || bytes.get(start + unmarked_to_object::DIRECTION_KIND)
+                    || bytes.get(at(unmarked_to_object::DIRECTION_KIND)?)
                         != Some(&unmarked_to_object::DIRECTION_KIND_VALUE)
                 {
                     return None;
@@ -677,19 +684,19 @@ fn to_object_revolve_construction(
                 )
             }
         };
-    let result_operation = extrude_operation_at(bytes, start + operation)?;
+    let result_operation = extrude_operation_at(bytes, at(operation)?)?;
     if (result_operation != DesignExtrudeOperation::NewBody) != boolean
-        || !matches!(bytes.get(start + project_axis), Some(0 | 1))
-        || bytes.get(start + zero_flags..start + owner_reference)? != [0; 3]
+        || !matches!(bytes.get(at(project_axis)?), Some(0 | 1))
+        || bytes.get(at(zero_flags)?..at(owner_reference)?)? != [0; 3]
     {
         return None;
     }
-    let solid = match bytes.get(start + solid)? {
+    let solid = match bytes.get(at(solid)?)? {
         0 => false,
         1 => true,
         _ => return None,
     };
-    let owner_record_index = marked_record_reference(bytes, start + owner_reference)?;
+    let owner_record_index = marked_record_reference(bytes, at(owner_reference)?)?;
     let owner = revolve_angle_owner(
         scope,
         parameter_owners,
@@ -703,32 +710,32 @@ fn to_object_revolve_construction(
             .values()
             .position(|value| *value == record_index)
     };
-    ordinal(marked_record_reference(bytes, start + axis_reference)?)?;
-    let side_two_at = start + side_two_at;
+    ordinal(marked_record_reference(bytes, at(axis_reference)?)?)?;
+    let side_two_at = at(side_two_at)?;
     let (side_two, final_reference_at) = if two_sided {
         let value = marked_record_reference(bytes, side_two_at)?;
         (
             Some(Located {
                 value,
-                offset: u64::try_from(side_two_at + 1).ok()?,
+                offset: u64::try_from(side_two_at.checked_add(1)?).ok()?,
             }),
-            side_two_at + MARKED_REFERENCE_LEN,
+            side_two_at.checked_add(MARKED_REFERENCE_LEN)?,
         )
     } else {
         if bytes.get(side_two_at) != Some(&0) {
             return None;
         }
-        (None, side_two_at + 1)
+        (None, side_two_at.checked_add(1)?)
     };
     if marked_record_reference(bytes, final_reference_at)
         .is_none_or(|reference| ordinal(reference).is_none())
     {
         return None;
     }
-    let side_one_at = final_reference_at + MARKED_REFERENCE_LEN;
+    let side_one_at = final_reference_at.checked_add(MARKED_REFERENCE_LEN)?;
     let side_one = Located {
         value: marked_record_reference(bytes, side_one_at)?,
-        offset: u64::try_from(side_one_at + 1).ok()?,
+        offset: u64::try_from(side_one_at.checked_add(1)?).ok()?,
     };
     let side_one_ordinal = ordinal(side_one.value)?;
     if side_two.is_some_and(|side_two| {
@@ -738,7 +745,7 @@ fn to_object_revolve_construction(
     }
     Some(path_features::DesignRevolveConstruction {
         operation: result_operation,
-        operation_offset: u64::try_from(start + operation).ok()?,
+        operation_offset: u64::try_from(at(operation)?).ok()?,
         travel: path_features::DesignRevolveTravel::ToTargets(
             path_features::DesignRevolveTargets { side_one, side_two },
         ),
@@ -752,15 +759,19 @@ fn to_object_revolve_construction(
 }
 
 fn marker_one_revolve_prologue(bytes: &[u8], scope: &DesignParameterScope, start: usize) -> bool {
+    let at = |delta: usize| start.checked_add(delta);
     matches!(scope.reference_members().len(), 6 | 8)
-        && bytes.get(start + revolve::MARKER) == Some(&1)
-        && View::u32_le_at(bytes, start + revolve::ZERO_VALUE) == Some(0)
-        && View::u32_le_at(bytes, start + revolve::EXTENT_KIND) == Some(2)
-        && bytes.get(start + revolve::DIRECTION_KIND) == Some(&0)
-        && match View::u32_le_at(bytes, start + revolve::SOLID) {
+        && at(revolve::MARKER).and_then(|pos| bytes.get(pos)) == Some(&1)
+        && at(revolve::ZERO_VALUE).and_then(|pos| View::u32_le_at(bytes, pos)) == Some(0)
+        && at(revolve::EXTENT_KIND).and_then(|pos| View::u32_le_at(bytes, pos)) == Some(2)
+        && at(revolve::DIRECTION_KIND).and_then(|pos| bytes.get(pos)) == Some(&0)
+        && match at(revolve::SOLID).and_then(|pos| View::u32_le_at(bytes, pos)) {
             Some(1) => true,
-            Some(0) => scope.reference_members().values().any(|&member| {
-                solid_flag_before_angle(bytes, start + revolve::SOLID, member).is_some()
+            Some(0) => at(revolve::SOLID).is_some_and(|solid_at| {
+                scope
+                    .reference_members()
+                    .values()
+                    .any(|&member| solid_flag_before_angle(bytes, solid_at, member).is_some())
             }),
             _ => false,
         }
@@ -798,7 +809,8 @@ pub(super) fn three_flag_loft_settings_loss(
         three_flag_standard_loft::OPERATION => ("standard", three_flag_standard_loft::FLAGS),
         _ => return None,
     };
-    let [first, second, third] = bytes.get(start + flags..start + flags + 3)? else {
+    let flags_at = start.checked_add(flags)?;
+    let [first, second, third] = bytes.get(flags_at..flags_at.checked_add(3)?)? else {
         return None;
     };
     Some(crate::loss::F3dLossCode::FeatureLoftSettingsAssumed.note(format!(
@@ -892,7 +904,7 @@ fn loft_end_condition(
     let mut listed = true;
     let mut owner = |at: &mut usize| -> Option<Option<u32>> {
         if bytes.get(*at)? == &0 {
-            *at += 1;
+            *at = (*at).checked_add(1)?;
             return Some(None);
         }
         let target = cadmpeg_f3d_native::bytes::take_reference(bytes, at)?
@@ -908,7 +920,7 @@ fn loft_end_condition(
     let word = if stated {
         let value = View::u32_le_at(bytes, *at)?;
         let offset = u64::try_from(*at).ok()?;
-        *at += 4;
+        *at = (*at).checked_add(4)?;
         Some((value, offset))
     } else {
         None
@@ -933,7 +945,7 @@ fn loft_scope_body(bytes: &[u8], scope: &DesignParameterScope, body: usize) -> O
         if count > scope.reference_members().len() {
             return None;
         }
-        *at += 4;
+        *at = (*at).checked_add(4)?;
         let mut targets = Vec::new();
         for _ in 0..count {
             let (target, _) = cadmpeg_f3d_native::bytes::take_reference(bytes, at)?.local()?;
@@ -978,6 +990,7 @@ pub(super) fn exact_path_feature_construction(
     parameter_owners: &[DesignParameterOwner],
 ) -> Option<DesignPathFeatureConstruction> {
     let start = usize::try_from(scope.byte_offset()).ok()?;
+    let at = |delta: usize| start.checked_add(delta);
     let scope_body = usize::try_from(scope.reference_count_offset())
         .ok()
         .and_then(|end| bytes.get(..end))
@@ -990,8 +1003,8 @@ pub(super) fn exact_path_feature_construction(
             0,
             RevolveAngleRule::Any,
         )?;
-        let solid = solid_flag_before_angle(bytes, start + solid, angle.record_index());
-        one_sided_revolve(bytes, start + operation, angle, solid)
+        let solid = solid_flag_before_angle(bytes, at(solid)?, angle.record_index());
+        one_sided_revolve(bytes, at(operation)?, angle, solid)
             .map(DesignPathFeatureConstruction::Revolve)
     };
     if let Some(construction) = two_sided_revolve_construction(bytes, scope, parameter_owners) {
@@ -1011,8 +1024,8 @@ pub(super) fn exact_path_feature_construction(
         DesignFeatureFamily::Revolve
             if marker_one_revolve_prologue(bytes, scope, start)
                 && one_body_revolve_length(bytes, scope) != Some(351)
-                && !parameter_scope_payload_length(scope).is_some_and(|length| {
-                    referenced_boolean_revolve_frame(length, scope.reference_members().len())
+                && parameter_scope_payload_length(scope).is_none_or(|length| {
+                    !referenced_boolean_revolve_frame(length, scope.reference_members().len())
                 }) =>
         {
             one_sided(revolve::OPERATION, revolve::SOLID, None)
@@ -1020,8 +1033,8 @@ pub(super) fn exact_path_feature_construction(
         DesignFeatureFamily::Revolve
             if parameter_scope_payload_length(scope) == Some(372)
                 && scope.reference_members().len() == 7
-                && View::u32_le_at(bytes, start + revolve::EXTENT_KIND) == Some(2)
-                && bytes.get(start + revolve::DIRECTION_KIND) == Some(&0) =>
+                && View::u32_le_at(bytes, at(revolve::EXTENT_KIND)?) == Some(2)
+                && bytes.get(at(revolve::DIRECTION_KIND)?) == Some(&0) =>
         {
             let mut lanes = scope
                 .reference_members()
@@ -1040,10 +1053,11 @@ pub(super) fn exact_path_feature_construction(
                 return None;
             }
             let (travel, reversed) = signed_travel(angle.value.get())?;
+            let operation_offset = at(revolve::OPERATION)?;
             Some(DesignPathFeatureConstruction::Revolve(
                 path_features::DesignRevolveConstruction {
-                    operation: extrude_operation_at(bytes, start + revolve::OPERATION)?,
-                    operation_offset: u64::try_from(start + revolve::OPERATION).ok()?,
+                    operation: extrude_operation_at(bytes, operation_offset)?,
+                    operation_offset: u64::try_from(operation_offset).ok()?,
                     travel,
                     angle_record_index,
                     angle_offset: angle.value_offset,
@@ -1060,23 +1074,22 @@ pub(super) fn exact_path_feature_construction(
         DesignFeatureFamily::Revolve
             if parameter_scope_payload_length(scope) == Some(363)
                 && scope.reference_members().len() == 8
-                && bytes.get(
-                    start + unmarked_u32_one::ZERO_RUN_10..start + unmarked_u32_one::OPERATION,
-                ) == Some(&[0; 10])
-                && View::u32_le_at(bytes, start + unmarked_u32_one::EXTENT_KIND) == Some(2)
-                && bytes.get(start + unmarked_u32_one::DIRECTION_KIND) == Some(&0)
+                && bytes
+                    .get(at(unmarked_u32_one::ZERO_RUN_10)?..at(unmarked_u32_one::OPERATION)?)
+                    == Some(&[0; 10])
+                && View::u32_le_at(bytes, at(unmarked_u32_one::EXTENT_KIND)?) == Some(2)
+                && bytes.get(at(unmarked_u32_one::DIRECTION_KIND)?) == Some(&0)
                 && matches!(
-                    View::u32_le_at(bytes, start + unmarked_u32_one::SOLID),
+                    View::u32_le_at(bytes, at(unmarked_u32_one::SOLID)?),
                     Some(0 | 1)
                 )
-                && bytes.get(start + unmarked_u32_one::ANGLE_REFERENCE_MARKER) == Some(&1)
-                && bytes.get(
-                    start + unmarked_u32_one::TRAILING_ZERO..start + unmarked_u32_one::LEN,
-                ) == Some(&[0; 2]) =>
+                && bytes.get(at(unmarked_u32_one::ANGLE_REFERENCE_MARKER)?) == Some(&1)
+                && bytes.get(at(unmarked_u32_one::TRAILING_ZERO)?..at(unmarked_u32_one::LEN)?)
+                    == Some(&[0; 2]) =>
         {
             let angle_record_index = u32::try_from(View::u64_le_at(
                 bytes,
-                start + unmarked_u32_one::ANGLE_RECORD_INDEX,
+                at(unmarked_u32_one::ANGLE_RECORD_INDEX)?,
             )?)
             .ok()?;
             if scope.reference_members().values().nth(6) != Some(&angle_record_index) {
@@ -1092,20 +1105,19 @@ pub(super) fn exact_path_feature_construction(
             if parameter_scope_payload_length(scope) == Some(373)
                 && scope.reference_members().len() == 8
                 && bytes.get(
-                    start + direction_pair_revolve::ZERO_RUN_10
-                        ..start + direction_pair_revolve::OPERATION,
+                    at(direction_pair_revolve::ZERO_RUN_10)?
+                        ..at(direction_pair_revolve::OPERATION)?,
                 ) == Some(&[0; 10])
-                && View::u32_le_at(bytes, start + direction_pair_revolve::EXTENT_KIND)
-                    == Some(2)
-                && bytes.get(start + direction_pair_revolve::DIRECTION_KIND) == Some(&0)
+                && View::u32_le_at(bytes, at(direction_pair_revolve::EXTENT_KIND)?) == Some(2)
+                && bytes.get(at(direction_pair_revolve::DIRECTION_KIND)?) == Some(&0)
                 && matches!(
-                    View::u32_le_at(bytes, start + direction_pair_revolve::SOLID),
+                    View::u32_le_at(bytes, at(direction_pair_revolve::SOLID)?),
                     Some(0 | 1)
                 ) =>
         {
             let angle_record_index = marked_record_reference(
                 bytes,
-                start + direction_pair_revolve::ANGLE_REFERENCE_MARKER,
+                at(direction_pair_revolve::ANGLE_REFERENCE_MARKER)?,
             )?;
             one_sided(
                 direction_pair_revolve::OPERATION,
@@ -1119,39 +1131,59 @@ pub(super) fn exact_path_feature_construction(
         }
         DesignFeatureFamily::Loft => {
             let prologue_end = empty_prologue_end(bytes, start);
-            let compact = prologue_end == Some(start + compact_loft::FLAGS)
+            let compact = prologue_end == Some(at(compact_loft::FLAGS)?)
                 && bytes
-                    .get(start + compact_loft::FLAGS..start + compact_loft::OPERATION)
+                    .get(at(compact_loft::FLAGS)?..at(compact_loft::OPERATION)?)
                     .is_some_and(|flags| flags.iter().all(|&flag| flag <= 1))
-                && bytes.get(start + compact_loft::ZERO_FLAG) == Some(&0)
-                && View::u32_le_at(bytes, start + compact_loft::ALL_ONES) == Some(u32::MAX);
-            let compact_three = prologue_end == Some(start + three_flag_compact_loft::FLAGS)
+                && bytes.get(at(compact_loft::ZERO_FLAG)?) == Some(&0)
+                && View::u32_le_at(bytes, at(compact_loft::ALL_ONES)?) == Some(u32::MAX);
+            let compact_three = prologue_end == Some(at(three_flag_compact_loft::FLAGS)?)
                 && matches!(
                     bytes.get(
-                        start + three_flag_compact_loft::FLAGS
-                            ..start + three_flag_compact_loft::OPERATION
+                        at(three_flag_compact_loft::FLAGS)?
+                            ..at(three_flag_compact_loft::OPERATION)?
                     ),
                     Some([1, 1, 0 | 1])
                 )
-                && bytes.get(start + three_flag_compact_loft::ZERO_FLAG) == Some(&0)
-                && View::u32_le_at(bytes, start + three_flag_compact_loft::ALL_ONES)
-                    == Some(u32::MAX);
-            let standard_prefix = prologue_end == Some(start + standard_loft::FLAGS);
-            let reference = start + standard_loft::MARKED_REFERENCE;
+                && bytes.get(at(three_flag_compact_loft::ZERO_FLAG)?) == Some(&0)
+                && View::u32_le_at(bytes, at(three_flag_compact_loft::ALL_ONES)?) == Some(u32::MAX);
+            let standard_prefix = prologue_end == Some(at(standard_loft::FLAGS)?);
+            let reference = at(standard_loft::MARKED_REFERENCE)?;
             let standard = standard_prefix
                 .then(|| match bytes.get(reference) {
                     Some(0) => Some(None),
-                    Some(1) => View::u64_le_at(bytes, reference + 1)
+                    Some(1) => View::u64_le_at(bytes, reference.checked_add(1)?)
                         .filter(|&target| {
-                            target != 0 && bytes.get(reference + 9..reference + 11) == Some(&[0, 0])
+                            target != 0
+                                && reference
+                                    .checked_add(9)
+                                    .zip(reference.checked_add(11))
+                                    .and_then(|(from, to)| bytes.get(from..to))
+                                    == Some(&[0, 0])
                         })
                         .map(Some),
                     _ => None,
                 })
                 .flatten();
-            let standard_three = prologue_end == Some(start + three_flag_standard_loft::FLAGS)
-                && bytes.get(start + three_flag_standard_loft::NULL_REFERENCE) == Some(&0);
-            [
+            let standard_three = prologue_end == Some(at(three_flag_standard_loft::FLAGS)?)
+                && bytes.get(at(three_flag_standard_loft::NULL_REFERENCE)?) == Some(&0);
+            let standard_candidate = match standard {
+                Some(target) => {
+                    let reference_len = if target.is_some() {
+                        MARKED_REFERENCE_LEN
+                    } else {
+                        1_usize
+                    };
+                    Some((
+                        standard_loft::OPERATION,
+                        target,
+                        standard_loft::MARKED_REFERENCE.checked_add(reference_len)?,
+                        true,
+                    ))
+                }
+                None => None,
+            };
+            let candidates = [
                 compact.then_some((compact_loft::OPERATION, None, compact_loft::ALL_ONES, true)),
                 compact_three.then_some((
                     three_flag_compact_loft::OPERATION,
@@ -1159,42 +1191,31 @@ pub(super) fn exact_path_feature_construction(
                     three_flag_compact_loft::ALL_ONES,
                     false,
                 )),
-                standard.map(|target| {
-                    let reference_len = if target.is_some() {
-                        MARKED_REFERENCE_LEN
-                    } else {
-                        1
-                    };
-                    (
-                        standard_loft::OPERATION,
-                        target,
-                        standard_loft::MARKED_REFERENCE + reference_len,
-                        true,
-                    )
-                }),
+                standard_candidate,
                 standard_three.then_some((
                     three_flag_standard_loft::OPERATION,
                     None,
-                    three_flag_standard_loft::NULL_REFERENCE + 1,
+                    const { three_flag_standard_loft::NULL_REFERENCE + 1 },
                     false,
                 )),
-            ]
-            .into_iter()
-            .flatten()
-            .find_map(|(offset, reference_target, body, states_flags)| {
-                let read = loft_scope_body(bytes, scope, start + body);
+            ];
+            let mut found = None;
+            for (offset, reference_target, body, states_flags) in candidates.into_iter().flatten() {
+                let body_at = at(body)?;
+                let op_at = at(offset)?;
+                let read = loft_scope_body(bytes, scope, body_at);
                 let trailer = read.as_ref().map(|read| read.trailer);
                 let (section_records, rail_groups) = read
                     .map(|read| (read.sections, read.rails))
                     .unwrap_or_default();
                 let flag = |trailer: usize, field: usize| {
-                    let at = trailer.checked_add(field)?;
+                    let pos = trailer.checked_add(field)?;
                     Some(path_features::DesignStoredFlag {
-                        value: *scope_body.get(at)?,
-                        offset: u64::try_from(at).ok()?,
+                        value: *scope_body.get(pos)?,
+                        offset: u64::try_from(pos).ok()?,
                     })
                 };
-                let bounded = loft_scope_body(scope_body, scope, start + body)
+                let bounded = loft_scope_body(scope_body, scope, body_at)
                     .filter(|bounded| Some(bounded.trailer) == trailer);
                 let body_trailer = bounded.as_ref().map(|bounded| bounded.trailer);
                 let flags = trailer
@@ -1205,10 +1226,13 @@ pub(super) fn exact_path_feature_construction(
                             flag(trailer, loft_trailer::SOLID_FLAG)?,
                         ))
                     });
-                Some(DesignPathFeatureConstruction::Loft(
+                let Some(operation) = extrude_operation_at(bytes, op_at) else {
+                    continue;
+                };
+                found = Some(DesignPathFeatureConstruction::Loft(
                     path_features::DesignLoftConstruction {
-                        operation: extrude_operation_at(bytes, start + offset)?,
-                        operation_offset: u64::try_from(start + offset).ok()?,
+                        operation,
+                        operation_offset: u64::try_from(op_at).ok()?,
                         reference_target,
                         section_records,
                         rail_groups,
@@ -1228,8 +1252,10 @@ pub(super) fn exact_path_feature_construction(
                             .and_then(|bounded| bounded.first_condition),
                         last_condition: bounded.as_ref().and_then(|bounded| bounded.last_condition),
                     },
-                ))
-            })
+                ));
+                break;
+            }
+            found
         }
         DesignFeatureFamily::Sweep => {
             let candidate_lanes: Vec<_> = scope
@@ -1248,20 +1274,18 @@ pub(super) fn exact_path_feature_construction(
             {
                 return None;
             }
-            let marker = bytes.get(start + compact_sweep::MARKER).copied();
+            let marker = bytes.get(at(compact_sweep::MARKER)?).copied();
             let prologue_end = empty_prologue_end(bytes, start);
-            let compact = prologue_end == Some(start + compact_sweep::OPERATION)
+            let compact = prologue_end == Some(at(compact_sweep::OPERATION)?)
                 && (marker == Some(1)
                     || (marker == Some(0)
-                        && extrude_operation_at(bytes, start + compact_sweep::OPERATION)
-                            .is_some()));
-            let standard = prologue_end == Some(start + standard_sweep::OPERATION);
-            let op_offset = start
-                + if compact {
-                    compact_sweep::OPERATION
-                } else {
-                    standard_sweep::OPERATION
-                };
+                        && extrude_operation_at(bytes, at(compact_sweep::OPERATION)?).is_some()));
+            let standard = prologue_end == Some(at(standard_sweep::OPERATION)?);
+            let op_offset = at(if compact {
+                compact_sweep::OPERATION
+            } else {
+                standard_sweep::OPERATION
+            })?;
             let form = match candidate_lanes.as_slice() {
                 [_, _, _, _, _, _] if compact || standard => six_lane_form(bytes, op_offset),
                 [first, second]
@@ -1274,7 +1298,7 @@ pub(super) fn exact_path_feature_construction(
                         || (standard
                             && two_lane_controls_hold(
                                 scope_body,
-                                start + standard_sweep::OPERATION,
+                                at(standard_sweep::OPERATION)?,
                                 [first.0, second.0],
                             )) =>
                 {
@@ -1341,15 +1365,18 @@ fn is_short_sweep(bytes: &[u8], operation: usize, typed: bool) -> Option<bool> {
     let widen = if typed {
         path_features::TYPED_REFERENCE_GROWTH
     } else {
-        0
+        0_usize
     };
-    let growth =
-        |present: bool| usize::from(present) * (path_features::GUIDE_REFERENCE_GROWTH + widen);
-    let [guide_face_at, rail_at, orientation_at] = short_sweep_fields(typed);
+    let step = path_features::GUIDE_REFERENCE_GROWTH.checked_add(widen)?;
+    let growth = |present: bool| if present { step } else { 0_usize };
+    let [guide_face_at, rail_at, orientation_at] = short_sweep_fields(typed)?;
     let faces = names(guide_face_at)?;
-    let rail = names(rail_at + growth(faces))?;
-    let orientation = operation.checked_add(orientation_at + growth(faces) + growth(rail))?;
-    let follow = short_sweep::ORIENTATION_FOLLOW - short_sweep::ORIENTATION;
+    let rail = names(rail_at.checked_add(growth(faces))?)?;
+    let orientation = orientation_at
+        .checked_add(growth(faces))?
+        .checked_add(growth(rail))?;
+    let orientation = operation.checked_add(orientation)?;
+    let follow = const { short_sweep::ORIENTATION_FOLLOW - short_sweep::ORIENTATION };
     Some(
         matches!(byte(short_sweep::CHAIN_SELECTION_FLAG)?, 0 | 1)
             && (!typed || names(SHORT_SWEEP_FIRST_REFERENCE)?)
@@ -1368,18 +1395,18 @@ const SHORT_SWEEP_FIRST_REFERENCE: usize = short_sweep::RAIL_SCALING_SECOND + 1 
 
 /// Offsets of the guide-face reference, the guide-rail reference and the
 /// orientation of the short six-lane controls without a guide.
-fn short_sweep_fields(typed: bool) -> [usize; 3] {
+fn short_sweep_fields(typed: bool) -> Option<[usize; 3]> {
     let widen = if typed {
         path_features::TYPED_REFERENCE_GROWTH
     } else {
-        0
+        0_usize
     };
     let [faces, rail, orientation] = path_features::SHORT_SWEEP_REFERENCES;
-    [
-        short_sweep::GUIDE_FACE_REFERENCE + faces * widen,
-        short_sweep::RAIL_REFERENCE + rail * widen,
-        short_sweep::ORIENTATION + orientation * widen,
-    ]
+    Some([
+        short_sweep::GUIDE_FACE_REFERENCE.checked_add(faces.checked_mul(widen)?)?,
+        short_sweep::RAIL_REFERENCE.checked_add(rail.checked_mul(widen)?)?,
+        short_sweep::ORIENTATION.checked_add(orientation.checked_mul(widen)?)?,
+    ])
 }
 
 /// Whether the controls after the result-operation u32 at `operation` are those
@@ -1445,7 +1472,9 @@ fn sweep_names_rail(bytes: &[u8], operation: usize, form: SweepForm) -> bool {
         SweepForm::Two => false,
         SweepForm::Six => names(six_lane_sweep::RAIL_REFERENCE),
         SweepForm::ShortSix | SweepForm::TypedShortSix => {
-            let [faces, rail, _] = short_sweep_fields(typed);
+            let Some([faces, rail, _]) = short_sweep_fields(typed) else {
+                return false;
+            };
             !names(faces) && names(rail)
         }
     }
@@ -1487,15 +1516,15 @@ fn sweep_orientation(
     use path_features::DesignSweepOrientationKind as Kind;
     let (follow, follow_value) = match form {
         SweepForm::Six => (
-            six_lane_sweep::ORIENTATION_FOLLOW - six_lane_sweep::ORIENTATION,
+            const { six_lane_sweep::ORIENTATION_FOLLOW - six_lane_sweep::ORIENTATION },
             six_lane_sweep::ORIENTATION_FOLLOW_VALUE,
         ),
         SweepForm::ShortSix | SweepForm::TypedShortSix => (
-            short_sweep::ORIENTATION_FOLLOW - short_sweep::ORIENTATION,
+            const { short_sweep::ORIENTATION_FOLLOW - short_sweep::ORIENTATION },
             short_sweep::ORIENTATION_FOLLOW_VALUE,
         ),
         SweepForm::Two => (
-            two_lane_sweep::ORIENTATION_FOLLOW - two_lane_sweep::ORIENTATION,
+            const { two_lane_sweep::ORIENTATION_FOLLOW - two_lane_sweep::ORIENTATION },
             two_lane_sweep::ORIENTATION_FOLLOW_VALUE,
         ),
     };

@@ -1,6 +1,8 @@
 // SPDX-License-Identifier: Apache-2.0
 //! Emboss selection links, scalar owners, and native control lanes.
 
+#![cfg_attr(not(test), deny(clippy::arithmetic_side_effects))]
+
 use crate::layout::{
     emboss_counted_suffix as suffix, emboss_native_pair as pair,
     emboss_scope_reference_table_prefix as fixed_table, emboss_single_control_head as single,
@@ -148,13 +150,16 @@ impl DesignEmbossConstruction {
         if suffix_start.checked_add(suffix::LEN).is_none() {
             return false;
         }
+        let Some(ref_count_offset) = suffix_start
+            .checked_add(suffix::REFERENCE_COUNT)
+            .and_then(|off| scope.byte_offset().checked_add(u64_from_index(off)))
+        else {
+            return false;
+        };
         if scope.kind() != DesignFeatureKind::Emboss
             || u32::try_from(pair_count).is_err()
             || u32::try_from(scope.reference_members().len()).is_err()
-            || scope
-                .byte_offset()
-                .checked_add(u64_from_index(suffix_start + suffix::REFERENCE_COUNT))
-                != Some(scope.reference_count_offset())
+            || ref_count_offset != scope.reference_count_offset()
             || self.sketch_profile.as_ref().is_some_and(|profile| {
                 pair_count != 1
                     || !self.has_fixed_operands(scope)
@@ -165,15 +170,26 @@ impl DesignEmbossConstruction {
             return false;
         }
         let fields = self.references();
-        let relative_offsets = [
-            head_fields[0] + 1,
-            head_fields[1] + 1,
-            head_fields[2] + 1,
-            suffix_start + suffix::ROTATION_OWNER_REFERENCE + 1,
-            suffix_start + suffix::FACE_GROUP_REFERENCE + 1,
-            suffix_start + suffix::VERTICAL_OWNER_REFERENCE + 1,
-            suffix_start + suffix::PROFILE_GROUP_REFERENCE + 1,
-        ];
+        let (Some(r0), Some(r1), Some(r2), Some(r3), Some(r4), Some(r5), Some(r6)) = (
+            head_fields[0].checked_add(1),
+            head_fields[1].checked_add(1),
+            head_fields[2].checked_add(1),
+            suffix_start
+                .checked_add(suffix::ROTATION_OWNER_REFERENCE)
+                .and_then(|off| off.checked_add(1)),
+            suffix_start
+                .checked_add(suffix::FACE_GROUP_REFERENCE)
+                .and_then(|off| off.checked_add(1)),
+            suffix_start
+                .checked_add(suffix::VERTICAL_OWNER_REFERENCE)
+                .and_then(|off| off.checked_add(1)),
+            suffix_start
+                .checked_add(suffix::PROFILE_GROUP_REFERENCE)
+                .and_then(|off| off.checked_add(1)),
+        ) else {
+            return false;
+        };
+        let relative_offsets = [r0, r1, r2, r3, r4, r5, r6];
         if !fields
             .iter()
             .zip(relative_offsets)
@@ -199,9 +215,10 @@ impl DesignEmbossConstruction {
             .enumerate()
         {
             if prior.is_some_and(|previous| previous >= *value)
-                || scope
-                    .reference_count_offset()
-                    .checked_add(5 + 11 * u64_from_index(ordinal))
+                || u64_from_index(ordinal)
+                    .checked_mul(11)
+                    .and_then(|step| step.checked_add(5))
+                    .and_then(|off| scope.reference_count_offset().checked_add(off))
                     != Some(*offset)
             {
                 return false;

@@ -1,6 +1,8 @@
 // SPDX-License-Identifier: Apache-2.0
 //! Field-linked values of `BasicText` and `LargeText`.
 
+#![cfg_attr(not(test), deny(clippy::arithmetic_side_effects))]
+
 use crate::attributes::{self, signed_integer as integer, text, Value};
 use crate::psb::expect;
 use cadmpeg_core::decode::View;
@@ -133,7 +135,7 @@ impl<'a> Walker<'a> {
                             if head == 0xe7 {
                                 self.size()?
                             } else {
-                                usize::from(head - 0xe3)
+                                usize::from(head.checked_sub(0xe3)?)
                             }
                         }
                         _ => {

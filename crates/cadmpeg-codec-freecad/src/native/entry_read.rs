@@ -8,6 +8,7 @@
 //! spelling is read through the typed record reader, and an arena where a
 //! check fails is read again through the typed record reader, which states
 //! the refusal.
+#![cfg_attr(not(test), deny(clippy::arithmetic_side_effects))]
 
 use cadmpeg_core::decode::DecodeContext;
 
@@ -123,7 +124,10 @@ pub(crate) fn checked_entries(
     });
     let count = namespace.arenas().get("entries").map_or(0, Vec::len);
     let mut output = Vec::with_capacity(count);
-    let width = 2 * cadmpeg_core::parallelism().min(count);
+    let width = cadmpeg_core::parallelism()
+        .min(count)
+        .checked_mul(2)
+        .unwrap_or(count);
     loop {
         let batch = records
             .by_ref()
@@ -240,19 +244,19 @@ impl<'a> Canonical<'a> {
 
     fn hex(&mut self) -> Option<&'a [u8]> {
         let end = self.text.find('"')?;
-        let hex = &self.text.as_bytes()[..end];
-        self.text = &self.text[end + 1..];
+        let hex = self.text.as_bytes().get(..end)?;
+        self.text = self.text.get(end.checked_add(1)?..)?;
         Some(hex)
     }
 
     fn string(&mut self) -> Option<&'a str> {
         let body = self.text.strip_prefix('"')?;
         let end = body.find(|c: char| c == '"' || c == '\\' || c < ' ')?;
-        if !body[end..].starts_with('"') {
+        if !body.get(end..)?.starts_with('"') {
             return None;
         }
-        self.text = &body[end + 1..];
-        Some(&body[..end])
+        self.text = body.get(end.checked_add(1)?..)?;
+        body.get(..end)
     }
 
     fn integer(&mut self) -> Option<u64> {
@@ -270,11 +274,12 @@ impl<'a> Canonical<'a> {
 }
 
 fn decode_lower_hex(ctx: &DecodeContext<'_>, hex: &[u8]) -> Option<Vec<u8>> {
-    if !hex.len().is_multiple_of(2) {
+    let chunks = hex.chunks_exact(2);
+    if !chunks.remainder().is_empty() {
         return None;
     }
     let mut bytes = ctx
-        .alloc_filled(hex.len() / 2, 0_u8, "decode FCStd entry hex")
+        .alloc_filled(chunks.len(), 0_u8, "decode FCStd entry hex")
         .ok()?;
     decode_chunk(hex, &mut bytes).then_some(bytes)
 }
@@ -292,8 +297,11 @@ fn decode_chunk(hex: &[u8], bytes: &mut [u8]) -> bool {
 
 fn digit(byte: u8) -> u8 {
     match byte {
-        b'0'..=b'9' => byte - b'0',
-        b'a'..=b'f' => byte - b'a' + 10,
+        b'0'..=b'9' => byte.checked_sub(b'0').unwrap_or(16),
+        b'a'..=b'f' => byte
+            .checked_sub(b'a')
+            .and_then(|offset| offset.checked_add(10))
+            .unwrap_or(16),
         _ => 16,
     }
 }

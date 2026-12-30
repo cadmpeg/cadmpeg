@@ -1,5 +1,6 @@
 // SPDX-License-Identifier: Apache-2.0
 //! Project planar and spatial sketch geometry.
+#![cfg_attr(not(test), deny(clippy::arithmetic_side_effects))]
 
 use crate::design::dimensions::sketch_normal_sign;
 use crate::design::face_resolve::{
@@ -963,7 +964,7 @@ pub(crate) fn project_spatial_sketch_design(
             .push(entity);
     }
     let mut sketches = Vec::new();
-    let mut capped_profile_searches = 0usize;
+    let mut capped_profile_searches = 0_usize;
     for placement in placements {
         let id = crate::record_ids::neutral_spatial_sketch_id(placement);
         let Some(sketch_entities) = entities_by_sketch.get(&id) else {
@@ -975,7 +976,12 @@ pub(crate) fn project_spatial_sketch_design(
         {
             profiles
         } else {
-            capped_profile_searches += 1;
+            capped_profile_searches =
+                capped_profile_searches
+                    .checked_add(1_usize)
+                    .ok_or_else(|| {
+                        cadmpeg_core::CodecError::malformed("capped spatial sketch count overflow")
+                    })?;
             Vec::new()
         };
         let (name, visible, native_ref) = sketch_head(placement);

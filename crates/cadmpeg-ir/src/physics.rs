@@ -11,6 +11,7 @@
 use schemars::JsonSchema;
 use serde::{Deserialize, Serialize};
 
+use crate::design::ids::FeatureId;
 use crate::ids::{
     ArticulationId, BodyId, ColliderId, MassPropertiesId, OccurrenceId, PhysicalMaterialId,
     PhysicsSceneId, ProductDefinitionId, RigidBodyId,
@@ -342,6 +343,14 @@ pub struct Articulation {
     /// The root: a body in the tree, or an occurrence or a definition that
     /// holds the tree.
     pub root: InstanceTarget<PhysicsTarget>,
+    /// The joint that holds the root to the world as a joint of the tree;
+    /// `None` where the source states the root alone.
+    #[serde(
+        default,
+        skip_serializing_if = "Option::is_none",
+        deserialize_with = "deserialize_joint"
+    )]
+    pub joint: Option<FeatureId>,
 }
 
 entity_schema!(Articulation, Articulation);
@@ -386,6 +395,7 @@ mod tests;
 
 cadmpeg_core::named_optional_field!(deserialize_data<T>, T, "data");
 cadmpeg_core::named_optional_field!(deserialize_name, String, "name");
+cadmpeg_core::named_optional_field!(deserialize_joint, FeatureId, "joint");
 cadmpeg_core::named_optional_field!(deserialize_density, PositiveReal, "density");
 cadmpeg_core::named_optional_field!(
     deserialize_static_friction,

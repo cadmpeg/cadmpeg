@@ -1,5 +1,6 @@
 // SPDX-License-Identifier: Apache-2.0
 //! Read the components whose collections list the sketches.
+#![cfg_attr(not(test), deny(clippy::arithmetic_side_effects))]
 
 use std::collections::{BTreeMap, BTreeSet};
 
@@ -110,7 +111,10 @@ pub(crate) fn read(
                 ));
                 continue;
             };
-            let members_end = frame_view.position() + collection.end;
+            let members_end = frame_view
+                .position()
+                .checked_add(collection.end)
+                .ok_or_else(|| CodecError::malformed("sketch collection end overflow"))?;
             let Some(owner) = collection_owner(frame_view, members_end) else {
                 collection_owners.insert(
                     frame.entity_id,

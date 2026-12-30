@@ -1,6 +1,8 @@
 // SPDX-License-Identifier: Apache-2.0
 //! Complete projected-curve storage graphs in serialized reference order.
 
+#![cfg_attr(not(test), deny(clippy::arithmetic_side_effects))]
+
 use super::core_reader::Reader;
 use super::operation_record::OperationPayload;
 use super::reference_index::PayloadIndexToken;
@@ -48,7 +50,9 @@ fn read_projected(r: &mut Reader<'_>, origin: usize) -> Option<ProjectedCurveRef
         declared.value()
     };
     let pairs = usize::try_from(pairs).ok()?;
-    (pairs > 0 && pairs <= r.bytes.len().checked_sub(r.at)? / 31).then_some(())?;
+    let remaining = r.bytes.len().checked_sub(r.at)?;
+    let max_pairs = remaining.checked_div(31_usize)?;
+    (pairs > 0 && pairs <= max_pairs).then_some(())?;
     let element_leader = leader.checked_add(1)?;
     let mut references = Vec::with_capacity(pairs.checked_mul(2)?.checked_add(1)?);
     for _ in 0..pairs {
@@ -113,7 +117,7 @@ fn read_network(r: &mut Reader<'_>, origin: usize) -> Option<ProjectedCurveRefer
     let mut references: [_; 68] = std::array::from_fn(|_| first.clone());
     for (ordinal, reference) in references.iter_mut().enumerate().skip(1) {
         match ordinal {
-            1..=47 => match ordinal % 3 {
+            1..=47 => match ordinal.checked_rem(3_usize)? {
                 0 => r.fixed(&NETWORK_TRIPLE)?,
                 1 => r.fixed(&[0x22])?,
                 _ => r.fixed(&[0])?,

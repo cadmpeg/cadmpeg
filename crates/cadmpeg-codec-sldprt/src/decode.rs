@@ -1163,6 +1163,12 @@ fn unprojected_sketch_relation_records(
         .sketch_constraints
         .iter()
         .map(|constraint| constraint.id.as_str())
+        .chain(
+            read.row_relations
+                .spatial
+                .iter()
+                .map(|row| row.row.as_str()),
+        )
         .collect::<HashSet<_>>();
     let sketch_feature_refs = read
         .nodes
@@ -1217,6 +1223,10 @@ fn unprojected_sketch_relation_records(
                     && owned_instances.contains_key(&relation.id)
                     && !projected.contains(relation.id.as_str())
                     && !read.row_relations.unapplied.contains(&relation.id)
+                    && !read
+                        .row_relations
+                        .repeated_dimensions
+                        .contains_key(&relation.id)
             })
             .count();
         let bindings = lane
@@ -1265,7 +1275,10 @@ fn unprojected_sketch_relation_records(
         let unowned = |row: &&crate::design_read::relations::UnownedRow| {
             let of_sketch = row.feature.as_deref();
             let counts = of_sketch.is_none_or(|feature| sketch_feature_refs.contains(feature));
-            row.applied && counts && !constraint_ids.contains(row.id.as_str())
+            row.applied
+                && counts
+                && !constraint_ids.contains(row.id.as_str())
+                && !read.row_relations.repeated_rows.contains(&row.id)
         };
         let walked = read.row_relations.unowned.get(&lane.id);
         let walked = walked.map(|rows| rows.iter().filter(unowned).count());
@@ -3469,6 +3482,7 @@ fn build_ir(
             &mut read.nodes,
             &read.sketches,
             &histories,
+            |name| exact_profiles.reused_profile(sketch_lanes, name),
         );
         let chosen = |name: &str| {
             let mut lanes = sketch_lanes.iter();
@@ -3563,6 +3577,12 @@ fn build_ir(
             &read.nodes,
             &read.parameters,
             sketch_lanes,
+        );
+        crate::resolved_features::spatial_rows::project(
+            &mut read.row_relations,
+            &read.nodes,
+            &read.spatial_sketch_entities,
+            &mut read.spatial_sketch_constraints,
         );
         (relation_points, unbound_readings, outside_profile)
     } else {
@@ -4420,7 +4440,7 @@ fn finish_design_projection(
     let replaced = projection
         .left_out_relations
         .iter()
-        .map(cadmpeg_ir::design::ids::SketchConstraintId::as_str)
+        .map(String::as_str)
         .collect::<HashSet<_>>();
     annotations.retain_provenance(|id| !replaced.contains(id));
     let mut builder = AnnotationBuilder::resume(std::mem::take(annotations));

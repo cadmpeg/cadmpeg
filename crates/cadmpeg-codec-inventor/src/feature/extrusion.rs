@@ -1,5 +1,6 @@
 // SPDX-License-Identifier: Apache-2.0
 //! Extrusion operands and native profile selections.
+#![cfg_attr(not(test), deny(clippy::arithmetic_side_effects))]
 
 use std::collections::HashSet;
 
@@ -464,6 +465,95 @@ pub(crate) fn incomplete_sketches<'a>(
         .collect()
 }
 
+fn selected_profile_curves<'a>(
+    source: &PmDcFeature,
+    label: &PmDcFeatureLabel,
+    profile: &crate::feature::maps::ProfileRead,
+    index: &'a ProjectionIndex<'_>,
+) -> Option<(FrameValue, Vec<&'a PlanarCurve>)> {
+    let axes = profile_axes(source, label, index)?;
+    let frame =
+        FrameValue::from_normal_and_u_axis(axes.origin, axes.normal.into(), axes.u_axis.into())?;
+    let mut ids = Vec::new();
+    match profile {
+        crate::feature::maps::ProfileRead::Entities { entities, .. } => {
+            ids.extend(
+                entities
+                    .iter()
+                    .map(cadmpeg_ir::design::ids::SketchEntityId::as_str),
+            );
+        }
+        crate::feature::maps::ProfileRead::Regions { regions, .. } => {
+            for region in regions {
+                match region {
+                    crate::feature::maps::RegionRead::Loops { outer, holes } => {
+                        ids.extend(
+                            outer
+                                .iter()
+                                .map(cadmpeg_ir::design::ids::SketchEntityId::as_str),
+                        );
+                        ids.extend(
+                            holes
+                                .iter()
+                                .flatten()
+                                .map(cadmpeg_ir::design::ids::SketchEntityId::as_str),
+                        );
+                    }
+                    crate::feature::maps::RegionRead::Trimmed { outer, holes } => {
+                        ids.extend(outer.iter().map(|piece| piece.entity.as_str()));
+                        ids.extend(holes.iter().flatten().map(|piece| piece.entity.as_str()));
+                    }
+                }
+            }
+        }
+        crate::feature::maps::ProfileRead::Native(_)
+        | crate::feature::maps::ProfileRead::Selection { .. } => return None,
+    }
+    if ids.is_empty() {
+        return None;
+    }
+    let curves = ids
+        .into_iter()
+        .map(|id| index.neutral_entities.get(id)?.curve.planar.as_ref())
+        .collect::<Option<Vec<_>>>()?;
+    Some((frame, curves))
+}
+
+/// Resolves the terminating-plane side from the selected profile curves when
+/// the whole-sketch check could not decide it (for example, because unused
+/// curves in the sketch were incomplete or crossed the terminating plane).
+///
+/// Returns `true` when the side remains assumed.
+pub(super) fn refine_plane_side(
+    source: &PmDcFeature,
+    label: &PmDcFeatureLabel,
+    profile: &crate::feature::maps::ProfileRead,
+    extent: &Extent,
+    direction: &mut UnitVector3,
+    profile_normal: &mut Option<bool>,
+    index: &ProjectionIndex<'_>,
+) -> bool {
+    let (Extent::One(first) | Extent::Two { first, .. }) = extent else {
+        return true;
+    };
+    let Termination::ToPlane(target) = &first.termination else {
+        return true;
+    };
+    let ahead = profile_axes(source, label, index).and_then(|axes| {
+        let selected = selected_profile_curves(source, label, profile, index)?;
+        plane_is_ahead(*direction, &axes, Some(&selected), &target.plane)
+    });
+    match ahead {
+        Some(true) => false,
+        Some(false) => {
+            *direction = direction.reversed();
+            *profile_normal = profile_normal.map(|reversed| !reversed);
+            false
+        }
+        None => true,
+    }
+}
+
 fn profile_curves<'a>(
     source: &PmDcFeature,
     label: &PmDcFeatureLabel,
@@ -545,7 +635,15 @@ fn surface_extent<'a>(
             }
             let least = profile()
                 .and_then(|(frame, curves)| {
-                    let gap = distance_to(to, &frame, travel)? - distance_to(from, &frame, travel)?;
+                    let to_form = distance_to(to, &frame, travel)?;
+                    let from_form = distance_to(from, &frame, travel)?;
+                    let gap = LinearForm {
+                        constant: to_form.constant - from_form.constant,
+                        slope: [
+                            to_form.slope[0] - from_form.slope[0],
+                            to_form.slope[1] - from_form.slope[1],
+                        ],
+                    };
                     let [least, _] = gap.range_over(curves)?;
                     Some(least)
                 })

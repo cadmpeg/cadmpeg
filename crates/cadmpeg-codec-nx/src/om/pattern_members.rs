@@ -5,6 +5,8 @@
 //! `siemens_nx.md` §7.1 "**Owned features.**" and "**Pattern members.**" state
 //! them.
 
+#![cfg_attr(not(test), deny(clippy::arithmetic_side_effects))]
+
 use std::collections::{BTreeMap, BTreeSet};
 
 use super::edge_picks::only;
@@ -20,6 +22,9 @@ const HEADER: [u8; 4] = [0x00, 0x00, 0x01, 0x00];
 const INPUT_MARK: [u8; 4] = [0xff, 0x80, 0x00, 0x00];
 /// The length of the state at the end of a row of an owned feature.
 const STATE_LEN: usize = 15;
+/// Earlier `UGS::CM_FEATURES` revisions store 14-byte row states without the
+/// trailing byte.
+const LEGACY_STATE_LEN: usize = 14;
 const STATE_MAX: u8 = 0x0f;
 
 /// One instance of a pattern. An operation is its position in the list that
@@ -86,6 +91,9 @@ pub(super) struct History<'a> {
     holders: Vec<Option<usize>>,
     /// The operation that each object holds.
     places: BTreeMap<usize, usize>,
+    /// The state length used by owned-feature rows in this section (15, or 14
+    /// in earlier `UGS::CM_FEATURES` revisions).
+    state_len: usize,
 }
 
 impl<'a> History<'a> {
@@ -103,10 +111,12 @@ impl<'a> History<'a> {
             .enumerate()
             .filter_map(|(place, holder)| Some(((*holder)?, place)))
             .collect();
+        let state_len = detect_state_len(operations, &holders);
         Some(Self {
             operations,
             holders,
             places,
+            state_len,
         })
     }
 
@@ -206,7 +216,8 @@ impl<'a> History<'a> {
     /// The operations that `operation` owns.
     pub(super) fn owned(&self, operation: usize) -> Option<Owned> {
         let payload = self.operations.get(operation)?.1.payload();
-        let owned = owned_objects(payload, (*self.holders.get(operation)?)?)?;
+        let owned =
+            owned_objects_with_len(payload, (*self.holders.get(operation)?)?, self.state_len)?;
         let places = |objects: Vec<usize>| {
             objects
                 .iter()
@@ -230,7 +241,7 @@ pub(super) struct Owned {
 
 pub(super) fn literal(bytes: &[u8], at: &mut usize, expected: &[u8]) -> Option<()> {
     bytes.get(*at..)?.starts_with(expected).then_some(())?;
-    *at += expected.len();
+    *at = at.checked_add(expected.len())?;
     Some(())
 }
 
@@ -258,22 +269,67 @@ fn skip_objects(bytes: &[u8], at: &mut usize, holder: usize) -> Option<()> {
     Some(())
 }
 
+/// Selects `LEGACY_STATE_LEN` (14) only when no operation in the section has
+/// a multi-row owned list reading at `STATE_LEN` (15) and at least one reads
+/// strictly at `LEGACY_STATE_LEN` (14).
+fn detect_state_len(
+    operations: &[(usize, OperationPayload<'_>)],
+    holders: &[Option<usize>],
+) -> usize {
+    let multi_row_hits = |state_len: usize| {
+        operations
+            .iter()
+            .zip(holders.iter())
+            .filter(|((_, payload), holder)| {
+                let Some(holder) = **holder else {
+                    return false;
+                };
+                owned_objects_with_len(payload.payload(), holder, state_len).is_some_and(|owned| {
+                    owned
+                        .inputs
+                        .len()
+                        .checked_add(owned.results.len())
+                        .is_some_and(|count| count >= 2)
+                })
+            })
+            .count()
+    };
+    if multi_row_hits(STATE_LEN) == 0 && multi_row_hits(LEGACY_STATE_LEN) > 0 {
+        LEGACY_STATE_LEN
+    } else {
+        STATE_LEN
+    }
+}
+
 /// The objects of the features that the operation in the object `holder` owns.
+#[cfg(test)]
 fn owned_objects(payload: &[u8], holder: usize) -> Option<Owned> {
+    owned_objects_with_len(payload, holder, STATE_LEN)
+}
+
+/// The objects of the features that the operation in the object `holder` owns,
+/// using `state_len` bytes for each row's trailing state.
+fn owned_objects_with_len(payload: &[u8], holder: usize, state_len: usize) -> Option<Owned> {
     only(payload, |start| {
         let at = &mut { start };
         literal(payload, at, &LISTS_ANCHOR)?;
         skip_objects(payload, at, holder)?;
         skip_objects(payload, at, holder)?;
         Some(Owned {
-            inputs: owned_rows(payload, at, holder, &INPUT_MARK)?,
-            results: owned_rows(payload, at, holder, &[])?,
+            inputs: owned_rows(payload, at, holder, &INPUT_MARK, state_len)?,
+            results: owned_rows(payload, at, holder, &[], state_len)?,
         })
     })
 }
 
-/// The objects of the rows `class, object, mark, number, state[15]`.
-fn owned_rows(bytes: &[u8], at: &mut usize, holder: usize, mark: &[u8]) -> Option<Vec<usize>> {
+/// The objects of the rows `class, object, mark, number, state[state_len]`.
+fn owned_rows(
+    bytes: &[u8],
+    at: &mut usize,
+    holder: usize,
+    mark: &[u8],
+    state_len: usize,
+) -> Option<Vec<usize>> {
     let len = optional_len(bytes, at)?;
     let class = *bytes.get(*at)?;
     (0..len)
@@ -282,8 +338,9 @@ fn owned_rows(bytes: &[u8], at: &mut usize, holder: usize, mark: &[u8]) -> Optio
             let row = object(bytes, at, holder)?;
             literal(bytes, at, mark)?;
             read_state_object_id(bytes, at)?;
-            let state = bytes.get(*at..*at + STATE_LEN)?;
-            *at += STATE_LEN;
+            let state_end = at.checked_add(state_len)?;
+            let state = bytes.get(*at..state_end)?;
+            *at = state_end;
             state.iter().all(|value| *value <= STATE_MAX).then_some(row)
         })
         .collect()
@@ -338,7 +395,7 @@ fn instance_number(payload: &[u8], holder: usize) -> Option<u32> {
         read_model_ref(payload, at, holder)?;
     }
     if literal(payload, at, &[0x00]).is_none() {
-        *at += 1;
+        *at = at.checked_add(1_usize)?;
         for _ in 0..2 {
             read_model_ref(payload, at, holder)?;
         }
@@ -355,7 +412,7 @@ fn instance_number(payload: &[u8], holder: usize) -> Option<u32> {
         literal(payload, at, &[0x00, 0x00])?;
     }
     let number = read_state_object_id(payload, at)?;
-    *at += 2;
+    *at = at.checked_add(2_usize)?;
     literal(payload, at, &LISTS_ANCHOR)?;
     Some(number)
 }

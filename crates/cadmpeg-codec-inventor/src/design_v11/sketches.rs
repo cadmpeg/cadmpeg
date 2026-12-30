@@ -1,6 +1,8 @@
 // SPDX-License-Identifier: Apache-2.0
 //! Planar sketch statements from the curves and relations read with the sketch.
 
+#![cfg_attr(not(test), deny(clippy::arithmetic_side_effects))]
+
 pub(super) mod spatial;
 
 use std::collections::{BTreeMap, HashMap, HashSet};
@@ -58,7 +60,7 @@ pub(super) fn project(
                 .map(move |(placed, of)| (placed, (instance, of)))
         })
         .collect();
-    let roles = endpoint_roles(&curves, &placed);
+    let roles = try_endpoint_roles(&curves, &placed)?;
     let stored_points = unique_index(curves.iter().filter_map(|entity| {
         if !matches!(entity.curve.planar, Some(PlanarCurve::Point(_))) {
             return None;
@@ -308,13 +310,13 @@ impl Members<'_> {
                     if self.stored_points.get(&(&entity.sketch, native, instance))
                         == Some(&Some(&entity.id)) =>
                 {
-                    roles_at(
+                    try_roles_at(
                         &self.roles,
                         (&entity.sketch, native, instance),
                         *position,
                         self.tolerance,
                         &mut disagreed,
-                    )
+                    )?
                 }
                 _ => Vec::new(),
             };
@@ -353,7 +355,7 @@ impl Members<'_> {
             };
             ctx.charge_entities(1, "project Inventor v11 sketch end point")?;
             self.taken.insert(id.clone());
-            let roles = agreeing_roles(candidates, position, self.tolerance, &mut disagreed);
+            let roles = agreeing_roles(candidates, position, self.tolerance, &mut disagreed)?;
             let definition = shown(
                 PlanarCurve::Point(position),
                 self.placed_point(native, &roles),
@@ -462,22 +464,35 @@ fn center_roles<'a>(
     centers
 }
 
+#[cfg(test)]
 fn endpoint_roles<'a>(
     entities: &'a [crate::sketch::read::ReadEntity],
     placed: &HashMap<&SketchEntityId, (&'a ReadBlockInstance, &SketchEntityId)>,
 ) -> EndpointRoles<'a> {
+    try_endpoint_roles(entities, placed).expect("endpoint roles count overflow")
+}
+
+fn try_endpoint_roles<'a>(
+    entities: &'a [crate::sketch::read::ReadEntity],
+    placed: &HashMap<&SketchEntityId, (&'a ReadBlockInstance, &SketchEntityId)>,
+) -> Result<EndpointRoles<'a>, CodecError> {
     let mut roles: EndpointRoles<'a> = BTreeMap::new();
     let mut placements = HashMap::<(&SketchId, &str, Option<&SketchEntityId>), usize>::new();
     for curve in entities {
         let instance = placed.get(&curve.id).map(|(instance, _)| &instance.id);
-        let placement = curve.native_ref.as_deref().map_or(0, |native| {
-            let next = placements
-                .entry((&curve.sketch, native, instance))
-                .or_default();
-            let placement = *next;
-            *next += 1;
-            placement
-        });
+        let placement = match curve.native_ref.as_deref() {
+            None => 0_usize,
+            Some(native) => {
+                let next = placements
+                    .entry((&curve.sketch, native, instance))
+                    .or_default();
+                let placement = *next;
+                *next = next.checked_add(1).ok_or_else(|| {
+                    CodecError::malformed("Inventor sketch curve placement count overflow")
+                })?;
+                placement
+            }
+        };
         let (Some(ends), [start, end]) = (curve.curve.ends, curve.endpoint_refs.as_slice()) else {
             continue;
         };
@@ -502,9 +517,10 @@ fn endpoint_roles<'a>(
                 ));
         }
     }
-    roles
+    Ok(roles)
 }
 
+#[cfg(test)]
 fn roles_at(
     roles: &EndpointRoles<'_>,
     key: (&SketchId, &str, Option<&SketchEntityId>),
@@ -512,16 +528,28 @@ fn roles_at(
     tolerance: f64,
     disagreed: &mut usize,
 ) -> Vec<EntityRole<Planar>> {
-    roles.get(key.0).map_or_else(Vec::new, |points| {
-        agreeing_roles(
+    try_roles_at(roles, key, point, tolerance, disagreed)
+        .expect("disagreed endpoint role count overflow")
+}
+
+fn try_roles_at(
+    roles: &EndpointRoles<'_>,
+    key: (&SketchId, &str, Option<&SketchEntityId>),
+    point: FinitePoint2,
+    tolerance: f64,
+    disagreed: &mut usize,
+) -> Result<Vec<EntityRole<Planar>>, CodecError> {
+    match roles.get(key.0) {
+        None => Ok(Vec::new()),
+        Some(points) => agreeing_roles(
             points
                 .range((key.1, key.2, 0)..=(key.1, key.2, usize::MAX))
                 .flat_map(|(_, candidates)| candidates),
             point,
             tolerance,
             disagreed,
-        )
-    })
+        ),
+    }
 }
 
 fn agreeing_roles<'a>(
@@ -529,21 +557,20 @@ fn agreeing_roles<'a>(
     point: FinitePoint2,
     tolerance: f64,
     disagreed: &mut usize,
-) -> Vec<EntityRole<Planar>> {
-    let mut roles = candidates
-        .into_iter()
-        .filter_map(|(role, position)| {
-            let distance = (point.u - position.u).portable_hypot(point.v - position.v);
-            if distance <= tolerance {
-                Some(role.clone())
-            } else {
-                *disagreed += 1;
-                None
-            }
-        })
-        .collect::<Vec<_>>();
+) -> Result<Vec<EntityRole<Planar>>, CodecError> {
+    let mut roles = Vec::new();
+    for (role, position) in candidates {
+        let distance = (point.u - position.u).portable_hypot(point.v - position.v);
+        if distance <= tolerance {
+            roles.push(role.clone());
+        } else {
+            *disagreed = disagreed.checked_add(1).ok_or_else(|| {
+                CodecError::malformed("Inventor disagreed sketch endpoint role count overflow")
+            })?;
+        }
+    }
     roles.sort_by(|a, b| a.of.cmp(&b.of));
-    roles
+    Ok(roles)
 }
 
 #[cfg(test)]

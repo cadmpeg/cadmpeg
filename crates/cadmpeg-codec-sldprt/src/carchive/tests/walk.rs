@@ -226,6 +226,25 @@ fn a_jump_counts_a_reference_only_before_a_component() {
     assert_eq!(count(NODE_NAME), 0);
 }
 
+/// `docs/formats/sldprt.md` §2.3: a reuse names the profile feature whose sketch it takes.
+#[test]
+fn a_reused_profile_is_the_feature_that_the_object_pointer_names() {
+    use crate::carchive::reader::{Ptr, V};
+    const PROFILE: u32 = 7;
+    read_with(&[0; 8], None, |reader| {
+        reader.open.push(("moProfileFeature_c".into(), 3));
+        reader.note_profile(&V::Str("Base".into()));
+        reader.open.pop();
+        reader.positions.insert(PROFILE, 3);
+        for index in [PROFILE, PROFILE + 1] {
+            let base = Ptr::Ref { index, class: None };
+            reader.note_reused_profile(&V::Str("Reuse<2>".into()), &base);
+        }
+        let stated = [("Reuse<2>".to_owned(), "Base".to_owned())];
+        assert_eq!(reader.reused_profiles, stated);
+    });
+}
+
 #[test]
 fn a_snapshot_restores_whether_the_walk_passed_over_objects() {
     let mut bytes = declaration("mxAhead_c");

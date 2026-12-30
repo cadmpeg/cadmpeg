@@ -1,6 +1,8 @@
 // SPDX-License-Identifier: Apache-2.0
 //! Dimensional annotations from neutral attributes.
 
+#![cfg_attr(not(test), deny(clippy::arithmetic_side_effects))]
+
 use std::collections::BTreeMap;
 
 use cadmpeg_core::decode::DecodeContext;
@@ -172,7 +174,7 @@ pub(super) fn transfer(
     }
 
     let mut projected = Vec::new();
-    let mut length_dimensions = 0usize;
+    let mut length_dimensions = 0_usize;
     let mut assumed_length_kinds = Vec::new();
     let mut surface_targets = Vec::new();
     let mut edge_targets = Vec::new();
@@ -284,7 +286,9 @@ pub(super) fn transfer(
             }
         }
         if quantity == PmiQuantity::Length {
-            length_dimensions += 1;
+            length_dimensions = length_dimensions
+                .checked_add(1)
+                .ok_or_else(|| CodecError::malformed("Creo PMI length dimension count overflow"))?;
         }
         let Some(offset) = fields.offset else {
             unformed.push(record);
@@ -875,6 +879,7 @@ mod tests {
             name: b"PTC_DIM_UPPER_TOL_VALUE",
             value: Value::Real(Some(0.01)),
             owner: Some(3886),
+            negative_owner: false,
             owner_type: Some(3),
             unit: b"",
             offset: 1,
@@ -906,6 +911,7 @@ mod tests {
             name,
             value,
             owner: Some(7),
+            negative_owner: false,
             owner_type: Some(3),
             unit: b"",
             offset,
@@ -1005,6 +1011,7 @@ mod tests {
             name,
             value,
             owner: Some(9),
+            negative_owner: false,
             owner_type: Some(3),
             unit: b"",
             offset,
@@ -1260,6 +1267,7 @@ mod tests {
                     name,
                     value: *value,
                     owner: Some(7),
+                    negative_owner: false,
                     owner_type: Some(3),
                     unit: b"",
                     offset: offset * 10,
@@ -1430,6 +1438,7 @@ mod tests {
                     name,
                     value,
                     owner: Some(owner),
+                    negative_owner: false,
                     owner_type: Some(219),
                     unit: b"",
                     offset,

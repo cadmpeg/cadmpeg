@@ -11,6 +11,7 @@
 //! metadata-only document. The report marks geometry and topology as blocking,
 //! and retained source data remains available for native replay.
 
+#![cfg_attr(not(test), deny(clippy::arithmetic_side_effects))]
 #![cfg_attr(
     test,
     allow(clippy::default_trait_access, clippy::field_reassign_with_default)
@@ -2991,14 +2992,26 @@ impl<'a> F3dDecodeSession<'a> {
                         },
                         model_body_maps_explicitly_empty: inputs.model_body_maps_explicitly_empty,
                         text_brep_streams: container::text_brep_names(scan).count(),
-                        declared_bodies: self.native.design_body_bindings.len()
-                            + if inputs.model_body_maps_explicitly_empty {
+                        declared_bodies: self
+                            .native
+                            .design_body_bindings
+                            .len()
+                            .checked_add(if inputs.model_body_maps_explicitly_empty {
                                 0
                             } else {
                                 self.native.design_body_members.len()
-                            },
-                        sketch_entities: self.sketches.entities.len()
-                            + self.sketches.spatial_entities.len(),
+                            })
+                            .ok_or_else(|| {
+                                CodecError::malformed("F3D declared body count overflow")
+                            })?,
+                        sketch_entities: self
+                            .sketches
+                            .entities
+                            .len()
+                            .checked_add(self.sketches.spatial_entities.len())
+                            .ok_or_else(|| {
+                                CodecError::malformed("F3D sketch entity count overflow")
+                            })?,
                         reference_images: self.native.design_canvas_images.len(),
                         rolled_back_scopes: self
                             .native
@@ -3033,8 +3046,11 @@ impl<'a> F3dDecodeSession<'a> {
         };
 
         if geometry.is_some() {
+            let entity_count = u64_from_index(self.ir.entity_count())
+                .checked_add(u64_from_index(self.joints.len()))
+                .ok_or_else(|| CodecError::malformed("F3D entity count overflow"))?;
             ctx.admit_entities(
-                u64_from_index(self.ir.entity_count() + self.joints.len()),
+                entity_count,
                 &mut self.admitted_entities,
                 "admit F3D entities",
             )?;
@@ -3132,6 +3148,12 @@ impl<'a> F3dDecodeSession<'a> {
                 records: {
                     let mut records = crate::design_v11::records::Records::from(self.native);
                     records.removed_occurrences = self.removed_occurrences;
+                    if ctx.wants(Product::StoredStates) {
+                        records.lost_references =
+                            crate::design::decode::operands::lost_references::LostReferences::read(
+                                scan,
+                            )?;
+                    }
                     records
                 },
                 native_compact: self.native_compact,
@@ -3228,12 +3250,11 @@ pub(crate) fn finish_standalone(
     drop(histories);
     drop(history_pool);
     decoded.clear_projection_inputs();
-    if ctx.wants_native("f3d")
+    let retain_image = (ctx.wants_native("f3d")
         || ctx.wants(Product::ModelingHistory)
-        || ctx.wants(Product::StoredStates)
-    {
-        decoded.retain_image_with_ctx(ctx, source_image, None)?;
-    }
+        || ctx.wants(Product::StoredStates))
+    .then_some((source_image, None));
+    decoded.finalize_and_retain_image(ctx, retain_image)?;
     if !full_native {
         compact_source_backed_native_with_streams(
             token,
@@ -3273,7 +3294,10 @@ pub(crate) fn decode_scanned_single(
                 None,
             )
         })?;
-    decoded.retain_image_with_ctx(ctx, scan.source_image, scan.source_image_arc.as_ref())?;
+    decoded.finalize_and_retain_image(
+        ctx,
+        Some((scan.source_image, scan.source_image_arc.as_ref())),
+    )?;
     Ok(decoded.into_decoded())
 }
 
@@ -3334,7 +3358,7 @@ fn standalone(
         &frame_transforms,
         &posed,
         &mut decoded.body.losses,
-    );
+    )?;
     let has_scene =
         crate::scene::collect(ctx, token, scan, &mut decoded.ir, &mut decoded.body.losses)?;
     if has_scene {
@@ -3487,7 +3511,6 @@ fn project_document(
         );
     }
     release_projection_inputs(ctx, token, &mut decoded.ir);
-    decoded.ir.finalize();
     Ok(decoded)
 }
 
@@ -3730,7 +3753,10 @@ fn decode_scanned_document<'a>(
                         }
                         body_visibilities.extend(stream.visibilities);
                         brep.append(part);
-                        decoded_brep_count += 1;
+                        decoded_brep_count =
+                            decoded_brep_count.checked_add(1).ok_or_else(|| {
+                                CodecError::malformed("F3D decoded BREP stream count overflow")
+                            })?;
                     } else if !past {
                         undecoded_candidates.push(&candidate.name);
                     }
@@ -4111,7 +4137,10 @@ fn project_mesh_bodies(
     }
     let mut unresolved = std::collections::BTreeMap::<_, usize>::new();
     let projection = MeshProjection {
-        count: bodies.len() + inline,
+        count: bodies
+            .len()
+            .checked_add(inline)
+            .ok_or_else(|| CodecError::malformed("F3D mesh body count overflow"))?,
         unjoined: if decoded.joined { unjoined } else { 0 },
     };
     for body in bodies {
@@ -4137,7 +4166,10 @@ fn project_mesh_bodies(
             }));
         }
         for (domain, count) in body.unresolved_attributes {
-            *unresolved.entry(domain).or_default() += count;
+            let entry = unresolved.entry(domain).or_default();
+            *entry = entry.checked_add(count).ok_or_else(|| {
+                CodecError::malformed("F3D unresolved mesh attribute count overflow")
+            })?;
         }
         let tessellation = body
             .tessellation
@@ -4178,18 +4210,21 @@ fn mesh_texture_assignments(
     if texture_ids.len() != triangle_count {
         return Ok((Vec::new(), triangle_count));
     }
-    let mut unresolved = 0;
+    let mut unresolved = 0_usize;
     let mut triangles =
         ctx.alloc_filled(textures.len(), Vec::new(), "f3d mesh texture assignments")?;
     for (triangle, texture_id) in texture_ids.iter().enumerate() {
         if *texture_id == 0 {
             continue;
         }
-        let assigned = usize::try_from(*texture_id - 1)
-            .ok()
+        let assigned = texture_id
+            .checked_sub(1)
+            .and_then(|id| usize::try_from(id).ok())
             .and_then(|index| triangles.get_mut(index));
         let Some(assigned) = assigned else {
-            unresolved += 1;
+            unresolved = unresolved.checked_add(1).ok_or_else(|| {
+                CodecError::malformed("F3D unresolved mesh texture count overflow")
+            })?;
             continue;
         };
         assigned.push(u32::try_from(triangle).map_err(|_| {
@@ -4631,6 +4666,8 @@ pub(crate) struct AuthoredDecoded {
     pub(crate) joints: Vec<ScopeJoint>,
 }
 
+type SourceImage<'a> = (&'a [u8], Option<&'a std::sync::Arc<[u8]>>);
+
 impl AuthoredDecoded {
     fn clear_projection_inputs(&mut self) {
         self.scope_histories = std::collections::HashMap::new();
@@ -4640,6 +4677,55 @@ impl AuthoredDecoded {
         self.tail_nodes = None;
         self.records = crate::design_v11::records::Records::default();
         self.joints = Vec::new();
+    }
+
+    fn finalize_and_retain_image(
+        &mut self,
+        ctx: &DecodeContext<'_>,
+        image: Option<SourceImage<'_>>,
+    ) -> Result<(), CodecError> {
+        let Some((bytes, member_arc)) = image else {
+            self.ir.finalize();
+            return Ok(());
+        };
+        if cadmpeg_core::parallelism() <= 1 {
+            self.retain_image_with_ctx(ctx, bytes, member_arc)?;
+            self.ir.finalize();
+            return Ok(());
+        }
+        let pre_shared = member_arc
+            .filter(|arc| std::ptr::eq(bytes.as_ptr(), arc.as_ptr()) && bytes.len() == arc.len())
+            .or_else(|| {
+                ctx.source_image().filter(|arc| {
+                    std::ptr::eq(bytes.as_ptr(), arc.as_ptr()) && bytes.len() == arc.len()
+                })
+            })
+            .map(std::sync::Arc::clone);
+        let ir = &mut self.ir;
+        let source_fidelity = &mut self.source_fidelity;
+        let untyped = &mut self.untyped;
+        let ((), retain_res) = cadmpeg_f3d_native::scoped::join(
+            true,
+            || ir.finalize(),
+            || {
+                let shared = pre_shared.unwrap_or_else(|| std::sync::Arc::from(bytes));
+                let record = UnknownRecord::retained_arc(
+                    cadmpeg_f3d_native::ids::file_source_image_id(),
+                    0,
+                    shared,
+                    Vec::new(),
+                );
+                source_fidelity
+                    .retain_unknown_records("f3d", [record])
+                    .and_then(|()| {
+                        source_fidelity.mark_untyped(
+                            cadmpeg_f3d_native::ids::FILE_SOURCE_IMAGE_ID,
+                            std::mem::take(untyped),
+                        )
+                    })
+            },
+        );
+        retain_res.map_err(Into::into)
     }
 
     fn retain_image_with_ctx(
@@ -4698,11 +4784,10 @@ fn decode_result(
     retained: RetainedArtifacts,
     admitted_entities: &mut u64,
 ) -> Result<AuthoredDecoded, CodecError> {
-    ctx.admit_entities(
-        u64_from_index(ir.entity_count() + retained.joints.len()),
-        admitted_entities,
-        "admit F3D entities",
-    )?;
+    let entity_count = u64_from_index(ir.entity_count())
+        .checked_add(u64_from_index(retained.joints.len()))
+        .ok_or_else(|| CodecError::malformed("F3D entity count overflow"))?;
+    ctx.admit_entities(entity_count, admitted_entities, "admit F3D entities")?;
     if ctx.depth() == DecodeDepth::Design
         && !ctx.wants(Product::StoredStates)
         && source_has_history_records(scan)
@@ -4922,10 +5007,28 @@ fn note_source_family<R: Sync>(
     min_chunk: usize,
 ) -> Result<(), CodecError> {
     let workers = cadmpeg_core::parallelism();
-    let chunk = rows.len().div_ceil(workers).max(min_chunk).max(1);
-    let batches = Schedule::at_once(workers).map(rows.len().div_ceil(chunk), |index| {
-        let start = index * chunk;
-        let rows = &rows[start..rows.len().min(start + chunk)];
+    let div_ceil = |n: usize, d: usize| -> Result<usize, CodecError> {
+        if d == 0 {
+            return Err(CodecError::malformed("F3D annotation divisor is zero"));
+        }
+        if n == 0 {
+            return Ok(0);
+        }
+        n.checked_sub(1)
+            .and_then(|v| v.checked_div(d))
+            .and_then(|q| q.checked_add(1))
+            .ok_or_else(|| CodecError::malformed("F3D annotation chunk calculation overflow"))
+    };
+    let chunk = div_ceil(rows.len(), workers)?.max(min_chunk).max(1);
+    let batch_count = div_ceil(rows.len(), chunk)?;
+    let batches = Schedule::at_once(workers).map(batch_count, |index| {
+        let start = index
+            .checked_mul(chunk)
+            .ok_or_else(|| CodecError::malformed("F3D annotation batch start overflow"))?;
+        let end = start
+            .checked_add(chunk)
+            .map_or(rows.len(), |next| rows.len().min(next));
+        let rows = &rows[start..end];
         let mut batch = ProvenanceBatch::with_capacity(rows.len());
         for (offset, row) in rows.iter().enumerate() {
             let source_id = id(row);
@@ -4933,7 +5036,10 @@ fn note_source_family<R: Sync>(
             if let Some(stream) = cadmpeg_f3d_native::ids::native_stream(source_id)
                 .and_then(|scope| streams.get(scope))
             {
-                batch.note(u64_from_index(start + offset), key, stream, None, Some(tag));
+                let ordinal = start
+                    .checked_add(offset)
+                    .ok_or_else(|| CodecError::malformed("F3D annotation row ordinal overflow"))?;
+                batch.note(u64_from_index(ordinal), key, stream, None, Some(tag));
             }
         }
         batch.sort();
@@ -5561,8 +5667,10 @@ fn compact_source_backed_native_with_streams(
             !records.is_empty()
         });
     }
-    for id in &dropped_ids {
-        source_fidelity.annotations.remove_record(id);
+    if !dropped_ids.is_empty() {
+        let dropped: cadmpeg_f3d_native::history_records::fast_map::FastSet<&str> =
+            dropped_ids.iter().map(String::as_str).collect();
+        source_fidelity.annotations.remove_records_batch(&dropped);
     }
     if let Some(streams) = deferred_streams {
         if !deferred_survivors.is_empty() {
@@ -6015,7 +6123,7 @@ impl SelectedBreps {
             if workers <= 1 {
                 1
             } else if wave_concurrent == 1 {
-                (workers / 2).clamp(2, 8)
+                workers
             } else {
                 1
             }

@@ -1,5 +1,6 @@
 // SPDX-License-Identifier: Apache-2.0
 //! Working sheets from the drawing sheet group.
+#![cfg_attr(not(test), deny(clippy::arithmetic_side_effects))]
 use crate::assembly::{SiteDocuments, SITE_CLASSES};
 use crate::container::DocStreams;
 use crate::layout::{
@@ -217,13 +218,19 @@ fn transfer(
     let projection = document_projection(cluster, types);
     let mut counts = std::collections::BTreeMap::new();
     for object in cluster.objects() {
-        *counts
+        let entry = counts
             .entry(
                 types
                     .class_name(object.form, object.flags)
                     .unwrap_or("unknown"),
             )
-            .or_insert(0usize) += 1;
+            .or_insert(0_usize);
+        if let Some(next) = entry.checked_add(1) {
+            *entry = next;
+        } else {
+            losses.push(Loss::DrawingContentUnread.note("drawing class count overflows"));
+            break;
+        }
     }
     losses.push(Loss::DrawingContentUnread.note(format!(
         "remaining drawing content is unread; counts by class: {counts:?}"
@@ -237,7 +244,11 @@ fn transfer(
         .objects()
         .filter(|o| types.class_name(o.form, o.flags) == Some("CLSID_JSheetGroup"))
     {
-        group_count += 1;
+        let Some(next_group) = group_count.checked_add(1) else {
+            losses.push(Loss::DrawingSheetPrefixUnread.note("sheet group count overflows"));
+            break;
+        };
+        group_count = next_group;
         if group_count > 1 {
             losses.push(Loss::DrawingSheetReferenceUnresolved.note(
                 "multiple working sheet groups present; sheet numbers continue across groups",
@@ -249,7 +260,12 @@ fn transfer(
             losses.push(Loss::DrawingSheetPrefixUnread.note("sheet group count is unread"));
             continue;
         };
-        let Some(room) = object.bytes.len().checked_sub(group::LEN).map(|n| n / 4) else {
+        let Some(room) = object
+            .bytes
+            .len()
+            .checked_sub(group::LEN)
+            .and_then(|n| n.checked_div(4))
+        else {
             losses
                 .push(Loss::DrawingSheetReferenceUnresolved.note("sheet group list is truncated"));
             continue;
@@ -260,7 +276,16 @@ fn transfer(
         }
         let entries = count.min(room);
         for index in 0..entries {
-            let Some(target) = View::u32_le_at(object.bytes, group::LEN + index * 4)
+            let Some(entry_at) = index
+                .checked_mul(4)
+                .and_then(|offset| group::LEN.checked_add(offset))
+            else {
+                losses.push(
+                    Loss::DrawingSheetReferenceUnresolved.note("sheet group list offset overflows"),
+                );
+                break;
+            };
+            let Some(target) = View::u32_le_at(object.bytes, entry_at)
                 .and_then(|sheet| cluster.object_of_class(types, sheet, "JSheet Object"))
             else {
                 losses.push(
@@ -276,6 +301,13 @@ fn transfer(
                 )));
                 continue;
             }
+            let Some(sheet_number) = sheet_offset
+                .checked_add(index)
+                .and_then(|n| n.checked_add(1))
+            else {
+                losses.push(Loss::DrawingSheetReferenceUnresolved.note("sheet number overflows"));
+                break;
+            };
             for reference in sheet_references(target.bytes) {
                 owners.entry(reference).or_default().push(id(target.id));
             }
@@ -290,14 +322,16 @@ fn transfer(
             );
             drawing.name = name;
             set.sheets.push(SetSheet {
-                number: cadmpeg_core::text::NonBlankString::new(
-                    (sheet_offset + index + 1).to_string(),
-                ),
+                number: cadmpeg_core::text::NonBlankString::new(sheet_number.to_string()),
                 ..SetSheet::new(drawing.id.clone())
             });
             ir.model.drawings.push(drawing);
         }
-        sheet_offset += entries;
+        let Some(next_offset) = sheet_offset.checked_add(entries) else {
+            losses.push(Loss::DrawingSheetReferenceUnresolved.note("sheet count overflows"));
+            break;
+        };
+        sheet_offset = next_offset;
     }
     if group_count == 0 {
         losses.push(Loss::DrawingSheetReferenceUnresolved.note("working sheet group is absent"));
@@ -659,6 +693,8 @@ use crate::layout::{
     drawing_dimension_legacy_end as legacy_end, drawing_dimension_legacy_header as legacy_dim,
 };
 
+const LEGACY_DIMENSION_SHIFT: usize = dh::LEN - legacy_dim::LEN;
+
 fn dimension_shift(body: &[u8]) -> Option<usize> {
     let kind = View::u16_le_at(body, dh::KIND)?;
     let shift = if kind == 258 { 4 } else { 0 };
@@ -668,10 +704,9 @@ fn dimension_shift(body: &[u8]) -> Option<usize> {
     if kind != 257 {
         return None;
     }
-    let shift = dh::LEN - legacy_dim::LEN;
-    let (references, at) = dimension_references(body, shift)?;
+    let (references, at) = dimension_references(body, LEGACY_DIMENSION_SHIFT)?;
     let value = View::f64_le_at(body, at)?;
-    (!references.is_empty() && value.is_finite() && value > 0.0).then_some(shift)
+    (!references.is_empty() && value.is_finite() && value > 0.0).then_some(LEGACY_DIMENSION_SHIFT)
 }
 
 /// The reference entries of a dimension whose header is `shift` bytes shorter
@@ -699,7 +734,7 @@ fn dimension_members(body: &[u8]) -> Option<Vec<u32>> {
 
 fn text_offset(body: &[u8]) -> Option<[FiniteReal; 2]> {
     if View::u16_le_at(body, dh::KIND)? == 258
-        || dimension_shift(body) == Some(dh::LEN - legacy_dim::LEN)
+        || dimension_shift(body) == Some(LEGACY_DIMENSION_SHIFT)
     {
         return None;
     }
@@ -737,25 +772,37 @@ impl Attachments {
             };
             match types.class_name(object.form, object.flags) {
                 Some("CLSID_JMembassy") => {
-                    for (member, target) in association_entries(body, losses).unwrap_or_else(|| {
-                        unread += 1;
-                        Vec::new()
-                    }) {
-                        links
-                            .associations
-                            .entry(member)
-                            .or_default()
-                            .push((object.id, target));
+                    if let Some(entries) = association_entries(body, losses) {
+                        for (member, target) in entries {
+                            links
+                                .associations
+                                .entry(member)
+                                .or_default()
+                                .push((object.id, target));
+                        }
+                    } else if let Some(next) = unread.checked_add(1) {
+                        unread = next;
+                    } else {
+                        losses.push(
+                            Loss::DrawingMemberListUnread
+                                .note("unread member-list count overflows"),
+                        );
                     }
                 }
                 Some("CLSID_JDrawingView3d") => {
-                    for (member, table) in view_member_entries(body, losses).unwrap_or_else(|| {
-                        unread += 1;
-                        Vec::new()
-                    }) {
-                        if class(table) == Some("CLSID_ViewTable") {
-                            links.views.entry(member).or_default().push(object.id);
+                    if let Some(entries) = view_member_entries(body, losses) {
+                        for (member, table) in entries {
+                            if class(table) == Some("CLSID_ViewTable") {
+                                links.views.entry(member).or_default().push(object.id);
+                            }
                         }
+                    } else if let Some(next) = unread.checked_add(1) {
+                        unread = next;
+                    } else {
+                        losses.push(
+                            Loss::DrawingMemberListUnread
+                                .note("unread member-list count overflows"),
+                        );
                     }
                 }
                 Some("CLSID_EdgeBroker") => {
@@ -841,7 +888,10 @@ fn dimension(body: &[u8]) -> Option<(PmiDimensionKind, PmiValue, usize)> {
     };
     let shift = dimension_shift(body)?;
     let (_, at) = dimension_references(body, shift)?;
-    let value = PmiValue::new(View::f64_le_at(body, at + dv::MEASURED)? * factor, quantity)?;
+    let value = PmiValue::new(
+        View::f64_le_at(body, at.checked_add(dv::MEASURED)?)? * factor,
+        quantity,
+    )?;
     Some((kind, value, at))
 }
 
@@ -968,7 +1018,7 @@ fn dimensions(
                 losses.push(Loss::DrawingDimensionUnread.note("dimension anchor is unread"));
             }
         }
-        if dimension_shift(body) == Some(dh::LEN - legacy_dim::LEN) {
+        if dimension_shift(body) == Some(LEGACY_DIMENSION_SHIFT) {
             losses.push(
                 Loss::DrawingDimensionAssumed
                     .note("bounded shortened linear prefix supplies references and numeric base"),
@@ -977,7 +1027,11 @@ fn dimensions(
                 ("dimension-end-x", legacy_end::X),
                 ("dimension-end-y", legacy_end::Y),
             ] {
-                if let Some(value) = View::f64_le_at(body, at + offset).and_then(FiniteReal::new) {
+                if let Some(value) = at
+                    .checked_add(offset)
+                    .and_then(|pos| View::f64_le_at(body, pos))
+                    .and_then(FiniteReal::new)
+                {
                     if let Some(key) = CodecName::new(&cadmpeg_ir::codec_id!("solidedge"), name) {
                         annotation
                             .native_options
@@ -997,7 +1051,11 @@ fn dimensions(
         } else {
             dv::RADIAL_COPY
         };
-        if let Some(raw) = View::f64_le_at(body, at + copy).and_then(FiniteReal::new) {
+        if let Some(raw) = at
+            .checked_add(copy)
+            .and_then(|pos| View::f64_le_at(body, pos))
+            .and_then(FiniteReal::new)
+        {
             if let Some(key) =
                 CodecName::new(&cadmpeg_ir::codec_id!("solidedge"), "dimension-secondary")
             {
@@ -1173,7 +1231,8 @@ fn next_curve_record(
 ) -> Option<usize> {
     let trailer = if secondary { SECONDARY_SELECTORS } else { 0 };
     let limit = body.len().min(at.checked_add(MAX_UNKNOWN_RECORD_BYTES)?);
-    let shortest = cl::LEN.min(cc::LEN).min(ca::LEN).min(sp::LEN + 8 + st::LEN);
+    let shortest_spline = sp::LEN.checked_add(8)?.checked_add(st::LEN)?;
+    let shortest = cl::LEN.min(cc::LEN).min(ca::LEN).min(shortest_spline);
     (at.checked_add(1)?..limit).find(|&next| {
         let read = || {
             let mut proven = remaining > 0;
@@ -1208,13 +1267,27 @@ fn curve_table(body: &[u8], losses: &mut Vec<LossNote>) -> CurveTable {
     let mut edges_read = true;
     let mut stop = None;
     'groups: for group in 0..groups {
-        let after = groups - group - 1;
-        let Some(count) = curve_group_count(body, at) else {
+        let Some(groups_left) = groups.checked_sub(group) else {
             edges_read = false;
-            stop = Some(format!("{} curve groups are unread", groups - group));
+            stop = Some("curve group count underflows".to_owned());
             break;
         };
-        at += cg::LEN;
+        let Some(after) = groups_left.checked_sub(1) else {
+            edges_read = false;
+            stop = Some("curve group count underflows".to_owned());
+            break;
+        };
+        let Some(count) = curve_group_count(body, at) else {
+            edges_read = false;
+            stop = Some(format!("{groups_left} curve groups are unread"));
+            break;
+        };
+        let Some(next_at) = at.checked_add(cg::LEN) else {
+            edges_read = false;
+            stop = Some("curve group offset overflows".to_owned());
+            break;
+        };
+        at = next_at;
         for (is_secondary, trailer) in [(false, 0), (true, SECONDARY_SELECTORS)] {
             let count = if is_secondary {
                 let Some(count) = View::u32_le_at(body, at) else {
@@ -1224,7 +1297,14 @@ fn curve_table(body: &[u8], losses: &mut Vec<LossNote>) -> CurveTable {
                     ));
                     break 'groups;
                 };
-                at += 4;
+                let Some(next_at) = at.checked_add(4) else {
+                    edges_read &= after == 0;
+                    stop = Some(format!(
+                        "secondary curve offset overflows; {after} later curve groups are unread"
+                    ));
+                    break 'groups;
+                };
+                at = next_at;
                 count
             } else {
                 count
@@ -1240,36 +1320,84 @@ fn curve_table(body: &[u8], losses: &mut Vec<LossNote>) -> CurveTable {
                         ));
                         Some(record)
                     })
-                    .filter(|(size, _)| raw.len() - size >= trailer);
+                    .filter(|(size, _)| {
+                        raw.len()
+                            .checked_sub(*size)
+                            .is_some_and(|rest| rest >= trailer)
+                    });
                 let Some((size, entries)) = record else {
-                    let remaining = count - index - 1;
+                    let Some(records_left) = count.checked_sub(index) else {
+                        edges_read &= after == 0;
+                        stop = Some("curve record count underflows".to_owned());
+                        break 'groups;
+                    };
+                    let Some(remaining) = records_left.checked_sub(1) else {
+                        edges_read &= after == 0;
+                        stop = Some("curve record count underflows".to_owned());
+                        break 'groups;
+                    };
                     if let Some(next) =
                         next_curve_record(body, at, remaining, is_secondary, after == 0)
                     {
-                        skipped += 1;
+                        let Some(next_skipped) = skipped.checked_add(1) else {
+                            edges_read &= after == 0;
+                            stop = Some("skipped curve record count overflows".to_owned());
+                            break 'groups;
+                        };
+                        skipped = next_skipped;
                         at = next;
                         continue;
                     }
                     edges_read &= after == 0;
                     stop = Some(format!(
-                        "{} records skipped at unknown, invalid or truncated record; {after} later curve groups are unread",
-                        count - index
+                        "{records_left} records skipped at unknown, invalid or truncated record; {after} later curve groups are unread"
                     ));
                     break 'groups;
                 };
                 if is_secondary {
-                    secondary += 1;
+                    let Some(next_secondary) = secondary.checked_add(1) else {
+                        edges_read &= after == 0;
+                        stop = Some("secondary curve count overflows".to_owned());
+                        break 'groups;
+                    };
+                    secondary = next_secondary;
                 } else {
-                    primary += 1;
-                    if let Some(edge) = View::u32_le_at(raw, size - 4) {
+                    let Some(next_primary) = primary.checked_add(1) else {
+                        edges_read &= after == 0;
+                        stop = Some("primary curve count overflows".to_owned());
+                        break 'groups;
+                    };
+                    primary = next_primary;
+                    if let Some(edge) = size
+                        .checked_sub(4)
+                        .and_then(|off| View::u32_le_at(raw, off))
+                    {
                         let first = table.curves.len();
-                        table.edges.entry(edge).or_default().extend(
-                            (first..first + entries.len()).filter_map(|i| u32::try_from(i).ok()),
-                        );
+                        match (
+                            u32::try_from(first).ok(),
+                            first
+                                .checked_add(entries.len())
+                                .and_then(|end_idx| u32::try_from(end_idx).ok()),
+                        ) {
+                            (Some(start_u32), Some(end_u32)) => {
+                                table
+                                    .edges
+                                    .entry(edge)
+                                    .or_default()
+                                    .extend(start_u32..end_u32);
+                            }
+                            _ => edges_read = false,
+                        }
                     }
                 }
                 table.curves.extend(entries);
-                at += size + trailer;
+                let Some(next_at) = at.checked_add(size).and_then(|n| n.checked_add(trailer))
+                else {
+                    edges_read &= after == 0;
+                    stop = Some("curve record offset overflows".to_owned());
+                    break 'groups;
+                };
+                at = next_at;
             }
         }
         let Some(end) = curve_group_end(body, at) else {
@@ -1387,27 +1515,29 @@ fn curve_record_base(raw: &[u8]) -> Option<(usize, Vec<DrawingCurve>)> {
             } = spline_spans(raw)?;
             size = tail.checked_add(st::LEN)?;
             raw.get(..size)?;
-            let order = u32::from(*raw.get(tail + st::ORDER)?);
-            if raw[tail + st::POLYNOMIAL] != 1 {
+            let order = u32::from(*raw.get(tail.checked_add(st::ORDER)?)?);
+            if *raw.get(tail.checked_add(st::POLYNOMIAL)?)? != 1 {
                 return None;
             }
             let mut points = Vec::new();
             for i in 0..count {
+                let pole_at: usize = i.checked_mul(16).and_then(|off| sp::LEN.checked_add(off))?;
                 points.push(Point2::new(
-                    read(sp::LEN + i * 16)? * MM_PER_M,
-                    read(sp::LEN + i * 16 + 8)? * MM_PER_M,
+                    read(pole_at)? * MM_PER_M,
+                    read(pole_at.checked_add(8)?)? * MM_PER_M,
                 ));
             }
             let mut knots = Vec::new();
             for i in 0..knot_count {
-                knots.push(read(knots_at + i * 8)?);
+                let knot_at: usize = i.checked_mul(8).and_then(|off| knots_at.checked_add(off))?;
+                knots.push(read(knot_at)?);
             }
             let nurbs = PcurveNurbs::from_lanes(
                 order.checked_sub(1)?,
                 knots,
                 points,
                 weights,
-                raw[tail + st::CLOSED] != 0,
+                *raw.get(tail.checked_add(st::CLOSED)?)? != 0,
             )
             .ok()?;
             geometries.push((DrawingCurveGeometry::Nurbs { nurbs }, None));
@@ -1438,7 +1568,7 @@ struct SplineSpans {
 
 fn spline_spans(raw: &[u8]) -> Option<SplineSpans> {
     let (poles, word) = crate::counted_rows(raw, sp::COUNT, sp::LEN, 16)?;
-    let count = poles.len() / 16;
+    let count = poles.len().checked_div(16)?;
     let first = word.checked_add(4)?;
     let (weights, knot_count_at) = if View::u32_le_at(raw, word)? == 0 {
         (None, first)
@@ -1455,7 +1585,7 @@ fn spline_spans(raw: &[u8]) -> Option<SplineSpans> {
         count,
         weights,
         knots_at: knot_count_at.checked_add(4)?,
-        knot_count: knots.len() / 8,
+        knot_count: knots.len().checked_div(8)?,
         tail,
     })
 }
@@ -1552,7 +1682,7 @@ fn curve_record(raw: &[u8]) -> Option<(usize, Vec<DrawingCurve>)> {
     let mut start = first;
     let mut curves = Vec::new();
     for index in 0..count {
-        let mut end = if index + 1 == count {
+        let mut end = if index.checked_add(1) == Some(count) {
             last
         } else {
             View::f64_le_at(raw, parameters.checked_add(index.checked_mul(8)?)?)?
@@ -1577,7 +1707,7 @@ fn curve_record(raw: &[u8]) -> Option<(usize, Vec<DrawingCurve>)> {
             return None;
         }
         let geometry = trim_curve(&geometry, raw, start, end)?;
-        let (displayed, visibility) = interval_display(*raw.get(display + index)?);
+        let (displayed, visibility) = interval_display(*raw.get(display.checked_add(index)?)?);
         curves.push(DrawingCurve {
             displayed,
             visibility,
@@ -1733,7 +1863,12 @@ fn annotations(
         sheets.sort();
         sheets.dedup();
         if sheets.is_empty() {
-            unplaced[usize::from(class == BALLOON_CLASS)] += 1;
+            let slot = usize::from(class == BALLOON_CLASS);
+            if let Some(next) = unplaced[slot].checked_add(1) {
+                unplaced[slot] = next;
+            } else {
+                losses.push(loss.note("unplaced annotation count overflows"));
+            }
             continue;
         }
         let Some(text) = annotation_text(class, object.bytes) else {
@@ -1764,6 +1899,13 @@ fn annotations(
             }
         )));
         for (copy, sheet) in (0_u64..).zip(&sheets) {
+            let Some(shifted_copy) = u32::try_from(copy)
+                .ok()
+                .and_then(|c| u64::from(c).checked_shl(32))
+            else {
+                losses.push(loss.note("annotation copy index overflows"));
+                break;
+            };
             let mut presentation = Presentation::new(
                 Some(text.clone()),
                 Some(Placement::Drawing {
@@ -1777,7 +1919,7 @@ fn annotations(
             ir.model.pmi.push(PmiAnnotation::new(
                 PmiId::compose(
                     &cadmpeg_ir::identity_namespace!("solidedge", "drawing", "annotation"),
-                    (copy << 32) | u64::from(object.id),
+                    shifted_copy | u64::from(object.id),
                 ),
                 Vec::new(),
                 PmiDefinition::Presentation(presentation),

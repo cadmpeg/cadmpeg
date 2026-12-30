@@ -1,6 +1,8 @@
 // SPDX-License-Identifier: Apache-2.0
 //! Construction surface operations.
 
+#![cfg_attr(not(test), deny(clippy::arithmetic_side_effects))]
+
 use crate::body_records::RecordedBody;
 use crate::extents::{
     charge_external_vertex, charge_key_point, ends_at_key_points, extrusion, finite_depth,
@@ -23,7 +25,7 @@ use crate::sketches::{profiles_selection, LOFT_SECTION_STRIDE};
 use crate::slots::{
     has_slot_header, is, named, profile_side, single_side,
     ScalarSlot::{Double, Measure},
-    SIDE_BOTH,
+    SIDE_BOTH, SLOT_HEADER_LEN,
 };
 use crate::units::MM_PER_M;
 use cadmpeg_core::decode::View;
@@ -168,9 +170,6 @@ fn read_direction(
     Ok((side, limit))
 }
 
-/// The length of the header in front of a slot identifier.
-const SLOT_HEADER_LEN: usize = 8;
-
 /// The limit of the second direction, which runs opposite to `side`. `None`
 /// where the surface stores one direction. Other data lies at these offsets in
 /// older releases, so only a slot behind its header counts.
@@ -187,8 +186,11 @@ fn read_second_limit(
         SECOND_DIRECTION.side,
         SECOND_DIRECTION.extent,
     ] {
+        let rel = after
+            .checked_sub(SLOT_HEADER_LEN)
+            .ok_or_else(|| "second direction slot offset underflow".to_owned())?;
         let headed = end
-            .checked_add(after - SLOT_HEADER_LEN)
+            .checked_add(rel)
             .is_some_and(|at| has_slot_header(object.bytes, at));
         stored |= headed && optional_slot(object, end, after)?.is_some();
     }

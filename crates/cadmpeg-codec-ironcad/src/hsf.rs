@@ -2,6 +2,8 @@
 //! Header validation and metadata extraction for the `HSF` stream
 //! (`ironcad.md` §1.12).
 
+#![cfg_attr(not(test), deny(clippy::arithmetic_side_effects))]
+
 use cadmpeg_container::compound::CompoundSnapshot;
 use cadmpeg_container::compression::inflate_zlib_member_owned;
 use cadmpeg_core::decode::{DecodeContext, ExpandSpec, View};
@@ -127,7 +129,10 @@ pub(crate) fn parse_header(stream: View<'_>) -> Result<(HsfHeader, View<'_>), Hs
     if reserved != 0 {
         return Err(HsfError::NonZeroWrapperReserved);
     }
-    let remaining = bytes.len() - WRAPPER_LEN;
+    let remaining = bytes
+        .len()
+        .checked_sub(WRAPPER_LEN)
+        .ok_or(HsfError::ShortHeader)?;
     if usize::try_from(declared_len).ok() != Some(remaining) {
         return Err(HsfError::LengthMismatch {
             declared: u64::from(declared_len),
@@ -136,7 +141,9 @@ pub(crate) fn parse_header(stream: View<'_>) -> Result<(HsfHeader, View<'_>), Hs
     }
 
     let mut pos = WRAPPER_LEN;
-    let ver_end = pos + VERSION_LINE.len();
+    let ver_end = pos
+        .checked_add(VERSION_LINE.len())
+        .ok_or(HsfError::ShortHeader)?;
     if bytes.get(pos..ver_end) != Some(VERSION_LINE) {
         return Err(HsfError::UnsupportedVersionLine);
     }
@@ -145,22 +152,22 @@ pub(crate) fn parse_header(stream: View<'_>) -> Result<(HsfHeader, View<'_>), Hs
     if bytes.get(pos).copied() != Some(OPCODE_FILE_INFO) {
         return Err(HsfError::UnexpectedOpcode("file-info"));
     }
-    pos += 1;
+    pos = pos.checked_add(1).ok_or(HsfError::ShortHeader)?;
     let file_info = View::u32_le_at(bytes, pos).ok_or(HsfError::ShortHeader)?;
     if file_info != FILE_INFO_FLAGS {
         return Err(HsfError::UnexpectedField("file-info flags"));
     }
-    pos += 4;
+    pos = pos.checked_add(4).ok_or(HsfError::ShortHeader)?;
 
     if bytes.get(pos).copied() != Some(OPCODE_BOUNDING_INFO) {
         return Err(HsfError::UnexpectedOpcode("bounding-info"));
     }
-    pos += 1;
+    pos = pos.checked_add(1).ok_or(HsfError::ShortHeader)?;
     let bbox_flags = View::u16_le_at(bytes, pos).ok_or(HsfError::ShortHeader)?;
     if bbox_flags != BOUNDING_FLAGS {
         return Err(HsfError::UnexpectedField("bounding-info flags"));
     }
-    pos += 2;
+    pos = pos.checked_add(2).ok_or(HsfError::ShortHeader)?;
 
     let mut bounds = [0_f32; 6];
     for slot in &mut bounds {
@@ -170,7 +177,7 @@ pub(crate) fn parse_header(stream: View<'_>) -> Result<(HsfHeader, View<'_>), Hs
             return Err(HsfError::InvalidBounds);
         }
         *slot = if value == 0.0 { 0.0 } else { value };
-        pos += 4;
+        pos = pos.checked_add(4).ok_or(HsfError::ShortHeader)?;
     }
     if bounds[0] > bounds[3] || bounds[1] > bounds[4] || bounds[2] > bounds[5] {
         return Err(HsfError::InvalidBounds);
@@ -179,10 +186,14 @@ pub(crate) fn parse_header(stream: View<'_>) -> Result<(HsfHeader, View<'_>), Hs
     if bytes.get(pos).copied() != Some(OPCODE_START_COMPRESSION) {
         return Err(HsfError::UnexpectedOpcode("start-compression"));
     }
-    pos += 1;
+    pos = pos.checked_add(1).ok_or(HsfError::ShortHeader)?;
 
+    let compressed_start = stream
+        .start()
+        .checked_add(pos)
+        .ok_or(HsfError::ShortHeader)?;
     let compressed = stream
-        .child(stream.start() + pos, stream.end())
+        .child(compressed_start, stream.end())
         .ok_or(HsfError::ShortHeader)?;
     Ok((
         HsfHeader {

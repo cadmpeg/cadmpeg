@@ -5,6 +5,8 @@
 //! selects the E5 record stream, counts the `a9 03` records, and identifies
 //! the storage [`Variant`] from the family grammars.
 
+#![cfg_attr(not(test), deny(clippy::arithmetic_side_effects))]
+
 use std::borrow::Cow;
 use std::cell::RefCell;
 use std::collections::HashSet;
@@ -467,11 +469,16 @@ pub(crate) fn admitted_nested_spine_variant(
 
 pub(crate) fn notes(scan: &FamilyScan) -> Vec<String> {
     let mut notes = Vec::new();
+    let outer_dir_end =
+        match u64::from(scan.outer_dir_offset).checked_add(u64::from(scan.outer_dir_length)) {
+            Some(end) => end.to_string(),
+            None => "overflow".to_owned(),
+        };
     let outer = format!(
         "outer V5_CFV2 container: directory offset {} + length {} = {} (file size {}); document kind: {}; variant: {}",
         scan.outer_dir_offset,
         scan.outer_dir_length,
-        u64::from(scan.outer_dir_offset) + u64::from(scan.outer_dir_length),
+        outer_dir_end,
         scan.data.len(),
         scan.document_kind.as_str(),
         scan.variant.description(),

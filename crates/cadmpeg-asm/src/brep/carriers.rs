@@ -11,6 +11,8 @@
 //! or whose operations its context does not accept, so every table decodes
 //! with the outputs and the charges of its own decode.
 
+#![cfg_attr(not(test), deny(clippy::arithmetic_side_effects))]
+
 use crate::nurbs::core::SurfaceCacheFit;
 use std::cell::{Cell, RefCell};
 use std::sync::Arc;
@@ -429,7 +431,9 @@ impl<'t> StreamCarriers<'t> {
         b.cacheless_curves.keep(table);
         b.isolines.keep(table);
         b.pcurves.keep(table);
-        self.tables.set(table + 1);
+        if let Some(next) = table.checked_add(1) {
+            self.tables.set(next);
+        }
     }
 
     /// Drops all cached carriers so cold decodes do not retain a full second

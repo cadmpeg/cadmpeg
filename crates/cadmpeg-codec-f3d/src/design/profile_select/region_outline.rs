@@ -1,6 +1,8 @@
 // SPDX-License-Identifier: Apache-2.0
 //! The outline of a set of touching trimmed regions.
 
+#![cfg_attr(not(test), deny(clippy::arithmetic_side_effects))]
+
 use crate::design::geometry::arrangement_regions_matching_member_rings;
 use crate::design::geometry::profile_notes::ProfileNotes;
 use crate::design::profiles::{SketchProfileBoundaryUse, SketchProfileRegion};
@@ -132,19 +134,23 @@ fn outline(
     for group in joined.chunk_by(|a, b| {
         a.entity == b.entity && a.reversed == b.reversed && bounds(a).2 == bounds(b).2
     }) {
-        let periodic = periodic_ids.contains(&group[0].entity);
-        let (first_low, first_high, descends) = bounds(&group[0]);
-        let (last_low, last_high, _) = bounds(&group[group.len() - 1]);
+        let first_use = group.first()?;
+        let last_use = group.last()?;
+        let periodic = periodic_ids.contains(&first_use.entity);
+        let (first_low, first_high, descends) = bounds(first_use);
+        let (last_low, last_high, _) = bounds(last_use);
         let wrapped = periodic && group.len() >= 2 && ((last_high - first_low) - TAU).abs() <= eps;
         if wrapped {
-            let mut joined_use = group[group.len() - 1].clone();
+            let mut joined_use = last_use.clone();
             let range = if descends {
                 [first_high + TAU, last_low]
             } else {
                 [last_low, first_high + TAU]
             };
             joined_use.parameter_range = DirectedParameterRange::new(range).ok()?;
-            merged.extend_from_slice(&group[1..group.len() - 1]);
+            if let [_, middle @ .., _] = group {
+                merged.extend_from_slice(middle);
+            }
             merged.push(joined_use);
         } else {
             merged.extend_from_slice(group);

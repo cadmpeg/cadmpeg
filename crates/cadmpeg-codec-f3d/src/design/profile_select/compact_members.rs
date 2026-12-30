@@ -1,6 +1,8 @@
 // SPDX-License-Identifier: Apache-2.0
 //! Certify a compact group's initial boundary across sketch subdivisions.
 
+#![cfg_attr(not(test), deny(clippy::arithmetic_side_effects))]
+
 use super::region_outline::{boundaries_agree, initial_boundary_regions};
 use super::{
     cap_regions, profile_curve_selection_curves, selection_in_group, stored_loop_rings,

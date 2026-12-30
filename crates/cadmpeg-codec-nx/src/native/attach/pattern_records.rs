@@ -23,6 +23,7 @@ pub(super) fn pattern_records<'a>(
     features: &mut BTreeMap<&str, FeatureId>,
 ) -> BTreeMap<String, PatternRecord> {
     let mut records = BTreeMap::new();
+    let mut resolved_mirrors = BTreeSet::new();
     for label in history {
         let Some(pattern) = patterns.get(&label.id) else {
             continue;
@@ -33,11 +34,36 @@ pub(super) fn pattern_records<'a>(
             if !mirror && resolved_layout.is_none() {
                 return None;
             }
-            let record = copied_features(copies, label, history, resolved_layout, features)?;
-            for instance in copies.members.iter().flat_map(|member| &member.instances) {
-                features.remove(instance.as_str());
+            if let Some(record) = copied_features(
+                copies,
+                label,
+                history,
+                resolved_layout,
+                &resolved_mirrors,
+                features,
+            ) {
+                for instance in copies.members.iter().flat_map(|member| &member.instances) {
+                    features.remove(instance.as_str());
+                }
+                if mirror {
+                    resolved_mirrors.insert(label.id.as_str());
+                }
+                return Some(record);
             }
-            Some(record)
+            if let Some(record) =
+                identical_outputs(pattern, copies, history, resolved_layout, features)
+            {
+                for member in &copies.members {
+                    for instance in &member.instances {
+                        features.remove(instance.as_str());
+                    }
+                    for copy in &member.copies {
+                        features.remove(copy.as_str());
+                    }
+                }
+                return Some(record);
+            }
+            None
         });
         let record = copied.or_else(|| {
             let seeds = pattern.seeds.iter();
@@ -55,6 +81,56 @@ pub(super) fn pattern_records<'a>(
     records
 }
 
+/// The record of a pattern or mirror whose instances each hold one
+/// `IDENTICAL INSTANCE OUTPUT` per seed feature (and no other owned feature).
+/// Its `Instance Feature` and `IDENTICAL INSTANCE OUTPUT` records are absorbed
+/// into the owning pattern while the pattern keeps `members: None` (implicit).
+fn identical_outputs(
+    pattern: &FeaturePatternMembers,
+    copies: &FeaturePatternCopies,
+    history: &[&FeatureOperationLabel],
+    layout: Option<&ResolvedPattern>,
+    features: &BTreeMap<&str, FeatureId>,
+) -> Option<PatternRecord> {
+    if pattern.seeds.is_empty() || copies.members.is_empty() {
+        return None;
+    }
+    let seeds = pattern
+        .seeds
+        .iter()
+        .map(|seed| features.get(seed.as_str()).cloned())
+        .collect::<Option<Vec<_>>>()?;
+    let labels_by_id = history
+        .iter()
+        .map(|label| (label.id.as_str(), label.value.as_str()))
+        .collect::<BTreeMap<_, _>>();
+    if copies
+        .originals
+        .iter()
+        .any(|id| labels_by_id.get(id.as_str()) == Some(&"IDENTICAL INSTANCE OUTPUT"))
+    {
+        return None;
+    }
+    let mut seen_outputs = BTreeSet::new();
+    for member in &copies.members {
+        instance_index(member, layout)?;
+        if member.instances.is_empty()
+            || member.copies.len() != pattern.seeds.len()
+            || member.copies.iter().any(|id| {
+                labels_by_id.get(id.as_str()) != Some(&"IDENTICAL INSTANCE OUTPUT")
+                    || !features.contains_key(id.as_str())
+                    || !seen_outputs.insert(id.as_str())
+            })
+        {
+            return None;
+        }
+    }
+    Some(PatternRecord {
+        seeds,
+        members: None,
+    })
+}
+
 /// The record of a pattern whose instances repeat all features of its seeds.
 /// `None` where an instance has other features, or where another feature stands
 /// between the pattern and them.
@@ -63,6 +139,7 @@ fn copied_features(
     pattern: &FeatureOperationLabel,
     history: &[&FeatureOperationLabel],
     layout: Option<&ResolvedPattern>,
+    resolved_mirrors: &BTreeSet<&str>,
     features: &BTreeMap<&str, FeatureId>,
 ) -> Option<PatternRecord> {
     let group = |operations: &[String]| {
@@ -72,11 +149,12 @@ fn copied_features(
             .collect::<BTreeSet<_>>();
         history
             .iter()
+            .copied()
             .filter(|label| wanted.contains(label.id.as_str()))
-            .filter_map(|label| Some((label.value.as_str(), features.get(label.id.as_str())?)))
+            .filter_map(|label| Some((label, features.get(label.id.as_str())?)))
             .collect::<Vec<_>>()
     };
-    let ids = |group: &[(&str, &FeatureId)]| {
+    let ids = |group: &[(&FeatureOperationLabel, &FeatureId)]| {
         group
             .iter()
             .map(|(_, feature)| (*feature).clone())
@@ -85,20 +163,61 @@ fn copied_features(
     let originals = group(&copies.originals);
     let mut original_labels = originals
         .iter()
-        .map(|(label, _)| *label)
+        .map(|(label, _)| label.value.as_str())
         .collect::<Vec<_>>();
     original_labels.sort_unstable();
-    let members = copies
+    let copies_by_member = copies
         .members
         .iter()
         .map(|member| {
             let copy = group(&member.copies);
-            let mut copy_labels = copy.iter().map(|(label, _)| *label).collect::<Vec<_>>();
+            let mut copy_labels = copy
+                .iter()
+                .map(|(label, _)| label.value.as_str())
+                .collect::<Vec<_>>();
             copy_labels.sort_unstable();
-            (copy_labels == original_labels)
-                .then_some((instance_index(member, layout)?, ids(&copy)))
+            Some((instance_index(member, layout)?, copy, copy_labels))
         })
         .collect::<Option<Vec<_>>>()?;
+    let matches_direct = copies_by_member
+        .iter()
+        .all(|(_, _, copy_labels)| *copy_labels == original_labels);
+    let originals = if matches_direct {
+        originals
+    } else {
+        // When a seed is a resolved `Mirror Feature` whose mirrored copies were
+        // already expanded into `originals`, an outer `Pattern Feature` lists
+        // the flattened copies without the nested `Mirror Feature` wrapper.
+        let any_mirror_in_copies = copies_by_member
+            .iter()
+            .any(|(_, _, copy_labels)| copy_labels.contains(&"Mirror Feature"));
+        let filtered = originals
+            .iter()
+            .copied()
+            .filter(|(label, _)| {
+                !(label.value == "Mirror Feature" && resolved_mirrors.contains(label.id.as_str()))
+            })
+            .collect::<Vec<_>>();
+        if any_mirror_in_copies || filtered.len() == originals.len() {
+            return None;
+        }
+        let mut filtered_labels = filtered
+            .iter()
+            .map(|(label, _)| label.value.as_str())
+            .collect::<Vec<_>>();
+        filtered_labels.sort_unstable();
+        if !copies_by_member
+            .iter()
+            .all(|(_, _, copy_labels)| *copy_labels == filtered_labels)
+        {
+            return None;
+        }
+        filtered
+    };
+    let members = copies_by_member
+        .into_iter()
+        .map(|(index, copy, _)| (index, ids(&copy)))
+        .collect::<Vec<_>>();
     let instances = copies
         .members
         .iter()
@@ -152,9 +271,9 @@ mod tests {
 
     use cadmpeg_ir::design::ids::FeatureId;
 
-    use super::copied_features;
+    use super::{copied_features, identical_outputs};
     use crate::native::features::{
-        FeatureOperationLabel, FeaturePatternCopies, FeaturePatternMember,
+        FeatureOperationLabel, FeaturePatternCopies, FeaturePatternMember, FeaturePatternMembers,
     };
 
     fn label(id: &str, value: &str) -> FeatureOperationLabel {
@@ -202,8 +321,16 @@ mod tests {
                 copies: vec!["c0".to_owned(), "c1".to_owned(), "c2".to_owned()],
             }],
         };
-        let record = copied_features(&copies, &l_mirror, &history, None, &features)
-            .expect("reordered helper labels with matching multiset");
+        let empty_mirrors = std::collections::BTreeSet::new();
+        let record = copied_features(
+            &copies,
+            &l_mirror,
+            &history,
+            None,
+            &empty_mirrors,
+            &features,
+        )
+        .expect("reordered helper labels with matching multiset");
         assert_eq!(record.seeds.len(), 3);
         let members = record.members.expect("members");
         assert_eq!(members.len(), 1);
@@ -215,7 +342,15 @@ mod tests {
         let bad_history = [
             &l_seed_s, &l_seed_f, &l_seed_o, &l_mirror, &l_inst, &l_copy_f, &l_copy_s, &l_wrong,
         ];
-        assert!(copied_features(&copies, &l_mirror, &bad_history, None, &features).is_none());
+        assert!(copied_features(
+            &copies,
+            &l_mirror,
+            &bad_history,
+            None,
+            &empty_mirrors,
+            &features
+        )
+        .is_none());
 
         // Non-following copy must still be refused.
         let l_gap = label("g", "DATUM_PLANE");
@@ -228,6 +363,154 @@ mod tests {
             &l_seed_s, &l_seed_f, &l_seed_o, &l_mirror, &l_inst, &l_gap, &l_copy_f, &l_copy_s,
             &l_copy_o,
         ];
-        assert!(copied_features(&copies, &l_mirror, &gap_history, None, &gap_features).is_none());
+        assert!(copied_features(
+            &copies,
+            &l_mirror,
+            &gap_history,
+            None,
+            &empty_mirrors,
+            &gap_features
+        )
+        .is_none());
+    }
+
+    #[test]
+    fn outer_pattern_accepts_flattened_copies_of_resolved_nested_mirror() {
+        let l_ext = label("e0", "EXTRUDE");
+        let l_mir = label("m0", "Mirror Feature");
+        let l_mir_copy = label("mc0", "EXTRUDE");
+        let l_pat = label("p0", "Pattern Feature");
+        let l_inst = label("i0", "Instance Feature");
+        let l_c0 = label("c0", "EXTRUDE");
+        let l_c1 = label("c1", "EXTRUDE");
+        let history = [&l_ext, &l_mir, &l_mir_copy, &l_pat, &l_inst, &l_c0, &l_c1];
+        let mut features = BTreeMap::new();
+        for l in &history {
+            features.insert(
+                l.id.as_str(),
+                FeatureId::mint(format!("nx:test:feature#{}", l.id)).expect("id"),
+            );
+        }
+        let copies = FeaturePatternCopies {
+            originals: vec!["e0".to_owned(), "m0".to_owned(), "mc0".to_owned()],
+            members: vec![FeaturePatternMember {
+                place: [1, 0],
+                instances: vec!["i0".to_owned()],
+                copies: vec!["c0".to_owned(), "c1".to_owned()],
+            }],
+        };
+        let layout = crate::om::feature_constructions::ResolvedPattern::Linear {
+            first: crate::om::feature_constructions::holes_patterns::ResolvedLinearRun {
+                count: 2,
+                pitch_expression: "p1".to_owned(),
+                direction: None,
+            },
+            second: None,
+        };
+        // Unresolved mirror must NOT be stripped.
+        let empty = std::collections::BTreeSet::new();
+        assert!(
+            copied_features(&copies, &l_pat, &history, Some(&layout), &empty, &features).is_none()
+        );
+
+        // Resolved mirror wrapper is stripped when copies are flattened.
+        let resolved = std::collections::BTreeSet::from(["m0"]);
+        let record = copied_features(
+            &copies,
+            &l_pat,
+            &history,
+            Some(&layout),
+            &resolved,
+            &features,
+        )
+        .expect("flattened nested mirror copies");
+        assert_eq!(record.seeds.len(), 2);
+        let members = record.members.expect("members");
+        assert_eq!(members.len(), 1);
+        assert_eq!(members[0].0, vec![1]);
+        assert_eq!(members[0].1.len(), 2);
+    }
+
+    #[test]
+    fn identical_outputs_require_one_output_per_seed_and_valid_place() {
+        let l_s0 = label("s0", "EXTRUDE");
+        let l_s1 = label("s1", "EXTRUDE");
+        let l_pat = label("p0", "Pattern Feature");
+        let l_i0 = label("i0", "Instance Feature");
+        let l_o0 = label("o0", "IDENTICAL INSTANCE OUTPUT");
+        let l_o1 = label("o1", "IDENTICAL INSTANCE OUTPUT");
+        let history = [&l_s0, &l_s1, &l_pat, &l_i0, &l_o0, &l_o1];
+        let mut features = BTreeMap::new();
+        for l in &history {
+            features.insert(
+                l.id.as_str(),
+                FeatureId::mint(format!("nx:test:feature#{}", l.id)).expect("id"),
+            );
+        }
+        let pattern = FeaturePatternMembers {
+            seeds: vec!["s0".to_owned(), "s1".to_owned()],
+            copies: None,
+        };
+        let copies = FeaturePatternCopies {
+            originals: vec!["s0".to_owned(), "s1".to_owned()],
+            members: vec![FeaturePatternMember {
+                place: [1, 0],
+                instances: vec!["i0".to_owned()],
+                copies: vec!["o0".to_owned(), "o1".to_owned()],
+            }],
+        };
+        let layout = crate::om::feature_constructions::ResolvedPattern::Linear {
+            first: crate::om::feature_constructions::holes_patterns::ResolvedLinearRun {
+                count: 2,
+                pitch_expression: "p1".to_owned(),
+                direction: None,
+            },
+            second: None,
+        };
+        let record = identical_outputs(&pattern, &copies, &history, Some(&layout), &features)
+            .expect("valid identical outputs");
+        assert_eq!(record.seeds.len(), 2);
+        assert_eq!(record.members, None);
+
+        // Wrong output count must be refused.
+        let mut bad_count = FeaturePatternCopies {
+            originals: copies.originals.clone(),
+            members: vec![FeaturePatternMember {
+                place: [1, 0],
+                instances: vec!["i0".to_owned()],
+                copies: vec!["o0".to_owned()],
+            }],
+        };
+        assert!(
+            identical_outputs(&pattern, &bad_count, &history, Some(&layout), &features).is_none()
+        );
+
+        // Duplicate output id must be refused.
+        bad_count.members[0].copies = vec!["o0".to_owned(), "o0".to_owned()];
+        assert!(
+            identical_outputs(&pattern, &bad_count, &history, Some(&layout), &features).is_none()
+        );
+
+        // Invalid place for 1D layout must be refused.
+        let mut bad_place = FeaturePatternCopies {
+            originals: copies.originals.clone(),
+            members: vec![FeaturePatternMember {
+                place: [1, 1],
+                instances: vec!["i0".to_owned()],
+                copies: vec!["o0".to_owned(), "o1".to_owned()],
+            }],
+        };
+        assert!(
+            identical_outputs(&pattern, &bad_place, &history, Some(&layout), &features).is_none()
+        );
+
+        // Non-identical output label must be refused.
+        let l_other = label("o1", "EXTRUDE");
+        let bad_history = [&l_s0, &l_s1, &l_pat, &l_i0, &l_o0, &l_other];
+        bad_place.members[0].place = [1, 0];
+        assert!(
+            identical_outputs(&pattern, &bad_place, &bad_history, Some(&layout), &features)
+                .is_none()
+        );
     }
 }

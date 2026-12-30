@@ -1,6 +1,8 @@
 // SPDX-License-Identifier: Apache-2.0
 //! Typed assembly occurrence and placement records.
 
+#![cfg_attr(not(test), deny(clippy::arithmetic_side_effects))]
+
 use cadmpeg_core::decode::unique_index;
 use std::collections::{BTreeMap, BTreeSet, HashMap, HashSet};
 use std::num::NonZeroUsize;
@@ -425,20 +427,28 @@ pub(crate) fn project_occurrences(
         )
     }));
     let mut projection = OccurrenceBuilder::default();
-    let mut suppressed_flagged = 0;
-    let mut unreferenced = 0;
-    let mut kind_conflicts = 0;
+    let mut suppressed_flagged: usize = 0;
+    let mut unreferenced: usize = 0;
+    let mut kind_conflicts: usize = 0;
 
     let resolve = crate::native::ufrx::occurrence_resolver(external_references);
     let members = crate::native::ufrx::FamilyMembers::of(external_references);
     for source in ufrx_occurrences {
         let recorded = occurrence_records.contains_key(&source.occurrence_id);
-        kind_conflicts += usize::from(recorded && source.stands_for_a_document());
+        kind_conflicts = kind_conflicts
+            .checked_add(usize::from(recorded && source.stands_for_a_document()))
+            .ok_or_else(|| {
+                CodecError::malformed("Inventor assembly kind conflict count overflows")
+            })?;
         if source.is_document_entry() {
             // The one record of an empty assembly is the entry of the document.
             let alone = ufrx_occurrences.len() == 1 && states.unread_entries == 0;
             let other = !source.stands_for_a_document() && !alone;
-            unreferenced += usize::from(recorded || other);
+            unreferenced = unreferenced
+                .checked_add(usize::from(recorded || other))
+                .ok_or_else(|| {
+                    CodecError::malformed("Inventor assembly unreferenced count overflows")
+                })?;
             continue;
         }
         let occurrence_id = source.occurrence_id;
@@ -475,7 +485,9 @@ pub(crate) fn project_occurrences(
             .iter()
             .any(|record| record.flags & SUPPRESSED_OCCURRENCE_FLAG != 0);
         if suppressed {
-            suppressed_flagged += 1;
+            suppressed_flagged = suppressed_flagged.checked_add(1).ok_or_else(|| {
+                CodecError::malformed("Inventor assembly suppressed occurrence count overflows")
+            })?;
         }
         let grounded_state = state_records
             .iter()
@@ -554,8 +566,8 @@ pub(crate) fn project_component_instances(
             .flatten()
             .filter_map(|placement| placement.component_digest()),
     );
-    let mut suppressed_flagged = 0;
-    let mut state_unlinked = 0;
+    let mut suppressed_flagged: usize = 0;
+    let mut state_unlinked: usize = 0;
     let mut projection = OccurrenceBuilder::default();
     for source in instances {
         let occurrence_id = source.occurrence_id;
@@ -579,10 +591,14 @@ pub(crate) fn project_component_instances(
             .unwrap_or(0);
         let suppressed = flags & SUPPRESSED_OCCURRENCE_FLAG != 0;
         if suppressed {
-            suppressed_flagged += 1;
+            suppressed_flagged = suppressed_flagged.checked_add(1).ok_or_else(|| {
+                CodecError::malformed("Inventor component suppressed occurrence count overflows")
+            })?;
         }
         if placement.is_none() {
-            state_unlinked += 1;
+            state_unlinked = state_unlinked.checked_add(1).ok_or_else(|| {
+                CodecError::malformed("Inventor component unlinked state count overflows")
+            })?;
         }
         let Some(transform) = placement
             .and_then(|placement| placement.transform.placement())
@@ -720,7 +736,7 @@ pub(crate) fn inventory<'a>(
     let mut placements = Vec::new();
     let mut representations = Vec::new();
     let mut visibility_off = Vec::new();
-    let mut visibility_unread = 0;
+    let mut visibility_unread: usize = 0;
     let mut groundings = Vec::new();
     let mut instances = Vec::new();
     let mut issues = Vec::new();
@@ -806,7 +822,11 @@ pub(crate) fn inventory<'a>(
                 && record.type_id == VISIBILITY_OFF_TYPE
             {
                 if stores_component_instances(version) {
-                    visibility_unread += 1;
+                    visibility_unread = visibility_unread.checked_add(1).ok_or_else(|| {
+                        CodecError::malformed(
+                            "Inventor unread design-view visibility count overflows",
+                        )
+                    })?;
                     continue;
                 }
                 parse_visibility_off(
@@ -1284,7 +1304,7 @@ fn parse_grounding(payload: View<'_>, version: u8) -> Result<OccurrenceGrounding
     let flags = cursor.u32("occurrence grounding flags")?;
     cursor.version_word(words, "occurrence grounding flags version word")?;
     let suffix = cursor.rest("occurrence grounding suffix")?;
-    let placement_key = if version == 10 && suffix.remaining() >= 2 * std::mem::size_of::<u32>() {
+    let placement_key = if version == 10 && suffix.remaining() >= std::mem::size_of::<[u32; 2]>() {
         let mut fields = Cursor::scoped("Inventor", suffix);
         fields.u32("component state value")?;
         Some(fields.u32("component placement key")?)

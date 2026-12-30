@@ -1,5 +1,7 @@
 // SPDX-License-Identifier: Apache-2.0
 //! Typed `PmDc` feature records and feature-list terminators.
+
+#![cfg_attr(not(test), deny(clippy::arithmetic_side_effects))]
 use cadmpeg_core::decode::unique_index;
 use cadmpeg_ir::native::bytes::NativeBytes;
 
@@ -766,7 +768,14 @@ pub(crate) fn inventory(
                         Err(error) if matches!(error, CodecError::ResourceLimit(_)) => Err(error),
                         Err(_) => {
                             ctx.charge_entities(1, "admit Inventor thread definition")?;
-                            inventory.thread_definition_layout_native += 1;
+                            inventory.thread_definition_layout_native = inventory
+                                .thread_definition_layout_native
+                                .checked_add(1)
+                                .ok_or_else(|| {
+                                    CodecError::malformed(
+                                        "Inventor thread definition count overflows",
+                                    )
+                                })?;
                             Ok(())
                         }
                     }
@@ -1083,8 +1092,9 @@ fn parse_pattern_feature(
                     )?;
                 }
                 PmDcPatternFamily::Circular => {
-                    let slots = cursor.remaining() / 4;
-                    push_n(cursor, slots, &mut property_slots, Cursor::reference, SLOT)?;
+                    while cursor.remaining() >= 4 {
+                        property_slots.push(cursor.reference(SLOT)?);
+                    }
                 }
                 PmDcPatternFamily::Mirror => {
                     push_n(cursor, 5, &mut property_slots, Cursor::reference, SLOT)?;
@@ -1376,7 +1386,7 @@ fn parse_circular_pattern_mode(
 ) -> Result<PmDcFeaturePropertyKind, CodecError> {
     let (type_value, value) = enumeration_fields(cursor, "circular-pattern mode")?;
     let mut values = Vec::new();
-    for _ in 0..cursor.remaining() / 4 {
+    while cursor.remaining() >= 4 {
         values.push(cursor.u32("circular-pattern mode extension value")?);
     }
     Ok(PmDcFeaturePropertyKind::CircularPatternMode {
@@ -1564,8 +1574,11 @@ pub(crate) fn parse_work_point(
     version: u8,
 ) -> Result<PmDcFeaturePropertyPayload, CodecError> {
     parse_property(source, version, "work point", |cursor| {
-        let extension_len = if version > 21 { 4 } else { 0 };
-        if cursor.remaining() < work_point::LEN + extension_len {
+        let extension_len: usize = if version > 21 { 4 } else { 0 };
+        let min_len = work_point::LEN
+            .checked_add(extension_len)
+            .ok_or_else(|| CodecError::malformed("Inventor PmDc work point length overflows"))?;
+        if cursor.remaining() < min_len {
             return Err(CodecError::malformed(format_args!(
                 "Inventor PmDc work point body has {} bytes before its reference lists",
                 cursor.remaining()
@@ -2168,7 +2181,11 @@ pub(crate) fn project(
         result_model,
         result_states,
     } = *projected;
-    let total = inventory.features.len() + inventory.pattern_features.len();
+    let total = inventory
+        .features
+        .len()
+        .checked_add(inventory.pattern_features.len())
+        .ok_or_else(|| CodecError::malformed("Inventor feature inventory count overflows"))?;
     let mut feature_tokens = HashSet::new();
     for token in inventory
         .features
@@ -2224,7 +2241,11 @@ pub(crate) fn project(
     let unique_work_planes = crate::record_identity::record_index(&inventory.work_planes);
     let unique_transforms = crate::record_identity::record_index(&sketch.transforms);
     let profile_entities = {
-        let mut all = Vec::with_capacity(sketch_entities.len() + open_entities.len());
+        let capacity = sketch_entities
+            .len()
+            .checked_add(open_entities.len())
+            .ok_or_else(|| CodecError::malformed("Inventor sketch entity count overflows"))?;
+        let mut all = Vec::with_capacity(capacity);
         all.extend_from_slice(sketch_entities);
         all.extend_from_slice(open_entities);
         all
@@ -2410,7 +2431,9 @@ pub(crate) fn project(
         let mut label = label_of(feature.identity.record_ordinal);
         let placed = history.placement(feature.identity.record_ordinal).is_some();
         if !placed && surface_occurrences.contains(feature, label, &index) {
-            neutral += 1;
+            neutral = neutral.checked_add(1).ok_or_else(|| {
+                CodecError::malformed("Inventor projected feature count overflows")
+            })?;
             continue;
         }
         let revolve_loss_count = revolve_losses.len();
@@ -2422,7 +2445,11 @@ pub(crate) fn project(
             match bend_part::options(feature, &index)? {
                 Ok(options) => {
                     feature_options.insert(history_feature_id(&feature.identity)?, options);
-                    bends_with_options += usize::from(placed);
+                    bends_with_options = bends_with_options
+                        .checked_add(usize::from(placed))
+                        .ok_or_else(|| {
+                            CodecError::malformed("Inventor bend options count overflows")
+                        })?;
                 }
                 Err(reason) => refused(
                     InventorLossCode::FeatureBendPartOperandsNative,
@@ -2637,7 +2664,9 @@ pub(crate) fn project(
                         );
                     }
                 }
-                neutral += 1;
+                neutral = neutral.checked_add(1).ok_or_else(|| {
+                    CodecError::malformed("Inventor projected feature count overflows")
+                })?;
                 let mut node = node::Node::feature(
                     &feature.identity,
                     feature.id(),
@@ -2828,7 +2857,11 @@ pub(crate) fn project(
         }
         .transpose()?;
         match value {
-            Some(_) => neutral += 1,
+            Some(_) => {
+                neutral = neutral.checked_add(1).ok_or_else(|| {
+                    CodecError::malformed("Inventor projected feature count overflows")
+                })?;
+            }
             None => charge_history_feature(ctx)?,
         }
         projected.push(HistoryItem {
@@ -2988,41 +3021,56 @@ pub(crate) fn project(
         .iter()
         .filter(|item| item.neutral && history.placement(item.record).is_none())
         .count();
-    drop_duplicate_ordinals(&mut projected, &mut neutral, &mut operand_losses);
-    neutral += 2 * projected
+    drop_duplicate_ordinals(&mut projected, &mut neutral, &mut operand_losses)?;
+    let contour_count = projected
         .iter()
         .filter(|item| {
             item.neutral && matches!(item.operation(&operations), Some(Operation::Contour { .. }))
         })
         .count();
-    neutral += sheet_metal::projection::project_bends(
+    let contour_extra = contour_count
+        .checked_mul(2)
+        .ok_or_else(|| CodecError::malformed("Inventor projected feature count overflows"))?;
+    neutral = neutral
+        .checked_add(contour_extra)
+        .ok_or_else(|| CodecError::malformed("Inventor projected feature count overflows"))?;
+    let bend_count = sheet_metal::projection::project_bends(
         ctx,
         &mut projected,
         &mut operations,
         &index,
         inventory,
     )?;
+    neutral = neutral
+        .checked_add(bend_count)
+        .ok_or_else(|| CodecError::malformed("Inventor projected feature count overflows"))?;
     loop {
-        let rejected = sheet_metal::projection::reject_incomplete_pairs(
-            ctx,
-            &mut projected,
-            &mut operations,
-            inventory,
-            &mut plate_refusals,
-        )? + sheet_metal::projection::reject_unresolved_inputs(
+        let rejected_pairs = sheet_metal::projection::reject_incomplete_pairs(
             ctx,
             &mut projected,
             &mut operations,
             inventory,
             &mut plate_refusals,
         )?;
-        neutral -= rejected;
+        let rejected_inputs = sheet_metal::projection::reject_unresolved_inputs(
+            ctx,
+            &mut projected,
+            &mut operations,
+            inventory,
+            &mut plate_refusals,
+        )?;
+        let rejected = rejected_pairs
+            .checked_add(rejected_inputs)
+            .ok_or_else(|| CodecError::malformed("Inventor rejected plate count overflows"))?;
+        neutral = neutral.checked_sub(rejected).ok_or_else(|| {
+            CodecError::malformed("Inventor rejected plate count exceeds neutral")
+        })?;
         if rejected == 0 {
             break;
         }
     }
     let mut corner_losses = Vec::new();
-    neutral += sheet_metal::corner::project(
+    let corner_count = sheet_metal::corner::project(
         &mut projected,
         &mut operations,
         &index,
@@ -3030,6 +3078,9 @@ pub(crate) fn project(
         &mut corner_losses,
         &mut feature_options,
     )?;
+    neutral = neutral
+        .checked_add(corner_count)
+        .ok_or_else(|| CodecError::malformed("Inventor projected feature count overflows"))?;
     let source_features = crate::record_identity::records_by_id(&inventory.features);
     let walls = projected
         .iter()
@@ -3069,8 +3120,14 @@ pub(crate) fn project(
         };
         item.result = Some(result?);
         item.neutral = true;
-        neutral += 1;
-        unresolved_states += usize::from(history.placement(item.record).is_none());
+        neutral = neutral
+            .checked_add(1)
+            .ok_or_else(|| CodecError::malformed("Inventor projected feature count overflows"))?;
+        unresolved_states = unresolved_states
+            .checked_add(usize::from(history.placement(item.record).is_none()))
+            .ok_or_else(|| {
+                CodecError::malformed("Inventor unresolved feature state count overflows")
+            })?;
     }
     operations.extend(index.operations.take());
     let mut selection_reads = selection_reads;
@@ -3175,20 +3232,27 @@ fn drop_duplicate_ordinals(
     projected: &mut Vec<HistoryItem<'_>>,
     neutral: &mut usize,
     losses: &mut Vec<cadmpeg_ir::report::loss::LossNote>,
-) {
+) -> Result<(), CodecError> {
     let duplicate_ordinals =
         cadmpeg_core::decode::repeated_keys(projected.iter().map(|item| item.node.ordinal));
-    let mut dropped = 0_usize;
-    projected.retain(|item| {
-        let keep = !duplicate_ordinals.contains(&item.node.ordinal);
-        if !keep {
-            dropped += 1;
+    let mut dropped: usize = 0;
+    let mut dropped_neutral: usize = 0;
+    for item in projected.iter() {
+        if duplicate_ordinals.contains(&item.node.ordinal) {
+            dropped = dropped.checked_add(1).ok_or_else(|| {
+                CodecError::malformed("Inventor duplicate history node count overflows")
+            })?;
             if item.neutral {
-                *neutral -= 1;
+                dropped_neutral = dropped_neutral.checked_add(1).ok_or_else(|| {
+                    CodecError::malformed("Inventor duplicate neutral node count overflows")
+                })?;
             }
         }
-        keep
-    });
+    }
+    *neutral = neutral.checked_sub(dropped_neutral).ok_or_else(|| {
+        CodecError::malformed("Inventor duplicate neutral node count exceeds neutral")
+    })?;
+    projected.retain(|item| !duplicate_ordinals.contains(&item.node.ordinal));
     losses.extend(
         InventorLossCode::FeatureHistoryStateUnplaced.counted(dropped, |count| {
             format!(
@@ -3196,6 +3260,7 @@ fn drop_duplicate_ordinals(
             )
         }),
     );
+    Ok(())
 }
 
 struct HistoryItem<'a> {
@@ -3290,20 +3355,25 @@ pub(crate) fn unrecognized_class_losses(
     nodes: node::Nodes<'_>,
 ) -> Vec<cadmpeg_ir::report::loss::LossNote> {
     let derived = format!("InventorClass:{}", derived::CLASS_ID);
-    let mut classes = BTreeMap::<&str, usize>::new();
-    for (_, family) in nodes.native() {
-        if let Some(class) = family.strip_prefix("InventorClass:") {
-            if family != derived {
-                *classes.entry(class).or_default() += 1;
-            }
-        }
-    }
+    let mut classes: Vec<&str> = nodes
+        .native()
+        .filter_map(|(_, family)| {
+            family
+                .strip_prefix("InventorClass:")
+                .filter(|_| family != derived)
+        })
+        .collect();
+    classes.sort_unstable();
     classes
-        .into_iter()
-        .map(|(class, count)| {
-            InventorLossCode::FeatureNativeClassUnrecognized.note(format!(
+        .chunk_by(|left, right| left == right)
+        .filter_map(|group| {
+            let class = group.first()?;
+            let count = group.len();
+            Some(
+                InventorLossCode::FeatureNativeClassUnrecognized.note(format!(
                 "Retained {count} feature(s) of unrecognized feature-label class {class} as native."
-            ))
+            )),
+            )
         })
         .collect()
 }
@@ -3650,6 +3720,8 @@ fn project_extrusion(
         extent,
         plane_side_assumed,
     } = extrusion::indexed_operands(source, label, index, extrusion::Output::Solid)?;
+    let (mut profile_normal, mut direction, mut plane_side_assumed) =
+        (profile_normal, direction, plane_side_assumed);
     let slots = if compact_cut {
         ResultSlots::COMPACT_CUT
     } else {
@@ -3662,9 +3734,6 @@ fn project_extrusion(
     if let Err(error) = ctx.charge_entities(1, "project Inventor feature") {
         return Some(Err(error));
     }
-    if plane_side_assumed {
-        losses.push(plane_side_loss());
-    }
     let profile = match boundary {
         Some(boundary) => boundary.resolve(index),
         None => {
@@ -3672,6 +3741,20 @@ fn project_extrusion(
             open_sketch_regions(source, label, index).unwrap_or(native)
         }
     };
+    if plane_side_assumed {
+        plane_side_assumed = extrusion::refine_plane_side(
+            source,
+            label,
+            &profile,
+            &extent,
+            &mut direction,
+            &mut profile_normal,
+            index,
+        );
+    }
+    if plane_side_assumed {
+        losses.push(plane_side_loss());
+    }
     let bodies = body_targets(source, slots, op, index);
     let operation = Operation::Extrude {
         profile_normal,
@@ -3893,12 +3976,25 @@ fn project_surface_extrusion(
         extent,
         plane_side_assumed,
     } = extrusion::indexed_operands(source, label, index, extrusion::Output::Surface)?;
+    let (mut profile_normal, mut direction, mut plane_side_assumed) =
+        (profile_normal, direction, plane_side_assumed);
     let result = match body_result(ctx, source, 16, index)? {
         Ok(value) => value,
         Err(error) => return Some(Err(error)),
     };
     if let Err(error) = ctx.charge_entities(1, "project Inventor feature") {
         return Some(Err(error));
+    }
+    if plane_side_assumed {
+        plane_side_assumed = extrusion::refine_plane_side(
+            source,
+            label,
+            &profile,
+            &extent,
+            &mut direction,
+            &mut profile_normal,
+            index,
+        );
     }
     if plane_side_assumed {
         losses.push(plane_side_loss());
@@ -6335,7 +6431,8 @@ pub(crate) mod tests {
         let mut projected = vec![item(10, 7, true), item(11, 7, false), item(12, 8, true)];
         let mut neutral = 2_usize;
         let mut losses = Vec::new();
-        super::drop_duplicate_ordinals(&mut projected, &mut neutral, &mut losses);
+        super::drop_duplicate_ordinals(&mut projected, &mut neutral, &mut losses)
+            .expect("drop duplicate ordinals");
         assert_eq!(projected.len(), 1);
         assert_eq!(projected[0].record, 12);
         assert_eq!(neutral, 1);

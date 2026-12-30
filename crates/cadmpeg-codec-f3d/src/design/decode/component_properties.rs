@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: Apache-2.0
 //! Read the stored properties of a component from its aggregate record
 //! (f3d.md §3.1, "Component property groups").
+#![cfg_attr(not(test), deny(clippy::arithmetic_side_effects))]
 
 use cadmpeg_core::decode::View;
 
@@ -52,7 +53,8 @@ pub(super) fn component_properties(frame: &[u8], version: u32) -> Option<Compone
 }
 
 fn after_head(frame: &[u8], version: u32) -> Option<usize> {
-    if frame.get(head::ZERO..head::ZERO + head::ZERO_VALUE.len()) != Some(&head::ZERO_VALUE[..]) {
+    let zero_end = head::ZERO.checked_add(head::ZERO_VALUE.len())?;
+    if frame.get(head::ZERO..zero_end) != Some(&head::ZERO_VALUE[..]) {
         return None;
     }
     let mut at = PropertyBlock::read(frame, head::PROPERTY_BLOCK)?.end();
@@ -60,8 +62,12 @@ fn after_head(frame: &[u8], version: u32) -> Option<usize> {
         take_text(frame, &mut at)?;
     }
     take_flag(frame.get(at))?;
-    at += 1;
-    (View::f32_le_at(frame, at)? == SCALE).then_some(at + 4)
+    at = at.checked_add(1)?;
+    if View::f32_le_at(frame, at)? == SCALE {
+        at.checked_add(4)
+    } else {
+        None
+    }
 }
 
 fn take_flag(byte: Option<&u8>) -> Option<bool> {
@@ -74,12 +80,12 @@ fn take_flag(byte: Option<&u8>) -> Option<bool> {
 
 fn take_count(frame: &[u8], at: &mut usize) -> Option<u32> {
     let count = View::u32_le_at(frame, *at)?;
-    *at += 4;
+    *at = at.checked_add(4)?;
     Some(count)
 }
 
 fn take_text(frame: &[u8], at: &mut usize) -> Option<String> {
-    let (text, end) = lp_utf16_bounded(frame, *at, 0..=frame.len() / 2)?;
+    let (text, end) = lp_utf16_bounded(frame, *at, 0..=frame.len().checked_div(2)?)?;
     *at = end;
     Some(text)
 }

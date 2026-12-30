@@ -261,7 +261,7 @@ impl FeatureWalker<'_, '_> {
                     return false;
                 };
                 let (normal, face_normal) = (plane.normal.as_raw(), *face_normal.as_raw());
-                let expected = value.abs().rem_euclid(std::f64::consts::PI);
+                let expected = f64::rem_euclid(value.abs(), std::f64::consts::PI);
                 let found = normal
                     .cross(face_normal)
                     .norm()

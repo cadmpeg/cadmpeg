@@ -1886,10 +1886,11 @@ fn offset_dimension(dimension: &Ptr) -> Option<WalkedOffset> {
     })
 }
 
-/// What the curve record `read` states.
-fn curve_kind(read: &V) -> WalkedRecordKind {
+/// What the curve record `read` states. An arc of a spatial sketch names a fourth point, in the
+/// place where a planar ellipse names one.
+fn curve_kind(read: &V, spatial: bool) -> WalkedRecordKind {
     let holds = |key: &str| !matches!(read.get(key), V::None);
-    if holds("arc") {
+    if holds("arc") || spatial && holds("ell") {
         WalkedRecordKind::Arc
     } else if holds("ell") {
         WalkedRecordKind::Ellipse
@@ -1908,6 +1909,7 @@ pub(crate) fn sketch(reader: &mut Reader<'_>) -> Res<V> {
     reader.st.sk.set_pgmdone(false);
     let worded = worded_sketch_head(reader);
     let (big_n, big_k) = sketch_head(reader)?;
+    let spatial = reader.stands_in("mo3DProfileFeature_c");
     let mut walked = WalkedSketch {
         origin: reader.stands_in("moOriginProfileFeature_c"),
         at: reader.object_start(),
@@ -1932,7 +1934,7 @@ pub(crate) fn sketch(reader: &mut Reader<'_>) -> Res<V> {
                 WalkedRecordKind::Point
             } else {
                 let read = line(reader)?;
-                let kind = curve_kind(&read);
+                let kind = curve_kind(&read, spatial);
                 lines.push(read);
                 kind
             };

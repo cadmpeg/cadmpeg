@@ -1,6 +1,8 @@
 // SPDX-License-Identifier: Apache-2.0
 //! Spatial sketch statements from the members read with the sketch.
 
+#![cfg_attr(not(test), deny(clippy::arithmetic_side_effects))]
+
 use std::collections::HashMap;
 
 use cadmpeg_core::decode::DecodeContext;
@@ -151,6 +153,31 @@ struct NativeCounts {
     disagreeing_roles: usize,
     relations: usize,
     unevaluated_curves: usize,
+}
+
+impl NativeCounts {
+    fn add_unemitted(&mut self) -> Result<(), CodecError> {
+        bump_count(&mut self.unemitted, "unemitted member")
+    }
+
+    fn add_disagreeing_role(&mut self) -> Result<(), CodecError> {
+        bump_count(&mut self.disagreeing_roles, "disagreeing role")
+    }
+
+    fn add_relation(&mut self) -> Result<(), CodecError> {
+        bump_count(&mut self.relations, "native relation")
+    }
+
+    fn add_unevaluated_curve(&mut self) -> Result<(), CodecError> {
+        bump_count(&mut self.unevaluated_curves, "unevaluated curve relation")
+    }
+}
+
+fn bump_count(count: &mut usize, what: &str) -> Result<(), CodecError> {
+    *count = count.checked_add(1).ok_or_else(|| {
+        CodecError::malformed(format!("Inventor spatial sketch {what} count overflow"))
+    })?;
+    Ok(())
 }
 
 fn mint_entity_id(token: &str, ordinal: u32) -> Option<SpatialSketchEntityId> {
@@ -353,26 +380,26 @@ fn project_record(
     let token = record.identity.segment_token.as_str();
     let ordinal = record.identity.record_ordinal;
     let Ok(owner) = crate::record_identity::history_feature_id(&record.identity) else {
-        counts.unemitted += 1;
+        counts.add_unemitted()?;
         return Ok(());
     };
     let Some(node) = nodes.nodes.iter().find(|node| node.id == owner) else {
-        counts.unemitted += 1;
+        counts.add_unemitted()?;
         return Ok(());
     };
     let Some(id) =
         SpatialSketchId::mint(format!("inventor:design:spatial-sketch#{token}-{ordinal}")).ok()
     else {
-        counts.unemitted += 1;
+        counts.add_unemitted()?;
         return Ok(());
     };
     if !ir.design.features.iter().any(|feature| feature.id == owner) {
-        counts.unemitted += 1;
+        counts.add_unemitted()?;
         return Ok(());
     }
     ctx.charge_entities(1, "project Inventor v11 spatial sketch")?;
     let mut transferred = transfer_members(ctx, record, members, &id, tolerance, counts)?;
-    resolve_roles(&mut transferred, tolerance, counts);
+    resolve_roles(&mut transferred, tolerance, counts)?;
     emit_relations(
         ctx,
         &mut ir.design.spatial_sketch_constraints,
@@ -423,7 +450,7 @@ fn transfer_members<'r, 'm>(
     };
     for reference in record.entities.references() {
         let Some(member_ordinal) = reference.record_ordinal() else {
-            counts.unemitted += 1;
+            counts.add_unemitted()?;
             continue;
         };
         let lookup = (token, member_ordinal);
@@ -437,16 +464,16 @@ fn transfer_members<'r, 'm>(
                     PmDcFeaturePropertyKind::WorkAxis { .. } => {
                         emit_line(ctx, property, &key, &mut transferred, counts)?;
                     }
-                    _ => counts.unemitted += 1,
+                    _ => counts.add_unemitted()?,
                 },
-                None => counts.unemitted += 1,
+                None => counts.add_unemitted()?,
             }
             continue;
         }
         if let Some(entry) = members.arcs.get(&lookup) {
             match entry {
                 Some(arc) => emit_arc(ctx, arc, &key, &mut transferred, counts)?,
-                None => counts.unemitted += 1,
+                None => counts.add_unemitted()?,
             }
             continue;
         }
@@ -461,7 +488,7 @@ fn transfer_members<'r, 'm>(
                     tolerance,
                     counts,
                 )?,
-                None => counts.unemitted += 1,
+                None => counts.add_unemitted()?,
             }
             continue;
         }
@@ -476,7 +503,7 @@ fn transfer_members<'r, 'm>(
                     tolerance,
                     counts,
                 )?,
-                None => counts.unemitted += 1,
+                None => counts.add_unemitted()?,
             }
             continue;
         }
@@ -491,18 +518,18 @@ fn transfer_members<'r, 'm>(
                     tolerance,
                     counts,
                 )?,
-                None => counts.unemitted += 1,
+                None => counts.add_unemitted()?,
             }
             continue;
         }
         if members.copied_curves.contains_key(&lookup) {
-            counts.unemitted += 1;
+            counts.add_unemitted()?;
             continue;
         }
         if let Some(Some(constraint)) = members.constraints.get(&lookup) {
             transferred.pending_constraints.push(constraint);
         } else {
-            counts.unemitted += 1;
+            counts.add_unemitted()?;
         }
     }
     Ok(transferred)
@@ -516,7 +543,7 @@ fn emit_point(
     counts: &mut NativeCounts,
 ) -> Result<(), CodecError> {
     let PmDcFeaturePropertyKind::WorkPoint { origin, .. } = &property.kind else {
-        counts.unemitted += 1;
+        counts.add_unemitted()?;
         return Ok(());
     };
     let point = point_mm(origin);
@@ -524,7 +551,7 @@ fn emit_point(
         FinitePoint3::new(point),
         mint_entity_id(transferred.token, key.1),
     ) else {
-        counts.unemitted += 1;
+        counts.add_unemitted()?;
         return Ok(());
     };
     ctx.charge_entities(1, "project Inventor v11 spatial sketch entity")?;
@@ -556,7 +583,7 @@ fn emit_bounded_line(
         IncreasingParameterInterval::new([0.0, length]),
         mint_entity_id(transferred.token, key.1),
     ) else {
-        counts.unemitted += 1;
+        counts.add_unemitted()?;
         return Ok(());
     };
     ctx.charge_entities(1, "project Inventor v11 spatial sketch entity")?;
@@ -592,7 +619,7 @@ fn emit_line(
         ..
     } = &property.kind
     else {
-        counts.unemitted += 1;
+        counts.add_unemitted()?;
         return Ok(());
     };
     let span_mm = point_mm(span);
@@ -634,7 +661,7 @@ fn emit_arc(
     let (Ok(carrier), Some(range), Some(entity_id)) =
         (carrier, range, mint_entity_id(transferred.token, key.1))
     else {
-        counts.unemitted += 1;
+        counts.add_unemitted()?;
         return Ok(());
     };
     let start_point = point_at(&carrier, arc.start.get());
@@ -696,7 +723,7 @@ fn emit_spline(
         && curve.values == [1, 1]
         && curve.clamped_domain() == Some(curve.interval);
     if !settled {
-        counts.unemitted += 1;
+        counts.add_unemitted()?;
         return Ok(());
     }
     let references = spline.points.references();
@@ -707,7 +734,7 @@ fn emit_spline(
             .and_then(|ordinal| work_point_position(members, transferred.token, ordinal))
     };
     let (Some(start_point), Some(end_point)) = (position(0), position(1)) else {
-        counts.unemitted += 1;
+        counts.add_unemitted()?;
         return Ok(());
     };
     let pole = |index: usize| {
@@ -715,11 +742,15 @@ fn emit_spline(
         point_mm(&pole)
     };
     let first_pole = pole(0);
-    let last_pole = pole(pole_count - 1);
+    let Some(last_pole_index) = pole_count.checked_sub(1) else {
+        counts.add_unemitted()?;
+        return Ok(());
+    };
+    let last_pole = pole(last_pole_index);
     if displacement(start_point, first_pole).norm() > tolerance
         || displacement(end_point, last_pole).norm() > tolerance
     {
-        counts.unemitted += 1;
+        counts.add_unemitted()?;
         return Ok(());
     }
     let knots = curve
@@ -733,7 +764,7 @@ fn emit_spline(
         .map(|pole| FinitePoint3::new(point_mm(pole)))
         .collect::<Option<Vec<_>>>()
     else {
-        counts.unemitted += 1;
+        counts.add_unemitted()?;
         return Ok(());
     };
     let (Ok(carrier), Some(range), Some(entity_id)) = (
@@ -746,7 +777,7 @@ fn emit_spline(
         IncreasingParameterInterval::new([curve.interval[0].get(), curve.interval[1].get()]),
         mint_entity_id(transferred.token, key.1),
     ) else {
-        counts.unemitted += 1;
+        counts.add_unemitted()?;
         return Ok(());
     };
     ctx.charge_entities(1, "project Inventor v11 spatial sketch entity")?;
@@ -779,7 +810,7 @@ fn emit_route(
 ) -> Result<(), CodecError> {
     let references = route.points.references();
     if references.len() != 3 {
-        counts.unemitted += 1;
+        counts.add_unemitted()?;
         return Ok(());
     }
     let position = |index: usize| {
@@ -790,7 +821,7 @@ fn emit_route(
     let (Some(start_point), Some(end_point), Some(middle_point)) =
         (position(0), position(1), position(2))
     else {
-        counts.unemitted += 1;
+        counts.add_unemitted()?;
         return Ok(());
     };
     let origin = point_mm(&route.origin);
@@ -806,7 +837,7 @@ fn emit_route(
         || displacement(end_point, stored_end).norm() > tolerance
         || displacement(middle_point, stored_middle).norm() > tolerance
     {
-        counts.unemitted += 1;
+        counts.add_unemitted()?;
         return Ok(());
     }
     emit_bounded_line(
@@ -837,7 +868,7 @@ fn emit_ellipse_arc(
             .and_then(|ordinal| work_point_position(members, transferred.token, ordinal))
     };
     let (Some(start_point), Some(end_point)) = (position(0), position(1)) else {
-        counts.unemitted += 1;
+        counts.add_unemitted()?;
         return Ok(());
     };
     let center = point_mm(&arc.center);
@@ -874,7 +905,7 @@ fn emit_ellipse_arc(
     if displacement(start_point, stored_start).norm() > tolerance
         || displacement(end_point, stored_end).norm() > tolerance
     {
-        counts.unemitted += 1;
+        counts.add_unemitted()?;
         return Ok(());
     }
     let axis = major_direction.cross(minor_direction);
@@ -883,7 +914,7 @@ fn emit_ellipse_arc(
         IncreasingParameterInterval::new([start, end]),
         mint_entity_id(transferred.token, key.1),
     ) else {
-        counts.unemitted += 1;
+        counts.add_unemitted()?;
         return Ok(());
     };
     ctx.charge_entities(1, "project Inventor v11 spatial sketch entity")?;
@@ -915,7 +946,7 @@ fn resolve_roles(
     transferred: &mut TransferredSketch<'_, '_>,
     tolerance: f64,
     counts: &mut NativeCounts,
-) {
+) -> Result<(), CodecError> {
     let keys_by_id = transferred
         .entity_ids
         .iter()
@@ -923,7 +954,7 @@ fn resolve_roles(
         .collect::<HashMap<_, _>>();
     for pending in std::mem::take(&mut transferred.pending_roles) {
         let Some(point_id) = transferred.entity_ids.get(&pending.point) else {
-            counts.disagreeing_roles += 1;
+            counts.add_disagreeing_role()?;
             continue;
         };
         let agrees = match (
@@ -992,7 +1023,7 @@ fn resolve_roles(
             _ => false,
         };
         if !agrees {
-            counts.disagreeing_roles += 1;
+            counts.add_disagreeing_role()?;
             continue;
         }
         let Some(entity) = transferred
@@ -1010,6 +1041,7 @@ fn resolve_roles(
             entity.roles.push(role);
         }
     }
+    Ok(())
 }
 
 fn emit_relations(
@@ -1023,7 +1055,7 @@ fn emit_relations(
     for constraint in pending {
         let member_ordinal = constraint.identity.record_ordinal;
         let Some(constraint_id) = mint_constraint_id(transferred.token, member_ordinal) else {
-            counts.relations += 1;
+            counts.add_relation()?;
             continue;
         };
         let operands = constraint
@@ -1049,7 +1081,7 @@ fn emit_relations(
                 let (Some(Operand::Entity(point)), Some(Operand::Entity(curve))) =
                     (operand(0), operand(1))
                 else {
-                    counts.relations += 1;
+                    counts.add_relation()?;
                     continue;
                 };
                 let point_key = operands
@@ -1077,9 +1109,9 @@ fn emit_relations(
                         shapes,
                         (Some(CurveShape::Point(_)), Some(CurveShape::Nurbs { .. }))
                     ) {
-                        counts.unevaluated_curves += 1;
+                        counts.add_unevaluated_curve()?;
                     } else {
-                        counts.relations += 1;
+                        counts.add_relation()?;
                     }
                     continue;
                 }
@@ -1090,11 +1122,11 @@ fn emit_relations(
             }
             ConstraintKind::Fixed => {
                 let Some(Operand::Entity(entity)) = operand(0) else {
-                    counts.relations += 1;
+                    counts.add_relation()?;
                     continue;
                 };
                 if operands.len() != 1 {
-                    counts.relations += 1;
+                    counts.add_relation()?;
                     continue;
                 }
                 SketchRelation::Fixed {
@@ -1103,13 +1135,13 @@ fn emit_relations(
             }
             ConstraintKind::CenterPoint => {
                 if operands.len() != 2 {
-                    counts.relations += 1;
+                    counts.add_relation()?;
                     continue;
                 }
                 let (Some(Operand::Entity(point_id)), Some(Operand::Entity(curve_id))) =
                     (operand(0), operand(1))
                 else {
-                    counts.relations += 1;
+                    counts.add_relation()?;
                     continue;
                 };
                 let point_key = operands[0].map(|ordinal| (transferred.token.to_owned(), ordinal));
@@ -1125,7 +1157,7 @@ fn emit_relations(
                     _ => false,
                 };
                 if !agrees {
-                    counts.relations += 1;
+                    counts.add_relation()?;
                     continue;
                 }
                 if let Some(entity) = transferred

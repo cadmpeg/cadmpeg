@@ -1,5 +1,6 @@
 // SPDX-License-Identifier: Apache-2.0
 //! Sheet-metal attachment, relief, and bend property records.
+#![cfg_attr(not(test), deny(clippy::arithmetic_side_effects))]
 
 use cadmpeg_core::decode::{DecodeContext, View};
 use cadmpeg_core::CodecError;
@@ -242,7 +243,7 @@ fn attachment_fields(cursor: &mut Cursor<'_>, tail: usize) -> Result<Attachment,
             cursor.u8("attachment third state")?,
         ]),
         second_option: cursor.reference("attachment second option")?,
-        extension: (cursor.remaining() == tail + 4)
+        extension: (Some(cursor.remaining()) == tail.checked_add(4_usize))
             .then(|| cursor.reference("attachment extension"))
             .transpose()?,
     })
@@ -769,27 +770,37 @@ pub(crate) fn native_kind_counts(
         .map(|(node, _)| node.record.as_str())
         .collect();
     let labels = crate::label::labels_by_owner(&inventory.labels);
-    let mut plates = 0;
-    let mut bends = 0;
-    for feature in &inventory.features {
-        if !native.contains(feature.id().as_str())
-            || contour::is_child(&inventory.sheet_metal_flanges, feature)
-        {
-            continue;
-        }
-        let Some(Some(label)) = labels.get(&(
-            feature.identity.segment_token.as_str(),
-            feature.identity.record_ordinal,
-        )) else {
-            continue;
-        };
-        if label.class_id() == super::PLATE_CLASS_ID && super::is_bent_plate(feature) {
-            plates += 1;
-        }
-        if label.class_id().0.into_inner() == BEND_CLASS_ID {
-            bends += 1;
-        }
-    }
+    let label_of = |feature: &super::PmDcFeature| {
+        labels
+            .get(&(
+                feature.identity.segment_token.as_str(),
+                feature.identity.record_ordinal,
+            ))
+            .copied()
+            .flatten()
+    };
+    let eligible = |feature: &super::PmDcFeature| {
+        native.contains(feature.id().as_str())
+            && !contour::is_child(&inventory.sheet_metal_flanges, feature)
+    };
+    let plates = inventory
+        .features
+        .iter()
+        .filter(|feature| {
+            eligible(feature)
+                && label_of(feature).is_some_and(|label| label.class_id() == super::PLATE_CLASS_ID)
+                && super::is_bent_plate(feature)
+        })
+        .count();
+    let bends = inventory
+        .features
+        .iter()
+        .filter(|feature| {
+            eligible(feature)
+                && label_of(feature)
+                    .is_some_and(|label| label.class_id().0.into_inner() == BEND_CLASS_ID)
+        })
+        .count();
     (plates, bends)
 }
 

@@ -1,5 +1,6 @@
 // SPDX-License-Identifier: Apache-2.0
 //! Design body members, bounds, bindings and visibility.
+#![cfg_attr(not(test), deny(clippy::arithmetic_side_effects))]
 
 use super::identity::NativeRecordId;
 use super::mesh::DesignMeshSceneBounds;
@@ -212,7 +213,7 @@ impl DesignBodyBounds {
         let last = entity_suffix
             .checked_add(3)
             .ok_or("entity_suffix leaves no room for three cache records")?;
-        if wire.record_indices != [last - 2, last - 1, last] {
+        if wire.record_indices != [last.abs_diff(2), last.abs_diff(1), last] {
             return Err("record_indices must follow entity_suffix consecutively".into());
         }
         if !wire
@@ -275,9 +276,15 @@ impl DesignBodyBounds {
     }
     fn record_indices(&self) -> [u32; 3] {
         [
-            self.entity_suffix + 1,
-            self.entity_suffix + 2,
-            self.entity_suffix + 3,
+            self.entity_suffix
+                .checked_add(1)
+                .unwrap_or(self.entity_suffix),
+            self.entity_suffix
+                .checked_add(2)
+                .unwrap_or(self.entity_suffix),
+            self.entity_suffix
+                .checked_add(3)
+                .unwrap_or(self.entity_suffix),
         ]
     }
 }
@@ -492,7 +499,9 @@ impl DesignBodyBinding {
         self.asm_body_key_offset
     }
     pub fn entity_suffix_offset(&self) -> u64 {
-        self.asm_body_key_offset + 8
+        self.asm_body_key_offset
+            .checked_add(8)
+            .unwrap_or(self.asm_body_key_offset)
     }
     pub fn blob_name(&self) -> &str {
         &self.blob_name

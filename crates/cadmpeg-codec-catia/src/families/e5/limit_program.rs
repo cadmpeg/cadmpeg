@@ -72,10 +72,12 @@ pub(crate) struct SurfaceLimits {
 impl SurfaceLimits {
     pub(crate) const LEN: usize = crate::layout::e5_nurbs_surface_limits::LEN;
     const SUFFIX_LEN: usize = 6;
+    const BASE_LEN: usize = Self::LEN - Self::SUFFIX_LEN;
+    const DOUBLE_SUFFIX_LEN: usize = 2 * Self::SUFFIX_LEN;
 
     pub(crate) fn read(view: &mut View<'_>) -> Option<Self> {
-        let suffix_len = view.remaining().checked_sub(Self::LEN - Self::SUFFIX_LEN)?;
-        if suffix_len > 2 * Self::SUFFIX_LEN {
+        let suffix_len = view.remaining().checked_sub(Self::BASE_LEN)?;
+        if suffix_len > Self::DOUBLE_SUFFIX_LEN {
             return None;
         }
         let patches = read_u16s(view)?;

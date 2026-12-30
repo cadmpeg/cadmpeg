@@ -2,6 +2,8 @@
 //! Compare the regions that a stored transition shows with the rings of the
 //! stored profile.
 
+#![cfg_attr(not(test), deny(clippy::arithmetic_side_effects))]
+
 use super::cap_regions::distance;
 use super::own_rings::{self, Coincident};
 use super::region_outline::outline_uses;
@@ -756,7 +758,9 @@ fn shown_regions(
                 });
             regions.extend(picked);
         }
-        position += 1;
+        position = position
+            .checked_add(1_usize)
+            .ok_or_else(|| CodecError::malformed("shown profile region cursor overflows usize"))?;
     }
     let bounded: &[SketchProfileRegion] = if by_index { &[] } else { &given };
     own_regions(regions, bounded, stored, sketch, resolution).map(Some)
@@ -1214,7 +1218,13 @@ fn closes_without(
     let mut before = &outline[first];
     // Whether all curves since `before` have no name, if there are any.
     let mut run = None::<bool>;
-    for other in outline[first + 1..].iter().chain(&outline[..=first]) {
+    for other in outline
+        .iter()
+        .cycle()
+        .skip(first)
+        .skip(1)
+        .take(outline.len())
+    {
         if !ring.contains(other) {
             run = Some(run.unwrap_or(true) && !stored.named.contains(other));
             continue;
@@ -1282,8 +1292,14 @@ fn rejoins_rings(
             };
             let mut before = curves[first];
             let mut joins = false;
-            let after_first = curves[first + 1..].iter().chain(&curves[..=first]);
-            for &curve in after_first {
+            let after_first = curves
+                .iter()
+                .copied()
+                .cycle()
+                .skip(first)
+                .skip(1)
+                .take(curves.len());
+            for curve in after_first {
                 if unnamed.contains(curve) {
                     open.remove(curve);
                     joins = true;
@@ -1502,14 +1518,14 @@ fn contains(
         if let Some(carriers) = carriers {
             let tolerance = resolution.linear_tolerance;
             return Ok(Some(
-                carriers
+                (carriers
                     .iter()
                     .filter(|ring| {
                         super::cap_regions::carrier_pieces_contain(ring, point, tolerance)
                     })
                     .count()
-                    % 2
-                    == 1,
+                    & 1_usize)
+                    == 1_usize,
             ));
         }
     }
@@ -1642,12 +1658,12 @@ fn area_and_length(
 }
 
 fn in_rings(point: Point2, rings: &[Vec<Point2>]) -> bool {
-    rings
+    (rings
         .iter()
         .filter(|ring| encloses(ring.iter().copied(), point))
         .count()
-        % 2
-        == 1
+        & 1_usize)
+        == 1_usize
 }
 
 fn inner_point(rings: &[Vec<Point2>]) -> Option<Point2> {

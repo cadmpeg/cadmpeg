@@ -1,6 +1,8 @@
 // SPDX-License-Identifier: Apache-2.0
 //! Row lists that hold one row without a heap allocation.
 
+#![cfg_attr(not(test), deny(clippy::arithmetic_side_effects))]
+
 #[derive(Default)]
 #[cfg_attr(test, derive(Clone))]
 pub(super) enum Rows<T> {
@@ -60,7 +62,10 @@ impl<T: Clone> Rows<T> {
                 let Self::One(first) = std::mem::replace(self, Self::Empty) else {
                     return;
                 };
-                let mut items = Vec::with_capacity(1 + rows.len());
+                let mut items = rows
+                    .len()
+                    .checked_add(1)
+                    .map_or_else(Vec::new, Vec::with_capacity);
                 items.push(first);
                 items.extend_from_slice(rows);
                 *self = Self::Many(items);

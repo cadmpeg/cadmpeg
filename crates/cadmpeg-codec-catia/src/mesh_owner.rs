@@ -1,6 +1,8 @@
 // SPDX-License-Identifier: Apache-2.0
 //! Bodies that unresolved display meshes show.
 
+#![cfg_attr(not(test), deny(clippy::arithmetic_side_effects))]
+
 use std::collections::{BTreeMap, BTreeSet};
 
 use cadmpeg_core::decode::{index_from_u32, DecodeContext, ResourceLimit};
@@ -58,7 +60,7 @@ pub(crate) fn bind_and_orient(
             ),
         );
     }
-    let unresolved = crate::cavity_shells::nest(ir, annotations);
+    let unresolved = crate::cavity_shells::nest(ir, annotations)?;
     if unresolved > 0 {
         losses.push(
             crate::loss::CatiaLossCode::TopologyShellSideUnresolved.note_count(
@@ -156,8 +158,9 @@ fn outlines<'a>(ir: &'a CadIr, topology: &TopologyIndex<'a>) -> Vec<Outline<'a>>
                         .map(|point| {
                             let key = [point.x, point.y, point.z].map(f64::to_bits);
                             *index_of.entry(key).or_insert_with(|| {
+                                let index = points.len();
                                 points.push(point);
-                                points.len() - 1
+                                index
                             })
                         })
                         .collect();
@@ -190,9 +193,9 @@ fn shown_bodies<'a>(
         return Ok(Vec::new());
     };
     let near = |outline: &&Outline<'a>| {
-        (0..3).all(|axis| {
-            outline.bounds[axis] + INDEX_CELL_MM >= bounds[axis]
-                && outline.bounds[axis + 3] <= bounds[axis + 3] + INDEX_CELL_MM
+        (0_usize..3).zip(3_usize..6).all(|(lo, hi)| {
+            outline.bounds[lo] + INDEX_CELL_MM >= bounds[lo]
+                && outline.bounds[hi] <= bounds[hi] + INDEX_CELL_MM
         })
     };
     let mut near = outlines.iter().filter(near).peekable();
@@ -256,7 +259,10 @@ fn shown_faces<'a>(
         return Ok(None);
     }
     let [least, greatest] = SEARCH_SAMPLES;
-    let samples = (SEARCH_MESH_SAMPLES / groups.len()).clamp(least, greatest);
+    let Some(per_group) = SEARCH_MESH_SAMPLES.checked_div(groups.len()) else {
+        return Ok(None);
+    };
+    let samples = per_group.clamp(least, greatest);
     let mut names = Vec::new();
     let mut displayed = BTreeSet::new();
     for group in groups {
@@ -309,9 +315,18 @@ fn group_on_carrier(
     sag: f64,
 ) -> Result<bool, ResourceLimit> {
     let step = if carrier.is_searched() {
-        group.len().div_ceil(samples).max(1)
+        let Some(last) = group.len().checked_sub(1) else {
+            return Ok(true);
+        };
+        let Some(step) = last
+            .checked_div(samples)
+            .and_then(|quotient| quotient.checked_add(1))
+        else {
+            return Ok(false);
+        };
+        step
     } else {
-        1
+        1_usize
     };
     let points = group.iter().step_by(step).map(|&vertex| vertices[vertex]);
     points_on_carrier(ctx, carrier, points, sag)

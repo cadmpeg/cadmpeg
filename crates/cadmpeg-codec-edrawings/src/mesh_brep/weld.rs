@@ -1,6 +1,8 @@
 // SPDX-License-Identifier: Apache-2.0
 //! Deterministic vertex welding.
 
+#![cfg_attr(not(test), deny(clippy::arithmetic_side_effects))]
+
 use cadmpeg_ir::math::point_grid::PointGrid;
 
 use super::geom::{to_u32, to_usize, Slot, NONE, V3};
@@ -52,5 +54,9 @@ pub(super) fn weld_subset(
         }
         reps.push(*kept.slot(number)?);
     }
-    Ok((reps, subset.len() - kept.len()))
+    let merged = subset
+        .len()
+        .checked_sub(kept.len())
+        .ok_or(MeshBrepError::Internal("welded subset exceeds input"))?;
+    Ok((reps, merged))
 }

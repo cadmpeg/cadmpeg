@@ -1,6 +1,8 @@
 // SPDX-License-Identifier: Apache-2.0
 //! Detail-view record decoding.
 
+#![cfg_attr(not(test), deny(clippy::arithmetic_side_effects))]
+
 use std::ops::Range;
 
 use cadmpeg_ir::geometry::nurbs::NurbsCurve;
@@ -40,11 +42,12 @@ fn anonymous<'a>(
         ANONYMOUS,
         format!("{family} is not anonymous"),
     )?;
+    let version_offset = reader.position();
     let major = reader.i32()?;
     let minor = reader.i32()?;
     if major != 1 {
         return Err(GeometryError::UnsupportedVersion {
-            offset: reader.position() - 8,
+            offset: version_offset,
             message: format!("unsupported {family} version {major}.{minor}"),
         });
     }
@@ -84,11 +87,9 @@ pub(crate) fn decode(
     boundary.skip_remaining()?;
     outer.advance_past(&boundary_chunk)?;
     let page_per_model_ratio = if minor >= 1 {
+        let ratio_offset = outer.position();
         let ratio = NonNegativeReal::new(outer.f64()?).ok_or_else(|| {
-            GeometryError::malformed(
-                outer.position() - 8,
-                "detail page-to-model ratio is invalid",
-            )
+            GeometryError::malformed(ratio_offset, "detail page-to-model ratio is invalid")
         })?;
         Some(ratio)
     } else {

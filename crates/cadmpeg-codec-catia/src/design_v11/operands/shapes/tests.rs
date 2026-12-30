@@ -926,3 +926,23 @@ fn a_circle_sweep_with_an_unknown_mode_keeps_it_as_an_option() {
         "{op}"
     );
 }
+
+#[test]
+fn a_loft_with_i32_min_section_orientation_does_not_panic() {
+    let result = after_surfaces(
+        feature("GSMLoft")
+            .list("Sections", &[SURFACE, OTHER])
+            .property(
+                "SectionOrientations",
+                Property::SignedIntegers(vec![i32::MIN, 1]),
+            ),
+        Vec::new(),
+    );
+    let op = operation(result.ir(), USER);
+    let sections = op["sections"].as_array().expect("loft sections");
+    assert_eq!(sections.len(), 2, "{op}");
+    assert!(
+        sections.iter().all(|section| section.get("flip").is_none()),
+        "{op}"
+    );
+}

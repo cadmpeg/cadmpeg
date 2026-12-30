@@ -344,7 +344,7 @@ fn node_slot(
     } else {
         if fallback {
             scope.combine_operation()?;
-            if !new_component && !scope.tail_flags.is_some_and(|flags| flags.rolled_back) {
+            if !new_component && scope.tail_flags.is_none_or(|flags| !flags.rolled_back) {
                 return None;
             }
         }

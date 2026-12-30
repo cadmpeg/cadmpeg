@@ -1,6 +1,8 @@
 // SPDX-License-Identifier: Apache-2.0
 //! Bounded Rhino 3DM container scanning and summary construction.
 
+#![cfg_attr(not(test), deny(clippy::arithmetic_side_effects))]
+
 use crate::loss::Diagnostics;
 use crate::records::{object_record_id, OpaqueRecord, Record, Table};
 use cadmpeg_core::container::{ContainerRole, EntryStorage, VerbatimLabel};
@@ -474,7 +476,7 @@ fn settings_attributes_checksum_children(
         }
     }
     if minor >= 7 {
-        reader.skip(16 * 6)?;
+        reader.skip(96)?;
     }
     Ok(children)
 }
@@ -660,7 +662,11 @@ fn list_checksum_children(
     if offset > chunk.body().end {
         return Err(FramingError::Truncated {
             offset: chunk.body().end,
-            needed: offset - chunk.body().end,
+            needed: offset
+                .checked_sub(chunk.body().end)
+                .ok_or(FramingError::Overflow {
+                    offset: chunk.body().end,
+                })?,
         });
     }
     let mut children = Vec::new();
@@ -828,8 +834,15 @@ pub(crate) fn scan<'a>(ctx: &DecodeContext<'_>, data: &'a [u8]) -> Result<Scan<'
     scan_with_record_limit(ctx, data, TABLE_RECORD_CAP)
 }
 
-fn count_object_typecode(counts: &mut BTreeMap<u32, usize>, typecode: u32) {
-    *counts.entry(typecode).or_insert(0) += 1;
+fn count_object_typecode(
+    counts: &mut BTreeMap<u32, usize>,
+    typecode: u32,
+) -> Result<(), CodecError> {
+    let count = counts.entry(typecode).or_insert(0_usize);
+    *count = count
+        .checked_add(1)
+        .ok_or_else(|| CodecError::malformed("object typecode count overflow"))?;
+    Ok(())
 }
 
 fn first_writer_version(
@@ -882,7 +895,11 @@ fn scan_with_record_limit<'a>(
     let header = parse_header(data).map_err(framing_error)?;
     let archive = header.archive_version;
     let archive_start = header.start_offset;
-    let comment_at = archive_start + file_header::LEN;
+    let comment_at = archive_start.checked_add(file_header::LEN).ok_or_else(|| {
+        framing_error(FramingError::Overflow {
+            offset: archive_start,
+        })
+    })?;
     let first = Record::from_chunk(
         &chunk_at(data, comment_at, data.len(), archive, false).map_err(framing_error)?,
     );
@@ -1041,7 +1058,12 @@ fn scan_with_record_limit<'a>(
                 })?;
             // This table's count is at most `record_count`, so the check above
             // already refused an oversized table. The value is the stored count.
-            table_record_count += 1;
+            table_record_count = table_record_count.checked_add(1).ok_or_else(|| {
+                CodecError::malformed(format_args!(
+                    "document table record count overflow for table {:#x}",
+                    chunk.typecode
+                ))
+            })?;
             let record = Record::from_chunk(&child);
             let opaque = table_base(chunk.typecode) == TCODE_USER
                 || !record_is_allowed(chunk.typecode, record.typecode, record.is_short());
@@ -1086,7 +1108,7 @@ fn scan_with_record_limit<'a>(
                     Err(error) => degraded_object_record(&record, &error.unless_limit()?),
                 };
                 let typecode = descriptor.framed().map_or(0, |object| object.object_type);
-                count_object_typecode(&mut object_typecodes, typecode);
+                count_object_typecode(&mut object_typecodes, typecode)?;
                 all_objects.push(descriptor);
             }
             if opaque || duplicate_metadata_table {
@@ -1250,7 +1272,7 @@ fn push_container_note(notes: &mut Vec<String>, value: std::fmt::Arguments<'_>) 
     notes.push(value.to_string());
 }
 
-fn summarize(scan: &Scan<'_>) -> cadmpeg_ir::ContainerSummary {
+fn summarize(scan: &Scan<'_>) -> Result<cadmpeg_ir::ContainerSummary, CodecError> {
     let mut entries = Vec::new();
     for table in &scan.tables {
         let mut attributes = BTreeMap::new();
@@ -1298,9 +1320,15 @@ fn summarize(scan: &Scan<'_>) -> cadmpeg_ir::ContainerSummary {
     for object in &scan.objects {
         let class_uuid = object.class_uuid().unwrap_or_else(Uuid::nil);
 
-        let entry = classes.entry(class_uuid).or_insert((0, 0));
-        entry.0 += 1;
-        entry.1 += object.range().len();
+        let entry = classes.entry(class_uuid).or_insert((0_usize, 0_usize));
+        entry.0 = entry
+            .0
+            .checked_add(1)
+            .ok_or_else(|| CodecError::malformed("container summary class count overflow"))?;
+        entry.1 = entry
+            .1
+            .checked_add(object.range().len())
+            .ok_or_else(|| CodecError::malformed("container summary class byte total overflow"))?;
     }
     for (class_uuid, (count, bytes)) in classes {
         let mut attributes = BTreeMap::new();
@@ -1337,13 +1365,13 @@ fn summarize(scan: &Scan<'_>) -> cadmpeg_ir::ContainerSummary {
     }
     let matched = dialect_match(scan);
     let ScanFindings { losses, notes } = scan_findings(scan, &matched);
-    ContainerSummary::new(
+    Ok(ContainerSummary::new(
         cadmpeg_core::dialect::DialectLayers::of(matched),
         cadmpeg_ir::ContainerKind::ThreeDmChunks,
         entries,
         losses,
         notes,
-    )
+    ))
 }
 
 pub(crate) fn dialect_match(scan: &Scan<'_>) -> DialectMatch {
@@ -1495,7 +1523,7 @@ pub(crate) fn inspect(
             notes,
         ));
     }
-    Ok(summarize(&scan(ctx, data)?))
+    summarize(&scan(ctx, data)?)
 }
 
 #[cfg(test)]

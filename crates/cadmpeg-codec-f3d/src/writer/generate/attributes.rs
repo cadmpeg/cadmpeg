@@ -1,6 +1,8 @@
 // SPDX-License-Identifier: Apache-2.0
 //! Source-less attribute, link, and tag encoders.
 
+#![cfg_attr(not(test), deny(clippy::arithmetic_side_effects))]
+
 use std::collections::{BTreeSet, HashMap, HashSet};
 
 use cadmpeg_core::CodecError;
@@ -57,36 +59,46 @@ struct RecordCounts<'a> {
 }
 
 impl<'a> RecordCounts<'a> {
-    fn new(target: &'a CadIr, links: usize) -> Self {
+    fn new(target: &'a CadIr, links: usize) -> Result<Self, CodecError> {
         let geometry = &target.geometry;
-        let mut colors = 0;
-        let mut before = |colored: bool| {
+        let mut colors = 0_usize;
+        let mut before = |colored: bool| -> Result<usize, CodecError> {
             let preceding = colors;
-            colors += usize::from(colored);
-            preceding
+            colors = colors.checked_add(usize::from(colored)).ok_or_else(|| {
+                CodecError::NotImplemented("attribute color count overflows usize".into())
+            })?;
+            Ok(preceding)
         };
         let body_colors = geometry
             .bodies
             .iter()
             .map(|body| before(body.color.is_some()))
-            .collect();
+            .collect::<Result<Vec<_>, _>>()?;
         let face_colors = geometry
             .faces
             .iter()
             .map(|face| before(face.color.is_some()))
-            .collect();
-        let mut names = 0;
+            .collect::<Result<Vec<_>, _>>()?;
+        let mut names = 0_usize;
         let mut body_names = HashMap::with_capacity(geometry.bodies.len());
         for body in &geometry.bodies {
             body_names.entry(body.id.as_str()).or_insert(names);
-            names += usize::from(body.name.is_some());
+            names = names
+                .checked_add(usize::from(body.name.is_some()))
+                .ok_or_else(|| {
+                    CodecError::NotImplemented("attribute name count overflows usize".into())
+                })?;
         }
         let mut face_names = HashMap::with_capacity(geometry.faces.len());
         for face in &geometry.faces {
             face_names.entry(face.id.as_str()).or_insert(names);
-            names += usize::from(face.name.is_some());
+            names = names
+                .checked_add(usize::from(face.name.is_some()))
+                .ok_or_else(|| {
+                    CodecError::NotImplemented("attribute name count overflows usize".into())
+                })?;
         }
-        Self {
+        Ok(Self {
             body_colors,
             face_colors,
             colors,
@@ -94,18 +106,21 @@ impl<'a> RecordCounts<'a> {
             face_names,
             names,
             links,
-        }
+        })
     }
 }
 
 pub(super) struct AttributeIndex<'a> {
     counts: RecordCounts<'a>,
+    before_body_groups: usize,
+    before_face_groups: usize,
+    before_edge_groups: usize,
+    before_sketch_links: usize,
+    before_timestamps: usize,
     creation_timestamps: &'a [CreationTimestamp],
     body_group_ordinals: HashMap<String, usize>,
     face_group_ordinals: HashMap<String, (usize, usize)>,
-    face_group_count: usize,
     edge_group_ordinals: HashMap<String, (usize, usize)>,
-    edge_group_count: usize,
     sketch_ordinals: HashMap<(LinkOwner, &'a str), usize>,
     body_links: HashMap<&'a str, Vec<&'a PersistentDesignLink>>,
     face_tags: HashMap<&'a str, Vec<&'a PersistentSubentityTag>>,
@@ -141,7 +156,7 @@ impl<'a> AttributeIndex<'a> {
         self
     }
 
-    pub(super) fn new(target: &'a CadIr, native: &'a F3dNative) -> Self {
+    pub(super) fn new(target: &'a CadIr, native: &'a F3dNative) -> Result<Self, CodecError> {
         let mut body_links: HashMap<_, Vec<_>> = HashMap::new();
         let body_keys = emitted_body_keys(target, native);
         for link in &native.persistent_design_links {
@@ -229,13 +244,17 @@ impl<'a> AttributeIndex<'a> {
                     .push(link);
             }
         }
-        let mut split_ordinal = 0;
+        let mut split_ordinal = 0_usize;
         macro_rules! split_timestamp_ordinals {
             ($items:expr, $timestamps:expr) => {
                 for item in $items {
                     if let Some(timestamp) = $timestamps.get_mut(item.id.as_str()) {
                         timestamp.ordinal = Some(split_ordinal);
-                        split_ordinal += 1;
+                        split_ordinal = split_ordinal.checked_add(1_usize).ok_or_else(|| {
+                            CodecError::NotImplemented(
+                                "creation timestamp count overflows usize".into(),
+                            )
+                        })?;
                     }
                 }
             };
@@ -245,7 +264,7 @@ impl<'a> AttributeIndex<'a> {
         split_timestamp_ordinals!(&target.geometry.edges, edge_timestamps);
         split_timestamp_ordinals!(&target.geometry.coedges, coedge_timestamps);
         split_timestamp_ordinals!(&target.geometry.vertices, vertex_timestamps);
-        let body_group_ordinals = target
+        let body_group_ordinals: HashMap<String, usize> = target
             .geometry
             .bodies
             .iter()
@@ -254,30 +273,36 @@ impl<'a> AttributeIndex<'a> {
             .map(|(ordinal, body)| (body.id.as_str().to_owned(), ordinal))
             .collect();
         let mut face_group_ordinals = HashMap::new();
-        let mut face_group_count = 0;
+        let mut face_group_count = 0_usize;
         for face in &target.geometry.faces {
             if let Some(tags) = face_tags.get(face.id.as_str()) {
                 let count = tag_group_count(tags);
                 face_group_ordinals.insert(face.id.as_str().to_owned(), (face_group_count, count));
-                face_group_count += count;
+                face_group_count = face_group_count.checked_add(count).ok_or_else(|| {
+                    CodecError::NotImplemented("face tag group count overflows usize".into())
+                })?;
             }
         }
         let mut edge_group_ordinals = HashMap::new();
-        let mut edge_group_count = 0;
+        let mut edge_group_count = 0_usize;
         for edge in &target.geometry.edges {
             if let Some(tags) = edge_tags.get(edge.id.as_str()) {
                 let count = tag_group_count(tags);
                 edge_group_ordinals.insert(edge.id.as_str().to_owned(), (edge_group_count, count));
-                edge_group_count += count;
+                edge_group_count = edge_group_count.checked_add(count).ok_or_else(|| {
+                    CodecError::NotImplemented("edge tag group count overflows usize".into())
+                })?;
             }
         }
         let links = sketch_links
             .values()
             .flat_map(HashMap::values)
-            .map(Vec::len)
-            .sum();
+            .try_fold(0_usize, |total, group| total.checked_add(group.len()))
+            .ok_or_else(|| {
+                CodecError::NotImplemented("sketch link count overflows usize".into())
+            })?;
         let mut sketch_ordinals = HashMap::new();
-        let mut preceding = 0;
+        let mut preceding = 0_usize;
         let owners = target
             .geometry
             .edges
@@ -300,17 +325,41 @@ impl<'a> AttributeIndex<'a> {
         for (owner, id) in owners {
             if let Some(links) = sketch_links.get(&owner).and_then(|links| links.get(id)) {
                 sketch_ordinals.insert((owner, id), preceding);
-                preceding += links.len();
+                preceding = preceding.checked_add(links.len()).ok_or_else(|| {
+                    CodecError::NotImplemented("sketch link ordinal overflows usize".into())
+                })?;
             }
         }
-        Self {
-            counts: RecordCounts::new(target, links),
+        let counts = RecordCounts::new(target, links)?;
+        let overflow =
+            || CodecError::NotImplemented("attribute record count overflows usize".into());
+        let before_body_groups = counts
+            .colors
+            .checked_add(counts.names)
+            .ok_or_else(overflow)?;
+        let before_face_groups = before_body_groups
+            .checked_add(body_group_ordinals.len())
+            .ok_or_else(overflow)?;
+        let before_edge_groups = before_face_groups
+            .checked_add(face_group_count)
+            .ok_or_else(overflow)?;
+        let before_sketch_links = before_edge_groups
+            .checked_add(edge_group_count)
+            .ok_or_else(overflow)?;
+        let before_timestamps = before_sketch_links
+            .checked_add(counts.links)
+            .ok_or_else(overflow)?;
+        Ok(Self {
+            counts,
+            before_body_groups,
+            before_face_groups,
+            before_edge_groups,
+            before_sketch_links,
+            before_timestamps,
             creation_timestamps: &native.creation_timestamps,
             body_group_ordinals,
             face_group_ordinals,
-            face_group_count,
             edge_group_ordinals,
-            edge_group_count,
             sketch_ordinals,
             body_links,
             face_tags,
@@ -322,27 +371,7 @@ impl<'a> AttributeIndex<'a> {
             vertex_timestamps,
             sketch_links,
             body_keys,
-        }
-    }
-
-    fn before_body_groups(&self) -> usize {
-        self.counts.colors + self.counts.names
-    }
-
-    fn before_face_groups(&self) -> usize {
-        self.before_body_groups() + self.body_group_ordinals.len()
-    }
-
-    fn before_edge_groups(&self) -> usize {
-        self.before_face_groups() + self.face_group_count
-    }
-
-    fn before_sketch_links(&self) -> usize {
-        self.before_edge_groups() + self.edge_group_count
-    }
-
-    fn before_timestamps(&self) -> usize {
-        self.before_sketch_links() + self.counts.links
+        })
     }
 
     fn indexed_timestamp(
@@ -476,7 +505,17 @@ pub(super) fn timestamp_attribute_ref(
     attribute_start: i64,
 ) -> Result<Option<i64>, CodecError> {
     timestamp_attribute_ordinal(index, entity)
-        .map(|ordinal| native_record_index(attribute_start, index.before_timestamps() + ordinal))
+        .map(|ordinal| {
+            let record = index
+                .before_timestamps
+                .checked_add(ordinal)
+                .ok_or_else(|| {
+                    CodecError::NotImplemented(
+                        "timestamp attribute record index overflows usize".into(),
+                    )
+                })?;
+            native_record_index(attribute_start, record)
+        })
         .transpose()
 }
 
@@ -519,7 +558,13 @@ fn body_persistent_attribute_ref(
         return Ok(None);
     }
     let ordinal = index.body_group_ordinals[body.id.as_str()];
-    native_record_index(attribute_start, index.before_body_groups() + ordinal).map(Some)
+    let record = index
+        .before_body_groups
+        .checked_add(ordinal)
+        .ok_or_else(|| {
+            CodecError::NotImplemented("body group record index overflows usize".into())
+        })?;
+    native_record_index(attribute_start, record).map(Some)
 }
 
 fn body_name_attribute_ref(
@@ -531,7 +576,10 @@ fn body_name_attribute_ref(
         return Ok(None);
     }
     let ordinal = index.counts.body_names[body.id.as_str()];
-    native_record_index(attribute_start, index.counts.colors + ordinal).map(Some)
+    let record = index.counts.colors.checked_add(ordinal).ok_or_else(|| {
+        CodecError::NotImplemented("name attribute record index overflows usize".into())
+    })?;
+    native_record_index(attribute_start, record).map(Some)
 }
 
 #[derive(Clone, Copy)]
@@ -564,7 +612,7 @@ pub(super) fn owner_attribute_ref(
         AttributeOwner::Body(body) => body_persistent_attribute_ref(index, body, attribute_start),
         AttributeOwner::Face(face) => tag_group_ref(
             &index.face_group_ordinals,
-            index.before_face_groups(),
+            index.before_face_groups,
             face.id.as_str(),
             attribute_start,
             false,
@@ -595,8 +643,18 @@ fn tag_group_ref(
     let Some(&(ordinal, count)) = ordinals.get(id) else {
         return Ok(None);
     };
-    let offset = if last { ordinal + count - 1 } else { ordinal };
-    native_record_index(attribute_start, base + offset).map(Some)
+    let offset = if last {
+        count
+            .checked_sub(1_usize)
+            .and_then(|step| ordinal.checked_add(step))
+            .ok_or_else(|| CodecError::NotImplemented("tag group offset overflows usize".into()))?
+    } else {
+        ordinal
+    };
+    let record = base.checked_add(offset).ok_or_else(|| {
+        CodecError::NotImplemented("tag group record index overflows usize".into())
+    })?;
+    native_record_index(attribute_start, record).map(Some)
 }
 
 fn face_name_attribute_ref(
@@ -608,7 +666,10 @@ fn face_name_attribute_ref(
         return Ok(None);
     }
     let ordinal = index.counts.face_names[face.id.as_str()];
-    native_record_index(attribute_start, index.counts.colors + ordinal).map(Some)
+    let record = index.counts.colors.checked_add(ordinal).ok_or_else(|| {
+        CodecError::NotImplemented("name attribute record index overflows usize".into())
+    })?;
+    native_record_index(attribute_start, record).map(Some)
 }
 
 pub(super) fn edge_persistent_attribute_ref(
@@ -619,7 +680,7 @@ pub(super) fn edge_persistent_attribute_ref(
 ) -> Result<Option<i64>, CodecError> {
     tag_group_ref(
         &index.edge_group_ordinals,
-        index.before_edge_groups(),
+        index.before_edge_groups,
         edge.id.as_str(),
         attribute_start,
         false,
@@ -645,10 +706,14 @@ fn sketch_link_ref(
     link: usize,
     attribute_start: i64,
 ) -> Result<i64, CodecError> {
-    native_record_index(
-        attribute_start,
-        index.before_sketch_links() + index.sketch_ordinals[&(owner, id)] + link,
-    )
+    let offset = index
+        .before_sketch_links
+        .checked_add(index.sketch_ordinals[&(owner, id)])
+        .and_then(|base| base.checked_add(link))
+        .ok_or_else(|| {
+            CodecError::NotImplemented("sketch link record index overflows usize".into())
+        })?;
+    native_record_index(attribute_start, offset)
 }
 
 fn last_sketch_link_ref(
@@ -659,7 +724,12 @@ fn last_sketch_link_ref(
 ) -> Result<Option<i64>, CodecError> {
     match sketch_links(index, owner, id).len() {
         0 => Ok(None),
-        links => sketch_link_ref(index, owner, id, links - 1, attribute_start).map(Some),
+        links => {
+            let last = links.checked_sub(1_usize).ok_or_else(|| {
+                CodecError::NotImplemented("sketch link ordinal underflows usize".into())
+            })?;
+            sketch_link_ref(index, owner, id, last, attribute_start).map(Some)
+        }
     }
 }
 
@@ -712,7 +782,7 @@ fn attribute_before_timestamp(
                 .ok_or_else(|| CodecError::malformed(format_args!("missing F3D face {id}")))?;
             if let Some(reference) = tag_group_ref(
                 &index.face_group_ordinals,
-                index.before_face_groups(),
+                index.before_face_groups,
                 face.id.as_str(),
                 attribute_start,
                 true,
@@ -742,7 +812,7 @@ fn attribute_before_timestamp(
             }
             Ok(tag_group_ref(
                 &index.edge_group_ordinals,
-                index.before_edge_groups(),
+                index.before_edge_groups,
                 edge.id.as_str(),
                 attribute_start,
                 true,
@@ -845,10 +915,22 @@ fn encode_tag_groups(
         let previous = if group_index == 0 {
             before_all
         } else {
-            native_record_index(attribute_start, group_base + group_index - 1)?
+            let prev_offset = group_index
+                .checked_sub(1_usize)
+                .and_then(|step| group_base.checked_add(step))
+                .ok_or_else(|| {
+                    CodecError::NotImplemented("tag group previous index overflows usize".into())
+                })?;
+            native_record_index(attribute_start, prev_offset)?
         };
-        let next = if group_index + 1 < count {
-            native_record_index(attribute_start, group_base + group_index + 1)?
+        let next_index = group_index.checked_add(1_usize).ok_or_else(|| {
+            CodecError::NotImplemented("tag group next ordinal overflows usize".into())
+        })?;
+        let next = if next_index < count {
+            let next_offset = group_base.checked_add(next_index).ok_or_else(|| {
+                CodecError::NotImplemented("tag group next index overflows usize".into())
+            })?;
+            native_record_index(attribute_start, next_offset)?
         } else {
             after_all
         };
@@ -981,7 +1063,7 @@ pub(super) fn encode_source_less_attributes(
             reference
         } else if let Some(reference) = tag_group_ref(
             &index.face_group_ordinals,
-            index.before_face_groups(),
+            index.before_face_groups,
             face.id.as_str(),
             attribute_start,
             false,
@@ -1034,7 +1116,7 @@ pub(super) fn encode_source_less_attributes(
         let owner_target = AttributeTarget::Face(face.id.clone());
         let next = if let Some(reference) = tag_group_ref(
             &index.face_group_ordinals,
-            index.before_face_groups(),
+            index.before_face_groups,
             face.id.as_str(),
             attribute_start,
             false,
@@ -1105,11 +1187,17 @@ pub(super) fn encode_source_less_attributes(
                 color_attribute_ref(index, face_ordinal, ColorOwner::Face, attribute_start)?
             };
         let (start_ordinal, count) = index.face_group_ordinals[face.id.as_str()];
+        let group_base = index
+            .before_face_groups
+            .checked_add(start_ordinal)
+            .ok_or_else(|| {
+                CodecError::NotImplemented("face group base index overflows usize".into())
+            })?;
         encode_tag_groups(
             records,
             tags,
             attribute_start,
-            (index.before_face_groups() + start_ordinal, count),
+            (group_base, count),
             (before_all, after_all),
             native_record_index(owners.face, face_ordinal)?,
         )?;
@@ -1125,11 +1213,17 @@ pub(super) fn encode_source_less_attributes(
             attribute_start,
         )?;
         let (start_ordinal, count) = index.edge_group_ordinals[edge.id.as_str()];
+        let group_base = index
+            .before_edge_groups
+            .checked_add(start_ordinal)
+            .ok_or_else(|| {
+                CodecError::NotImplemented("edge group base index overflows usize".into())
+            })?;
         encode_tag_groups(
             records,
             tags,
             attribute_start,
-            (index.before_edge_groups() + start_ordinal, count),
+            (group_base, count),
             (-1, after_all),
             native_record_index(owners.edge, edge_ordinal)?,
         )?;
@@ -1144,7 +1238,7 @@ pub(super) fn encode_source_less_attributes(
                 native_record_index(owners.edge, ordinal)?,
                 tag_group_ref(
                     &index.edge_group_ordinals,
-                    index.before_edge_groups(),
+                    index.before_edge_groups,
                     edge.id.as_str(),
                     attribute_start,
                     true,
@@ -1181,14 +1275,24 @@ pub(super) fn encode_source_less_attributes(
         }
         let timestamp = timestamp_attribute_ref(index, &entity, attribute_start)?.unwrap_or(-1);
         for (ordinal, link) in links.iter().enumerate() {
-            let next = if ordinal + 1 < links.len() {
-                sketch_link_ref(index, kind, id, ordinal + 1, attribute_start)?
+            let next_ordinal = ordinal.checked_add(1_usize).ok_or_else(|| {
+                CodecError::NotImplemented("sketch link next ordinal overflows usize".into())
+            })?;
+            let next = if next_ordinal < links.len() {
+                sketch_link_ref(index, kind, id, next_ordinal, attribute_start)?
             } else {
                 timestamp
             };
             let previous = match ordinal {
                 0 => before,
-                _ => sketch_link_ref(index, kind, id, ordinal - 1, attribute_start)?,
+                _ => {
+                    let prev_ordinal = ordinal.checked_sub(1_usize).ok_or_else(|| {
+                        CodecError::NotImplemented(
+                            "sketch link previous ordinal underflows usize".into(),
+                        )
+                    })?;
+                    sketch_link_ref(index, kind, id, prev_ordinal, attribute_start)?
+                }
             };
             native_sketch_link_attribute(records, link, next, previous, owner_record)?;
             records.push(0x11);

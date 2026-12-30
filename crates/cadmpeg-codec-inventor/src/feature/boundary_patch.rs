@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: Apache-2.0
 //! Boundary Patch features
 //! ([spec §13.14](https://github.com/cadmpeg/cadmpeg/blob/main/docs/formats/inventor.md#1314-boundary-patch)).
+#![cfg_attr(not(test), deny(clippy::arithmetic_side_effects))]
 
 use std::collections::{HashMap, HashSet};
 
@@ -181,13 +182,15 @@ fn parse_edge_loop_chain<'a: 'b, 'b>(
 }
 
 fn is_simple_closed_loop(edges: &[LoopEdge]) -> bool {
-    if edges.len() < 2 {
+    let Some((first, rest)) = edges.split_first() else {
+        return false;
+    };
+    if rest.is_empty() {
         return false;
     }
     let mut seen_edges = HashSet::with_capacity(edges.len());
     let mut seen_starts = HashSet::with_capacity(edges.len());
-    for (index, edge) in edges.iter().enumerate() {
-        let next = &edges[(index + 1) % edges.len()];
+    for (edge, next) in edges.iter().zip(rest.iter().chain(std::iter::once(first))) {
         if edge.end_vertex != next.start_vertex
             || edge.start_vertex == edge.end_vertex
             || !seen_edges.insert(edge.associative_id)

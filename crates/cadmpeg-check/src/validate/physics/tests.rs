@@ -209,3 +209,21 @@ fn material_data_rejects_a_reversed_temperature_range() {
     assert!(!found([293.15, 353.15]));
     assert!(found([353.15, 293.15]));
 }
+
+#[test]
+fn an_articulation_names_an_existing_joint() {
+    let mut ir = unit_cube().expect("valid unit cube fixture");
+    let body = ir.geometry.bodies[0].id.clone();
+    ir.model
+        .articulations
+        .push(cadmpeg_ir::physics::Articulation {
+            id: cadmpeg_ir::ids::ArticulationId::mint("test:model:articulation#0").unwrap(),
+            root: PhysicsTarget::Body { body }.into(),
+            joint: Some(
+                cadmpeg_ir::design::ids::FeatureId::mint("test:design:feature#missing").unwrap(),
+            ),
+        });
+    let findings = referential_findings(&ir);
+    assert_eq!(findings.len(), 1, "{findings:?}");
+    assert_eq!(findings[0].rule.as_str(), "physics.references-missing");
+}

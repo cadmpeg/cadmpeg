@@ -2,6 +2,9 @@
 //! Exact `UP_TO_NEXT` target proof: the first stored planar input face that every
 //! ray of a closed convex line profile meets. Face footprints are line boundaries;
 //! no sample, area or bounding box decides coverage.
+
+#![cfg_attr(not(test), deny(clippy::arithmetic_side_effects))]
+
 use cadmpeg_ir::design::regions::chains::{chains, Chain, Link};
 use cadmpeg_ir::design::regions::linear_form::Side;
 use cadmpeg_ir::design::regions::nesting::{admit_simple_ring, Nesting};
@@ -176,7 +179,7 @@ impl Ring {
             |i, j| Ok(!touches(edges[i], edges[j], tolerance)),
             |i, j| {
                 let (first, second) = (edges[j], edges[i]);
-                let bad = if i == j + 1 {
+                let bad = if j.checked_add(1) == Some(i) {
                     distance_to(first.0, second) <= tolerance
                         || distance_to(second.1, first) <= tolerance
                 } else {
@@ -583,8 +586,12 @@ fn convex(points: &[[f64; 3]], ends: &[[f64; 3]], normal: [f64; 3]) -> Mapping<(
     let tolerance = roundoff(points);
     let mut sense = None;
     for (index, start) in points.iter().enumerate() {
+        let next_index = match index.checked_add(1) {
+            Some(next) if next < points.len() => next,
+            _ => 0,
+        };
         let next = points
-            .get((index + 1) % points.len())
+            .get(next_index)
             .ok_or("boundary endpoint is missing")?;
         let end = ends.get(index).ok_or("boundary endpoint is missing")?;
         if sub(*next, *end).into_iter().any(|v| v.abs() > tolerance) {

@@ -1,6 +1,8 @@
 // SPDX-License-Identifier: Apache-2.0
 //! Transfer of exact CATIA reference history nodes.
 
+#![cfg_attr(not(test), deny(clippy::arithmetic_side_effects))]
+
 use cadmpeg_core::graph::follow;
 use cadmpeg_core::CodecError;
 use cadmpeg_ir::design::ids::FeatureId;
@@ -331,7 +333,12 @@ fn admit_compact_features(
             continue;
         }
         let Some((_, object)) = pairs.pair(graph.id.as_str(), entity.entity_id) else {
-            transfer.unpaired_compact_count += 1;
+            transfer.unpaired_compact_count = transfer
+                .unpaired_compact_count
+                .checked_add(1)
+                .ok_or_else(|| {
+                    CodecError::malformed("CATIA unpaired compact feature count overflow")
+                })?;
             continue;
         };
         let native_id = crate::native::design_object_id(graph.byte_offset, entity.entity_id);
@@ -349,7 +356,12 @@ fn admit_compact_features(
         } else {
             let Some(id) = history_id(&native_id, &cadmpeg_ir::identity_component!("sketch"))?
             else {
-                transfer.unpaired_compact_count += 1;
+                transfer.unpaired_compact_count = transfer
+                    .unpaired_compact_count
+                    .checked_add(1)
+                    .ok_or_else(|| {
+                        CodecError::malformed("CATIA unpaired compact feature count overflow")
+                    })?;
                 continue;
             };
             ctx.charge_entities(1, "admit CATIA design sketch")?;

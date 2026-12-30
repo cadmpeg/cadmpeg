@@ -96,6 +96,8 @@
 //! The walk is a task of the decode: where its charges reach a limit of the
 //! decode, the scope states no evaluation and a loss names it.
 
+#![cfg_attr(not(test), deny(clippy::arithmetic_side_effects))]
+
 use cadmpeg_ir::topology_arenas;
 use std::collections::{BTreeMap, BTreeSet, HashMap, HashSet};
 use std::hash::BuildHasher;
@@ -254,7 +256,15 @@ fn active_ledger() -> MemoryLedger {
 }
 
 pub(crate) fn spill_pending_if_exceeded(held: &mut [(usize, PendingScope)]) -> usize {
-    let mut total: usize = held.iter().map(|(_, p)| p.mandatory_bytes()).sum();
+    let mut total = 0_usize;
+    for (_, pending) in held.iter() {
+        if let Some(next) = total.checked_add(pending.mandatory_bytes()) {
+            total = next;
+        } else {
+            total = usize::MAX;
+            break;
+        }
+    }
     let mut spilled = 0_usize;
     if total <= MAX_MANDATORY_CANDIDATE_BYTES {
         return 0;
@@ -265,8 +275,14 @@ pub(crate) fn spill_pending_if_exceeded(held: &mut [(usize, PendingScope)]) -> u
         }
         let before = pending.mandatory_bytes();
         if pending.spill(false) {
-            total -= before.min(total);
-            spilled += 1;
+            if before >= total {
+                total = 0;
+            } else if let Some(left) = total.checked_sub(before) {
+                total = left;
+            }
+            if let Some(next) = spilled.checked_add(1) {
+                spilled = next;
+            }
         }
     }
     spilled
@@ -551,35 +567,53 @@ impl PackedIdSet {
     fn from_iter<'a>(ids: impl IntoIterator<Item = &'a str>) -> Self {
         let mut bytes = Vec::new();
         let mut starts = vec![0usize];
-        let mut count = 0usize;
+        let mut count = 0_usize;
         for id in ids {
             bytes.extend_from_slice(id.as_bytes());
             starts.push(bytes.len());
-            count += 1;
+            if let Some(next) = count.checked_add(1) {
+                count = next;
+            }
         }
         let cap = count
             .checked_mul(2)
             .and_then(usize::checked_next_power_of_two)
-            .map_or(16, |n| n.max(16));
-        let mut slots: Vec<usize> = std::iter::repeat_n(0usize, cap).collect();
-        let mask = cap - 1;
+            .map_or(16_usize, |n| n.max(16));
+        let mut slots: Vec<usize> = std::iter::repeat_n(0_usize, cap).collect();
         let hasher = cadmpeg_ir::identity_hash::FastBuildHasher::default();
+        let Some(mask) = cap.checked_sub(1) else {
+            return Self {
+                bytes,
+                starts,
+                slots,
+                hasher,
+            };
+        };
         for idx in 0..count {
-            let entry = &bytes[starts[idx]..starts[idx + 1]];
+            let Some(end_idx) = idx.checked_add(1) else {
+                break;
+            };
+            let entry = &bytes[starts[idx]..starts[end_idx]];
             let Some(mut slot) = Self::slot_index(hasher.hash_one(entry), mask) else {
                 continue;
             };
             loop {
                 let stored = slots[slot];
                 if stored == 0 {
-                    slots[slot] = idx + 1;
+                    slots[slot] = end_idx;
                     break;
                 }
-                let prev = stored - 1;
-                if &bytes[starts[prev]..starts[prev + 1]] == entry {
+                let Some(prev) = stored.checked_sub(1) else {
+                    break;
+                };
+                if &bytes[starts[prev]..starts[stored]] == entry {
                     break;
                 }
-                slot = (slot + 1) & mask;
+                if slot == mask {
+                    slot = 0;
+                } else if let Some(next_slot) = slot.checked_add(1) {
+                    slot = next_slot;
+                }
             }
         }
         Self {
@@ -608,11 +642,17 @@ impl PackedIdSet {
             if stored == 0 {
                 return false;
             }
-            let idx = stored - 1;
-            if &self.bytes[self.starts[idx]..self.starts[idx + 1]] == needle {
+            let Some(idx) = stored.checked_sub(1) else {
+                return false;
+            };
+            if &self.bytes[self.starts[idx]..self.starts[stored]] == needle {
                 return true;
             }
-            slot = (slot + 1) & mask;
+            if slot == mask {
+                slot = 0;
+            } else if let Some(next_slot) = slot.checked_add(1) {
+                slot = next_slot;
+            }
         }
     }
 }
@@ -1190,9 +1230,16 @@ fn attempt_with<B: WalkBackend>(
     };
     let left = local.retained_bytes_available();
     let entities = local.policy().limits.max_entities;
+    let mut reserve_entities = entities;
+    if let Some(target) = entities
+        .checked_div(OWNED_STATES_SHARE)
+        .and_then(|share| entities.checked_sub(share))
+    {
+        reserve_entities = target;
+    }
     let spare = local
         .charge_entities(
-            entities - entities / OWNED_STATES_SHARE,
+            reserve_entities,
             "reserve entities for the steps after the states",
         )
         .is_ok();
@@ -1375,7 +1422,14 @@ fn owned_states_fit(
 ) -> bool {
     let arena = DecodeArena::new();
     let before = ctx.checkpoint().resume(&arena).retained_bytes_available();
-    let reserve = OWNED_STATES_RESERVE.max(before - before / OWNED_STATES_SHARE);
+    let mut share_reserve = before;
+    if let Some(target) = before
+        .checked_div(OWNED_STATES_SHARE)
+        .and_then(|share| before.checked_sub(share))
+    {
+        share_reserve = target;
+    }
+    let reserve = OWNED_STATES_RESERVE.max(share_reserve);
     spare
         && attach_bound(carried)
             .zip(owed)
@@ -2354,7 +2408,10 @@ fn plan_histories(
             }
             for boundary in &mut set {
                 let end = *boundary;
-                *boundary -= removed.partition_point(|offset| *offset < end);
+                let shift = removed.partition_point(|offset| *offset < end);
+                if let Some(next) = end.checked_sub(shift) {
+                    *boundary = next;
+                }
             }
             for &found in &affected {
                 at[found] = None;
@@ -2490,7 +2547,11 @@ fn meet_at(
             .find(|part| part.history == history)
             .map(|part| (part.state, part.previous))
     };
-    let next = (at + 1..entries.len()).find(|&index| bound(&entries[index]).is_some());
+    let mut after_at = entries.len();
+    if let Some(next) = at.checked_add(1) {
+        after_at = next;
+    }
+    let next = (after_at..entries.len()).find(|&index| bound(&entries[index]).is_some());
     if let Some((state, _)) = entries[..at].iter().rev().find_map(bound) {
         return match next.and_then(|next| bound(&entries[next])) {
             Some((_, previous)) => Ok(previous == Some(state)),
@@ -2506,8 +2567,12 @@ fn meet_at(
                     kind => kind.unplaced(),
                 }
     });
-    let removal = entries[at + 1..end].iter().any(|entry| {
-        entry.deletes() && !entry.stateless && entry.deleted_in.is_none_or(|found| found == history)
+    let removal = entries.get(after_at..end).is_some_and(|slice| {
+        slice.iter().any(|entry| {
+            entry.deletes()
+                && !entry.stateless
+                && entry.deleted_in.is_none_or(|found| found == history)
+        })
     });
     let other = others
         .iter()
@@ -3103,9 +3168,14 @@ impl PoseGap {
 }
 
 fn open_after(entries: &[Entry<'_>], last: usize) -> bool {
-    entries[last + 1..].iter().any(|entry| {
-        entry.open.is_some()
-            || !entry.stateless && (entry.kind == Kind::NoState || entry.kind.unplaced())
+    let Some(start) = last.checked_add(1) else {
+        return false;
+    };
+    entries.get(start..).is_some_and(|slice| {
+        slice.iter().any(|entry| {
+            entry.open.is_some()
+                || !entry.stateless && (entry.kind == Kind::NoState || entry.kind.unplaced())
+        })
     })
 }
 
@@ -4613,10 +4683,12 @@ impl<'r> Reader<'r, '_> {
                 },
             );
             if let Some(outcome) = replaced {
-                match outcome {
-                    Some(loss) => self.losses[first_start + index] = loss,
-                    None => {
-                        self.losses.remove(first_start + index);
+                if let Some(slot) = first_start.checked_add(index) {
+                    match outcome {
+                        Some(loss) => self.losses[slot] = loss,
+                        None => {
+                            self.losses.remove(slot);
+                        }
                     }
                 }
             }
@@ -5100,19 +5172,30 @@ impl<'r> Reader<'r, '_> {
 
         let mut out = Vec::with_capacity(histories.len());
         let mut reach = Reach::default();
-        let parallel = histories
+        let mut parallel = 0_usize;
+        if let Some(last) = histories
             .iter()
             .rposition(|history| u64_from_index(history.blob.len()) <= WINDOW)
-            .map_or(0, |last| last + 1);
+        {
+            parallel = histories.len();
+            if let Some(next) = last.checked_add(1) {
+                parallel = next;
+            }
+        }
         let workers = self.workers.min(parallel);
 
         // Reserve COMMIT_REPLAY_HEADROOM under GlobalCoordinator before speculation.
         let headroom_target = if config.authority == ExecutionAuthority::GlobalCoordinator {
             let budget = config.ledger.budget_bytes();
-            if budget == u64::MAX || budget >= COMMIT_REPLAY_HEADROOM * 4 {
+            let threshold = COMMIT_REPLAY_HEADROOM.checked_mul(4);
+            if budget == u64::MAX || threshold.is_some_and(|limit| budget >= limit) {
                 COMMIT_REPLAY_HEADROOM
             } else {
-                budget / 8
+                let mut fallback = 0_u64;
+                if let Some(eighth) = budget.checked_div(8) {
+                    fallback = eighth;
+                }
+                fallback
             }
         } else {
             0
@@ -5186,7 +5269,10 @@ impl<'r> Reader<'r, '_> {
         let mut wave_aborted_by_refusal = false;
         let mut serial_oversized = false;
         let mut first_wave = true;
-        let step = (2 * workers.max(1)).clamp(16, 32);
+        let step = workers
+            .max(1)
+            .checked_mul(2)
+            .map_or(32_usize, |n| n.clamp(16, 32));
 
         let speculate_batch = |batch: &[usize],
                                reach_val: usize,
@@ -5229,7 +5315,9 @@ impl<'r> Reader<'r, '_> {
                         let item_workers = if is_heavy_item {
                             heavy_inner_workers
                         } else if active < outer_workers && batch.len() < outer_workers {
-                            (outer_workers / active).clamp(1, 4)
+                            outer_workers
+                                .checked_div(active)
+                                .map_or(1_usize, |n| n.clamp(1, 4))
                         } else {
                             1
                         };
@@ -5496,13 +5584,20 @@ impl<'r> Reader<'r, '_> {
             } else {
                 // Recover from a transient single-history pressure spike once
                 // in-flight speculative bytes drop back below half the speculative budget.
-                if serial_oversized && speculative_ledger.live_bytes() <= spec_budget / 2 {
+                if serial_oversized
+                    && spec_budget
+                        .checked_div(2)
+                        .is_some_and(|half| speculative_ledger.live_bytes() <= half)
+                {
                     serial_oversized = false;
                 }
                 // Not held: launch a bounded speculative wave that commits in strict
                 // `0..histories.len()` order while prefetching up to `heavy_wave_cap`
                 // heaviest remaining histories alongside normal histories.
-                let pending_misses = remaining_normal.len() + remaining_heavy.len();
+                let mut pending_misses = usize::MAX;
+                if let Some(sum) = remaining_normal.len().checked_add(remaining_heavy.len()) {
+                    pending_misses = sum;
+                }
                 let in_pending =
                     remaining_normal.contains(&index) || remaining_heavy.contains(&index);
                 if in_pending
@@ -5530,18 +5625,23 @@ impl<'r> Reader<'r, '_> {
                         .sum();
                     if remaining_heavy.contains(&index) {
                         let blob_bytes = u64_from_index(histories[index].blob.len());
-                        if let Some(next_raw) = heavy_raw_bytes.checked_add(blob_bytes) {
+                        if let (Some(next_raw), Some(next_heavy)) = (
+                            heavy_raw_bytes.checked_add(blob_bytes),
+                            heavy_in_wave.checked_add(1),
+                        ) {
                             if heavy_in_wave < heavy_wave_cap
                                 && (heavy_in_wave == 0 || next_raw <= HEAVY_WAVE_RAW_BYTES_CAP)
                             {
                                 batch.push(index);
-                                heavy_in_wave += 1;
+                                heavy_in_wave = next_heavy;
                                 heavy_raw_bytes = next_raw;
                             }
                         }
                     } else if remaining_normal.contains(&index) {
-                        batch.push(index);
-                        normal_in_flight += 1;
+                        if let Some(next_normal) = normal_in_flight.checked_add(1) {
+                            batch.push(index);
+                            normal_in_flight = next_normal;
+                        }
                     }
                     if batch.len() < wave_cap && heavy_in_wave < heavy_wave_cap {
                         let mut heavy_candidates: Vec<usize> = remaining_heavy
@@ -5563,9 +5663,11 @@ impl<'r> Reader<'r, '_> {
                             if heavy_in_wave > 0 && next_raw > HEAVY_WAVE_RAW_BYTES_CAP {
                                 continue;
                             }
-                            batch.push(candidate);
-                            heavy_in_wave += 1;
-                            heavy_raw_bytes = next_raw;
+                            if let Some(next_heavy) = heavy_in_wave.checked_add(1) {
+                                batch.push(candidate);
+                                heavy_in_wave = next_heavy;
+                                heavy_raw_bytes = next_raw;
+                            }
                         }
                     }
                     for &candidate in &remaining_normal {
@@ -5575,8 +5677,10 @@ impl<'r> Reader<'r, '_> {
                             break;
                         }
                         if candidate != index {
-                            batch.push(candidate);
-                            normal_in_flight += 1;
+                            if let Some(next_normal) = normal_in_flight.checked_add(1) {
+                                batch.push(candidate);
+                                normal_in_flight = next_normal;
+                            }
                         }
                     }
                     if batch.len() > 1 && batch.contains(&index) {
@@ -5638,8 +5742,12 @@ impl<'r> Reader<'r, '_> {
             let rerun = rerun_result?;
             let state_after = reader.work.consumed();
             let rev_after = revision_work.consumed();
-            let state_used = state_after - state_before.min(state_after);
-            let rev_used = rev_after - rev_before.min(rev_after);
+            let state_used = state_after.checked_sub(state_before).ok_or_else(|| {
+                CodecError::malformed("F3D state work counter decreased during walk")
+            })?;
+            let rev_used = rev_after.checked_sub(rev_before).ok_or_else(|| {
+                CodecError::malformed("F3D revision work counter decreased during walk")
+            })?;
             let stored_outcome = rerun.walk;
             let needed_bytes = estimate_walk_bytes(&stored_outcome, &trace);
 
@@ -5662,7 +5770,9 @@ impl<'r> Reader<'r, '_> {
                     }
                 }
                 if config.ledger.budget_bytes() < SPECULATIVE_LEDGER_BYTES
-                    || speculative_ledger.live_bytes() > spec_budget / 2
+                    || spec_budget
+                        .checked_div(2)
+                        .is_some_and(|half| speculative_ledger.live_bytes() > half)
                 {
                     if let Some((evicted_idx, evicted_fork)) = held_normal.pop_last() {
                         drop(evicted_fork);
@@ -5703,9 +5813,16 @@ impl<'r> Reader<'r, '_> {
                             }
                         }
                         let reservation = config.ledger.reserve_mandatory(needed_bytes);
+                        let mut spec_three_quarters = spec_budget;
+                        if let Some(limit) = spec_budget
+                            .checked_div(4)
+                            .and_then(|quarter| quarter.checked_mul(3))
+                        {
+                            spec_three_quarters = limit;
+                        }
                         if config.ledger.budget_bytes() != u64::MAX
-                            && (needed_bytes > (spec_budget / 4) * 3
-                                || speculative_ledger.live_bytes() > (spec_budget / 4) * 3)
+                            && (needed_bytes > spec_three_quarters
+                                || speculative_ledger.live_bytes() > spec_three_quarters)
                         {
                             serial_oversized = true;
                         }
@@ -6074,7 +6191,14 @@ impl EmitBackend for DeferredEmit<'_, '_> {
         let mut record_count = 1_usize;
         for change in &step.changes {
             if let Some(delta) = change.delta_ref(self.arena) {
-                record_count += delta.records.len() + delta.removed.len();
+                let Some(sum) = record_count
+                    .checked_add(delta.records.len())
+                    .and_then(|sum| sum.checked_add(delta.removed.len()))
+                else {
+                    record_count = usize::MAX;
+                    break;
+                };
+                record_count = sum;
             }
         }
         u64_from_index(record_count)
@@ -6114,10 +6238,12 @@ impl EmitBackend for DeferredEmit<'_, '_> {
             &sources,
             fin.delta_id,
         )?;
-        reader.projected_ends += sources
+        reader.projected_ends = sources
             .iter()
-            .map(|source| source.projected_ends)
-            .sum::<usize>();
+            .try_fold(reader.projected_ends, |acc, source| {
+                acc.checked_add(source.projected_ends)
+            })
+            .ok_or_else(|| CodecError::malformed("F3D projected endpoint count overflow"))?;
         for change in &step.changes {
             if let Some(delta) = change.delta_ref(self.arena) {
                 self.stated_bodies_out.extend(
@@ -6131,7 +6257,10 @@ impl EmitBackend for DeferredEmit<'_, '_> {
         }
         let native_ref = entry_native_ref(fin.entry, fin.histories);
         let forwarded = fin.inerts.into_iter().map(|inert| (inert, None));
-        let mut headers = Vec::with_capacity(forwarded.len() + 1);
+        let headers_cap = forwarded.len().checked_add(1).ok_or_else(|| {
+            CodecError::malformed("F3D forwarded evaluation header count overflow")
+        })?;
+        let mut headers = Vec::with_capacity(headers_cap);
         for (stated, native_ref) in forwarded.chain([(fin.entry, native_ref)]) {
             let id = evaluation_id(stated.stream, stated.record)?;
             headers.push(EvaluationHeader {
@@ -6323,7 +6452,14 @@ impl EmitBackend for EagerEmit<'_, '_> {
     }
 
     fn entity_count(&self, step: &Self::Step) -> u64 {
-        u64_from_index(len(&step.delta.records) + step.delta.removed.len() + 1)
+        let mut count = usize::MAX;
+        if let Some(total) = len(&step.delta.records)
+            .checked_add(step.delta.removed.len())
+            .and_then(|sum| sum.checked_add(1))
+        {
+            count = total;
+        }
+        u64_from_index(count)
     }
 
     fn finish_step(
@@ -6356,10 +6492,12 @@ impl EmitBackend for EagerEmit<'_, '_> {
             fin.delta_id,
         );
         sort(&mut step.delta.records);
-        reader.projected_ends += sources
+        reader.projected_ends = sources
             .iter()
-            .map(|source| source.projected_ends)
-            .sum::<usize>();
+            .try_fold(reader.projected_ends, |acc, source| {
+                acc.checked_add(source.projected_ends)
+            })
+            .ok_or_else(|| CodecError::malformed("F3D projected endpoint count overflow"))?;
         let native_ref = entry_native_ref(fin.entry, fin.histories);
         let forwarded = fin.inerts.into_iter().map(|inert| (inert, None));
         for (stated, native_ref) in forwarded.chain([(fin.entry, native_ref)]) {
@@ -6502,21 +6640,23 @@ impl Reader<'_, '_> {
                     || unnamed[at]
                     || (headed[at].is_some() && !backend.walk_ok(at));
                 if needs {
-                    plan_cursor[at] += 1;
+                    plan_cursor[at] = plan_cursor[at]
+                        .checked_add(1)
+                        .ok_or_else(|| CodecError::malformed("F3D state cursor overflow"))?;
                     plan_target[at] = target;
                     unnamed[at] = false;
                 }
                 let range = emitted_cursor[at]..plan_cursor[at];
-                if range.is_empty() {
+                let Some(last) = range.clone().next_back() else {
                     continue;
-                }
+                };
                 let history = &chain.histories[at];
                 let name = target.as_ref().map_or_else(
                     || "empty".to_owned(),
                     |target| stored_states::stored_id(target.state).to_string(),
                 );
                 let checked = backend
-                    .check_entry(at, range.end - 1, history.blob.stream, &name)
+                    .check_entry(at, last, history.blob.stream, &name)
                     .and_then(|(before, next)| {
                         after_scratch.clear();
                         after_scratch.extend(next.iter().cloned());
@@ -6550,7 +6690,7 @@ impl Reader<'_, '_> {
                         Ok((removed, added))
                     });
                 match checked {
-                    Ok((removed, added)) => pending.push((at, range, removed, added)),
+                    Ok((removed, added)) => pending.push((at, range, last, removed, added)),
                     Err(reason) => {
                         let affected = affected_histories(chain.links, at);
                         stopped_histories.extend(&affected);
@@ -6574,7 +6714,7 @@ impl Reader<'_, '_> {
             }
             let mut step = backend.begin_step();
             let mut marking = Vec::new();
-            for (at, range, removed, added) in pending {
+            for (at, range, last, removed, added) in pending {
                 if stopped_histories.contains(&at) {
                     continue;
                 }
@@ -6593,7 +6733,6 @@ impl Reader<'_, '_> {
                     }
                 }
                 emitted_cursor[at] = range.end;
-                let last = range.end - 1;
                 let change = if range.len() == 1 {
                     backend.take_change(at, range.start)
                 } else {
@@ -7079,11 +7218,28 @@ fn fast_payload_hash(bytes: &[u8]) -> u64 {
     if bytes.len() <= 64 {
         hasher.write(bytes);
     } else {
-        let tail = bytes.len() - 8;
+        let Some(tail) = bytes.len().checked_sub(8) else {
+            hasher.write(bytes);
+            return hasher.finish();
+        };
+        let Some(q1) = tail.checked_div(4) else {
+            hasher.write(bytes);
+            return hasher.finish();
+        };
+        let Some(q2) = tail.checked_div(2) else {
+            hasher.write(bytes);
+            return hasher.finish();
+        };
+        let Some(q3) = q1.checked_mul(3) else {
+            hasher.write(bytes);
+            return hasher.finish();
+        };
         hasher.write(&bytes[..8]);
-        hasher.write(&bytes[tail / 4..tail / 4 + 8]);
-        hasher.write(&bytes[tail / 2..tail / 2 + 8]);
-        hasher.write(&bytes[(tail / 4) * 3..(tail / 4) * 3 + 8]);
+        for start in [q1, q2, q3] {
+            if let Some(slice) = start.checked_add(8).and_then(|end| bytes.get(start..end)) {
+                hasher.write(slice);
+            }
+        }
         hasher.write(&bytes[tail..]);
     }
     hasher.finish()
@@ -7556,7 +7712,9 @@ impl Reach {
     ) -> (Vec<Option<RankedWant>>, Vec<usize>) {
         let (mut targets, mut items) = targets(head, wants, at, unnamed);
         items.truncate(items.partition_point(|item| *item <= self.0));
-        targets.truncate(items.len() + 1);
+        if let Some(len) = items.len().checked_add(1) {
+            targets.truncate(len);
+        }
         (targets, items)
     }
 
@@ -7867,11 +8025,17 @@ fn heavy_concurrency_plan(
         };
         u64_from_index(max_heavy_blob)
             .checked_mul(7)
-            .map(|ws| (ws / 2).max(64 << 20))
-            .and_then(|est_ws| usize::try_from(HEAVY_WS_BUDGET / est_ws).ok())
-            .map_or(1, |n| n.clamp(min_cap, max_cap))
+            .and_then(|ws| ws.checked_div(2))
+            .map(|ws| ws.max(64 << 20))
+            .and_then(|est_ws| HEAVY_WS_BUDGET.checked_div(est_ws))
+            .and_then(|count| usize::try_from(count).ok())
+            .map_or(1_usize, |n| n.clamp(min_cap, max_cap))
     };
-    let heavy_concurrent = (workers / 2).clamp(2, 4).min(workers).min(ws_cap);
+    let heavy_concurrent = workers
+        .checked_div(2)
+        .map_or(2_usize, |half| half.clamp(2, 4))
+        .min(workers)
+        .min(ws_cap);
     let heavy_wave_cap = heavy_concurrent;
     (heavy_concurrent, heavy_wave_cap)
 }
@@ -7880,8 +8044,9 @@ fn heavy_inner_workers_for(outer_workers: usize, active_heavy: usize) -> usize {
     if outer_workers <= 1 {
         return 1;
     }
-    (outer_workers / active_heavy.max(1))
-        .clamp(2, 6)
+    outer_workers
+        .checked_div(active_heavy.max(1))
+        .map_or(2_usize, |share| share.clamp(2, 6))
         .min(outer_workers)
 }
 
@@ -8155,10 +8320,16 @@ pub(super) fn sorted_topology_ids<'a>(view: impl TopologyIdView<'a>) -> Vec<&'a 
 }
 
 fn len(topology: &Topology) -> usize {
-    let mut count = 0;
+    let mut count = 0_usize;
     macro_rules! add {
         ($($field:ident $arm:ident),*) => {
-            $(count += topology.$field.len();)*
+            $(
+                if let Some(next) = count.checked_add(topology.$field.len()) {
+                    count = next;
+                } else {
+                    return usize::MAX;
+                }
+            )*
         };
     }
     topology_arenas!(add);

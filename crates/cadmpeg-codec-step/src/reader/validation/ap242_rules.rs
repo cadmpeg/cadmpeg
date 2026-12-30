@@ -11,6 +11,7 @@
 //! directly against Part 21 MIM instances; missing mappings, empty
 //! populations, unsupported checks, and unevaluated checks are reported as
 //! distinct [`RuleOutcome`] variants.
+#![cfg_attr(not(test), deny(clippy::arithmetic_side_effects))]
 
 use std::collections::BTreeSet;
 
@@ -98,6 +99,10 @@ impl Ap242Edition {
 
     pub(crate) const fn supports_task_method_graph(self) -> bool {
         matches!(self, Self::E4)
+    }
+
+    pub(crate) const fn supports_design_recipes(self) -> bool {
+        matches!(self, Self::E1 | Self::E2 | Self::E3 | Self::E4)
     }
 
     pub(crate) const fn writer_status_note(self) -> &'static str {
@@ -448,21 +453,140 @@ pub(crate) const RULE_CATALOG: &[RuleDescriptor] = &[
         editions: &Ap242Edition::ALL,
         note: "E4-only usable task-method graph; keeps legal LOOPING_ELEMENT distinct from precedence cycles and reports missing EXIT_LOOP or TASK_METHOD_VERSION links.",
     },
+    RuleDescriptor {
+        id: "design_recipe_separation",
+        layer: RuleLayer::MimLocal,
+        mim_entities: &[
+            "PROCEDURAL_SHAPE_REPRESENTATION",
+            "PROCEDURAL_SHAPE_REPRESENTATION_SEQUENCE",
+            "EXPLICIT_CONSTRAINT",
+            "VARIATIONAL_CURRENT_REPRESENTATION_RELATIONSHIP",
+        ],
+        dependencies: &[
+            "MEASURE_REPRESENTATION_ITEM",
+            "DESCRIPTIVE_REPRESENTATION_ITEM",
+            "SHAPE_ASPECT",
+            "PRODUCT_DEFINITION_SHAPE",
+        ],
+        editions: &Ap242Edition::ALL,
+        note: "Validates separation of authored design recipes from evaluated shapes, constraint roles, sequence order, inert unsupported expressions, stale pairings, missing operation refs, and broken PMI attachments.",
+    },
+    RuleDescriptor {
+        id: "configuration_control_and_effectivity",
+        layer: RuleLayer::MimLocal,
+        mim_entities: &[
+            "CONFIGURATION_ITEM",
+            "CONFIGURATION_DESIGN",
+            "SERIAL_NUMBERED_EFFECTIVITY",
+            "APPLIED_EFFECTIVITY_ASSIGNMENT",
+            "APPLIED_SECURITY_CLASSIFICATION_ASSIGNMENT",
+            "INTERFACE_CONNECTOR_DESIGN",
+            "INTERFACE_CONNECTOR_DESIGN_TO_PLANNED",
+            "INTERFACE_CONNECTOR_DESIGN_TO_REALIZED",
+            "APPLIED_QUALIFICATION_TYPE_ASSIGNMENT",
+            "APPLIED_APPROVAL_ASSIGNMENT",
+            "RISK_CONSEQUENCE",
+        ],
+        dependencies: &[
+            "PRODUCT",
+            "PRODUCT_DEFINITION_FORMATION",
+            "PRODUCT_DEFINITION",
+            "NEXT_ASSEMBLY_USAGE_OCCURRENCE",
+            "EXECUTED_ACTION",
+            "PERSON",
+        ],
+        editions: &Ap242Edition::ALL,
+        note: "Validates serial-number effectivity ambiguity/missing targets, scoped security classifications, interface connector same-product links, E4 qualifications, approval target types, and scoped risk consequences without a source sidecar.",
+    },
+    RuleDescriptor {
+        id: "kinematic_and_assembly_constraints",
+        layer: RuleLayer::MimLocal,
+        mim_entities: &[
+            "KINEMATIC_LINK",
+            "KINEMATIC_JOINT",
+            "REVOLUTE_PAIR",
+            "PRISMATIC_PAIR",
+            "CYLINDRICAL_PAIR",
+            "SPHERICAL_PAIR",
+            "PLANAR_PAIR",
+            "UNIVERSAL_PAIR",
+            "SCREW_PAIR",
+            "GEAR_PAIR",
+            "RACK_AND_PINION_PAIR",
+            "LOW_ORDER_KINEMATIC_PAIR_WITH_MOTION_COUPLING",
+            "HIGH_ORDER_KINEMATIC_PAIR",
+            "FULLY_CONSTRAINED_PAIR",
+            "KINEMATIC_LOOP",
+            "MECHANISM_STATE_REPRESENTATION",
+            "LINK_MOTION_RELATIONSHIP",
+            "INTERPOLATED_CONFIGURATION_SEQUENCE",
+            "ASSEMBLY_GEOMETRIC_CONSTRAINT",
+            "SURFACE_DISTANCE_ASSEMBLY_CONSTRAINT_WITH_DIMENSION",
+            "ANGLE_ASSEMBLY_CONSTRAINT_WITH_DIMENSION",
+        ],
+        dependencies: &[
+            "AXIS2_PLACEMENT_3D",
+            "CARTESIAN_POINT",
+            "DIRECTION",
+            "ITEM_DEFINED_TRANSFORMATION",
+            "SI_UNIT",
+            "CONVERSION_BASED_UNIT",
+        ],
+        editions: &Ap242Edition::ALL,
+        note: "Validates assembly mating constraints, kinematic joint endpoints, attachment frames, explicit units, couplings, closed loops, poses, and time-indexed motion without a source sidecar.",
+    },
+    RuleDescriptor {
+        id: "electrical_wire_harness",
+        layer: RuleLayer::MimLocal,
+        mim_entities: &[
+            "HARNESS_SEGMENT",
+            "CABLE_SEGMENT",
+            "HARNESS_ASSEMBLY",
+            "ELECTRICAL_CONTEXT",
+            "CONNECTOR_OCCURRENCE",
+            "CONNECTOR_TERMINAL",
+            "TERMINAL_OCCURRENCE",
+            "ROUTING_CURVE",
+            "WIRE",
+            "SLEEVE",
+            "PROTECTIVE_COVERING",
+            "GROUP",
+        ],
+        dependencies: &[
+            "AXIS2_PLACEMENT_3D",
+            "CARTESIAN_POINT",
+            "POLYLINE",
+            "DESCRIPTIVE_REPRESENTATION_ITEM",
+            "REPRESENTATION",
+        ],
+        editions: &Ap242Edition::ALL,
+        note: "Validates electrical wire harness connector occurrences, contact/pin resolution and duplicate local IDs, physical route segment references, cut-length bounds, and groupings without a source sidecar.",
+    },
 ];
 
 pub(crate) fn catalog_info_for(edition: Ap242Edition) -> EditionCatalogInfo {
-    let mut local_constraints_tracked = 0;
-    let mut global_rules_tracked = 0;
-    let mut dependency_edges_tracked = 0;
+    let mut local_constraints_tracked: usize = 0;
+    let mut global_rules_tracked: usize = 0;
+    let mut dependency_edges_tracked: usize = 0;
     for descriptor in RULE_CATALOG {
         if !descriptor.editions.contains(&edition) {
             continue;
         }
         match descriptor.layer {
-            RuleLayer::MimLocal => local_constraints_tracked += 1,
-            RuleLayer::MimGlobal | RuleLayer::ArmMappedToMim => global_rules_tracked += 1,
+            RuleLayer::MimLocal => {
+                local_constraints_tracked = local_constraints_tracked
+                    .checked_add(1)
+                    .unwrap_or(local_constraints_tracked);
+            }
+            RuleLayer::MimGlobal | RuleLayer::ArmMappedToMim => {
+                global_rules_tracked = global_rules_tracked
+                    .checked_add(1)
+                    .unwrap_or(global_rules_tracked);
+            }
         }
-        dependency_edges_tracked += descriptor.dependencies.len();
+        dependency_edges_tracked = dependency_edges_tracked
+            .checked_add(descriptor.dependencies.len())
+            .unwrap_or(dependency_edges_tracked);
     }
     EditionCatalogInfo {
         edition,
@@ -709,6 +833,20 @@ fn validate_exchange(
     edition_checks::check_locally_refined_splines(exchange, edition, &mut emitter);
     edition_checks::check_manufacturing_operation_links(input, exchange, edition, &mut emitter);
     edition_checks::check_task_method_graph_constraints(input, exchange, edition, &mut emitter);
+    edition_checks::check_design_recipe_separation(input, exchange, edition, &mut emitter);
+    edition_checks::check_configuration_control_and_effectivity(
+        input,
+        exchange,
+        edition,
+        &mut emitter,
+    );
+    edition_checks::check_kinematic_and_assembly_constraints(
+        input,
+        exchange,
+        edition,
+        &mut emitter,
+    );
+    edition_checks::check_electrical_wire_harness(input, exchange, edition, &mut emitter);
 
     // Seven grouped application-level relationship checks on MIM populations.
     relationship_checks::check_id_uniqueness_and_effectivity(exchange, &mut emitter);
@@ -848,17 +986,26 @@ pub(super) fn collect_refs_bounded(value: &Value, budget: TraversalBudget) -> BT
         if visits >= budget.max_visits || depth > budget.max_depth {
             break;
         }
-        visits += 1;
+        visits = match visits.checked_add(1) {
+            Some(next) => next,
+            None => break,
+        };
         match current {
             Value::Reference(id) => {
                 out.insert(*id);
             }
             Value::List(values) => {
-                for item in values {
-                    stack.push((item, depth + 1));
+                if let Some(next_depth) = depth.checked_add(1) {
+                    for item in values {
+                        stack.push((item, next_depth));
+                    }
                 }
             }
-            Value::Typed(_, inner) => stack.push((inner.as_ref(), depth + 1)),
+            Value::Typed(_, inner) => {
+                if let Some(next_depth) = depth.checked_add(1) {
+                    stack.push((inner.as_ref(), next_depth));
+                }
+            }
             _ => {}
         }
     }

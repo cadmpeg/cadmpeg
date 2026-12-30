@@ -1,6 +1,8 @@
 // SPDX-License-Identifier: Apache-2.0
 //! Saved and active Rhino view presentation records.
 
+#![cfg_attr(not(test), deny(clippy::arithmetic_side_effects))]
+
 use cadmpeg_core::text::lower_hex;
 use cadmpeg_ir::native::bytes::NativeBytes;
 use cadmpeg_ir::native::NativeToken;
@@ -313,6 +315,13 @@ fn scaled3(
     ])
 }
 
+fn reader_back(reader: &BoundedReader<'_>, bytes: usize) -> Result<usize, FramingError> {
+    let offset = reader.position();
+    offset
+        .checked_sub(bytes)
+        .ok_or(FramingError::Overflow { offset })
+}
+
 fn scaled3_coordinate(
     value: f64,
     scale: MillimeterScale,
@@ -609,7 +618,7 @@ fn parse_viewport(
     let port_valid = flag_i32(&mut reader)?;
     let projection = reader.i32()?;
     let camera_location = [reader.f64()?, reader.f64()?, reader.f64()?];
-    let camera_location = scaled3(camera_location, scale, reader.position() - 24)?;
+    let camera_location = scaled3(camera_location, scale, reader_back(&reader, 24)?)?;
     let vector = |reader: &mut BoundedReader<'_>| {
         read_finite_array::<3, FiniteReal>(reader, "viewport vector")
     };
@@ -635,7 +644,7 @@ fn parse_viewport(
     }
     let target = if version[1] >= 3 {
         let point = [reader.f64()?, reader.f64()?, reader.f64()?];
-        Some(scaled3(point, scale, reader.position() - 24)?)
+        Some(scaled3(point, scale, reader_back(&reader, 24)?)?)
     } else {
         None
     };
@@ -644,7 +653,7 @@ fn parse_viewport(
         let value = [reader.f64()?, reader.f64()?, reader.f64()?];
         let [Some(x), Some(y), Some(z)] = value.map(PositiveReal::new) else {
             return Err(FramingError::structural(
-                reader.position() - 24,
+                reader_back(&reader, 24)?,
                 "viewport scale is invalid",
             ));
         };
@@ -767,7 +776,7 @@ fn parse_attributes(
     let height = reader.f64()?;
     let [Some(width), Some(height)] = [width, height].map(FiniteReal::new) else {
         return Err(FramingError::structural(
-            reader.position() - 16,
+            reader_back(&reader, 16)?,
             "view page size is not finite",
         ));
     };
@@ -775,7 +784,7 @@ fn parse_attributes(
     for _ in 0..6 {
         if !reader.f64()?.is_finite() {
             return Err(FramingError::structural(
-                reader.position() - 8,
+                reader_back(&reader, 8)?,
                 "view bounds are not finite",
             ));
         }
@@ -880,14 +889,14 @@ fn parse_attributes(
             let equation = [plane.f64()?, plane.f64()?, plane.f64()?, plane.f64()?];
             let [Some(a), Some(b), Some(c), Some(source_d)] = equation.map(FiniteReal::new) else {
                 return Err(FramingError::structural(
-                    plane.position() - 32,
+                    reader_back(&plane, 32)?,
                     "clipping equation is invalid",
                 ));
             };
             let d = scaled_framing_coordinate(
                 source_d.get(),
                 scale,
-                plane.position() - 8,
+                reader_back(&plane, 8)?,
                 "clipping equation",
             )?;
             let equation = [a, b, c, d];
@@ -904,7 +913,7 @@ fn parse_attributes(
                     Some(scaled_framing_coordinate(
                         raw_depth,
                         scale,
-                        plane.position() - 8,
+                        reader_back(&plane, 8)?,
                         "clipping depth",
                     )?),
                     enabled,
@@ -1165,7 +1174,7 @@ fn parse_view_children(
                         *coordinate = scaled_framing_coordinate(
                             value,
                             scale,
-                            reader.position() - 24,
+                            reader_back(&reader, 24)?,
                             "view target",
                         )?;
                     }
@@ -1291,11 +1300,15 @@ fn parse_view_children(
             }
         }
 
+        let byte_len = child
+            .next_offset()
+            .checked_sub(offset)
+            .ok_or(FramingError::Overflow { offset })?;
         children.push(ViewChild {
             typecode: format!("{:#010x}", child.typecode),
             kind: meta.kind,
             source_offset: cadmpeg_core::decode::u64_from_index(offset),
-            byte_len: cadmpeg_core::decode::u64_from_index(child.next_offset() - offset),
+            byte_len: cadmpeg_core::decode::u64_from_index(byte_len),
             sha256: cadmpeg_core::text::lower_hex(&cadmpeg_ir::hash::sha256(
                 &data[offset..child.next_offset()],
             )),
@@ -1637,8 +1650,9 @@ impl ViewTables {
             );
         }
         self.installed.losses.append(&mut losses);
+        let index = self.views.len();
         self.views.push(view);
-        Ok(self.views.len() - 1)
+        Ok(index)
     }
 }
 

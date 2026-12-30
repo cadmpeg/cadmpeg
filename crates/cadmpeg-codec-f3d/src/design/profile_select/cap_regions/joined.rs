@@ -1,6 +1,8 @@
 // SPDX-License-Identifier: Apache-2.0
 //! Certify a Join whose blind end is buried in existing material.
 
+#![cfg_attr(not(test), deny(clippy::arithmetic_side_effects))]
+
 use super::{
     face_cap, face_is_unchanged, oriented_loops, outlines_agree, parallel_plane, parallel_vectors,
     regions_where, sample_regions, trimmed_selection, unique_state_pair_with_envelopes, Agreement,
@@ -108,12 +110,24 @@ fn rectangle(cap: &Cap, end: f64, tolerance: f64) -> Option<(Box3, Vec<PlanarSeg
         Point2::new(high[0], high[1]),
         Point2::new(low[0], high[1]),
     ];
-    let sides: Vec<_> = (0..4)
-        .map(|i| PlanarSegment::Line {
-            start: corners[i],
-            end: corners[(i + 1) % 4],
-        })
-        .collect();
+    let sides = vec![
+        PlanarSegment::Line {
+            start: corners[0],
+            end: corners[1],
+        },
+        PlanarSegment::Line {
+            start: corners[1],
+            end: corners[2],
+        },
+        PlanarSegment::Line {
+            start: corners[2],
+            end: corners[3],
+        },
+        PlanarSegment::Line {
+            start: corners[3],
+            end: corners[0],
+        },
+    ];
     (cap.pieces.iter().all(|piece| {
         matches!(piece, PlanarSegment::Line { .. }) && piece.covered_by(&sides, tolerance)
     }) && sides
@@ -327,14 +341,14 @@ fn parity(
             if !budget.charge_by(pieces.len().checked_add(outline.len())?) {
                 return None;
             }
-            let count = pieces
+            let odd = pieces
                 .iter()
                 .filter(|source| fragment.covered_by([*source], tolerance))
-                .count();
+                .fold(false, |odd, _| !odd);
             let same = |other: &PlanarSegment| {
                 fragment.same_points(other, |a, b| super::distance(a, b) <= tolerance)
             };
-            if count % 2 == 1 && !outline.iter().any(same) {
+            if odd && !outline.iter().any(same) {
                 outline.push(fragment);
             }
         }
@@ -397,6 +411,7 @@ fn outside_agrees(
                     let Some(frame) = PlaneFrame::of_plane(plane.origin, plane.normal) else {
                         return false;
                     };
+                    let index = planes.len();
                     planes.push(PlaneEdges {
                         origin: plane.origin,
                         normal: frame.normal(),
@@ -404,7 +419,7 @@ fn outside_agrees(
                         pieces: [Vec::new(), Vec::new()],
                         unchanged: [FastSet::default(), FastSet::default()],
                     });
-                    planes.len() - 1
+                    index
                 }
             };
             let target = &mut planes[index];
@@ -524,14 +539,14 @@ fn comparison_allowance(
         ]
         .into_iter()
         .flat_map(|rows| rows.iter())
-        .try_fold(0usize, |total, row| {
+        .try_fold(0_usize, |total, row| {
             total.checked_add(row.member_refs.len())
         });
         let references = references?;
         size = size.max(references);
     }
     size.checked_mul(size)
-        .and_then(|square| square.checked_mul(32))
+        .and_then(|square| square.checked_mul(32_usize))
         .filter(|work| *work <= MAX_JOIN_ENVELOPE_COMPARISONS)
 }
 

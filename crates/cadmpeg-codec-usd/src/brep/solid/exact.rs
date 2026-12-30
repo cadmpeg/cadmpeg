@@ -2,6 +2,8 @@
 //! The exact conic and quadric carriers of `CadmpegBrepExactCarrierAPI`
 //! (spec §17.7). The arrays of the prim hold the NURBS form of each carrier.
 
+#![cfg_attr(not(test), deny(clippy::arithmetic_side_effects))]
+
 use std::collections::BTreeMap;
 use std::f64::consts::{FRAC_PI_2, PI, TAU};
 
@@ -404,7 +406,9 @@ impl Carriers {
                 }
             };
             if read() != Some(true) {
-                self.unread += 1;
+                if let Some(next) = self.unread.checked_add(1) {
+                    self.unread = next;
+                }
             }
         }
     }
@@ -420,7 +424,7 @@ impl Carriers {
         faces: &[usize],
         edges: &[usize],
     ) -> (usize, Vec<usize>) {
-        let mut refused = 0;
+        let mut refused = 0_usize;
         let mut untrimmed = Vec::new();
         for (record, element) in edges.iter().enumerate() {
             let Some(exact) = self.edges.get(element) else {
@@ -436,12 +440,15 @@ impl Carriers {
                 continue;
             };
             let Some(range) = exact_range(exact, nurbs, edge, brep.tolerance) else {
-                refused += 1;
+                if let Some(next) = refused.checked_add(1) {
+                    refused = next;
+                }
                 continue;
             };
+            let curve_id = brep.analytic_curves.len();
             brep.analytic_curves.push(exact.clone());
             let edge = &mut brep.edges[record];
-            edge.curve = Some((Catalog::Analytic, brep.analytic_curves.len() - 1));
+            edge.curve = Some((Catalog::Analytic, curve_id));
             edge.range = range;
         }
         for (record, element) in faces.iter().enumerate() {
@@ -456,7 +463,9 @@ impl Carriers {
                 continue;
             };
             if same_surface(exact, nurbs, brep.tolerance) != Some(true) {
-                refused += 1;
+                if let Some(next) = refused.checked_add(1) {
+                    refused = next;
+                }
                 continue;
             }
             let uses: Vec<usize> = brep.faces[record]
@@ -476,8 +485,9 @@ impl Carriers {
                     }
                 }
             }
+            let surface_id = brep.analytic_surfaces.len();
             brep.analytic_surfaces.push(exact.clone());
-            brep.faces[record].surface = (Catalog::Analytic, brep.analytic_surfaces.len() - 1);
+            brep.faces[record].surface = (Catalog::Analytic, surface_id);
         }
         (refused, untrimmed)
     }
@@ -784,7 +794,7 @@ fn exact_range(
         } else if travel > TAU {
             return None;
         }
-        start = start.rem_euclid(TAU);
+        start = f64::rem_euclid(start, TAU);
         if near(TAU, start) {
             start = 0.0;
         }
