@@ -158,7 +158,7 @@ fn a_lost_profile_member_and_an_asm_face_number_are_not_charged() {
 }
 
 fn witnessed(mut pick: serde_json::Value) -> serde_json::Value {
-    pick["witness"] = cadmpeg_core::json!({"point": {"x": 1.0, "y": 2.0, "z": 3.0}});
+    pick["witness"] = cadmpeg_core::json!({"curves": [], "point": {"x": 1.0, "y": 2.0, "z": 3.0}});
     pick
 }
 
