@@ -48,6 +48,14 @@ const MAX_BINARY_STRING_BYTES: usize = 1024 * 1024;
 // resource-cap: MAX_BINARY_ARRAY_ELEMENTS = 2
 const MAX_BINARY_ARRAY_ELEMENTS: usize = 2_000_000;
 
+/// Maximum raw binary `R` payload bytes retained for one embedded FBX `Video.Content` node.
+// resource-cap: MAX_BINARY_RAW_BYTES = 2
+const MAX_BINARY_RAW_BYTES: usize = 16 * 1024 * 1024;
+
+/// Maximum total raw binary `R` payload bytes retained across an FBX binary document.
+// resource-cap: MAX_BINARY_TOTAL_RAW_BYTES = 2
+const MAX_BINARY_TOTAL_RAW_BYTES: usize = 32 * 1024 * 1024;
+
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 enum OffsetWidth {
     Bits32,
@@ -67,6 +75,7 @@ struct BinaryParser<'a, 'ctx> {
     array_mode: ArrayMode,
     budget: WorkBudget,
     node_count: usize,
+    raw_bytes_retained: usize,
     losses: Vec<LossNote>,
     capped: bool,
     noted_unknown_prop_type: bool,
@@ -126,6 +135,7 @@ pub(crate) fn parse<'a>(
         array_mode,
         budget: WorkBudget::new(MAX_BINARY_WORK),
         node_count: 0,
+        raw_bytes_retained: 0,
         losses: Vec::new(),
         capped: false,
         noted_unknown_prop_type: false,
@@ -424,14 +434,27 @@ impl<'a> BinaryParser<'a, '_> {
                         break;
                     };
                     let len = index_from_u32(len_u32);
-                    if view.take(len).is_none() {
+                    let Some(bytes) = view.take(len) else {
                         self.losses
                             .push(FbxLossCode::SyntaxNoncanonical.note(format!(
                             "FBX binary node `{node_name}` truncated reading raw property payload"
                         )));
                         break;
+                    };
+                    let next_total = self.raw_bytes_retained.checked_add(len);
+                    let retain = self.array_mode == ArrayMode::Parse
+                        && node_name == "Content"
+                        && len <= MAX_BINARY_RAW_BYTES
+                        && next_total.is_some_and(|total| total <= MAX_BINARY_TOTAL_RAW_BYTES)
+                        && self.charge_work(len.max(1));
+                    if retain {
+                        if let Some(total) = next_total {
+                            self.raw_bytes_retained = total;
+                        }
+                        props.push(FbxProperty::RawBytes(bytes.to_vec()));
+                    } else {
+                        props.push(FbxProperty::RawLen(len));
                     }
-                    props.push(FbxProperty::RawLen(len));
                 }
                 b'f' | b'd' | b'l' | b'i' | b'b' => {
                     if let Some(array_prop) =
