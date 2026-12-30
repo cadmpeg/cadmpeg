@@ -1112,6 +1112,7 @@ pub(super) fn derived_body_kinds(
         regions: &geometry.regions,
         shells: &geometry.shells,
         faces: &geometry.faces,
+        surfaces: &geometry.surfaces,
         loops: &geometry.loops,
         coedges: &geometry.coedges,
     }

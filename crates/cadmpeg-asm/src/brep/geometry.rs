@@ -1188,6 +1188,7 @@ pub(super) fn classify_body_kinds(out: &mut AsmBrep, collapsed: &FastSet<EdgeId>
         regions: &out.regions,
         shells: &out.shells,
         faces: &out.faces,
+        surfaces: &out.surfaces,
         loops: &out.loops,
         coedges: &out.coedges,
     }
