@@ -4,6 +4,8 @@
 #![cfg_attr(not(test), deny(clippy::arithmetic_side_effects))]
 
 pub(crate) mod boundary_planes;
+pub(crate) mod definitions;
+pub(crate) mod entities;
 pub(crate) mod plane_frames;
 
 use cadmpeg_core::bytes::find_from as find;
