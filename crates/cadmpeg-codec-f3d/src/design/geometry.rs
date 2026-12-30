@@ -1508,6 +1508,28 @@ impl SketchArrangementFace {
         pieces_hold(&self.pieces, point, tolerance)
     }
 
+    /// The outer ring, then the holes.
+    fn rings(&self) -> impl Iterator<Item = &ArrangementRing> {
+        std::iter::once(&self.ring).chain(self.holes.iter().flatten())
+    }
+
+    fn on_ring(
+        &self,
+        point: Point2,
+        entities: &[crate::design::sketches::SketchEntity],
+        tolerance: f64,
+    ) -> bool {
+        (self.ring.boundary.iter().zip(&self.boundary_entities)).any(|(use_, &entity)| {
+            point_on_profile_boundary_use(point, use_, &entities[entity], tolerance)
+        })
+    }
+
+    fn may_hold(&self, points: &[Point2], tolerance: f64) -> bool {
+        points
+            .iter()
+            .all(|point| point_in_box(*point, self.bounds, tolerance))
+    }
+
     fn holds_component(&self, members: &[Point2], tolerance: f64) -> Option<bool> {
         members.iter().find_map(|node| self.holds(*node, tolerance))
     }
@@ -1549,27 +1571,13 @@ pub(super) fn arrangement_region_containing_points(
     let mut boundary = None;
     let mut boundary_count = 0_usize;
     for face in faces {
-        if !points
-            .iter()
-            .all(|point| point_in_box(*point, face.bounds, tolerance))
-        {
+        if !face.may_hold(points, tolerance) {
             continue;
         }
-        let mut matches = true;
-        for point in points {
-            let mut on_boundary = false;
-            for (use_, &entity) in face.ring.boundary.iter().zip(&face.boundary_entities) {
-                if point_on_profile_boundary_use(*point, use_, &entities[entity], tolerance) {
-                    on_boundary = true;
-                    break;
-                }
-            }
-            if !on_boundary {
-                matches = false;
-                break;
-            }
-        }
-        if matches {
+        if points
+            .iter()
+            .all(|point| face.on_ring(*point, entities, tolerance))
+        {
             boundary_count = boundary_count
                 .checked_add(1_usize)
                 .ok_or_else(|| CodecError::malformed("boundary match count overflow"))?;
@@ -1586,24 +1594,14 @@ pub(super) fn arrangement_region_containing_points(
     let mut interior_count = 0_usize;
     let mut assumed = false;
     for face in faces {
-        if !points
-            .iter()
-            .all(|point| point_in_box(*point, face.bounds, tolerance))
-        {
+        if !face.may_hold(points, tolerance) {
             continue;
         }
         let mut excluded = false;
         let mut assumed_out = false;
         let mut assumed_in = false;
         for point in points {
-            let mut on_boundary = false;
-            for (use_, &entity) in face.ring.boundary.iter().zip(&face.boundary_entities) {
-                if point_on_profile_boundary_use(*point, use_, &entities[entity], tolerance) {
-                    on_boundary = true;
-                    break;
-                }
-            }
-            if on_boundary {
+            if face.on_ring(*point, entities, tolerance) {
                 excluded = true;
                 break;
             }
@@ -2136,24 +2134,32 @@ fn ring_matches_split_spec(
         .all(|id| spec.concrete.iter().any(|use_| &use_.entity == *id) || split_set.contains(id))
 }
 
-/// The regions of the faces `outers`, whose holes are the island rings `holes`,
-/// and whether a curve outside the arrangement can lie in one of them. `None`
-/// when a hole lies in no such face, a face has another hole, or such a curve
-/// does lie in a face.
+/// The regions of the taken rings, each the outer ring of a face or one of its
+/// holes, and whether a curve outside the arrangement can lie in one of them.
+/// `None` when a ring is taken twice, a hole lies in no taken face, a face has
+/// another hole, or such a curve does lie in a face.
 fn regions_of_matches(
     faces: &[SketchArrangementFace],
-    outers: &[usize],
-    holes: &[(usize, usize)],
+    taken: &[(usize, Option<usize>)],
 ) -> Option<(
     Vec<crate::design::profiles::SketchProfileRegion>,
     ProfileNotes,
 )> {
+    let mut outers = Vec::new();
+    let mut holes = Vec::new();
+    for &(face, hole) in taken {
+        match hole {
+            None if !outers.contains(&face) => outers.push(face),
+            Some(hole) if !holes.contains(&(face, hole)) => holes.push((face, hole)),
+            _ => return None,
+        }
+    }
     if holes.iter().any(|(face, _)| !outers.contains(face)) {
         return None;
     }
     let mut assumptions = ProfileNotes::NONE;
     let mut regions = Vec::new();
-    for face_index in outers {
+    for face_index in &outers {
         let face = &faces[*face_index];
         if face.excluded_island == ExcludedIsland::Present {
             return None;
@@ -2219,8 +2225,7 @@ pub(super) fn arrangement_regions_matching_split_rings(
         ArrangementMode::CrossingRuns,
     )?;
     let faces = geometric!(faces);
-    let mut outers = Vec::new();
-    let mut holes = Vec::new();
+    let mut taken = Vec::new();
     for spec in split_rings {
         let matching = |match_traversal| {
             let mut found: Vec<(usize, Option<usize>)> = Vec::new();
@@ -2245,15 +2250,9 @@ pub(super) fn arrangement_regions_matching_split_rings(
         let [(face, hole)] = matched.as_slice() else {
             return Ok(None);
         };
-        match hole {
-            None if !outers.contains(face) => outers.push(*face),
-            Some(hole_idx) if !holes.contains(&(*face, *hole_idx)) => {
-                holes.push((*face, *hole_idx));
-            }
-            _ => return Ok(None),
-        }
+        taken.push((*face, *hole));
     }
-    Ok(regions_of_matches(&faces, &outers, &holes))
+    Ok(regions_of_matches(&faces, &taken))
 }
 
 pub(super) fn arrangement_regions_matching_counted_named_rings(
@@ -2335,8 +2334,7 @@ pub(super) fn arrangement_regions_matching_counted_named_rings(
             .map(|(use_, _)| &use_.entity)
             .collect::<HashSet<_>>();
         if full_faces.iter().any(|face| {
-            std::iter::once(&face.ring)
-                .chain(face.holes.iter().flatten())
+            face.rings()
                 .any(|walk| walk.curves().collect::<HashSet<_>>() == ids)
         }) {
             return Ok(None);
@@ -2346,10 +2344,7 @@ pub(super) fn arrangement_regions_matching_counted_named_rings(
             .map(|(use_, words)| (use_.entity.clone(), *words))
             .collect::<Vec<_>>();
         let mut valid = false;
-        for walk in named_faces
-            .iter()
-            .flat_map(|face| std::iter::once(&face.ring).chain(face.holes.iter().flatten()))
-        {
+        for walk in named_faces.iter().flat_map(|face| face.rings()) {
             if walk.curves().collect::<HashSet<_>>() == ids
                 && member_loop_union::first_region_pieces_lie_on_boundary(
                     &kept,
@@ -2487,8 +2482,7 @@ fn member_ring_regions(
     }
     if work.arrangement.exhausted()
         || !faces.iter().any(|face| {
-            std::iter::once(&face.ring)
-                .chain(face.holes.iter().flatten())
+            face.rings()
                 .any(|ring| ring.fragments.iter().any(|fragment| fragment.crossing_join))
         })
     {
@@ -2592,7 +2586,7 @@ fn match_member_rings(
     if fallback {
         let count = faces
             .iter()
-            .flat_map(|face| std::iter::once(&face.ring).chain(face.holes.iter().flatten()))
+            .flat_map(|face| face.rings())
             .try_fold(0usize, |count, ring| {
                 count
                     .checked_add(ring.boundary.len())?
@@ -2612,8 +2606,7 @@ fn match_member_rings(
         counted.is_some()
     ));
     let mut alternatives = None;
-    let mut outers = Vec::new();
-    let mut holes = Vec::new();
+    let mut taken = Vec::new();
     let mut assumptions = ProfileNotes::NONE;
     let mut identity_unique = true;
     let mut coincident_direction = false;
@@ -2747,13 +2740,9 @@ fn match_member_rings(
         }
         let (face, hole, joined) = geometric!(found);
         assumptions |= ProfileNotes::PIECE_PARTITION.when(joined);
-        match hole {
-            None if !outers.contains(&face) => outers.push(face),
-            Some(hole) if !holes.contains(&(face, hole)) => holes.push((face, hole)),
-            _ => return Ok(None),
-        }
+        taken.push((face, hole));
     }
-    let (regions, islands) = geometric!(regions_of_matches(faces, &outers, &holes));
+    let (regions, islands) = geometric!(regions_of_matches(faces, &taken));
     assumptions |= islands;
     Ok(Some(MemberRingRegions {
         unnamed_split_ignored: false,

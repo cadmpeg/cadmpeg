@@ -301,6 +301,25 @@ fn conflicting_candidates_without_unique_cap_agreement_stay_native() {
     }
 }
 
+/// f3d.md §3.1: a one-sided Extrude travels to a parallel target plane for both
+/// values of the direction reversal, also to one behind its start plane.
+#[test]
+fn a_target_behind_the_start_plane_is_selected_against_the_stored_reversal() {
+    let (face, slots, losses) = run_configured(false, -20.0, None, |extrusion, _, before| {
+        extrusion.travel.start = TravelStart::ProfilePlane;
+        extrusion.travel.sides = to_face(0.0);
+        before
+            .surface_planes
+            .iter_mut()
+            .find(|plane| plane.surface == 13484)
+            .unwrap()
+            .origin = Point3::new(0.0, 0.0, -20.0);
+    });
+    assert_eq!(face.face, Some((6, 3484)));
+    assert_eq!(slots, [3484]);
+    assert!(losses.is_empty(), "{losses:?}");
+}
+
 #[test]
 fn a_target_offset_runs_along_the_outward_normal_of_its_face() {
     for (forward, cap) in [(true, 24.0), (false, 16.0)] {

@@ -922,15 +922,8 @@ fn assigned_member_slots(
                     .is_none_or(|operand| !unresolved.contains(&operand.id))
         })
         .collect::<Vec<_>>();
-    let unstated = slots
-        .iter()
-        .copied()
-        .filter(|slot| !members.contains(&Some(*slot)))
-        .collect::<Vec<_>>();
-    if unstated.is_empty() || unstated.len() != open.iter().filter(|open| **open).count() {
-        return None;
-    }
-    let mut unstated = unstated.into_iter();
+    let mut unstated =
+        unstated_edges(members, slots, open.iter().filter(|open| **open).count())?.into_iter();
     let assigned = members.iter().zip(open).map(|(own, open)| {
         if open {
             unstated.next()
@@ -941,22 +934,15 @@ fn assigned_member_slots(
     Some(assigned.collect())
 }
 
-fn unstated_edges(members: &[Option<i64>], slots: &[i64]) -> Option<BTreeSet<i64>> {
-    let stated = members.iter().flatten().copied().collect::<BTreeSet<_>>();
-    let selected = slots.iter().copied().collect::<BTreeSet<_>>();
-    let unresolved = members.iter().filter(|member| member.is_none()).count();
-    if unresolved == 0
-        || stated.len().checked_add(unresolved) != Some(members.len())
-        || selected.len() != slots.len()
-        || !stated.is_subset(&selected)
-    {
-        return None;
-    }
-    let remaining = selected
-        .difference(&stated)
+/// The selected edges that no member states, in selection order, when there are
+/// as many of them as open members.
+fn unstated_edges(members: &[Option<i64>], slots: &[i64], open: usize) -> Option<Vec<i64>> {
+    let unstated = slots
+        .iter()
         .copied()
-        .collect::<BTreeSet<_>>();
-    (remaining.len() == unresolved).then_some(remaining)
+        .filter(|slot| !members.contains(&Some(*slot)))
+        .collect::<Vec<_>>();
+    (!unstated.is_empty() && unstated.len() == open).then_some(unstated)
 }
 
 fn clause_allows(clause: &[i64], edge: i64) -> bool {
@@ -968,10 +954,20 @@ fn clause_member_slots(
     clause_edges: &[&[i64]],
     slots: &[i64],
 ) -> Option<(Vec<Option<i64>>, bool)> {
-    let remaining = unstated_edges(members, slots)?;
     let open = (0..members.len())
         .filter(|&position| members[position].is_none())
         .collect::<Vec<_>>();
+    let stated = members.iter().flatten().copied().collect::<BTreeSet<_>>();
+    let selected = slots.iter().copied().collect::<BTreeSet<_>>();
+    if stated.len().checked_add(open.len()) != Some(members.len())
+        || selected.len() != slots.len()
+        || !stated.is_subset(&selected)
+    {
+        return None;
+    }
+    let remaining = unstated_edges(members, slots, open.len())?
+        .into_iter()
+        .collect::<BTreeSet<_>>();
     let choices = |item: usize| {
         let clause = clause_edges[open[item]];
         let free = remaining.iter().copied();

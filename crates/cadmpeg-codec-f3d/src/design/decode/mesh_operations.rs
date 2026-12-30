@@ -1014,12 +1014,16 @@ pub(crate) struct MeshOperationRecords<'a> {
     registrations: cadmpeg_f3d_native::history_records::fast_map::FastMap<u64, Option<usize>>,
 }
 
+pub(super) fn member_zero_run(record: &[u8]) -> bool {
+    zeros_in(record, member::ZERO_RUN_10..member::BODY_REFERENCE)
+}
+
 fn seek_source_list<'a>(
     mut frame: View<'a>,
     start_offset: usize,
     field: &'static str,
 ) -> Result<Cursor<'a>, MeshOperationFraming> {
-    if !zeros_in(frame.window(), member::ZERO_RUN_10..member::BODY_REFERENCE) {
+    if !member_zero_run(frame.window()) {
         return Err(MeshOperationFraming(field));
     }
     let at = frame
