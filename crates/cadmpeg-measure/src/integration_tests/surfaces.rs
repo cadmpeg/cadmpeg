@@ -195,7 +195,7 @@ fn a_shared_surface_with_identity_and_non_finite_placement_is_order_independent(
             .push(Occurrence::new(occ_id.clone(), def_id.clone(), Some(big)));
         let root_id = ProductDefinitionId::mint("test:model:product-definition#root").unwrap();
         let mut root =
-            ProductDefinition::root(root_id, cadmpeg_ir::products::ExternalDocument::default());
+            ProductDefinition::root(root_id, cadmpeg_ir::provenance::ExternalDocument::default());
         root.occurrences.push(occ_id.clone());
         ir.model.product_definitions.push(def);
         ir.model.product_definitions.push(root);
