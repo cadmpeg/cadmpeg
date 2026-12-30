@@ -2087,10 +2087,8 @@ meet these conditions.
 Side `3` drills to both sides of the profile plane. For a finite hole with
 a plain head, the stored depth applies to each side. The decoder places each
 start point one depth along the profile normal, sets the direction against
-the normal and states twice the depth. These resolved positions sever their
-sketch-point links and charge `feature.hole-positions-resolved`. The native
-ordered selection `solidedge:hole-profile` retains the source profile
-reference. Each hole with side `3` retains the native text option `solidedge:hole-side` as `both`.
+the normal and states twice the depth. Each hole with side `3` retains the
+native text option `solidedge:hole-side` as `both`.
 For kind `14` or `16`, or a hole with a counterbore or countersink, the decoder
 keeps the stored extent against the normal, marks the members unstated and
 charges `feature.hole-side-assumed`. The headed side-3 reading remains an
@@ -2099,8 +2097,7 @@ assumption (DR-5493).
 A hole of kind `15` uses `ReferencePlaneObject` limits (§8.2). A plain hole
 runs from the first plane to the second. The first plane supplies its start
 positions and the second supplies `Limit::ToPlane`. A start away from the
-profile plane uses resolved points with `feature.hole-positions-resolved`
-and retains its source selection in `solidedge:hole-profile`.
+profile plane uses the position constructions below.
 The order of the planes sets the direction; the side and retained finite
 depth do not set it. A counterbore or countersink starts on the profile plane,
 has its head there and runs to the second plane. Its first plane does not
@@ -2115,6 +2112,19 @@ Each `CLSID_JHole2d` member of the profile is one hole position. Its `f64`
 values at object offsets 8 and 16 are the position x and y in the profile
 frame (§5.1). When present, the `f64` at object offset 40 is the bore diameter
 cut in the solid, in metres.
+
+For a start away from the profile plane, each position construction keeps its
+sketch point in stored order with a `Whole` `Projection` input. A second input
+states `Whole` `Offset` from the sketch's XY plane with the signed start
+distance. The distance is positive along the profile normal. For a finite
+plain hole with side `3`, the start distance and the length of twice the depth
+both stay literal when the depth slot names a parameter, because a dimension
+cannot state twice a parameter. The resolved point
+keeps its model coordinates. These symbolic picks use the input anchor and
+state no resolved pick without stored input-state geometry. If any position
+has no unique stated sketch point, the hole keeps resolved position values,
+charges `feature.hole-positions-resolved`, and retains the source profile in
+the native ordered selection `solidedge:hole-profile`.
 
 A `CLSID_JMHolePropData` object stores:
 
