@@ -48,7 +48,7 @@ fn checked_positions<T, O: CheckedOffset, const N: usize>(
     let mut out = [offset; N];
     for (slot, index) in out.iter_mut().zip(indices) {
         *slot = offset;
-        offset = offset.checked_add_u16(u16::from(index.atom.byte_len()))?;
+        offset = offset.checked_add_usize(usize::from(index.atom.byte_len()))?;
     }
     Some(out)
 }
@@ -74,14 +74,12 @@ impl<T, O> IndexRow<T, O> {
         .into_iter()
         .sum()
     }
-    fn byte_len(&self) -> u16 {
-        [
-            u16::from(self.indices_start()),
-            super::compact::compact_targets_byte_len(self.indices.iter().map(Some)),
-            u16::from(INDEX_SUFFIX_LEN),
-        ]
-        .into_iter()
-        .sum()
+    fn byte_len(&self) -> Option<u16> {
+        u16::from(self.indices_start())
+            .checked_add(super::compact::compact_targets_byte_len(
+                self.indices.iter().map(Some),
+            )?)?
+            .checked_add(u16::from(INDEX_SUFFIX_LEN))
     }
     pub(crate) fn flag(&self) -> LinkedIndexFlag {
         self.flag
@@ -157,15 +155,13 @@ impl<T, O> LinkedRow<T, O> {
         .into_iter()
         .sum()
     }
-    fn byte_len(&self) -> u16 {
-        [
-            u16::from(self.indices_start()),
-            super::compact::compact_targets_byte_len(self.indices.iter().map(Some)),
-            4_u16,
-            u16::from(ROW_SUFFIX_LEN),
-        ]
-        .into_iter()
-        .sum()
+    fn byte_len(&self) -> Option<u16> {
+        u16::from(self.indices_start())
+            .checked_add(super::compact::compact_targets_byte_len(
+                self.indices.iter().map(Some),
+            )?)?
+            .checked_add(4_u16)?
+            .checked_add(u16::from(ROW_SUFFIX_LEN))
     }
     pub(crate) fn discriminator(&self) -> LinkedIndexDiscriminator {
         self.discriminator
@@ -251,15 +247,13 @@ impl<T, O> TargetRow<T, O> {
         .into_iter()
         .sum()
     }
-    fn byte_len(&self) -> u16 {
-        [
-            u16::from(self.indices_start()),
-            super::compact::compact_targets_byte_len(self.indices.iter().map(Some)),
-            4_u16,
-            u16::from(ROW_SUFFIX_LEN),
-        ]
-        .into_iter()
-        .sum()
+    fn byte_len(&self) -> Option<u16> {
+        u16::from(self.indices_start())
+            .checked_add(super::compact::compact_targets_byte_len(
+                self.indices.iter().map(Some),
+            )?)?
+            .checked_add(4_u16)?
+            .checked_add(u16::from(ROW_SUFFIX_LEN))
     }
     pub(crate) fn mode(&self) -> IndexRowMode {
         self.mode
@@ -326,7 +320,7 @@ macro_rules! checked_origins {
                 };
                 let indices_offset = offset.checked_add(<$offset>::from(row.indices_start()))?;
                 row.index_offsets = checked_positions(&row.indices, indices_offset)?;
-                offset.checked_add(<$offset>::from(row.byte_len()))?;
+                offset.checked_add(<$offset>::from(row.byte_len()?))?;
                 Some(row)
             }
         }
@@ -364,7 +358,7 @@ macro_rules! checked_origins {
                 };
                 let indices_offset = offset.checked_add(<$offset>::from(row.indices_start()))?;
                 row.index_offsets = checked_positions(&row.indices, indices_offset)?;
-                offset.checked_add(<$offset>::from(row.byte_len()))?;
+                offset.checked_add(<$offset>::from(row.byte_len()?))?;
                 Some(row)
             }
         }
@@ -386,7 +380,7 @@ macro_rules! checked_origins {
                 };
                 let indices_offset = offset.checked_add(<$offset>::from(row.indices_start()))?;
                 row.index_offsets = checked_positions(&row.indices, indices_offset)?;
-                offset.checked_add(<$offset>::from(row.byte_len()))?;
+                offset.checked_add(<$offset>::from(row.byte_len()?))?;
                 Some(row)
             }
         }

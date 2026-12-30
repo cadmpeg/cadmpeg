@@ -80,8 +80,9 @@ impl Serialize for BranchView<'_> {
             .checked_sub(1)
             .ok_or_else(|| serde::ser::Error::custom("THRU_CURVE declared_count underflow"))?;
         let terminal_offset = self
-            .offset
-            .checked_add(self.branch.terminal_position())
+            .branch
+            .terminal_position()
+            .and_then(|pos| self.offset.checked_add(pos))
             .ok_or_else(|| {
                 serde::ser::Error::custom("THRU_CURVE terminal.source_offset overflow")
             })?;

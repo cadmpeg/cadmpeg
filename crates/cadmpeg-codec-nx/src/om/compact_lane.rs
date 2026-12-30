@@ -29,15 +29,13 @@ impl<T, O> CountedLane<T, O> {
     pub(crate) fn declared_count(&self) -> u8 {
         self.members.declared_count()
     }
-    fn byte_len(&self) -> u16 {
-        [
-            COUNTED_PREFIX,
-            u16::from(self.anchor.atom.byte_len()),
-            super::compact::compact_targets_byte_len(self.members.as_slice().iter().map(Some)),
-            COUNTED_TERMINATOR_LEN,
-        ]
-        .into_iter()
-        .sum()
+    fn byte_len(&self) -> Option<u16> {
+        COUNTED_PREFIX
+            .checked_add(u16::from(self.anchor.atom.byte_len()))?
+            .checked_add(super::compact::compact_targets_byte_len(
+                self.members.as_slice().iter().map(Some),
+            )?)?
+            .checked_add(COUNTED_TERMINATOR_LEN)
     }
 }
 
@@ -95,14 +93,12 @@ pub(crate) struct AbrLane<T = (), O = usize> {
 }
 
 impl<T, O> AbrLane<T, O> {
-    fn byte_len(&self) -> u16 {
-        [
-            1_u16,
-            super::compact::compact_targets_byte_len(self.slots.iter().map(Option::as_ref)),
-            ABR_TERMINATOR_LEN,
-        ]
-        .into_iter()
-        .sum()
+    fn byte_len(&self) -> Option<u16> {
+        1_u16
+            .checked_add(super::compact::compact_targets_byte_len(
+                self.slots.iter().map(Option::as_ref),
+            )?)?
+            .checked_add(ABR_TERMINATOR_LEN)
     }
 }
 
@@ -168,7 +164,7 @@ macro_rules! checked_origins {
                     anchor,
                     members,
                 };
-                offset.checked_add(<$offset>::from(lane.byte_len()))?;
+                offset.checked_add(<$offset>::from(lane.byte_len()?))?;
                 Some(lane)
             }
         }
@@ -189,7 +185,7 @@ macro_rules! checked_origins {
                     slot_offsets,
                     slots,
                 };
-                offset.checked_add(<$offset>::from(lane.byte_len()))?;
+                offset.checked_add(<$offset>::from(lane.byte_len()?))?;
                 Some(lane)
             }
         }

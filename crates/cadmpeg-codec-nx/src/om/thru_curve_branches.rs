@@ -25,29 +25,21 @@ impl<B> ThruCurveBranch<B> {
         token_offsets(self.members.as_slice(), 3, |(token, _)| token.raw().len())
     }
 
-    pub(crate) fn terminal_position(&self) -> u64 {
-        8_u64
-            .checked_add(u64_from_index(self.members.state_lane_len()))
-            .and_then(|fixed| {
-                super::reference_index::checked_token_frame_end(
-                    0,
-                    fixed,
-                    self.members.as_slice().iter().map(|(token, _)| Some(token)),
-                    "source_offset: THRU_CURVE branch frame overflows",
-                )
-                .ok()
-            })
-            .unwrap_or(u64::MAX)
+    pub(crate) fn terminal_position(&self) -> Option<u64> {
+        let fixed = 8_u64.checked_add(u64_from_index(self.members.state_lane_len()))?;
+        super::reference_index::checked_token_frame_end(
+            0,
+            fixed,
+            self.members.as_slice().iter().map(|(token, _)| Some(token)),
+            "source_offset: THRU_CURVE branch frame overflows",
+        )
+        .ok()
     }
 
-    fn byte_len(&self) -> u64 {
-        [
-            self.terminal_position(),
-            u64_from_index(self.terminal.0.raw().len()),
-            3_u64,
-        ]
-        .into_iter()
-        .sum()
+    fn byte_len(&self) -> Option<u64> {
+        self.terminal_position()?
+            .checked_add(u64_from_index(self.terminal.0.raw().len()))?
+            .checked_add(3_u64)
     }
 }
 
@@ -67,7 +59,7 @@ impl<B> ThruCurveGroup<B> {
         let byte_len = branches
             .as_slice()
             .iter()
-            .try_fold(1_u64, |acc, branch| acc.checked_add(branch.byte_len()))
+            .try_fold(1_u64, |acc, branch| acc.checked_add(branch.byte_len()?))
             .and_then(|len| len.checked_add(u64_from_index(terminator.bytes().len())))
             .ok_or("source_offset: THRU_CURVE group frame overflows")?;
         offset
@@ -93,7 +85,7 @@ impl<B> ThruCurveGroup<B> {
         let mut next = self.offset.checked_add(1);
         self.branches.as_slice().iter().map_while(move |branch| {
             let offset = next?;
-            next = offset.checked_add(branch.byte_len());
+            next = offset.checked_add(branch.byte_len()?);
             Some(offset)
         })
     }

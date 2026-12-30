@@ -18,13 +18,10 @@ impl<T, O> DraftLeadingLane<T, O> {
     pub(crate) fn declared_count(&self) -> u8 {
         self.indices.declared_count()
     }
-    fn byte_len(&self) -> u16 {
-        [
-            26_u16,
-            super::compact::compact_targets_byte_len(self.indices.as_slice().iter().map(Some)),
-        ]
-        .into_iter()
-        .sum()
+    fn byte_len(&self) -> Option<u16> {
+        26_u16.checked_add(super::compact::compact_targets_byte_len(
+            self.indices.as_slice().iter().map(Some),
+        )?)
     }
 }
 
@@ -52,7 +49,7 @@ macro_rules! checked_origin {
                     indices_offset,
                     indices,
                 };
-                offset.checked_add(<$offset>::from(lane.byte_len()))?;
+                offset.checked_add(<$offset>::from(lane.byte_len()?))?;
                 Some(lane)
             }
         }

@@ -149,11 +149,11 @@ pub(crate) fn byte_len_sum<T>(
 
 pub(crate) fn compact_targets_byte_len<'a, T: 'a>(
     items: impl IntoIterator<Item = Option<&'a CompactIndexTarget<T>>>,
-) -> u16 {
+) -> Option<u16> {
     u16::try_from(byte_len_sum(items, |slot| {
         slot.map_or(1, |t| usize::from(t.atom.byte_len()))
     }))
-    .unwrap_or(u16::MAX)
+    .ok()
 }
 
 impl From<CompactIndexAtom> for CompactIndexTarget<()> {
