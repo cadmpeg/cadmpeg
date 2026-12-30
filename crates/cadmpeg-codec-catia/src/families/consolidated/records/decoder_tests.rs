@@ -907,3 +907,29 @@ fn cached_edge_resolution_selects_as_a_direct_resolution() {
         assert_eq!(other.len(), expected.len());
     });
 }
+
+#[test]
+fn owned_child_ordinal_counts_allocation_addresses() {
+    let face = [0xb2, 3, 0x5f, 4, 5, 0x82, 0x0d, 3, 5];
+    let owner = [
+        0xb2, 3, 0x62, 11, 5, 0x85, 3, 0x0b, 5, 0x7f, 0x21, 0x84, 0x41, 0xff, 0x0f, 1,
+    ];
+    // The header token of this frame steps the allocation address by two.
+    let wide_step = [0xb2, 3, 5, 1, 9, 1];
+    let edge = [0xb2, 3, 0x5e, 6, 5, 3, 9, 0x0f, 7, 0x0b, 0x21];
+    let mut bytes = face.to_vec();
+    bytes.extend_from_slice(&owner);
+    bytes.extend_from_slice(&wide_step);
+    let named = bytes.len();
+    bytes.extend_from_slice(&edge);
+    bytes.extend_from_slice(&edge);
+    let records = crate::wire::records::consolidated_records(&bytes);
+    let owned = super::consolidated_owned_edge_nodes_from_records(&bytes, &records);
+    assert_eq!(
+        owned
+            .iter()
+            .map(|node| (node.allocation_ordinal, node.node.pos))
+            .collect::<Vec<_>>(),
+        [(2, named)]
+    );
+}
