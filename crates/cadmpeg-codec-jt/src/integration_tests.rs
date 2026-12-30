@@ -487,8 +487,6 @@ fn a_child_listed_twice_gives_one_tessellation() {
         .iter()
         .map(|tessellation| tessellation.id.clone())
         .collect();
-    let listed = ids.len();
     ids.sort();
-    ids.dedup();
-    assert_eq!(ids.len(), listed, "{ids:?}");
+    assert_eq!(ids.len(), 1, "{ids:?}");
 }
