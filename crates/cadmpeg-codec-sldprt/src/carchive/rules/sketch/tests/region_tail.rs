@@ -43,3 +43,29 @@ fn a_sketch_tail_body_above_the_expansion_allowance_is_not_read_again() {
     assert!(matches!(&outcome, Err(Stop::Refused(_))), "{outcome:?}");
     assert!(assumptions.is_empty(), "{assumptions:?}");
 }
+
+/// The words of the dimension handle after the sketch object that it holds can end with i32 `-1`
+/// and u32 `0`.
+#[test]
+fn a_sketch_object_in_a_relation_ends_before_the_words_of_its_handle() {
+    let end = |words: &[i32]| {
+        let mut bytes = vec![0; 40];
+        for word in words.iter().chain(&[-12345; 3]) {
+            bytes.extend_from_slice(&word.to_le_bytes());
+        }
+        bytes.extend_from_slice(&[0; 64]);
+        crate::test_support::carchive::read_with_classes(
+            &bytes,
+            std::collections::HashMap::new(),
+            1,
+            Some(12_000),
+            |reader| {
+                reader.open.push(("moRelDimension_c".into(), 0));
+                crate::carchive::rules::sketch::sktail(reader).map(|_| reader.p)
+            },
+        )
+    };
+    assert_eq!(end(&[1, 0, 0, 0x65, 0, 0]).ok(), Some(0));
+    assert_eq!(end(&[1, 0, 0, 0x65, 0, -1, 0]).ok(), Some(0));
+    assert!(end(&[1, 0, -1, 0x65, 0, 0]).is_err());
+}

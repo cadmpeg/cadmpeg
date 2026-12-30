@@ -1,9 +1,7 @@
 use super::losses::replace_frame;
 use super::*;
 use crate::design::decode::mesh::frames::is_component_aggregate;
-use crate::design::decode::mesh::{
-    mesh_body_frame_losses, mesh_owner_frame_losses, mesh_word_losses,
-};
+use crate::design::decode::mesh::{mesh_feature_losses, mesh_word_losses};
 use cadmpeg_core::serde_erase::json;
 use cadmpeg_f3d_native::records::mesh::{DesignMeshBodyWords, DesignMeshFeature};
 
@@ -104,7 +102,10 @@ fn a_body_that_its_collection_contradicts_keeps_its_words() {
         let features = [feature];
         assert_eq!(mesh_word_losses(&features).count(), open, "{places:?}");
         assert_eq!(
-            mesh_body_frame_losses(&features).count(),
+            mesh_feature_losses(&features)
+                .into_iter()
+                .filter(|loss| loss.code.local_code() == "mesh.body-bytes-uninterpreted")
+                .count(),
             open,
             "{places:?}"
         );
@@ -122,7 +123,13 @@ fn a_flagged_collection_and_a_version_six_body_state_no_received_ordinal() {
         });
         let features = [parse(graph)];
         assert_eq!(ordinals(&features[0]), [None]);
-        assert_eq!(mesh_body_frame_losses(&features).count(), 1);
+        assert_eq!(
+            mesh_feature_losses(&features)
+                .into_iter()
+                .filter(|loss| loss.code.local_code() == "mesh.body-bytes-uninterpreted")
+                .count(),
+            1
+        );
     }
 }
 
@@ -205,6 +212,12 @@ fn a_collection_owner_that_is_a_component_aggregate_charges_no_loss() {
                 .map(AsRef::as_ref),
             Some(owner.as_slice())
         );
-        assert_eq!(mesh_owner_frame_losses(&features).count(), 0);
+        assert_eq!(
+            mesh_feature_losses(&features)
+                .into_iter()
+                .filter(|loss| loss.code.local_code() == "mesh.owner-bytes-uninterpreted")
+                .count(),
+            0
+        );
     }
 }

@@ -133,6 +133,21 @@ pub(crate) enum V {
     Ptr(Box<Ptr>),
 }
 
+/// Decodes the `(first, second)` reverse flags from a linear pattern's
+/// four-byte flag word (`layout::linear_pattern_reverse_flags`).
+pub(crate) fn pattern_reverse_flags(word: [u8; 4]) -> Option<[bool; 2]> {
+    use crate::layout::linear_pattern_reverse_flags as flags;
+    if word[flags::ZERO..flags::ZERO + flags::ZERO_VALUE.len()] != flags::ZERO_VALUE {
+        return None;
+    }
+    let flag = |offset: usize| match word[offset] {
+        0 => Some(false),
+        1 => Some(true),
+        _ => None,
+    };
+    Some([flag(flags::FIRST)?, flag(flags::SECOND)?])
+}
+
 #[derive(Debug, Clone, PartialEq)]
 pub(crate) struct ScaleTail {
     pub(crate) name: Option<String>,
@@ -418,8 +433,6 @@ enum PassedIndices {
     Unread,
 }
 
-const HOP_CLASS_SUFFIX: &str = "IdRep_c";
-
 const HOP_IDENTITY_CLASS: &str = "moFR_c";
 
 /// The object pointer that ends an `sgSketch` tail and names the sketch's
@@ -602,6 +615,7 @@ pub(crate) struct WalkedThread {
     pub(crate) name: String,
     pub(crate) size: String,
     pub(crate) profile: String,
+    pub(crate) pitch: Option<f64>,
     pub(crate) axis: [f64; 6],
     pub(crate) start: Option<Vec<Vec<u32>>>,
     pub(crate) end: WalkedThreadEnd,
@@ -880,10 +894,15 @@ pub(crate) struct WalkedEntry {
 /// records of its kind.
 #[derive(Debug, Clone, PartialEq)]
 pub(crate) enum WalkedForm {
+    /// A polygon, or a circular pattern whose count no dimension states.
     Polygon {
         ordinal: u16,
+        /// The sides, or the instances.
+        sides: u16,
         circle: Option<u16>,
         center: Option<u16>,
+        /// Where the center stands in the sketch, in metres.
+        at: [f64; 2],
     },
     Circular {
         ordinal: u16,
@@ -954,6 +973,59 @@ pub(crate) struct SketchChain {
     pub(crate) contour: u32,
     /// The chain identifiers of its curves, in order.
     pub(crate) curves: Vec<u32>,
+}
+
+/// One curve of a contour (`moOneContour_c`), by the chain identifiers that its edge names.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub(crate) struct ContourCurve {
+    pub(crate) curve: u32,
+    /// The curves that meet it at its ends, each where the end names one.
+    pub(crate) beside: [Option<u32>; 2],
+}
+
+/// A `moOneContour_c` object: one region of a sketch.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub(crate) struct WalkedContour {
+    /// Where the object, or the back-reference to it, stands.
+    pub(crate) at: usize,
+    /// Its curves, without the edges that name no curve of the sketch.
+    pub(crate) curves: Vec<ContourCurve>,
+}
+
+/// The bounding box of a contour (`moBBoxCenterData_c`), in the space of the model in metres.
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub(crate) struct ContourBox {
+    pub(crate) center: [f64; 3],
+    pub(crate) diagonal: f64,
+}
+
+/// A region of a sketch that a profile feature takes.
+#[derive(Debug, Clone, PartialEq)]
+pub(crate) struct WalkedRegion {
+    /// Its curves, without the edges that name no curve of the sketch.
+    pub(crate) curves: Vec<ContourCurve>,
+    pub(crate) around: Option<ContourBox>,
+}
+
+/// An object that holds contours or chains of a sketch.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(crate) enum ContourHolder {
+    /// `moContourChooser_c`.
+    Chooser,
+    /// `moSketchRegion_c`.
+    Region,
+}
+
+/// The parts of its sketch that a profile feature takes.
+#[derive(Debug, Clone, PartialEq)]
+pub(crate) struct WalkedSelection {
+    /// The name of the profile feature.
+    pub(crate) name: String,
+    pub(crate) regions: Vec<WalkedRegion>,
+    /// The chain identifiers of the curves of each chain, in order.
+    pub(crate) chains: Vec<Vec<u32>>,
+    /// Whether a contour chooser holds the parts.
+    pub(crate) chosen: bool,
 }
 
 /// The guide curves of a loft.
@@ -1048,6 +1120,15 @@ impl WalkedEntity {
             _ => false,
         }
     }
+
+    /// Whether it names an edge.
+    pub(crate) fn names_edge(&self) -> bool {
+        match self {
+            Self::Edge(_) | Self::Beside(_) => true,
+            Self::Identity(hop) => hop.names_edge(),
+            _ => false,
+        }
+    }
 }
 
 const ENTITY_CLASSES: &[&str] = &[
@@ -1070,6 +1151,10 @@ const HANDLE_RUN: [u8; 12] = [
 const HELD_LINE_REACH: usize = 64;
 
 const REFERENCE_CLASSES: &[&str] = &["moFaceRef_c", "moEdgeRef_c", "moVertexRef_c"];
+/// The identities of a curve of a sketch that others trim; the first word is its chain
+/// identifier.
+const TRIMMED_CURVE_IDENTITIES: &[&str] =
+    &["moSegmLeftTrimEdgeIdRep_c", "moSegmRightTrimEdgeIdRep_c"];
 const CONTACT_CLASSES: &[&str] = &[
     "moCompEdge_c",
     "moCompProfile_c",
@@ -1314,6 +1399,13 @@ pub(crate) struct Reader<'b> {
     pub(crate) contours: Vec<(usize, u32)>,
     /// The lofts read whose guide curves are contours of sketches, in stream order.
     pub(crate) guides: Vec<WalkedGuides>,
+    /// The contours read, in stream order.
+    pub(crate) region_contours: Vec<WalkedContour>,
+    /// The boxes of contours read, with where each starts, in stream order.
+    pub(crate) contour_boxes: Vec<(usize, ContourBox)>,
+    /// The span of each object read that holds contours or chains.
+    pub(crate) contour_holders: Vec<(ContourHolder, std::ops::Range<usize>)>,
+    pub(crate) selections: Vec<WalkedSelection>,
     pub(crate) face_refs: Vec<WalkedFaceReference>,
     pub(crate) edge_refs: Vec<(usize, Vec<Vec<u32>>)>,
     edge_identities: Vec<(usize, WalkedFaceHop)>,
@@ -1366,6 +1458,8 @@ pub(crate) struct Reader<'b> {
     pub(crate) entity_reads: Vec<(usize, Option<WalkedEntity>)>,
     pub(crate) projections: Vec<WalkedProjection>,
     pub(crate) sketches: Vec<WalkedSketch>,
+    /// Where the record head of each `sgSlot_c` object stands.
+    pub(crate) slots: Vec<usize>,
     /// The profile features whose sketch object an earlier stream holds, by name, each with the
     /// index of that object in the object map.
     pub(crate) shared_sketches: Vec<(String, u32)>,
@@ -1600,6 +1694,11 @@ snapshot_fields! {
         checkpoints: Vec<Checkpoint>,
     ],
     vec: [
+        slots,
+        selections,
+        contour_holders,
+        contour_boxes,
+        region_contours,
         trace,
         parameters,
         mates,
@@ -1706,6 +1805,10 @@ impl<'b> Reader<'b> {
             sketch_chains: Vec::new(),
             contours: Vec::new(),
             guides: Vec::new(),
+            region_contours: Vec::new(),
+            contour_boxes: Vec::new(),
+            contour_holders: Vec::new(),
+            selections: Vec::new(),
             face_refs: Vec::new(),
             end_specs: Vec::new(),
             end_direction: None,
@@ -1746,6 +1849,7 @@ impl<'b> Reader<'b> {
             entity_reads: Vec::new(),
             projections: Vec::new(),
             sketches: Vec::new(),
+            slots: Vec::new(),
             shared_sketches: Vec::new(),
             sketch_curves: LayeredMap::default(),
             fillet_lists: Vec::new(),
@@ -2090,28 +2194,18 @@ impl<'b> Reader<'b> {
     /// Give the seed list of the linear pattern being read the reverse flags
     /// of its flag word (sldprt.md §2.3).
     pub(crate) fn note_pattern_reverse(&mut self, word: u32) {
-        use crate::layout::linear_pattern_reverse_flags as flags;
-        let bytes = word.to_le_bytes();
-        let flag = |at: usize| match bytes[at] {
-            0 => Some(false),
-            1 => Some(true),
-            _ => None,
-        };
-        let (Some(first), Some(second), Some(&(_, at))) =
-            (flag(flags::FIRST), flag(flags::SECOND), self.open.last())
+        let (Some(flags), Some(&(_, at))) =
+            (pattern_reverse_flags(word.to_le_bytes()), self.open.last())
         else {
             return;
         };
-        if bytes[flags::ZERO..flags::ZERO + flags::ZERO_VALUE.len()] != flags::ZERO_VALUE {
-            return;
-        }
         if let Some(list) = self
             .pattern_seeds
             .iter_mut()
             .rev()
             .find(|list| list.at == at)
         {
-            list.reverse = Some([first, second]);
+            list.reverse = Some(flags);
         }
     }
 
@@ -2297,7 +2391,7 @@ impl<'b> Reader<'b> {
                 next < FIELD_WORD_CEILING
                     || (word == Word::Small && (class == MARK_RECORD_CLASS || counted))
                     || (counted
-                        && class.ends_with(HOP_CLASS_SUFFIX)
+                        && super::rules::refs::is_id_rep_class(class)
                         && self
                             .tagged_class_at(at + 2 * TAG_LEN)
                             .is_some_and(|inner| &**inner == HOP_IDENTITY_CLASS))
@@ -2454,11 +2548,8 @@ impl<'b> Reader<'b> {
     pub(crate) fn cstring(&mut self) -> Res<String> {
         let text = self.cstring_text()?;
         let end = text.end;
-        let value = utf16le_lossy(self.b.get(text).ok_or(Stop::End(end))?);
+        let value = self.retained_utf16(text, "retain SLDPRT archive CString")?;
         self.p = end;
-        self.ctx
-            .retain_bytes(u64_from_index(value.len()), "retain SLDPRT archive CString")
-            .map_err(stopped)?;
         Ok(value)
     }
 
@@ -2709,6 +2800,17 @@ impl<'b> Reader<'b> {
         }
         if REFERENCE_CLASSES.contains(&&*class) {
             self.references.insert(at, self.p);
+        }
+        let holder = match &*class {
+            "moContourChooser_c" => Some(ContourHolder::Chooser),
+            "moSketchRegion_c" => Some(ContourHolder::Region),
+            _ => None,
+        };
+        if let Some(holder) = holder {
+            self.contour_holders.push((holder, at..self.p));
+        }
+        if &*class == "moProfileFeature_c" {
+            self.note_selection(at, &value);
         }
         if CURVE_CLASSES.contains(&&*class) {
             let curve = self.curve_feature(at, &value);
@@ -2994,6 +3096,81 @@ impl<'b> Reader<'b> {
             name,
             edge,
         });
+    }
+
+    /// Keep the box of a contour, by the coordinates of its center and its diagonal.
+    pub(crate) fn note_contour_box(&mut self, values: &[V]) {
+        let values = values.iter().map(V::as_f64).collect::<Option<Vec<_>>>();
+        if let Some([x, y, z, diagonal]) = values.as_deref() {
+            let around = ContourBox {
+                center: [*x, *y, *z],
+                diagonal: *diagonal,
+            };
+            self.contour_boxes.push((self.object_start(), around));
+        }
+    }
+
+    /// The curve that the edge reference read since the identity hop `from` names, with the
+    /// curves at its ends.
+    pub(crate) fn contour_curve(&self, from: usize) -> Option<ContourCurve> {
+        let curve = |hop: &WalkedFaceHop| {
+            let trimmed = TRIMMED_CURVE_IDENTITIES.contains(&hop.class.as_str());
+            let identifier = View::over_retained(&hop.own).req_u32_le().ok()?;
+            trimmed.then_some(identifier)
+        };
+        let [(_, _face), (_, first), (_, second), (_, own)] = self.hop_reads.get(from..)? else {
+            return None;
+        };
+        Some(ContourCurve {
+            curve: curve(own)?,
+            beside: [curve(first), curve(second)],
+        })
+    }
+
+    /// Keep the contours and the chains that the profile feature read from `at` takes of its
+    /// sketch: those of its contour chooser, or those of the sketch where it has none.
+    fn note_selection(&mut self, at: usize, value: &V) {
+        let V::Str(name) = value.get("name") else {
+            return;
+        };
+        let held = self.contour_holders.iter().rev();
+        let held = held.take_while(|(_, span)| span.end > at);
+        let (choosers, regions): (Vec<_>, Vec<_>) =
+            held.partition(|(holder, _)| *holder == ContourHolder::Chooser);
+        let taken = |position: usize| {
+            position >= at
+                && !regions.iter().any(|(_, span)| span.contains(&position))
+                && (choosers.is_empty()
+                    || choosers.iter().any(|(_, span)| span.contains(&position)))
+        };
+        let contours = self
+            .region_contours
+            .iter()
+            .filter(|contour| taken(contour.at));
+        let contours = contours.collect::<Vec<_>>();
+        let boxes = self.contour_boxes.iter().filter(|(at, _)| taken(*at));
+        let boxes = boxes.map(|(_, around)| *around).collect::<Vec<_>>();
+        let paired = boxes.len() == contours.len();
+        let regions = contours
+            .iter()
+            .enumerate()
+            .map(|(index, contour)| WalkedRegion {
+                curves: contour.curves.clone(),
+                around: boxes.get(index).copied().filter(|_| paired),
+            });
+        let chains = self
+            .sketch_chains
+            .iter()
+            .filter(|chain| taken(chain.end - 1));
+        let selection = WalkedSelection {
+            name: name.clone(),
+            regions: regions.collect(),
+            chains: chains.map(|chain| chain.curves.clone()).collect(),
+            chosen: !choosers.is_empty(),
+        };
+        if !(selection.regions.is_empty() && selection.chains.is_empty()) {
+            self.selections.push(selection);
+        }
     }
 
     /// Keep the number of the contour that the component profile being read takes.
@@ -3446,6 +3623,12 @@ impl<'b> Reader<'b> {
         if let Some(entity) = self.entities.get(&target_at).cloned() {
             self.entity_reads.push((self.p, entity));
         }
+        let contours = &self.region_contours;
+        if let Ok(held) = contours.binary_search_by_key(&target_at, |contour| contour.at) {
+            let curves = contours[held].curves.clone();
+            let at = self.p - size_of::<u16>();
+            self.region_contours.push(WalkedContour { at, curves });
+        }
         if let Some(end) = self.references.get(&target_at).copied() {
             self.repeat_reference(target_at..end)?;
         }
@@ -3622,9 +3805,27 @@ impl<'b> Reader<'b> {
     /// class declaration or its class tag.
     pub(crate) fn body_at(&self, at: usize) -> Res<usize> {
         if self.eq(at, &[0xff; 2]) {
-            return Ok(at + DECLARATION_HEAD + usize::from(self.pu16(at + 4)?));
+            return declaration_at(self.b, at)
+                .map(|found| found.body())
+                .ok_or_else(|| {
+                    if at + DECLARATION_HEAD > self.b.len() {
+                        Stop::End(at)
+                    } else {
+                        bad(format!("class declaration at +{at}"))
+                    }
+                });
         }
         Ok(self.tag_end(at))
+    }
+
+    pub(crate) fn retained_utf16(&self, range: Range<usize>, label: &'static str) -> Res<String> {
+        self.check_depth_stop()?;
+        let end = range.end;
+        let value = utf16le_lossy(self.b.get(range).ok_or(Stop::End(end))?);
+        self.ctx
+            .retain_bytes(u64_from_index(value.len()), label)
+            .map_err(stopped)?;
+        Ok(value)
     }
 
     /// The little-endian f64 at `at`.

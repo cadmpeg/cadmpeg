@@ -312,6 +312,7 @@ pub(crate) struct FramingScan<'a> {
     pub(crate) census: GeomCensus,
     pub(crate) principal_unit: Option<legacy::PrincipalUnitSystem>,
     pub(crate) unit_heap_conflict: Option<UnitHeapConflict>,
+    pub(crate) binary_unit_conflict: bool,
     pub(crate) family_table: Option<FamilyTableRecord>,
     pub(crate) legacy_family_table: Option<crate::legacy_family::FamilyTable>,
     pub(crate) general_tolerance: Option<Result<crate::general_tolerance::Record, &'static str>>,
@@ -2825,6 +2826,7 @@ pub(crate) fn scan_bytes<'a>(
     .filter(|millimetres| millimetres.is_finite() && *millimetres > 0.0)
     .and_then(cadmpeg_ir::scalar::PositiveReal::new);
     let mut unit_heap_conflict = None;
+    let mut binary_unit_conflict = false;
     let principal_unit = match binary_principal_unit_in_sections(sections) {
         BinaryUnitSelection::Selected(unit) => Some(unit),
         BinaryUnitSelection::Absent | BinaryUnitSelection::Unsupported => {
@@ -2839,7 +2841,10 @@ pub(crate) fn scan_bytes<'a>(
                 None
             }
         }
-        BinaryUnitSelection::Conflicting => None,
+        BinaryUnitSelection::Conflicting => {
+            binary_unit_conflict = true;
+            None
+        }
     };
     let family_table = family_table(&data, sections);
     let legacy_family_table = legacy_ascii
@@ -3616,6 +3621,7 @@ pub(crate) fn scan_bytes<'a>(
             census,
             principal_unit,
             unit_heap_conflict,
+            binary_unit_conflict,
             family_table,
             legacy_family_table,
             general_tolerance,

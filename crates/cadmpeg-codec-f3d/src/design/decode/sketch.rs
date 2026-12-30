@@ -1197,15 +1197,9 @@ pub(crate) fn decode_persistent_references(
     scan: &ContainerScan,
 ) -> Result<Vec<PersistentReference>, CodecError> {
     let mut out = Vec::new();
-    for (entry_ordinal, entry) in scan
-        .entries
-        .iter()
-        .enumerate()
-        .filter(|(_, entry)| scan.is_design_stream(entry, ContainerRole::Bulkstream))
-    {
-        let bytes = scan.entry_bytes(&entry.name)?;
-        decode_persistent_references_from_stream(entry_ordinal, &entry.name, bytes, &mut out)?;
-    }
+    super::decode_design_bulk_streams(scan, |entry_ordinal, name, bytes| {
+        decode_persistent_references_from_stream(entry_ordinal, name, bytes, &mut out)
+    })?;
     Ok(finish_persistent_references(out))
 }
 
@@ -1308,14 +1302,9 @@ pub(crate) fn decode_lost_edge_references(
     scan: &ContainerScan,
 ) -> Result<Vec<LostEdgeReference>, CodecError> {
     let mut out = Vec::new();
-    for entry in scan
-        .entries
-        .iter()
-        .filter(|entry| scan.is_design_stream(entry, ContainerRole::Bulkstream))
-    {
-        let bytes = scan.entry_bytes(&entry.name)?;
-        decode_lost_edge_references_from_stream(&entry.name, bytes, &mut out)?;
-    }
+    super::decode_design_bulk_streams(scan, |_, name, bytes| {
+        decode_lost_edge_references_from_stream(name, bytes, &mut out)
+    })?;
     Ok(out)
 }
 

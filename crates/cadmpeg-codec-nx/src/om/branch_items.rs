@@ -3,47 +3,64 @@
 
 use serde::{Deserialize, Deserializer, Serialize};
 
+use super::compact::CountedIndexMembers;
 use super::reference_index::PayloadIndexToken;
 
-#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
-#[serde(transparent)]
-pub(crate) struct BranchItems<T>(Vec<T>, #[serde(skip)] u8);
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub(crate) struct BranchItems<T>(CountedIndexMembers<T, 1>);
+
+impl<T: Serialize> Serialize for BranchItems<T> {
+    fn serialize<S: serde::Serializer>(&self, serializer: S) -> Result<S::Ok, S::Error> {
+        self.0.as_slice().serialize(serializer)
+    }
+}
+
+pub(crate) fn byte_len_sum<T>(items: &[T], width: fn(&T) -> usize) -> u64 {
+    items
+        .iter()
+        .map(|item| cadmpeg_core::decode::u64_from_index(width(item)))
+        .sum()
+}
 
 impl<T> BranchItems<T> {
     pub(crate) fn new(items: Vec<T>) -> Result<Self, &'static str> {
-        if !(1..=254).contains(&items.len()) {
-            return Err("branch items must contain 1 through 254 entries");
-        }
-        let count = u8::try_from(items.len() + 1)
-            .map_err(|_| "branch items must contain 1 through 254 entries")?;
-        Ok(Self(items, count))
+        CountedIndexMembers::new(items)
+            .map(Self)
+            .map_err(|_| "branch items must contain 1 through 254 entries")
     }
 
     pub(crate) fn declared_count(&self) -> u8 {
-        self.1
+        self.0.declared_count()
     }
 
     pub(crate) fn len(&self) -> usize {
-        self.0.len()
+        self.0.as_slice().len()
     }
 
     pub(crate) fn as_slice(&self) -> &[T] {
-        &self.0
+        self.0.as_slice()
     }
 
     pub(crate) fn into_vec(self) -> Vec<T> {
-        self.0
+        self.0.into_iter().collect()
     }
 
     pub(crate) fn map_indexed<U>(self, mut f: impl FnMut(usize, T) -> U) -> BranchItems<U> {
-        BranchItems(
-            self.0
-                .into_iter()
-                .enumerate()
-                .map(|(i, item)| f(i, item))
-                .collect(),
-            self.1,
-        )
+        let mut i = 0;
+        BranchItems(self.0.map(|item| {
+            let out = f(i, item);
+            i += 1;
+            out
+        }))
+    }
+}
+
+impl BranchItems<(PayloadIndexToken, ())> {
+    pub(crate) fn resolve_tokens<B>(
+        self,
+        mut target: impl FnMut(PayloadIndexToken) -> B,
+    ) -> BranchItems<(PayloadIndexToken, B)> {
+        BranchItems(self.0.map(|(token, ())| (token, target(token))))
     }
 }
 

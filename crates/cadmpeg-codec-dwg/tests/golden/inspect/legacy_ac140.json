@@ -1,0 +1,53 @@
+{
+  "container_kind": "binary",
+  "entries": [
+    {
+      "attributes": {
+        "codepage": "30",
+        "container_generation": "pre-r13-legacy",
+        "release": "R1.4",
+        "version_tag": "AC1.40"
+      },
+      "kind": "stored",
+      "name": "file-header",
+      "role": "metadata",
+      "size": {
+        "kind": "exact",
+        "size": 12
+      }
+    },
+    {
+      "attributes": {
+        "records": "4"
+      },
+      "kind": "stored",
+      "name": "entities",
+      "role": "model-data",
+      "size": {
+        "kind": "exact",
+        "size": 123
+      }
+    }
+  ],
+  "identity": {
+    "dialects": {
+      "extra": [],
+      "primary": {
+        "admission": {
+          "kind": "admitted"
+        },
+        "declared": {
+          "codepage": "30",
+          "release": "R1.4",
+          "version_tag": "AC1.40"
+        },
+        "dialect": "dwg:ac1.40"
+      }
+    },
+    "kind": "classified"
+  },
+  "losses": [],
+  "notes": [
+    "AutoCAD DWG AC1.40 (R1.4, pre-r13-legacy, 4 entity record(s))"
+  ]
+}

@@ -920,6 +920,20 @@ pub(crate) mod assembly_reference {
     pub(crate) const UNIT: usize = 221;
 }
 
+/// Byte offsets for the `assembly_reference_middle_tail` record.
+///
+/// Spec §9.2. Record length 225 B.
+pub(crate) mod assembly_reference_middle_tail {
+    /// Offset of `site` (`u32`, little-endian). Spec §9.2.
+    pub(crate) const SITE: usize = 109;
+    /// Offset of `rotation` (`f64[9]`, little-endian). Spec §9.2.
+    pub(crate) const ROTATION: usize = 121;
+    /// Offset of `translation` (`f64[3]`, little-endian). Spec §9.2.
+    pub(crate) const TRANSLATION: usize = 193;
+    /// Offset of `unit` (`f64`, little-endian). Spec §9.2.
+    pub(crate) const UNIT: usize = 217;
+}
+
 /// Byte offsets for the `assembly_reference_early_tail` record.
 ///
 /// Spec §9.2. Record length 217 B.
@@ -1121,6 +1135,40 @@ pub(crate) mod assembly_angular {
     pub(crate) const DIMENSION: usize = 50;
 }
 
+/// Byte offsets for the `assembly_angular_three_picks` record.
+///
+/// Spec §9.8. Record length 50 B.
+///
+/// ```text
+/// The 54-byte form appends the dimension identifier at offset 50.
+/// ```
+pub(crate) mod assembly_angular_three_picks {
+    /// Record length in bytes. Spec §9.8.
+    pub(crate) const LEN: usize = 50;
+    /// Offset of `operand_first` (`u32`, little-endian). Spec §9.8.
+    pub(crate) const OPERAND_FIRST: usize = 8;
+    /// Offset of `pick_first` (`u32`, little-endian). Spec §9.8.
+    pub(crate) const PICK_FIRST: usize = 12;
+    /// Offset of `direction_first` (`u8`). Spec §9.8.
+    pub(crate) const DIRECTION_FIRST: usize = 16;
+    /// Stated value of `direction_first` (`u8`). Spec §9.8.
+    pub(crate) const DIRECTION_FIRST_VALUE: u8 = 2;
+    /// Offset of `zero` (`u32`, little-endian). Spec §9.8.
+    pub(crate) const ZERO: usize = 17;
+    /// Stated value of `zero` (`u32`). Spec §9.8.
+    pub(crate) const ZERO_VALUE: u32 = 0x0000_0000;
+    /// Offset of `operand_second` (`u32`, little-endian). Spec §9.8.
+    pub(crate) const OPERAND_SECOND: usize = 21;
+    /// Offset of `pick_second` (`u32`, little-endian). Spec §9.8.
+    pub(crate) const PICK_SECOND: usize = 25;
+    /// Offset of `direction_second` (`u8`). Spec §9.8.
+    pub(crate) const DIRECTION_SECOND: usize = 29;
+    /// Stated value of `direction_second` (`u8`). Spec §9.8.
+    pub(crate) const DIRECTION_SECOND_VALUE: u8 = 18;
+    /// Offset of `angle` (`f64`, little-endian). Spec §9.8.
+    pub(crate) const ANGLE: usize = 34;
+}
+
 /// Byte offsets for the `file_moniker_extension` record.
 ///
 /// Spec §9.3. Record length 30 B.
@@ -1231,6 +1279,8 @@ pub(crate) mod assembly_point {
     pub(crate) const PICK_SECOND: usize = 21;
     /// Offset of `selector_second` (`u8`). Spec §9.9.
     pub(crate) const SELECTOR_SECOND: usize = 25;
+    /// Offset of `state` (`u32`, little-endian). Spec §9.9.
+    pub(crate) const STATE: usize = 26;
     /// Offset of `flags` (`u32`, little-endian). Spec §9.9.
     pub(crate) const FLAGS: usize = 30;
 }
@@ -3944,4 +3994,34 @@ pub(crate) mod reference_plane_parent_slots {
     pub(crate) const EDGE_SENSE: usize = 208;
     /// Offset of `key_point` (`u32`, little-endian). Spec §8.2.
     pub(crate) const KEY_POINT: usize = 264;
+}
+
+/// Byte offsets for the `assembly_ref_plane_prefix` record.
+///
+/// Spec §9.7. Record length 16 B.
+pub(crate) mod assembly_ref_plane_prefix {
+    /// Record length in bytes. Spec §9.7.
+    pub(crate) const LEN: usize = 16;
+    /// Offset of `word` (`u32`, little-endian). Spec §9.7.
+    pub(crate) const WORD: usize = 8;
+    /// Offset of `name_count` (`u32`, little-endian). Spec §9.7.
+    pub(crate) const NAME_COUNT: usize = 12;
+}
+
+/// Byte offsets for the `assembly_ref_plane_frame` record.
+///
+/// Spec §9.7. Record length 80 B.
+pub(crate) mod assembly_ref_plane_frame {
+    /// Record length in bytes. Spec §9.7.
+    pub(crate) const LEN: usize = 80;
+    /// Offset of `header` (`bytes[8]`). Spec §9.7.
+    pub(crate) const HEADER: usize = 0;
+    /// Stated value of `header` (`bytes[8]`). Spec §9.7.
+    pub(crate) const HEADER_VALUE: [u8; 8] = [0x01, 0x19, 0x00, 0x07, 0x00, 0x00, 0x00, 0x0e];
+    /// Offset of `point` (`f64[3]`, little-endian). Spec §9.7.
+    pub(crate) const POINT: usize = 8;
+    /// Offset of `normal` (`f64[3]`, little-endian). Spec §9.7.
+    pub(crate) const NORMAL: usize = 32;
+    /// Offset of `x_axis` (`f64[3]`, little-endian). Spec §9.7.
+    pub(crate) const X_AXIS: usize = 56;
 }

@@ -22,9 +22,7 @@ use cadmpeg_ir::design::parameter::ParameterDefinition;
 use cadmpeg_ir::document::CadIr;
 use cadmpeg_ir::report::loss::LossNote;
 use cadmpeg_ir::schema::EntityKind;
-use cadmpeg_lower::edits::{
-    dropped_edits, dropped_records, replay_expressions, unwritten_edits, DesignEdit,
-};
+use cadmpeg_lower::edits::{dropped_edits, replay_expressions, unwritten_edits, DesignEdit};
 use serde_json::Value;
 use zip::CompressionMethod;
 
@@ -132,26 +130,20 @@ fn edited_elsewhere(
     ir: &CadIr,
     before: &CadIr,
 ) -> Result<Vec<LossNote>, CodecError> {
-    let digest = |ir: &CadIr| {
-        cadmpeg_ir::document_digest::document_local_sha256(
-            ctx,
-            ir,
-            ir.source.as_ref(),
-            FORMAT,
-            source_image_id().as_str(),
-        )
-    };
     let mut edited = ir.clone();
     edited.design.clone_from(&before.design);
-    if digest(&edited)? == digest(before)? {
-        return Ok(Vec::new());
-    }
-    let losses = dropped_records(
+    let Some(losses) = cadmpeg_lower::edits::edits_outside_digest(
+        ctx,
+        FORMAT,
         LABEL,
+        source_image_id().as_str(),
         "keeps these records as the source file stores them",
         before,
         &edited,
-    );
+    )?
+    else {
+        return Ok(Vec::new());
+    };
     Ok(if losses.is_empty() {
         vec![edit_dropped_note(
             EntityKind::DesignFeature,

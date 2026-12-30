@@ -71,7 +71,13 @@ pub(crate) fn project(
                     .filter(|value| value.tag == "PropertyMaterial")?;
                 Some((
                     property,
-                    MaterialElement::of_record(element, requires_alpha_conversion),
+                    MaterialElement::from_attributes(
+                        element
+                            .attributes
+                            .iter()
+                            .map(|(name, value)| (name.as_str(), value.as_str())),
+                        requires_alpha_conversion,
+                    ),
                 ))
             })
         else {

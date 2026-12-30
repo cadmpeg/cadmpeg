@@ -35,7 +35,7 @@ use cadmpeg_ir::scalar::{
 };
 use cadmpeg_ir::transform::Transform;
 use cadmpeg_ir::SourceObjectAssociation;
-use geometry_records::{read_curve, read_curve2d, read_surface, read_table};
+use geometry_records::{read_curve, read_curve2d, read_surface};
 use record_source::{binary_index, binary_orientation, BinaryCursor, RecordSource, TextLexer};
 use topology_records::{
     read_locations, read_polygons3d, read_polygons_on_triangulations, read_shape_use,
@@ -308,15 +308,17 @@ impl TextTopologyVersion {
     }
 }
 
+fn parse_topology_version<T: Copy>(value: u8, versions: &[T], kind: &str) -> Result<T, String> {
+    value
+        .checked_sub(1)
+        .and_then(|index| versions.get(usize::from(index)).copied())
+        .ok_or_else(|| format!("{kind} topology_version must be in 1..={}", versions.len()))
+}
+
 impl TryFrom<u8> for TextTopologyVersion {
     type Error = String;
     fn try_from(value: u8) -> Result<Self, Self::Error> {
-        match value {
-            1 => Ok(Self::V1),
-            2 => Ok(Self::V2),
-            3 => Ok(Self::V3),
-            _ => Err("text topology_version must be in 1..=3".to_owned()),
-        }
+        parse_topology_version(value, &[Self::V1, Self::V2, Self::V3], "text")
     }
 }
 
@@ -348,13 +350,7 @@ impl BinaryTopologyVersion {
 impl TryFrom<u8> for BinaryTopologyVersion {
     type Error = String;
     fn try_from(value: u8) -> Result<Self, Self::Error> {
-        match value {
-            1 => Ok(Self::V1),
-            2 => Ok(Self::V2),
-            3 => Ok(Self::V3),
-            4 => Ok(Self::V4),
-            _ => Err("binary topology_version must be in 1..=4".to_owned()),
-        }
+        parse_topology_version(value, &[Self::V1, Self::V2, Self::V3, Self::V4], "binary")
     }
 }
 
@@ -1596,16 +1592,16 @@ pub fn parse_text(bytes: &[u8]) -> Result<(ShapeSet, TextTopologyVersion), Codec
     };
     let locations = read_locations(&mut cursor, rows.locations)?;
     rows.curve2ds = cursor.section("Curve2ds")?;
-    let curve2ds = read_table(&mut cursor, rows.curve2ds, read_curve2d)?;
+    let curve2ds = cursor.read_indexed(rows.curve2ds, |s, i| read_curve2d(s, 0, i))?;
     rows.curves = cursor.section("Curves")?;
-    let curves = read_table(&mut cursor, rows.curves, read_curve)?;
+    let curves = cursor.read_indexed(rows.curves, |s, i| read_curve(s, 0, i))?;
     rows.polygons3d = cursor.section("Polygon3D")?;
     let polygons3d = read_polygons3d(&mut cursor, rows.polygons3d)?;
     rows.polygons_on_triangulations = cursor.section("PolygonOnTriangulations")?;
     let polygons_on_triangulations =
         read_polygons_on_triangulations(&mut cursor, rows.polygons_on_triangulations)?;
     rows.surfaces = cursor.section("Surfaces")?;
-    let surfaces = read_table(&mut cursor, rows.surfaces, read_surface)?;
+    let surfaces = cursor.read_indexed(rows.surfaces, |s, i| read_surface(s, 0, i))?;
     rows.triangulations = cursor.section("Triangulations")?;
     let triangulations = read_triangulations(&mut cursor, rows.triangulations, layout)?;
     rows.tshapes = cursor.section("TShapes")?;
@@ -1664,16 +1660,16 @@ pub fn parse_binary(bytes: &[u8]) -> Result<(ShapeSet, BinaryTopologyVersion), C
     };
     let locations = read_locations(&mut cursor, rows.locations)?;
     rows.curve2ds = cursor.section_count("Curve2ds")?;
-    let curve2ds = read_table(&mut cursor, rows.curve2ds, read_curve2d)?;
+    let curve2ds = cursor.read_indexed(rows.curve2ds, |s, i| read_curve2d(s, 0, i))?;
     rows.curves = cursor.section_count("Curves")?;
-    let curves = read_table(&mut cursor, rows.curves, read_curve)?;
+    let curves = cursor.read_indexed(rows.curves, |s, i| read_curve(s, 0, i))?;
     rows.polygons3d = cursor.section_count("Polygon3D")?;
     let polygons3d = read_polygons3d(&mut cursor, rows.polygons3d)?;
     rows.polygons_on_triangulations = cursor.section_count("PolygonOnTriangulations")?;
     let polygons_on_triangulations =
         read_polygons_on_triangulations(&mut cursor, rows.polygons_on_triangulations)?;
     rows.surfaces = cursor.section_count("Surfaces")?;
-    let surfaces = read_table(&mut cursor, rows.surfaces, read_surface)?;
+    let surfaces = cursor.read_indexed(rows.surfaces, |s, i| read_surface(s, 0, i))?;
     rows.triangulations = cursor.section_count("Triangulations")?;
     let triangulations = read_triangulations(&mut cursor, rows.triangulations, layout)?;
     rows.tshapes = cursor.section_count("TShapes")?;
@@ -1818,6 +1814,30 @@ pub struct CurveTransfer {
     pub procedural: Vec<(CurveId, ProceduralCurve)>,
 }
 
+fn transfer_items<'a, Item: 'a, Id, Out: Default>(
+    payload: BrepPayloadRef<'a>,
+    object_id: &str,
+    kind: &str,
+    profile: &TransferProfile<'_>,
+    select: impl FnOnce(&'a ShapeSet) -> &'a [Item],
+    mut append: impl FnMut(&'a Item, Id, &SourceObjectAssociation, &mut Out) -> Result<(), CodecError>,
+) -> Result<Out, CodecError>
+where
+    Id: TryFrom<String>,
+    Id::Error: std::fmt::Display,
+{
+    let mut transfer = Out::default();
+    let Some(items) = payload.payload.shape_set().map(select) else {
+        return Ok(transfer);
+    };
+    let association = (profile.association)(object_id)?;
+    for (index, item) in items.iter().enumerate() {
+        let id = model_identity(profile.model_id, kind, payload.id, &(index + 1).to_string())?;
+        append(item, id, &association, &mut transfer)?;
+    }
+    Ok(transfer)
+}
+
 /// Converts 3D curve rows from an OCCT B-rep payload into neutral curves.
 pub fn transfer_curves(
     ctx: &DecodeContext<'_>,
@@ -1825,21 +1845,16 @@ pub fn transfer_curves(
     object_id: &str,
     profile: &TransferProfile<'_>,
 ) -> Result<CurveTransfer, CodecError> {
-    let mut transfer = CurveTransfer::default();
-    let Some(curves) = payload.payload.shape_set().map(|set| &set.curves) else {
-        return Ok(transfer);
-    };
-    let association = (profile.association)(object_id)?;
-    for (index, curve) in curves.iter().enumerate() {
-        let id: CurveId = model_identity(
-            profile.model_id,
-            "curve",
-            payload.id,
-            &(index + 1).to_string(),
-        )?;
-        append_text_curve(ctx, curve, id, &association, profile, &mut transfer)?;
-    }
-    Ok(transfer)
+    transfer_items(
+        payload,
+        object_id,
+        "curve",
+        profile,
+        |set| &set.curves,
+        |curve, id, association, transfer| {
+            append_text_curve(ctx, curve, id, association, profile, transfer).map(|_| ())
+        },
+    )
 }
 
 fn append_text_curve(
@@ -2077,29 +2092,25 @@ pub fn transfer_surfaces(
     profile: &TransferProfile<'_>,
     curve_transfer: &mut CurveTransfer,
 ) -> Result<SurfaceTransfer, CodecError> {
-    let mut transfer = SurfaceTransfer::default();
-    let Some(surfaces) = payload.payload.shape_set().map(|set| &set.surfaces) else {
-        return Ok(transfer);
-    };
-    let association = (profile.association)(object_id)?;
-    for (index, surface) in surfaces.iter().enumerate() {
-        let id: SurfaceId = model_identity(
-            profile.model_id,
-            "surface",
-            payload.id,
-            &(index + 1).to_string(),
-        )?;
-        append_text_surface(
-            ctx,
-            surface,
-            id,
-            &association,
-            profile,
-            curve_transfer,
-            &mut transfer,
-        )?;
-    }
-    Ok(transfer)
+    transfer_items(
+        payload,
+        object_id,
+        "surface",
+        profile,
+        |set| &set.surfaces,
+        |surface, id, association, transfer| {
+            append_text_surface(
+                ctx,
+                surface,
+                id,
+                association,
+                profile,
+                curve_transfer,
+                transfer,
+            )
+            .map(|_| ())
+        },
+    )
 }
 
 fn append_text_surface(

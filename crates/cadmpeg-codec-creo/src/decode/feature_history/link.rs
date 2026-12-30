@@ -395,26 +395,21 @@ pub(in super::super) fn ordered_family_surface_bindings_for_feature(
 }
 
 pub(in super::super) fn profile_segment_ids(
-    definition_id: u32,
+    sketch: &cadmpeg_ir::design::ids::SketchId,
     segments: &[&crate::feature::definitions::FeatureSegment],
     profiles: &[Vec<SectionUse>],
 ) -> BTreeSet<u32> {
     let mut ids = BTreeSet::new();
     for segment in segments {
-        let matches = profiles.iter().flatten().any(|entity_use| {
-            let Some(suffix) = entity_use
-                .entity
-                .as_str()
-                .strip_prefix("creo:featdefs:sketch_entity#")
-            else {
-                return false;
-            };
-            let Some((scope, external)) = suffix.split_once(':') else {
-                return false;
-            };
-            crate::identity::matches_numbered_identity(scope, "", definition_id)
-                && crate::identity::matches_numbered_identity(external, "", segment.external_id)
-        });
+        let expected = super::super::sketch_ids::sketch_member_text(
+            sketch,
+            "sketch_entity",
+            segment.external_id,
+        );
+        let matches = profiles
+            .iter()
+            .flatten()
+            .any(|entity_use| entity_use.entity.as_str() == expected);
         if matches {
             ids.insert(segment.external_id);
         }

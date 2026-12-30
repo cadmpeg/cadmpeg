@@ -1,0 +1,107 @@
+{
+  "container_kind": "binary",
+  "entries": [
+    {
+      "attributes": {
+        "codepage": "30",
+        "container_generation": "r13-r15-flat",
+        "maintenance_version": "4",
+        "release": "R2000",
+        "version_tag": "AC1015"
+      },
+      "kind": "stored",
+      "name": "file-header",
+      "role": "metadata",
+      "size": {
+        "kind": "exact",
+        "size": 88
+      }
+    },
+    {
+      "attributes": {
+        "compressed": "false",
+        "pages": "1"
+      },
+      "kind": "stored",
+      "name": "AcDb:Header",
+      "role": "document",
+      "size": {
+        "kind": "exact",
+        "size": 245
+      }
+    },
+    {
+      "attributes": {
+        "compressed": "false",
+        "pages": "1"
+      },
+      "kind": "stored",
+      "name": "AcDb:Classes",
+      "role": "document",
+      "size": {
+        "kind": "exact",
+        "size": 20
+      }
+    },
+    {
+      "attributes": {
+        "compressed": "false",
+        "pages": "1"
+      },
+      "kind": "stored",
+      "name": "AcDb:Handles",
+      "role": "document",
+      "size": {
+        "kind": "exact",
+        "size": 15
+      }
+    },
+    {
+      "attributes": {
+        "compressed": "false",
+        "pages": "0"
+      },
+      "kind": "stored",
+      "name": "AcDb:ObjFreeSpace",
+      "role": "auxiliary",
+      "size": {
+        "kind": "exact",
+        "size": 0
+      }
+    },
+    {
+      "attributes": {
+        "compressed": "false",
+        "pages": "1"
+      },
+      "kind": "stored",
+      "name": "AcDb:Template",
+      "role": "document",
+      "size": {
+        "kind": "exact",
+        "size": 4
+      }
+    }
+  ],
+  "identity": {
+    "dialects": {
+      "extra": [],
+      "primary": {
+        "admission": {
+          "kind": "admitted"
+        },
+        "declared": {
+          "codepage": "30",
+          "release": "R2000",
+          "version_tag": "AC1015"
+        },
+        "dialect": "dwg:ac1015"
+      }
+    },
+    "kind": "classified"
+  },
+  "losses": [],
+  "notes": [
+    "AutoCAD DWG AC1015 (R2000, r13-r15-flat, 5 section(s))"
+  ]
+}

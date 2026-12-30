@@ -148,7 +148,7 @@ fn window<'a>(
             let Some(child) = at(archive, versions, *reference) else {
                 continue;
             };
-            if !windowed(child.head()) {
+            if !windowed(crate::feature::naming_attribute::record_head(child)) {
                 continue;
             }
             records.insert(*reference, child);

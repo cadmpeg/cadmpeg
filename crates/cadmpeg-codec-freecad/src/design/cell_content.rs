@@ -77,9 +77,9 @@ fn hexadecimal(text: &str) -> Option<f64> {
 }
 
 pub(super) fn neutral_unit(text: &str) -> Option<(Quantity, IrUnit)> {
-    let mut cursor = Cursor { text, at: 0 };
+    let mut cursor = Cursor::new(text);
     cursor.skip_space();
-    let unit = cursor.unit_expression(0)?;
+    let unit = parse_unit_expression(&mut cursor, &mut 0)?;
     cursor.skip_space();
     if !cursor.done() || unit.native {
         return None;
@@ -99,7 +99,7 @@ pub(super) fn neutral_unit(text: &str) -> Option<(Quantity, IrUnit)> {
 }
 
 fn value(text: &str) -> Option<CellValue> {
-    let mut cursor = Cursor { text, at: 0 };
+    let mut cursor = Cursor::new(text);
     let top = cursor.number()?;
     let numerator = cursor.term(top, 0);
     cursor.skip_space();
@@ -213,17 +213,23 @@ impl Unit {
     }
 
     fn power(self, power: i8) -> Option<Self> {
+        let symbols = match self.symbols {
+            Some(symbols) => Some(
+                symbols
+                    .into_iter()
+                    .map(|(symbol, exponent)| {
+                        Some((symbol, exponent.checked_mul(i32::from(power))?))
+                    })
+                    .collect::<Option<Vec<_>>>()?,
+            ),
+            None => None,
+        };
         Some(Self {
             quantity: Quantity::REAL.combined(self.quantity, power)?,
             scale: self.scale.powi(i32::from(power)),
             compound: true,
             native: self.native,
-            symbols: self.symbols.map(|symbols| {
-                symbols
-                    .into_iter()
-                    .map(|(symbol, exponent)| (symbol, exponent * i32::from(power)))
-                    .collect()
-            }),
+            symbols,
             text: format!("{}^{power}", self.text),
         })
     }
@@ -241,12 +247,73 @@ impl Unit {
     }
 }
 
+trait UnitCursor {
+    fn atom(&mut self) -> Option<(Unit, bool)>;
+    fn eat(&mut self, ch: char) -> bool;
+    fn integer(&mut self) -> Option<i8>;
+    fn close(&mut self, unit: Unit) -> Unit {
+        unit
+    }
+    fn over_limit(&mut self) {}
+}
+
+fn parse_unit_term<S: UnitCursor>(source: &mut S, nesting: &mut usize) -> Option<(Unit, bool)> {
+    let (mut unit, mut bare) = if source.eat('(') {
+        if *nesting == formula::MAX_NESTING {
+            source.over_limit();
+            return None;
+        }
+        *nesting += 1;
+        let inner = parse_unit_expression(source, nesting);
+        *nesting -= 1;
+        let inner = inner?;
+        if !source.eat(')') {
+            return None;
+        }
+        (source.close(inner), false)
+    } else {
+        source.atom()?
+    };
+    while source.eat('^') {
+        let negative = source.eat('-');
+        if !negative {
+            source.eat('+');
+        }
+        let power = source.integer()?;
+        let power = if negative {
+            power.checked_neg()?
+        } else {
+            power
+        };
+        unit = unit.power(power)?;
+        bare = false;
+    }
+    Some((unit, bare))
+}
+
+fn parse_unit_expression<S: UnitCursor>(source: &mut S, nesting: &mut usize) -> Option<Unit> {
+    let mut unit = parse_unit_term(source, nesting)?.0;
+    loop {
+        let sign = if source.eat('*') {
+            1
+        } else if source.eat('/') {
+            -1
+        } else {
+            return Some(unit);
+        };
+        unit = unit.times(parse_unit_term(source, nesting)?.0, sign)?;
+    }
+}
+
 struct Cursor<'a> {
     text: &'a str,
     at: usize,
 }
 
-impl Cursor<'_> {
+impl<'a> Cursor<'a> {
+    const fn new(text: &'a str) -> Self {
+        Self { text, at: 0 }
+    }
     fn peek(&self) -> Option<char> {
         self.text[self.at..].chars().next()
     }
@@ -344,67 +411,13 @@ impl Cursor<'_> {
         Some(number)
     }
 
-    fn unit(&mut self, nesting: usize) -> Option<Unit> {
+    fn unit(&mut self, mut nesting: usize) -> Option<Unit> {
         let start = self.at;
-        let atom = if self.eat('(') {
-            if nesting == formula::MAX_NESTING {
-                self.at = start;
-                return None;
-            }
-            self.skip_space();
-            let inner = self.unit_expression(nesting + 1);
-            self.skip_space();
-            match inner {
-                Some(mut inner) if self.eat(')') => {
-                    inner.text = format!("({})", inner.text);
-                    Some(inner)
-                }
-                _ => None,
-            }
-        } else {
-            self.word()
-        };
-        let Some(atom) = atom else {
+        let result = parse_unit_term(self, &mut nesting).map(|(unit, _)| unit);
+        if result.is_none() {
             self.at = start;
-            return None;
-        };
-        let before = self.at;
-        self.skip_space();
-        if !self.eat('^') {
-            self.at = before;
-            return Some(atom);
         }
-        self.skip_space();
-        let negative = self.eat('-');
-        if !negative {
-            self.eat('+');
-        }
-        let digits_start = self.at;
-        self.digits();
-        let power = self.text[digits_start..self.at].parse::<i8>().ok()?;
-        atom.power(if negative {
-            power.checked_neg()?
-        } else {
-            power
-        })
-    }
-
-    fn unit_expression(&mut self, nesting: usize) -> Option<Unit> {
-        let mut unit = self.unit(nesting)?;
-        loop {
-            let before = self.at;
-            self.skip_space();
-            let sign = if self.eat('*') {
-                1
-            } else if self.eat('/') {
-                -1
-            } else {
-                self.at = before;
-                return Some(unit);
-            };
-            self.skip_space();
-            unit = unit.times(self.unit(nesting)?, sign)?;
-        }
+        result
     }
 
     fn word(&mut self) -> Option<Unit> {
@@ -421,6 +434,36 @@ impl Cursor<'_> {
         let unit = unit_word(word)?;
         self.at += length;
         Some(unit)
+    }
+}
+
+impl UnitCursor for Cursor<'_> {
+    fn atom(&mut self) -> Option<(Unit, bool)> {
+        self.skip_space();
+        self.word().map(|unit| (unit, false))
+    }
+
+    fn eat(&mut self, ch: char) -> bool {
+        let before = self.at;
+        self.skip_space();
+        if Self::eat(self, ch) {
+            true
+        } else {
+            self.at = before;
+            false
+        }
+    }
+
+    fn integer(&mut self) -> Option<i8> {
+        self.skip_space();
+        let digits_start = self.at;
+        self.digits();
+        self.text[digits_start..self.at].parse().ok()
+    }
+
+    fn close(&mut self, mut unit: Unit) -> Unit {
+        unit.text = format!("({})", unit.text);
+        unit
     }
 }
 

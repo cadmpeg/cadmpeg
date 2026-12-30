@@ -599,7 +599,7 @@ fn validate_model_findings_with_index<'ir>(
         })
         .first(),
         Pass::plain(&["pmi"], |findings| {
-            check_pmi(ir, findings);
+            check_pmi(ids, &design_records, findings);
         }),
         Pass::new(TOPOLOGY_FAMILIES, |ctx, findings| {
             let defaults = cadmpeg_core::parallelism::Schedule::default();
@@ -629,10 +629,10 @@ fn validate_model_findings_with_index<'ir>(
             geometry_payloads::check_tessellations_with(ids, states(), findings);
         }),
         Pass::plain(&["products"], |findings| {
-            products::check_products_with(ir, &design_records, findings);
+            products::check_products_with(ids, &design_records, findings);
         }),
         Pass::plain(&["physics"], |findings| {
-            physics::check_physics(ir, findings);
+            physics::check_physics(ids, findings);
         }),
         Pass::plain(&["point_clouds"], |findings| {
             point_clouds::check_point_clouds(ir, findings);
@@ -650,7 +650,7 @@ fn validate_model_findings_with_index<'ir>(
             native_links::check_native_links(ir, ids, findings);
         }),
         Pass::plain(&["drawings"], |findings| {
-            drawings::check_drawings(ir, findings);
+            drawings::check_drawings(ids, findings);
         }),
         Pass::new(&["referential_integrity"], |ctx, findings| {
             referential_integrity::check_typed_references_sync_with(
@@ -780,7 +780,7 @@ fn check_topology_rules(
         )
         .first(),
         Pass::new(&["carriers_parameterization"], move |ctx, findings| {
-            check_parameter_domains(ctx, ir, findings)
+            check_parameter_domains(ctx, index, findings)
         })
         .first(),
         Pass::plain(&["geometry_consistency"], move |findings| {

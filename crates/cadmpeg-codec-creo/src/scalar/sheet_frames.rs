@@ -2,7 +2,8 @@
 //! Complete angular-stream rotations for planar wall charts.
 
 use super::{
-    fill_scalar_runs, rotation_plane_axes, sweep, ScalarCache, EPS_SUPPORT_FRAME_AGREEMENT,
+    complete_frame_origins, fill_scalar_runs, rotation_plane_axes, sweep, ScalarCache,
+    EPS_SUPPORT_FRAME_AGREEMENT,
 };
 use cadmpeg_core::decode::View;
 use cadmpeg_ir::scalar::FiniteVector;
@@ -12,6 +13,24 @@ struct DirectionSlots {
     cursor: usize,
     sign_groups: [Option<usize>; 9],
     group_count: usize,
+}
+
+impl DirectionSlots {
+    fn for_each_rotation(&self, mut visit: impl FnMut([f64; 12]) -> bool) -> Option<()> {
+        let count = 1usize.checked_shl(u32::try_from(self.group_count).ok()?)?;
+        for mask in 0usize..count {
+            let mut candidate = self.values;
+            for (index, group) in self.sign_groups.iter().enumerate() {
+                if group.is_some_and(|group| mask & (1 << group) != 0) {
+                    candidate[index] = -candidate[index];
+                }
+            }
+            if rotation_plane_axes(&candidate).is_some() && !visit(candidate) {
+                break;
+            }
+        }
+        Some(())
+    }
 }
 
 fn direction_slots(body: &[u8], cache: &ScalarCache) -> Option<DirectionSlots> {
@@ -63,12 +82,7 @@ fn directions(
     cache: &ScalarCache,
     require_axis_column: bool,
 ) -> Option<([f64; 12], usize)> {
-    let DirectionSlots {
-        mut values,
-        cursor,
-        sign_groups,
-        group_count,
-    } = direction_slots(body, cache)?;
+    let slots = direction_slots(body, cache)?;
     let axis_column = |values: &[f64; 12]| {
         (0..3).any(|column| {
             [0usize, 2].into_iter().any(|axis| {
@@ -81,21 +95,14 @@ fn directions(
         })
     };
     let mut valid = None;
-    for mask in 0usize..(1usize.checked_shl(u32::try_from(group_count).ok()?)?) {
-        let mut candidate = values;
-        for (index, group) in sign_groups.iter().enumerate() {
-            if group.is_some_and(|group| mask & (1 << group) != 0) {
-                candidate[index] = -candidate[index];
-            }
-        }
-        if rotation_plane_axes(&candidate).is_none() {
-            continue;
-        }
+    let mut ambiguous = false;
+    slots.for_each_rotation(|candidate| {
         if require_axis_column && !axis_column(&candidate) {
-            continue;
+            return true;
         }
         if valid.is_some() && !require_axis_column {
-            return None;
+            ambiguous = true;
+            return false;
         }
         if valid.is_none_or(|previous: [f64; 12]| {
             // The base `41` reading is negative; when several sign
@@ -105,28 +112,26 @@ fn directions(
         }) {
             valid = Some(candidate);
         }
+        true
+    })?;
+    if ambiguous {
+        return None;
     }
-    values = valid?;
+    let values = valid?;
     (!require_axis_column || axis_column(&values)).then_some(())?;
     rotation_plane_axes(&values)?;
-    Some((values, cursor))
+    Some((values, slots.cursor))
 }
 
 fn origins(
     body: &[u8],
     cache: &ScalarCache,
-    mut values: [f64; 12],
-    mut cursor: usize,
+    values: [f64; 12],
+    cursor: usize,
 ) -> Option<(FiniteVector<12>, usize)> {
-    let mut slot = 9usize;
-    fill_scalar_runs(
-        &mut values,
-        &mut slot,
-        &mut cursor,
-        12,
-        |cursor, previous| sweep::run(body, cursor, previous, cache),
-    )?;
-    Some((FiniteVector::new(values)?, cursor))
+    complete_frame_origins(values, 9, cursor, |cursor, previous| {
+        sweep::run(body, cursor, previous, cache)
+    })
 }
 
 pub(crate) fn plane_prefix(body: &[u8], cache: &ScalarCache) -> Option<(FiniteVector<12>, usize)> {
@@ -140,28 +145,16 @@ pub(crate) fn plane_rotation_candidates(
     body: &[u8],
     cache: &ScalarCache,
 ) -> Option<(Vec<FiniteVector<12>>, usize)> {
-    let DirectionSlots {
-        values,
-        cursor,
-        sign_groups,
-        group_count,
-    } = direction_slots(body, cache)?;
+    let slots = direction_slots(body, cache)?;
     let mut frames = Vec::new();
     let mut end = None;
-    for mask in 0usize..(1usize.checked_shl(u32::try_from(group_count).ok()?)?) {
-        let mut candidate = values;
-        for (index, group) in sign_groups.iter().enumerate() {
-            if group.is_some_and(|group| mask & (1 << group) != 0) {
-                candidate[index] = -candidate[index];
-            }
+    slots.for_each_rotation(|candidate| {
+        if let Some((frame, frame_end)) = origins(body, cache, candidate, slots.cursor) {
+            end = Some(frame_end);
+            frames.push(frame);
         }
-        if rotation_plane_axes(&candidate).is_none() {
-            continue;
-        }
-        let (frame, frame_end) = origins(body, cache, candidate, cursor)?;
-        end = Some(frame_end);
-        frames.push(frame);
-    }
+        true
+    })?;
     Some((frames, end?))
 }
 
@@ -186,35 +179,28 @@ pub(crate) fn plane_with_envelope(
     cache: &ScalarCache,
     envelope: &[f64; 10],
 ) -> Option<EnvelopeRotation> {
-    let DirectionSlots {
-        values,
-        cursor,
-        sign_groups,
-        group_count,
-    } = direction_slots(body, cache)?;
+    let slots = direction_slots(body, cache)?;
     let mut selected: Option<FiniteVector<12>> = None;
-    for mask in 0usize..(1usize.checked_shl(u32::try_from(group_count).ok()?)?) {
-        let mut candidate = values;
-        for (index, group) in sign_groups.iter().enumerate() {
-            if group.is_some_and(|group| mask & (1 << group) != 0) {
-                candidate[index] = -candidate[index];
-            }
-        }
-        if rotation_plane_axes(&candidate).is_none() {
-            continue;
-        }
-        let (candidate, end) = origins(body, cache, candidate, cursor)?;
-        (end == body.len()).then_some(())?;
-        if !plane_reproduces_envelope(&candidate, envelope) {
-            continue;
+    let mut ambiguous = false;
+    slots.for_each_rotation(|candidate| {
+        let Some((candidate, end)) = origins(body, cache, candidate, slots.cursor) else {
+            return true;
+        };
+        if end != body.len() || !plane_reproduces_envelope(&candidate, envelope) {
+            return true;
         }
         if let Some(previous) = selected {
             if previous.get() != candidate.get() {
-                return Some(EnvelopeRotation::Ambiguous);
+                ambiguous = true;
+                return false;
             }
         } else {
             selected = Some(candidate);
         }
+        true
+    })?;
+    if ambiguous {
+        return Some(EnvelopeRotation::Ambiguous);
     }
     selected.map(EnvelopeRotation::Unique)
 }

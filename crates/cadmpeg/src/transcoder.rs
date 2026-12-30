@@ -349,21 +349,27 @@ impl DestinationPolicy {
         }
     }
 
-    fn admit_format(&self, format: Format) -> Result<(), ApplicationError> {
-        match self {
+    fn admit_target(&self, target: &ExportTarget) -> Result<(), ApplicationError> {
+        if !matches!(
+            self,
             Self::Stdout {
-                allow_binary: false,
-            } if format.is_binary() => Err(ConversionRefusal::BinaryStdoutRejected {
-                message: format!(
-                    "refusing to write binary {name} to standard output; pass -o FILE.{name}, or \
-                     --input-format {name} (alias --from) if you meant to force how the INPUT is \
-                     read; pass --binary-stdout to stream the bytes anyway",
-                    name = format.name()
-                ),
+                allow_binary: false
             }
-            .into()),
-            Self::Stdout { .. } | Self::File(..) => Ok(()),
+        ) {
+            return Ok(());
         }
+        let format = target.selection.format;
+        let (binary, dialect) = match target.selection.request() {
+            TargetRequest::Explicit(name) => target.encoder.targets().find(name).map_or_else(
+                || (format.is_binary(), None),
+                |(_, entry)| (format.is_binary_dialect(&entry.id), Some(&entry.id)),
+            ),
+            TargetRequest::Unnamed | TargetRequest::Inherit => (format.is_binary(), None),
+        };
+        if binary {
+            return Err(binary_stdout_refusal(format, dialect));
+        }
+        Ok(())
     }
 
     pub(crate) fn resolve(&self, source: &Path) -> AnyResult<ResolvedDestination> {
@@ -407,6 +413,7 @@ pub(crate) struct PreparedConversion {
     selection: TargetSelection,
     assets: loader::companions::Directory,
     destination: ResolvedDestination,
+    allow_binary_stdout: bool,
     spool: Option<PayloadSpool>,
     write_strictness: Strictness,
     missing_states: MissingStateForm,
@@ -481,7 +488,7 @@ pub(crate) fn open_conversion(
     policy: &ConversionPolicy,
 ) -> Result<OpenedConversion, ApplicationError> {
     let format = target.selection.format;
-    policy.destination.admit_format(format)?;
+    policy.destination.admit_target(target)?;
     let destination = policy
         .destination
         .resolve(source.path)
@@ -571,11 +578,34 @@ pub(crate) fn prepare_opened(
         selection: target.selection,
         assets,
         destination,
+        allow_binary_stdout: matches!(
+            policy.destination,
+            DestinationPolicy::Stdout { allow_binary: true }
+        ),
         spool,
         write_strictness,
         missing_states: policy.missing_states,
         limits: source.options.policy.limits,
     })
+}
+
+fn binary_stdout_refusal(
+    format: Format,
+    dialect: Option<&cadmpeg_core::dialect::DialectId>,
+) -> ApplicationError {
+    let name = format.name();
+    let label = match dialect {
+        Some(dialect) => dialect.as_str(),
+        None => name.as_str(),
+    };
+    ConversionRefusal::BinaryStdoutRejected {
+        message: format!(
+            "refusing to write binary {label} to standard output; pass -o FILE.{name}, or \
+             --input-format {name} (alias --from) if you meant to force how the INPUT is \
+             read; pass --binary-stdout to stream the bytes anyway"
+        ),
+    }
+    .into()
 }
 
 fn is_resource_limit(error: &ApplicationError) -> bool {
@@ -616,6 +646,15 @@ impl PreparedConversion {
                 .with_load(&self.document));
             }
         };
+        if matches!(self.destination, ResolvedDestination::Stdout) && !self.allow_binary_stdout {
+            if let Some(dialect) = plan
+                .report()
+                .target()
+                .filter(|dialect| self.selection.format.is_binary_dialect(dialect))
+            {
+                return Err(binary_stdout_refusal(self.selection.format, Some(dialect)));
+            }
+        }
         let carried = self.validation.report().map_or(0, |report| {
             plan.carried_errors(&self.document.ir, report).len()
         });

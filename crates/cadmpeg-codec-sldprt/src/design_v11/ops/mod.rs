@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: Apache-2.0
 //! The operation of a feature, stated from its record.
 
-mod agreement;
+pub(super) mod agreement;
 mod body;
 mod body_move;
 mod chamfer_witness;
@@ -56,6 +56,8 @@ pub(super) struct Foreign {
 pub(super) struct Out {
     /// The deforms and the freeforms.
     deformations: Vec<FeatureId>,
+    /// The sketches of the circular patterns whose center handle names no point at the center.
+    pattern_centers: Vec<FeatureId>,
     datums: datum::Losses,
     extrudes: extrude::Losses,
     revolves: revolve::Losses,
@@ -153,6 +155,18 @@ impl Out {
             .chain(self.revolves.profiles.picked.iter())
             .cloned()
             .collect()
+    }
+
+    pub(super) fn passed_over_contours(&self) -> Vec<(FeatureId, Option<String>)> {
+        let extrudes = self.extrudes.profiles.passed_over.iter();
+        let revolves = self.revolves.profiles.passed_over.iter();
+        extrudes.chain(revolves).cloned().collect()
+    }
+
+    pub(super) fn unmatched_contours(&self) -> Vec<(FeatureId, Option<String>)> {
+        let extrudes = self.extrudes.profiles.unmatched.iter();
+        let revolves = self.revolves.profiles.unmatched.iter();
+        extrudes.chain(revolves).cloned().collect()
     }
 
     pub(super) fn extrude_profiles_differ(
@@ -473,8 +487,9 @@ impl Out {
         if !self.surface_words.is_empty() {
             let features = self.surface_words.iter();
             notes.push(SldprtLossCode::DesignSurfaceWordsAssumed.note(format!(
-                "the closing words of a surface feature are read as its solid, its merge or its \
-                 closed gap, the flag of a cut by a surface as the side that it keeps, and the boxes of a trim as the pieces that it \
+                "the closing words of a surface feature are read as its solid, its merge, its \
+                 closed gap or the kind of its ruled lines, the flag of a cut by a surface as \
+                 the side that it keeps, and the boxes of a trim as the pieces that it \
                  keeps, because the features that follow agree with this reading; {} features \
                  rest on it: {}",
                 self.surface_words.len(),
@@ -654,6 +669,18 @@ impl Out {
                 self.fill_patterns.len(),
                 NamedCount::of(features),
             )));
+        }
+        if !self.pattern_centers.is_empty() {
+            let features = self.pattern_centers.iter();
+            notes.push(
+                SldprtLossCode::DesignSketchPatternCenterAssumed.note(format!(
+                "{} circular patterns of sketches name no center point that stands where their \
+                 copies turn about; each is assumed to turn about the point of its sketch, or its \
+                 origin, that stands there: {}",
+                self.pattern_centers.len(),
+                NamedCount::of(features),
+            )),
+            );
         }
         if !self.deformations.is_empty() {
             let features = self.deformations.iter();

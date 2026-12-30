@@ -12,7 +12,8 @@
 use super::streams_fixture::{
     generated_design_bulkstream, generated_design_class_tag, GeneratedDesignMetastreamVariant,
 };
-use crate::test_support::{lp_ascii, lp_utf16, push_reference_u64};
+use crate::test_support::{lp_utf16, push_reference_u64};
+use cadmpeg_test_support::bytes::push_lp;
 
 const SCOPE: u32 = 1_400;
 pub(crate) const GROUP: u32 = 1_500;
@@ -84,7 +85,7 @@ pub(super) fn remove_body_lost_edge_bulkstream(run: u32) -> (Vec<u8>, Vec<(u64, 
     for record_index in FIRST_LOST_EDGE..wrapper {
         header(&mut out, b"419", record_index);
         out.extend_from_slice(&[0; 14]);
-        lp_ascii(&mut out, "EDGE_REFERENCE_LOST");
+        push_lp(&mut out, "EDGE_REFERENCE_LOST");
     }
     header(&mut out, b"326", wrapper);
     out.extend_from_slice(&[0; 10]);
@@ -113,10 +114,10 @@ fn push_body_operand(out: &mut Vec<u8>, operand: u32) -> Vec<(u64, u64)> {
         records.push((u64::from(record_index), offset(out)));
         header(out, class_tag, record_index);
         if record_index == operand + 3 {
-            lp_ascii(out, &record_index.to_string());
+            push_lp(out, record_index.to_string());
             out.extend_from_slice(&(operand + 4).to_le_bytes());
             out.extend_from_slice(&[0; 12]);
-            lp_ascii(out, "body_recipe_data");
+            push_lp(out, "body_recipe_data");
         }
     }
     records

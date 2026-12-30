@@ -77,6 +77,20 @@ const DIST_SQ_BOUNDARY_SLACK_FACTOR: f64 = 1.0e-11;
 const AABB_MARGIN_FLOOR: f64 = 1.0e-15;
 pub(super) const AREA_AGREEMENT: f64 = 1e-3;
 pub(super) const PARALLEL_CAP: f64 = 1e-9;
+/// Sine bound matching cosine tolerance `PARALLEL_CAP`: `sqrt(eps * (2 - eps))`.
+pub(super) const PARALLEL_CAP_SINE: f64 = 4.472_135_953_881_545_5e-5;
+
+pub(super) fn parallel_sense(left: Vector3, right: Vector3) -> Option<cadmpeg_ir::topology::Sense> {
+    let (left, right) = (
+        cadmpeg_ir::scalar::UnitVector3::normalized(left)?,
+        cadmpeg_ir::scalar::UnitVector3::normalized(right)?,
+    );
+    cadmpeg_ir::topology::parallel::directions(left, right, PARALLEL_CAP_SINE)
+}
+
+pub(super) fn parallel_vectors(left: Vector3, right: Vector3) -> bool {
+    parallel_sense(left, right).is_some()
+}
 pub(super) const SIDE_OFFSET: f64 = 4.0;
 
 const CURVE_SAMPLES: u32 = 64;
@@ -1690,7 +1704,7 @@ fn parallel_plane(
     };
     match index.surface_plane(surface) {
         Err(Several) => ParallelPlane::Unreadable,
-        Ok(Some(plane)) if (plane.normal.dot(normal).abs() - 1.0).abs() <= PARALLEL_CAP => {
+        Ok(Some(plane)) if parallel_vectors(plane.normal, normal) => {
             ParallelPlane::At(plane.origin)
         }
         Ok(_) => ParallelPlane::Elsewhere,
@@ -1958,9 +1972,7 @@ fn edge_piece_with_endpoints(
     let mut circles = surfaces
         .iter()
         .flat_map(|surface| index.surface_cylinders.each(*surface))
-        .filter(|cylinder| {
-            (cylinder.axis.dot(normal).abs() / cylinder.axis.norm() - 1.0).abs() <= PARALLEL_CAP
-        })
+        .filter(|cylinder| parallel_vectors(cylinder.axis, normal))
         .map(|cylinder| (frame.project(cylinder.origin), cylinder.radius))
         .chain(
             surfaces
@@ -1969,13 +1981,12 @@ fn edge_piece_with_endpoints(
                 .filter(|cone| cone.half_angle.is_finite())
                 .filter_map(|cone| {
                     let cone_axis = cone.axis.unit()?;
-                    if (cone_axis.dot(normal).abs() - 1.0).abs() > PARALLEL_CAP {
+                    if !parallel_vectors(cone_axis, normal) {
                         return None;
                     }
                     let center = frame.project(cone.apex);
                     if let Some(axis) = axis {
-                        let axis_dir = axis.direction.unit()?;
-                        if (axis_dir.dot(normal).abs() - 1.0).abs() > PARALLEL_CAP
+                        if !parallel_vectors(axis.direction, normal)
                             || distance(frame.project(axis.origin), center) > tolerance
                         {
                             return None;
@@ -2031,9 +2042,7 @@ fn sampled_piece(
     else {
         return axis.is_none().then_some(PlanarSegment::Line { start, end });
     };
-    if axis.is_some_and(|axis| {
-        (axis.direction.dot(normal).abs() / axis.direction.norm() - 1.0).abs() > PARALLEL_CAP
-    }) {
+    if axis.is_some_and(|axis| !parallel_vectors(axis.direction, normal)) {
         return None;
     }
     let (center, radius) = circle::through(start, middle, end)?;

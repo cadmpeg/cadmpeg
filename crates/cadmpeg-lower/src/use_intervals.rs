@@ -23,13 +23,14 @@ use cadmpeg_ir::document::CadIr;
 use cadmpeg_ir::eval::admission::EvaluationAdmission;
 use cadmpeg_ir::eval::end_order::{EndMisses, EndOrder};
 use cadmpeg_ir::eval::finite_or_refusal;
-use cadmpeg_ir::geometry::pcurve::{Pcurve, PcurveGeometry, PcurveMetadata};
+use cadmpeg_ir::geometry::pcurve::{Pcurve, PcurveGeometry};
 use cadmpeg_ir::geometry::{SolvedSurfaceGeometry, Surface, SurfaceGeometry};
 use cadmpeg_ir::ids::{LoopId, SurfaceId, VertexId};
 use cadmpeg_ir::index::{ModelIndex, StandardIndex};
 use cadmpeg_ir::math::portable::Portable;
 use cadmpeg_ir::math::{Point3, Vector3};
 use cadmpeg_ir::numeric::minimum;
+use cadmpeg_ir::queries::body_reach::stated_support;
 use cadmpeg_ir::scalar::DirectedParameterRange;
 use cadmpeg_ir::scalar::IncreasingParameterInterval;
 use cadmpeg_ir::topology::{Coedge, Edge, EdgeCarrier, Sense};
@@ -72,7 +73,7 @@ impl<'a, 'ctx, 'arena> UseIntervals<'a, 'ctx, 'arena> {
         let mut on_face = Vec::with_capacity(coedge.pcurves.len());
         for (place, use_) in coedge.pcurves.iter().enumerate() {
             if let Some(pcurve) = self.index.pcurves(use_.pcurve.as_str(), StandardIndex) {
-                if support(pcurve).is_none_or(|on| face == Some(on)) {
+                if stated_support(pcurve).is_none_or(|on| face == Some(on)) {
                     on_face.push((place, pcurve));
                 }
             }
@@ -122,8 +123,8 @@ impl<'a, 'ctx, 'arena> UseIntervals<'a, 'ctx, 'arena> {
         interval: [f64; 2],
     ) -> Result<Option<DirectedParameterRange>, ResourceLimit> {
         let face = self.loop_surfaces.get(&coedge.owner_loop).copied();
-        let Some([low, high]) =
-            ascending(interval).filter(|_| support(pcurve).is_none_or(|on| face == Some(on)))
+        let Some([low, high]) = ascending(interval)
+            .filter(|_| stated_support(pcurve).is_none_or(|on| face == Some(on)))
         else {
             return Ok(None);
         };
@@ -570,13 +571,6 @@ fn along_coedge(along_edge: Sense, coedge: &Coedge) -> Sense {
     match along_edge {
         Sense::Forward => coedge.sense,
         Sense::Reversed => coedge.sense.reversed(),
-    }
-}
-
-fn support(pcurve: &Pcurve) -> Option<&SurfaceId> {
-    match &pcurve.metadata {
-        PcurveMetadata::General { form } => form.support_surface.as_ref(),
-        PcurveMetadata::AsmInline { .. } => None,
     }
 }
 

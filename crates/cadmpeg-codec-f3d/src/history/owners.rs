@@ -694,7 +694,7 @@ fn read(
         }
     }
     if !moved.is_empty() {
-        let inputs = inputs::read(native, sources.sketches, &features, parameters)?;
+        let inputs = inputs::read(native, sources.sketches, &features, parameters, losses)?;
         follow_consumed_inputs(
             &mut features,
             native,

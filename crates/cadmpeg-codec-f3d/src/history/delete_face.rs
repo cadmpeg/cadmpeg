@@ -136,13 +136,10 @@ fn members(
     operands: &[DesignFaceOperand],
     withdrawals: &Withdrawals,
 ) -> Option<Vec<Member>> {
-    let stream = cadmpeg_f3d_native::ids::native_stream(&group.id)?;
+    cadmpeg_f3d_native::ids::native_stream(&group.id)?;
     let mut by_record = FastMap::<u32, Vec<usize>>::default();
     for (index, operand) in operands.iter().enumerate() {
-        if operand.scope_record_index == group.scope_record_index
-            && operand.group_record_index() == Some(group.record_index)
-            && cadmpeg_f3d_native::ids::native_stream(&operand.id) == Some(stream)
-        {
+        if super::extrude_target::in_group(operand, group) {
             by_record
                 .entry(operand.record_index())
                 .or_default()

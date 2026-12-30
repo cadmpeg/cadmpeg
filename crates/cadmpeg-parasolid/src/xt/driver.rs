@@ -31,8 +31,7 @@ use cadmpeg_ir::geometry::{
     SolvedSurfaceGeometry, Surface, SurfaceGeometry,
 };
 use cadmpeg_ir::ids::{
-    BodyId, CurveId, Identity, PcurveId, PointId, ProceduralCurveId, ProceduralSurfaceId,
-    SurfaceId, UnknownId, VertexId,
+    BodyId, CurveId, Identity, PcurveId, PointId, ProceduralCurveId, SurfaceId, UnknownId, VertexId,
 };
 use cadmpeg_ir::math::Point3;
 use cadmpeg_ir::native::unknown::UnknownRecord;
@@ -116,13 +115,6 @@ use crate::xt::transfer::coedge_curve::{attach_coedge_curves, stream_coedge_curv
 use crate::xt::transfer::extras::extras_from_records;
 use crate::xt::transfer::wire::{attach_wire_topology, stream_wire};
 use crate::xt::{project, XtDecode, XtKind, XtRefused, XtStream};
-
-/// The sentinel a Parasolid record states for an absent tolerance.
-///
-/// A FACE record stores `-3.14158e13` when its tolerance is unset; the same
-/// value marks an absent spun-surface angular limit and an absent support
-/// parameter.
-pub const MISSING_TOLERANCE: f64 = -31_415_800_000_000.0;
 
 /// The stream selection a host applies before carrier construction.
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
@@ -605,6 +597,9 @@ struct StreamCarriers {
     pending_intersection_supports: Vec<(ProceduralCurveId, usize, u32)>,
     /// The charts that store points alone (`xyz3`).
     point_charts: Vec<StreamPointChart>,
+    /// Charts whose `base_scale` preamble field was the null sentinel and
+    /// defaulted to unit metre chord speed (`1.0`).
+    assumed_base_scale_charts: BTreeSet<CurveId>,
     /// The closed charts that start at another point than the stored one and
     /// keep the chord parameters, on which a trimmed curve is not to be read.
     turned_chord_charts: BTreeSet<CurveId>,
@@ -1465,14 +1460,10 @@ fn emit_points_and_surfaces(
                 label_for(projection, XtProjectionSite::Point, "POINT"),
             );
             write_fields(annotations, projection, XtProjectionSite::Point, &pid)?;
-
             ir.geometry
                 .points
                 .push(Point::new(pid.clone(), position, None));
-
-            ir.geometry
-                .vertices
-                .push(Vertex::new(vid.clone(), pid.clone()));
+            ir.geometry.vertices.push(Vertex::new(vid, pid.clone()));
             counts.points += 1;
             Ok(pid)
         },
@@ -1513,7 +1504,6 @@ fn emit_points_and_surfaces(
             ),
         );
         write_fields(annotations, projection, XtProjectionSite::Surface, &id)?;
-
         ir.geometry
             .surfaces
             .push(Surface::new(id.clone(), geometry));
@@ -1540,7 +1530,6 @@ fn emit_points_and_surfaces(
             );
         }
         write_fields(annotations, projection, XtProjectionSite::NurbsSurface, &id)?;
-
         ir.geometry
             .surfaces
             .push(Surface::new(id.clone(), surf.geometry.clone()));
@@ -1653,68 +1642,27 @@ impl StreamEmitter<'_, '_, '_> {
                     subtype: blend.subtype,
                 });
             }
-            let surface_id: SurfaceId = scope.id_from_display_kind(
-                host.profiles.identity.kind(XtIdentityKind::BlendSurface),
-                host.profiles.identity.carrier_key(bi, Some(blend.xmt)),
-            )?;
-            let procedural_id: ProceduralSurfaceId = scope.id_from_display_kind(
-                host.profiles
-                    .identity
-                    .kind(XtIdentityKind::BlendConstruction),
-                host.profiles.identity.carrier_key(bi, Some(blend.xmt)),
-            )?;
-            annotations.note(
-                &surface_id,
-                source_stream,
-                cadmpeg_core::decode::u64_from_index(blend.pos),
-                Some(
-                    host.profiles
-                        .annotation
-                        .label(XtAnnotationSite::BlendSurface),
-                ),
-            );
-            write_fields(
+            let (surface_id, procedural_id) = crate::xt::project::CarrierEmitter {
+                ir,
                 annotations,
-                projection,
-                XtProjectionSite::BlendSurface,
-                &surface_id,
-            )?;
-
-            ir.geometry.surfaces.push(Surface {
-                source_object: Some(SourceObjectAssociation::new(
-                    host.codec_format.clone(),
-                    cadmpeg_core::text::NonBlankString::new(format!(
-                        "{}:blend-surface-record#{}",
-                        scope.prefix(),
-                        blend.xmt
-                    ))
-                    .ok_or_else(|| {
-                        cadmpeg_core::CodecError::malformed("source object_id must not be empty")
-                    })?,
-                )),
-                ..Surface::new(
-                    surface_id.clone(),
-                    SurfaceGeometry::Procedural {
-                        construction: procedural_id.clone(),
-                        cache: None,
-                    },
-                )
-            });
-            annotations.note(
-                &procedural_id,
+                scope,
                 source_stream,
-                cadmpeg_core::decode::u64_from_index(blend.pos),
-                Some(
-                    host.profiles
-                        .annotation
-                        .label(XtAnnotationSite::BlendSurface),
-                ),
-            );
-            write_fields(
-                annotations,
+                codec_format: host.codec_format.clone(),
+                profiles: host.profiles,
                 projection,
-                XtProjectionSite::BlendConstruction,
-                &procedural_id,
+            }
+            .procedural_surface(
+                &crate::xt::project::ProceduralSurfaceSite {
+                    surface_kind: XtIdentityKind::BlendSurface,
+                    construction_kind: XtIdentityKind::BlendConstruction,
+                    annotation: XtAnnotationSite::BlendSurface,
+                    surface_projection: XtProjectionSite::BlendSurface,
+                    construction_projection: XtProjectionSite::BlendConstruction,
+                    record_name: "blend-surface",
+                },
+                bi,
+                blend.xmt,
+                blend.pos,
             )?;
             let procedural_index = ir.geometry.procedural_surfaces.len();
 
@@ -1820,7 +1768,6 @@ fn emit_curves(
             ),
         );
         write_fields(annotations, projection, XtProjectionSite::Curve, &id)?;
-
         ir.geometry.curves.push(Curve::new(id.clone(), geometry));
         curves_by_xmt.insert(node.xmt(), id);
     }
@@ -1842,7 +1789,6 @@ fn emit_curves(
             );
         }
         write_fields(annotations, projection, XtProjectionSite::NurbsCurve, &id)?;
-
         ir.geometry
             .curves
             .push(Curve::new(id.clone(), crv.geometry.clone()));
@@ -1850,7 +1796,6 @@ fn emit_curves(
             curves_by_xmt.insert(node.xmt(), id);
         }
     }
-
     let polylines = view
         .primary
         .as_ref()
@@ -1915,11 +1860,10 @@ fn emit_curves(
     }
 
     for (pi, pcurve) in nurbs_pcurves.iter().enumerate() {
+        let xmt = graph.at_pos(pcurve.pos).map(Node::xmt);
         let id: PcurveId = scope.id_from_display_kind(
             host.profiles.identity.kind(XtIdentityKind::NurbsPcurve),
-            host.profiles
-                .identity
-                .carrier_key(pi, graph.at_pos(pcurve.pos).map(Node::xmt)),
+            host.profiles.identity.carrier_key(pi, xmt),
         )?;
         if *record_provenance {
             annotations.note(
@@ -1930,14 +1874,13 @@ fn emit_curves(
             );
         }
         write_fields(annotations, projection, XtProjectionSite::Pcurve, &id)?;
-
         ir.geometry.pcurves.push(Pcurve {
             id: id.clone(),
             geometry: pcurve.geometry.clone(),
             metadata: cadmpeg_ir::geometry::pcurve::PcurveMetadata::default(),
         });
-        if let Some(node) = graph.at_pos(pcurve.pos) {
-            pcurves_by_xmt.insert(node.xmt(), id);
+        if let Some(xmt) = xmt {
+            pcurves_by_xmt.insert(xmt, id);
         }
     }
     Ok(())
@@ -2304,6 +2247,7 @@ fn emit_intersections(
         chart_fit_tolerances,
         pending_intersection_supports,
         point_charts,
+        assumed_base_scale_charts,
         ..
     } = carriers;
     let surface_positions =
@@ -2350,6 +2294,9 @@ fn emit_intersections(
             None
         };
         if let Some(charted) = charted {
+            if charted.base_scale_assumed {
+                assumed_base_scale_charts.insert(curve_id.clone());
+            }
             if let Some(chart) = &charted.point_chart {
                 point_charts.push(StreamPointChart {
                     curve: curve_id.clone(),
@@ -2634,13 +2581,10 @@ fn set_point_chart_parameters(
         .cloned()
         .collect::<BTreeSet<_>>();
     let charts = in_search_order(std::mem::take(&mut carriers.point_charts), &read);
-    if charts.is_empty() {
-        return Ok(());
-    }
     let mut stated = Vec::new();
     let mut kept = Vec::new();
     let mut unsearched = 0;
-    {
+    if !charts.is_empty() {
         let _digest_scope = crate::xt::emitted::replay_solves::SurfaceDigestScope::for_surfaces(
             &state.ir.geometry.surfaces,
         );
@@ -2692,11 +2636,18 @@ fn set_point_chart_parameters(
         }
     }
     kept.extend(restate_charts(&mut state.ir, carriers, stated));
-    let read = kept.iter().filter(|curve| read.contains(curve)).count();
-    if read > 0 {
+    let mut read_assumed: BTreeSet<&CurveId> =
+        kept.iter().filter(|curve| read.contains(*curve)).collect();
+    read_assumed.extend(
+        carriers
+            .assumed_base_scale_charts
+            .iter()
+            .filter(|curve| read.contains(*curve)),
+    );
+    if !read_assumed.is_empty() {
         state.native_facts.push(XtLoss::ChartParametersAssumed {
             stream: pass.si,
-            count: read,
+            count: read_assumed.len(),
             unsearched,
         });
     }
@@ -2936,69 +2887,34 @@ impl StreamEmitter<'_, '_, '_> {
                 continue;
             }
             let Some(profile) = curves_by_xmt.get(&swept.section).cloned() else {
+                native_facts.push(XtLoss::CarrierSurfaceProfileUnresolved {
+                    stream: si,
+                    offset: swept.pos,
+                    kind: "SWEPT_SURF",
+                });
                 continue;
             };
-            let surface_id: SurfaceId = scope.id_from_display_kind(
-                host.profiles.identity.kind(XtIdentityKind::SweptSurface),
-                host.profiles.identity.carrier_key(wi, Some(swept.xmt)),
-            )?;
-            let procedural_id: ProceduralSurfaceId = scope.id_from_display_kind(
-                host.profiles
-                    .identity
-                    .kind(XtIdentityKind::SweptConstruction),
-                host.profiles.identity.carrier_key(wi, Some(swept.xmt)),
-            )?;
-            annotations.note(
-                &surface_id,
-                source_stream,
-                cadmpeg_core::decode::u64_from_index(swept.pos),
-                Some(
-                    host.profiles
-                        .annotation
-                        .label(XtAnnotationSite::SweptSurface),
-                ),
-            );
-            write_fields(
+            let (surface_id, procedural_id) = crate::xt::project::CarrierEmitter {
+                ir,
                 annotations,
-                projection,
-                XtProjectionSite::SweptSurface,
-                &surface_id,
-            )?;
-            ir.geometry.surfaces.push(Surface {
-                source_object: Some(SourceObjectAssociation::new(
-                    host.codec_format.clone(),
-                    cadmpeg_core::text::NonBlankString::new(format!(
-                        "{}:swept-surface-record#{}",
-                        scope.prefix(),
-                        swept.xmt
-                    ))
-                    .ok_or_else(|| {
-                        cadmpeg_core::CodecError::malformed("source object_id must not be empty")
-                    })?,
-                )),
-                ..Surface::new(
-                    surface_id.clone(),
-                    SurfaceGeometry::Procedural {
-                        construction: procedural_id.clone(),
-                        cache: None,
-                    },
-                )
-            });
-            annotations.note(
-                &procedural_id,
+                scope,
                 source_stream,
-                cadmpeg_core::decode::u64_from_index(swept.pos),
-                Some(
-                    host.profiles
-                        .annotation
-                        .label(XtAnnotationSite::SweptSurface),
-                ),
-            );
-            write_fields(
-                annotations,
+                codec_format: host.codec_format.clone(),
+                profiles: host.profiles,
                 projection,
-                XtProjectionSite::SweptConstruction,
-                &procedural_id,
+            }
+            .procedural_surface(
+                &crate::xt::project::ProceduralSurfaceSite {
+                    surface_kind: XtIdentityKind::SweptSurface,
+                    construction_kind: XtIdentityKind::SweptConstruction,
+                    annotation: XtAnnotationSite::SweptSurface,
+                    surface_projection: XtProjectionSite::SweptSurface,
+                    construction_projection: XtProjectionSite::SweptConstruction,
+                    record_name: "swept-surface",
+                },
+                wi,
+                swept.xmt,
+                swept.pos,
             )?;
             let construction =
                 cadmpeg_ir::geometry::surface_payloads::LinearSweepSurfaceConstruction::try_new(
@@ -3044,6 +2960,11 @@ impl StreamEmitter<'_, '_, '_> {
                 continue;
             }
             let Some(profile) = curves_by_xmt.get(&spun.profile).cloned() else {
+                native_facts.push(XtLoss::CarrierSurfaceProfileUnresolved {
+                    stream: si,
+                    offset: spun.pos,
+                    kind: "SPUN_SURF",
+                });
                 continue;
             };
             let profile = if let Some(range) = spun
@@ -3085,65 +3006,27 @@ impl StreamEmitter<'_, '_, '_> {
             let axis = spun.axis.as_raw();
             let construction = spun_construction(profile, spun.base, [axis.x, axis.y, axis.z])
                 .ok_or_else(|| CodecError::malformed("SPUN_SURF states no axis of revolution"))?;
-            let surface_id: SurfaceId = scope.id_from_display_kind(
-                host.profiles.identity.kind(XtIdentityKind::SpunSurface),
-                host.profiles.identity.carrier_key(ri, Some(spun.xmt)),
-            )?;
-            let procedural_id: ProceduralSurfaceId = scope.id_from_display_kind(
-                host.profiles
-                    .identity
-                    .kind(XtIdentityKind::SpunConstruction),
-                host.profiles.identity.carrier_key(ri, Some(spun.xmt)),
-            )?;
-            annotations.note(
-                &surface_id,
-                source_stream,
-                cadmpeg_core::decode::u64_from_index(spun.pos),
-                Some(
-                    host.profiles
-                        .annotation
-                        .label(XtAnnotationSite::SpunSurface),
-                ),
-            );
-            write_fields(
+            let (surface_id, procedural_id) = crate::xt::project::CarrierEmitter {
+                ir,
                 annotations,
-                projection,
-                XtProjectionSite::SpunSurface,
-                &surface_id,
-            )?;
-            ir.geometry.surfaces.push(Surface {
-                source_object: Some(SourceObjectAssociation::new(
-                    host.codec_format.clone(),
-                    cadmpeg_core::text::NonBlankString::new(format!(
-                        "{}:spun-surface-record#{}",
-                        scope.prefix(),
-                        spun.xmt
-                    ))
-                    .ok_or_else(|| CodecError::malformed("source object_id must not be empty"))?,
-                )),
-                ..Surface::new(
-                    surface_id.clone(),
-                    SurfaceGeometry::Procedural {
-                        construction: procedural_id.clone(),
-                        cache: None,
-                    },
-                )
-            });
-            annotations.note(
-                &procedural_id,
+                scope,
                 source_stream,
-                cadmpeg_core::decode::u64_from_index(spun.pos),
-                Some(
-                    host.profiles
-                        .annotation
-                        .label(XtAnnotationSite::SpunSurface),
-                ),
-            );
-            write_fields(
-                annotations,
+                codec_format: host.codec_format.clone(),
+                profiles: host.profiles,
                 projection,
-                XtProjectionSite::SpunConstruction,
-                &procedural_id,
+            }
+            .procedural_surface(
+                &crate::xt::project::ProceduralSurfaceSite {
+                    surface_kind: XtIdentityKind::SpunSurface,
+                    construction_kind: XtIdentityKind::SpunConstruction,
+                    annotation: XtAnnotationSite::SpunSurface,
+                    surface_projection: XtProjectionSite::SpunSurface,
+                    construction_projection: XtProjectionSite::SpunConstruction,
+                    record_name: "spun-surface",
+                },
+                ri,
+                spun.xmt,
+                spun.pos,
             )?;
             let _attached = procedural_admission.add(
                 &mut ir.geometry,

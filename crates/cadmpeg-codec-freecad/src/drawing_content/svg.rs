@@ -244,6 +244,14 @@ fn point(x: f64, y: f64, height: f64) -> Option<FiniteVector<2>> {
     FiniteVector::new([x, height - y])
 }
 
+fn point_attr(node: Node<'_, '_>, x: &str, y: &str, height: f64) -> Option<FiniteVector<2>> {
+    point(
+        number(node, x, Some(0.0))?,
+        number(node, y, Some(0.0))?,
+        height,
+    )
+}
+
 fn rectangle(node: Node<'_, '_>, height: f64) -> Option<Vec<DrawingCurveGeometry>> {
     let x = number(node, "x", Some(0.0))?;
     let y = number(node, "y", Some(0.0))?;
@@ -265,27 +273,15 @@ fn rectangle(node: Node<'_, '_>, height: f64) -> Option<Vec<DrawingCurveGeometry
 
 fn circle(node: Node<'_, '_>, height: f64) -> Option<DrawingCurveGeometry> {
     Some(DrawingCurveGeometry::Circle {
-        center: point(
-            number(node, "cx", Some(0.0))?,
-            number(node, "cy", Some(0.0))?,
-            height,
-        )?,
+        center: point_attr(node, "cx", "cy", height)?,
         radius: PositiveLength::new(number(node, "r", None)?)?,
     })
 }
 
 fn line(node: Node<'_, '_>, height: f64) -> Option<DrawingCurveGeometry> {
     Some(DrawingCurveGeometry::Line {
-        start: point(
-            number(node, "x1", Some(0.0))?,
-            number(node, "y1", Some(0.0))?,
-            height,
-        )?,
-        end: point(
-            number(node, "x2", Some(0.0))?,
-            number(node, "y2", Some(0.0))?,
-            height,
-        )?,
+        start: point_attr(node, "x1", "y1", height)?,
+        end: point_attr(node, "x2", "y2", height)?,
     })
 }
 
@@ -346,20 +342,39 @@ fn editable_key<'a>(node: Node<'a, '_>) -> Option<&'a str> {
 }
 
 fn path(text: &str, height: f64) -> Option<Vec<DrawingCurveGeometry>> {
-    let mut expanded = String::new();
-    for character in text.chars() {
-        if character.is_ascii_alphabetic() {
-            expanded.push(' ');
-            expanded.push(character);
-            expanded.push(' ');
-        } else {
-            expanded.push(character);
+    let bytes = text.as_bytes();
+    let mut tokens = Vec::new();
+    let mut i = 0;
+    while i < bytes.len() {
+        while i < bytes.len() && (bytes[i].is_ascii_whitespace() || bytes[i] == b',') {
+            i += 1;
         }
+        if i == bytes.len() {
+            break;
+        }
+        let start = i;
+        if bytes[i].is_ascii_alphabetic() {
+            i += 1;
+        } else {
+            while i < bytes.len() && !bytes[i].is_ascii_whitespace() && bytes[i] != b',' {
+                if matches!(bytes[i], b'e' | b'E')
+                    && i > start
+                    && (bytes[i - 1].is_ascii_digit() || bytes[i - 1] == b'.')
+                    && bytes
+                        .get(i + 1)
+                        .is_some_and(|next| next.is_ascii_digit() || matches!(next, b'+' | b'-'))
+                {
+                    i += 1 + usize::from(matches!(bytes[i + 1], b'+' | b'-'));
+                    continue;
+                }
+                if bytes[i].is_ascii_alphabetic() {
+                    break;
+                }
+                i += 1;
+            }
+        }
+        tokens.push(&text[start..i]);
     }
-    let tokens = expanded
-        .split(|c: char| c.is_ascii_whitespace() || c == ',')
-        .filter(|part| !part.is_empty())
-        .collect::<Vec<_>>();
     let mut index = 0;
     let mut command = "";
     let mut current = [0.0, 0.0];

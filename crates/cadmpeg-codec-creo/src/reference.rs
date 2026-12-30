@@ -406,13 +406,21 @@ pub(crate) fn ellipse_carrier(conic: &ReferenceConic) -> Option<ReferenceEllipse
     ellipse(major_direction)
 }
 
-fn coordinate(data: &[u8], offset: usize, cache: &ScalarCache) -> Option<(f64, usize)> {
-    if data.get(offset) == Some(&0x18)
-        && scalar::decode_model_reference_coordinate(data, offset + 1, cache).is_some()
-    {
+fn coordinate_with(
+    data: &[u8],
+    offset: usize,
+    decode: impl Fn(&[u8], usize) -> Option<(f64, usize)>,
+) -> Option<(f64, usize)> {
+    if data.get(offset) == Some(&0x18) && decode(data, offset + 1).is_some() {
         return Some((0.0, offset + 1));
     }
-    scalar::decode_model_reference_coordinate(data, offset, cache)
+    decode(data, offset)
+}
+
+fn coordinate(data: &[u8], offset: usize, cache: &ScalarCache) -> Option<(f64, usize)> {
+    coordinate_with(data, offset, |data, pos| {
+        scalar::decode_model_reference_coordinate(data, pos, cache)
+    })
 }
 
 pub(crate) fn arc_z_coordinate(
@@ -423,14 +431,10 @@ pub(crate) fn arc_z_coordinate(
     // Arc rows use the first-coordinate lane for every stored coordinate.
     // Its overlapping prefixes have different mappings in the model-reference
     // lane, so that lane is only a fallback for tokens with no arc form.
-    if data.get(offset) == Some(&0x18)
-        && (scalar::decode_tabulated_cylinder_first_coordinate(data, offset + 1, cache).is_some()
-            || scalar::decode_model_reference_coordinate(data, offset + 1, cache).is_some())
-    {
-        return Some((0.0, offset + 1));
-    }
-    scalar::decode_tabulated_cylinder_first_coordinate(data, offset, cache)
-        .or_else(|| scalar::decode_model_reference_coordinate(data, offset, cache))
+    coordinate_with(data, offset, |data, pos| {
+        scalar::decode_tabulated_cylinder_first_coordinate(data, pos, cache)
+            .or_else(|| scalar::decode_model_reference_coordinate(data, pos, cache))
+    })
 }
 
 fn scalar_suffix<const COUNT: usize>(row: &[u8], cache: &ScalarCache) -> Option<[f64; COUNT]> {

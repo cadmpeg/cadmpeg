@@ -14,7 +14,7 @@ use super::super::holes::sweep::{
     compact_simple_hole_geometry, extrusion_extent, hole_placement, simple_hole_geometry,
 };
 use super::super::sketch::equations_coordinate::approximately_equal;
-use super::super::sketch_ids::{feature_sketch_record_id_in_scan, model_sketch_id};
+use super::super::sketch_ids::{feature_sketch_record_id, model_sketch_id_with_counts};
 use super::super::sweep::extent::{generated_extrusion_travel, GeneratedTravel, SectionPlacement};
 use super::super::uniqueness::{
     unique_feature_datum_plane, unique_feature_definition_for_transform,
@@ -305,8 +305,10 @@ pub(in super::super) fn schema_operation(
             None => None,
         };
         let sketch = match definition {
-            Some(definition) => model_sketch_id(scan, definition)
-                .filter(|sketch| source_carriers.section(sketch).is_some()),
+            Some(definition) => {
+                model_sketch_id_with_counts(source_carriers.definition_counts(scan), definition)
+                    .filter(|sketch| source_carriers.section(sketch).is_some())
+            }
             None => None,
         };
         return Ok(Operation::Sketch(sketch));
@@ -596,7 +598,7 @@ pub(in super::super) fn schema_operation(
             let profile = match definition {
                 Some(definition) => section_profile_ref(
                     source_carriers,
-                    feature_sketch_record_id_in_scan(scan, definition),
+                    feature_sketch_record_id(source_carriers.definition_counts(scan), definition),
                 ),
                 None => Profile::Unread,
             };
