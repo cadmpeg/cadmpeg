@@ -310,7 +310,7 @@ fn dropped_open_inner_outline_with_generated_side_refuses_extrusion_body() {
     scan.features.entity_tables[0]
         .entries
         .push(table_entry(37, 200, Some(21)));
-    scan.features.entity_tables[0].mark_surface_ids([37]);
+    scan.features.entity_tables[0].mark_surface_ids([31, 32, 33, 34, 35, 36, 37]);
     scan.surfaces
         .rows
         .push(surface_row(37, crate::surface::SurfaceKind::Plane, 7, 0));
