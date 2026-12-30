@@ -146,24 +146,15 @@ struct AssetWire {
 /// Returns a short static reason when the header is truncated or inconsistent,
 /// arithmetic overflows, or the wrapped bitmap exceeds `max_bytes`.
 pub fn wrap_dib_as_bmp(dib: &[u8], max_bytes: usize) -> Result<Vec<u8>, &'static str> {
-    let header_size = dib
-        .get(..4)
-        .and_then(|bytes| bytes.try_into().ok())
-        .map(u32::from_le_bytes)
+    use cadmpeg_core::decode::View;
+    let header_size = View::u32_le_at(dib, 0)
         .and_then(|value| usize::try_from(value).ok())
         .ok_or("CF_DIB payload is shorter than BITMAPINFOHEADER")?;
     if header_size < 40 || header_size > dib.len() {
         return Err("CF_DIB payload declares an invalid BITMAPINFOHEADER size");
     }
-    let bit_count = dib
-        .get(14..16)
-        .and_then(|bytes| bytes.try_into().ok())
-        .map(u16::from_le_bytes)
-        .ok_or("CF_DIB payload omits bit depth")?;
-    let colors_used = dib
-        .get(32..36)
-        .and_then(|bytes| bytes.try_into().ok())
-        .map_or(0, u32::from_le_bytes);
+    let bit_count = View::u16_le_at(dib, 14).ok_or("CF_DIB payload omits bit depth")?;
+    let colors_used = View::u32_le_at(dib, 32).unwrap_or(0);
     let palette_entries = if colors_used != 0 {
         usize::try_from(colors_used).map_err(|_| "CF_DIB palette count overflow")?
     } else if bit_count > 0 && bit_count <= 8 {
