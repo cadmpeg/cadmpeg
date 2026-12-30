@@ -773,8 +773,9 @@ impl TimelineBodyOwner {
         self.pastes
     }
 
-    pub(super) fn is_copy_paste(&self, record: u32) -> bool {
-        self.keeps_sources && self.record == record
+    /// The scope record of an owner that keeps the sources of its copy.
+    pub(super) fn kept_copy(&self) -> Option<u32> {
+        self.keeps_sources.then_some(self.record)
     }
 }
 
