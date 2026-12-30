@@ -9,6 +9,8 @@
 //! pick's ASM slot against the live entity set of its anchored state and
 //! populates `Picked.resolved` with derived or inferred exactness annotations.
 
+#![cfg_attr(not(test), deny(clippy::arithmetic_side_effects))]
+
 use self::consumed_slots::OmittedBody;
 use self::tail_slots::{TailBodies, TailSlot};
 use self::topo::{BaseGeometry, TopoIndex, TopoLayer};
@@ -219,7 +221,9 @@ fn resolve_disjoint(
     let (scopes, evaluations) = (&design.scopes, &design.evaluations);
     let parameters = datum_faces::evaluated(&design.parameters);
     let tasks = requests.iter().zip(metas).zip(owned).collect();
-    let workers = cadmpeg_core::parallelism::available_helpers() + 1;
+    let workers = cadmpeg_core::parallelism::available_helpers()
+        .checked_add(1_usize)
+        .unwrap_or(1_usize);
     let single_scope = requests.len() == 1;
     let walks = Schedule::at_once(workers).map_owned(tasks, |((request, meta), owned)| {
         let mut walked = Walked::default();
@@ -425,6 +429,19 @@ type OwnedFeature<'a> = (&'a mut cadmpeg_ir::design::feature::Feature, &'a str, 
 const SHARED_WALK_FEATURES: usize = 32;
 const SINGLE_SCOPE_WALK_FEATURES: usize = 16;
 
+fn partition_size(len: usize, workers: usize) -> usize {
+    if len == 0 {
+        return 1_usize;
+    }
+    if workers <= 1 {
+        return len;
+    }
+    len.checked_sub(1_usize)
+        .and_then(|adjusted| adjusted.checked_div(workers))
+        .and_then(|quotient| quotient.checked_add(1_usize))
+        .unwrap_or(len)
+}
+
 struct ScopeWalk<'a, 'b> {
     document: &'b DocumentTables<'a>,
     inputs: Inputs<'b>,
@@ -503,16 +520,22 @@ impl<'a: 'b, 'b> ScopeWalk<'a, 'b> {
         } else {
             SHARED_WALK_FEATURES
         };
-        let available = cadmpeg_core::parallelism::available_helpers() + 1;
+        let available = cadmpeg_core::parallelism::available_helpers()
+            .checked_add(1_usize)
+            .unwrap_or(1_usize);
         let workers = if owned.len() < min_features || available <= 1 {
             1
         } else {
             available
         };
         let chunk_len = if single_scope {
-            (owned.len() / (workers * 4)).clamp(1, 8)
+            workers
+                .checked_mul(4_usize)
+                .and_then(|d| owned.len().checked_div(d))
+                .unwrap_or(1_usize)
+                .clamp(1_usize, 8_usize)
         } else {
-            owned.len().div_ceil(workers).max(1)
+            partition_size(owned.len(), workers)
         };
         let chunks =
             Schedule::at_once(workers).map_owned(owned.chunks_mut(chunk_len).collect(), |chunk| {
@@ -1062,7 +1085,7 @@ fn resolve_sketch_derivation_picks(
                         ..
                     } = source;
                     if let Some(allowed) = &allowed_breps {
-                        if !brep_source.is_some_and(|src| allowed.contains(src)) {
+                        if brep_source.is_none_or(|src| !allowed.contains(src)) {
                             continue;
                         }
                     }
@@ -1144,10 +1167,12 @@ fn resolve_sketch_derivation_picks(
     };
     let mut assumed = BTreeMap::<String, (usize, String)>::new();
     let mut note_assumed = |sketch: &str, entity: &str| {
-        assumed
+        let entry = assumed
             .entry(sketch.to_owned())
-            .or_insert_with(|| (0, entity.to_owned()))
-            .0 += 1;
+            .or_insert_with(|| (0_usize, entity.to_owned()));
+        if let Some(next) = entry.0.checked_add(1_usize) {
+            entry.0 = next;
+        }
     };
     for entity in design.planar {
         resolve_derived_entity(
@@ -2216,11 +2241,19 @@ impl PagedBits {
         self.len
     }
 
+    fn page_location(idx: usize) -> Option<(usize, usize, u64)> {
+        let page_idx = idx.checked_div(PAGE_BITS)?;
+        let in_page = idx.checked_rem(PAGE_BITS)?;
+        let word_idx = in_page.checked_div(64_usize)?;
+        let shift = u32::try_from(in_page.checked_rem(64_usize)?).ok()?;
+        let bit = 1_u64.checked_shl(shift)?;
+        Some((page_idx, word_idx, bit))
+    }
+
     fn contains(&self, idx: usize) -> bool {
-        let page_idx = idx / PAGE_BITS;
-        let in_page = idx % PAGE_BITS;
-        let word_idx = in_page / 64;
-        let bit = 1u64 << (in_page % 64);
+        let Some((page_idx, word_idx, bit)) = Self::page_location(idx) else {
+            return false;
+        };
         self.pages
             .get(page_idx)
             .and_then(Option::as_ref)
@@ -2228,10 +2261,9 @@ impl PagedBits {
     }
 
     fn insert(&mut self, idx: usize) -> bool {
-        let page_idx = idx / PAGE_BITS;
-        let in_page = idx % PAGE_BITS;
-        let word_idx = in_page / 64;
-        let bit = 1u64 << (in_page % 64);
+        let Some((page_idx, word_idx, bit)) = Self::page_location(idx) else {
+            return false;
+        };
         if self
             .pages
             .get(page_idx)
@@ -2240,34 +2272,41 @@ impl PagedBits {
         {
             return false;
         }
+        let (Some(needed_pages), Some(next_len)) =
+            (page_idx.checked_add(1_usize), self.len.checked_add(1_usize))
+        else {
+            return false;
+        };
         if page_idx >= self.pages.len() {
-            self.pages.resize(page_idx + 1, None);
+            self.pages.resize(needed_pages, None);
         }
         if let Some(page) = &mut self.pages[page_idx] {
             Arc::make_mut(page)[word_idx] |= bit;
         } else {
-            let mut words = [0u64; PAGE_WORDS];
+            let mut words = [0_u64; PAGE_WORDS];
             words[word_idx] = bit;
             self.pages[page_idx] = Some(Arc::new(words));
         }
-        self.len += 1;
+        self.len = next_len;
         true
     }
 
     fn remove(&mut self, idx: usize) -> bool {
-        let page_idx = idx / PAGE_BITS;
+        let Some((page_idx, word_idx, bit)) = Self::page_location(idx) else {
+            return false;
+        };
         let Some(Some(page)) = self.pages.get_mut(page_idx) else {
             return false;
         };
-        let in_page = idx % PAGE_BITS;
-        let word_idx = in_page / 64;
-        let bit = 1u64 << (in_page % 64);
         if page[word_idx] & bit == 0 {
             return false;
         }
+        let Some(next_len) = self.len.checked_sub(1_usize) else {
+            return false;
+        };
         let words = Arc::make_mut(page);
         words[word_idx] &= !bit;
-        self.len -= 1;
+        self.len = next_len;
         if words.iter().all(|&word| word == 0) {
             self.pages[page_idx] = None;
         }
@@ -2287,28 +2326,38 @@ impl PagedBits {
             };
             match dst {
                 None => {
-                    let added: usize = src_page
-                        .iter()
-                        .map(|word| usize::try_from(word.count_ones()).unwrap_or(0))
-                        .sum();
-                    self.len += added;
+                    let Some(added) = src_page.iter().try_fold(0_usize, |acc, word| {
+                        acc.checked_add(usize::try_from(word.count_ones()).ok()?)
+                    }) else {
+                        continue;
+                    };
+                    let Some(next_len) = self.len.checked_add(added) else {
+                        continue;
+                    };
+                    self.len = next_len;
                     *dst = Some(Arc::clone(src_page));
                 }
                 Some(dst_page) => {
                     if Arc::ptr_eq(dst_page, src_page) {
                         continue;
                     }
-                    let added: usize = dst_page
-                        .iter()
-                        .zip(src_page.iter())
-                        .map(|(&dw, &sw)| usize::try_from((!dw & sw).count_ones()).unwrap_or(0))
-                        .sum();
+                    let Some(added) = dst_page.iter().zip(src_page.iter()).try_fold(
+                        0_usize,
+                        |acc, (&dw, &sw)| {
+                            acc.checked_add(usize::try_from((!dw & sw).count_ones()).ok()?)
+                        },
+                    ) else {
+                        continue;
+                    };
                     if added > 0 {
+                        let Some(next_len) = self.len.checked_add(added) else {
+                            continue;
+                        };
                         let words = Arc::make_mut(dst_page);
                         for (dw, &sw) in words.iter_mut().zip(src_page.iter()) {
                             *dw |= sw;
                         }
-                        self.len += added;
+                        self.len = next_len;
                     }
                 }
             }
@@ -2723,7 +2772,7 @@ impl<'a> ScopeStates<'a> {
             1
         };
         if eval_workers > 1 {
-            let chunk_len = scope_evals.len().div_ceil(eval_workers).max(1);
+            let chunk_len = partition_size(scope_evals.len(), eval_workers);
             let chunks: Vec<&[&'a cadmpeg_ir::design::evaluation::Evaluation]> =
                 scope_evals.chunks(chunk_len).collect();
             let overlays = Schedule::at_once(eval_workers).map_owned(chunks, |chunk| {
@@ -2763,10 +2812,10 @@ impl<'a> ScopeStates<'a> {
             .enumerate()
             .filter_map(|(idx, eval)| matches!(eval.of, Evaluated::State(_)).then_some(idx));
         let order = chains.bottom_up(starts, limits);
-        let mut remaining_uses = vec![0usize; scope_evals.len()];
+        let mut remaining_uses = vec![0_usize; scope_evals.len()];
         for &(_, base, _) in &order {
             if let Some(p) = base {
-                remaining_uses[p] += 1;
+                remaining_uses[p] = remaining_uses[p].checked_add(1_usize)?;
             }
         }
         let mut resolved_evals: Vec<Option<LiveState>> = vec![None; scope_evals.len()];
@@ -2776,7 +2825,7 @@ impl<'a> ScopeStates<'a> {
             };
             let base_state = match base {
                 Some(bidx) => {
-                    remaining_uses[bidx] -= 1;
+                    remaining_uses[bidx] = remaining_uses[bidx].checked_sub(1_usize)?;
                     let want_output = matches!(scope_evals[bidx].of, Evaluated::State(_));
                     if remaining_uses[bidx] == 0 && !want_output {
                         resolved_evals[bidx].take()
@@ -3018,25 +3067,28 @@ fn clear_resolved<O: MemberOrder>(picks: &mut Picks<O>) -> usize {
                     }
                     stated
                 }
-                None => 0,
+                None => 0_usize,
             };
-            terms
-                .iter_mut()
-                .chain(excluded.iter_mut())
-                .map(|term| clear_members(&mut term.seeds))
-                .sum::<usize>()
-                + together
+            let mut total = together;
+            for term in terms.iter_mut().chain(excluded.iter_mut()) {
+                if let Some(next) = total.checked_add(clear_members(&mut term.seeds)) {
+                    total = next;
+                }
+            }
+            total
         }
     }
 }
 
 fn clear_members<O: MemberOrder>(members: &mut Members<Picked, O>) -> usize {
     let mut picks = members.as_slice().to_vec();
-    let mut cleared = 0usize;
+    let mut cleared = 0_usize;
     let mut changed = false;
     for pick in picks.iter_mut().filter(|pick| pick.context.is_none()) {
         if pick.resolved.take().is_some() {
-            cleared += 1;
+            if let Some(next) = cleared.checked_add(1_usize) {
+                cleared = next;
+            }
             changed = true;
         }
         match &mut pick.resolution {
@@ -4468,7 +4520,9 @@ impl FeatureWalker<'_, '_> {
         if cleared == 0 {
             return;
         }
-        self.unstored += cleared;
+        if let Some(next) = self.unstored.checked_add(cleared) {
+            self.unstored = next;
+        }
         self.changed = true;
         let given_up = GivenUp {
             feature: self.feature.clone(),
@@ -5957,7 +6011,10 @@ fn member_places<O: MemberOrder>(picks: &[Picked]) -> Vec<usize> {
 fn first_branch(ends: &[[VertexId; 2]]) -> Option<(&VertexId, usize)> {
     let mut incident: FastMap<&VertexId, usize> = FastMap::default();
     for vertex in ends.iter().flatten() {
-        *incident.entry(vertex).or_default() += 1;
+        let count = incident.entry(vertex).or_default();
+        if let Some(next) = count.checked_add(1_usize) {
+            *count = next;
+        }
     }
     ends.iter()
         .flatten()

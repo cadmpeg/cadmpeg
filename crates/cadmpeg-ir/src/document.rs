@@ -2292,16 +2292,32 @@ impl CadIr {
     /// Releases this document's arenas across worker threads when the
     /// document is large enough to benefit from parallel teardown.
     pub fn drop_parallel(self) {
-        self.drop_parallel_with(Vec::<()>::new());
+        self.drop_parallel_with(Vec::new());
     }
 
-    /// Releases this document's arenas together with each item in `extras`
-    /// across worker threads.
+    /// Releases this document's arenas together with each teardown task in
+    /// `extras` across worker threads when large enough to benefit.
     #[doc(hidden)]
-    pub fn drop_parallel_with<T: Send + 'static>(self, extras: Vec<T>) {
+    pub fn drop_parallel_with(self, extras: Vec<Box<dyn FnOnce() + Send>>) {
         let workers = cadmpeg_core::parallelism();
-        if workers <= 1 || cfg!(target_arch = "wasm32") {
-            drop((self, extras));
+        let native_count: usize = self
+            .native
+            .0
+            .values()
+            .flat_map(|ns| ns.arenas().values())
+            .map(Vec::len)
+            .sum();
+        let small_doc = self
+            .entity_count()
+            .checked_add(native_count)
+            .is_some_and(|n| n < 4096)
+            && self.design.evaluations.len() < 16
+            && self.process.states.len() < 16;
+        if workers <= 1 || cfg!(target_arch = "wasm32") || (small_doc && extras.is_empty()) {
+            drop(self);
+            for extra in extras {
+                extra();
+            }
             return;
         }
         let Self {
@@ -2317,11 +2333,9 @@ impl CadIr {
             mut process,
             mut native,
         } = self;
-        let mut tasks: Vec<Box<dyn FnOnce() + Send>> = Vec::new();
+        let mut tasks: Vec<Box<dyn FnOnce() + Send>> = Vec::with_capacity(extras.len() + 8);
         tasks.push(Box::new(move || drop(geometry)));
-        for extra in extras {
-            tasks.push(Box::new(move || drop(extra)));
-        }
+        tasks.extend(extras);
         let eval_len = design.evaluations.len();
         if eval_len >= workers * 2 && eval_len >= 16 {
             let chunk = eval_len.div_ceil(workers);
@@ -2450,11 +2464,16 @@ mod drop_parallel_tests {
             ir.geometry.points.push(Point::new(pid, pos, None));
         }
         let dropped = std::sync::Arc::new(std::sync::atomic::AtomicUsize::new(0));
-        let extras = (0..4)
-            .map(|_| Guard(std::sync::Arc::clone(&dropped)))
+        let extras: Vec<Box<dyn FnOnce() + Send>> = (0..4)
+            .map(|_| {
+                let guard = Guard(std::sync::Arc::clone(&dropped));
+                let job: Box<dyn FnOnce() + Send> = Box::new(move || drop(guard));
+                job
+            })
             .collect();
         ir.drop_parallel_with(extras);
         assert_eq!(dropped.load(std::sync::atomic::Ordering::Relaxed), 4);
+        CadIr::empty().drop_parallel();
     }
 }
 

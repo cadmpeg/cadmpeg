@@ -1,5 +1,6 @@
 // SPDX-License-Identifier: Apache-2.0
 //! The control fields beside the side extents of an Extrude (§3.1).
+#![cfg_attr(not(test), deny(clippy::arithmetic_side_effects))]
 
 use cadmpeg_core::decode::{index_from_u64, u64_from_index, View};
 
@@ -26,9 +27,14 @@ const SECOND_PREFIX: usize = tapered_all::ZERO_RUN_2 - tapered_all::SECOND_SIDE_
 const SECOND_CONTROL: usize = tapered_all::SECOND_CONTROL - tapered_all::SECOND_SIDE_EXTENT;
 const SECOND_FIELDS_END: usize = extent_pair::SECOND_SIDE_EXTENT + SECOND_CONTROL + 4;
 
-pub(super) const fn last_words(reference_len: usize) -> [usize; 2] {
-    [SECOND_FIELDS_END + 2, SECOND_FIELDS_END + reference_len + 1]
-}
+pub(super) const MARKED_LAST_WORDS: [usize; 2] = [
+    SECOND_FIELDS_END + 2,
+    SECOND_FIELDS_END + crate::design::decode::scopes::shared_frames::MARKED_REFERENCE_LEN + 1,
+];
+pub(super) const TYPED_LAST_WORDS: [usize; 2] = [
+    SECOND_FIELDS_END + 2,
+    SECOND_FIELDS_END + cadmpeg_f3d_native::bytes::TYPED_LOCAL_REFERENCE_LEN + 1,
+];
 
 const LEGACY_LANES: [usize; 2] = [
     Shifted::PROFILE_LANE[1] - Shifted::PROFILE_LANE[0],

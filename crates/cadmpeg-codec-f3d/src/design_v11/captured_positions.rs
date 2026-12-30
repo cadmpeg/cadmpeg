@@ -1,9 +1,11 @@
 // SPDX-License-Identifier: Apache-2.0
 //! The stored rows of a captured Position in the v11 design layer.
 
+#![cfg_attr(not(test), deny(clippy::arithmetic_side_effects))]
+
 use std::collections::BTreeMap;
 
-use cadmpeg_core::decode::{u64_from_index, DecodeContext, ResourceLimit};
+use cadmpeg_core::decode::{u64_from_index, DecodeContext, ResourceDimension, ResourceLimit};
 use cadmpeg_f3d_native::records::feature::assembly::DesignAssemblyOperandPath;
 use cadmpeg_f3d_native::records::feature::position::{
     DesignCapturedPosition, DesignCapturedPositions,
@@ -148,8 +150,8 @@ fn stated_counts(counts: &Counts) -> String {
     .concat()
 }
 
-fn path_bytes(path: &OccurrencePath) -> u64 {
-    let steps = path.0.iter().map(|step| {
+fn path_bytes(path: &OccurrencePath) -> Option<u64> {
+    let step_bytes = path.0.iter().try_fold(0_u64, |total, step| {
         let length = match &step.occurrence {
             StepRef::Occurrence(id) => id.as_str().len(),
             StepRef::Native(name) => match &name.value {
@@ -157,20 +159,33 @@ fn path_bytes(path: &OccurrencePath) -> u64 {
                 _ => 0,
             },
         };
-        u64_from_index(std::mem::size_of::<PathStep>() + length)
-    });
-    u64_from_index(std::mem::size_of::<Picked>()) + steps.sum::<u64>()
+        let step_size = std::mem::size_of::<PathStep>().checked_add(length)?;
+        total.checked_add(u64_from_index(step_size))
+    })?;
+    u64_from_index(std::mem::size_of::<Picked>()).checked_add(step_bytes)
 }
 
-fn row_bytes(positions: &DesignCapturedPositions) -> u64 {
-    positions
-        .rows
-        .iter()
-        .map(|row| {
-            let values = 8 + row.matrix.as_ref().map_or(0, |matrix| matrix.value.len());
-            u64_from_index(values) * u64_from_index(std::mem::size_of::<NativeOption>())
-        })
-        .sum()
+fn row_bytes(positions: &DesignCapturedPositions) -> Option<u64> {
+    let option_size = u64_from_index(std::mem::size_of::<NativeOption>());
+    positions.rows.iter().try_fold(0_u64, |total, row| {
+        let matrix_len = row
+            .matrix
+            .as_ref()
+            .map_or(0_usize, |matrix| matrix.value.len());
+        let values = 8_usize.checked_add(matrix_len)?;
+        let row_size = u64_from_index(values).checked_mul(option_size)?;
+        total.checked_add(row_size)
+    })
+}
+
+fn bytes_overflow() -> ResourceLimit {
+    ResourceLimit::budget_exceeded(
+        ResourceDimension::RetainedBytes,
+        0,
+        0,
+        u64::MAX,
+        "state F3D captured-position options",
+    )
 }
 
 type Paths = Vec<Option<OccurrencePath>>;
@@ -181,7 +196,10 @@ fn admitted<'p>(
     ctx: &DecodeContext<'_>,
     read: &'p [(&DesignCapturedPositions, Paths)],
 ) -> Vec<Result<Paths, ResourceLimit>> {
-    let admit = |bytes| ctx.admit_optional(bytes, 0, "state F3D captured-position options");
+    let admit = |bytes: Option<u64>| match bytes {
+        Some(bytes) => ctx.admit_optional(bytes, 0, "state F3D captured-position options"),
+        None => Err(bytes_overflow()),
+    };
     let path_of = |paths: &'p [Option<OccurrencePath>], row: &DesignCapturedPosition| {
         row.path_index.and_then(|index| paths.get(index)?.as_ref())
     };
@@ -192,8 +210,12 @@ fn admitted<'p>(
                 .rows
                 .iter()
                 .map(|row| path_of(paths, row).filter(|_| row.occurrence.is_some()));
-            let path_bytes = bound.clone().flatten().map(path_bytes).sum::<u64>();
-            admit(row_bytes(positions) + path_bytes)?;
+            let total_path_bytes = bound
+                .clone()
+                .flatten()
+                .try_fold(0_u64, |total, path| total.checked_add(path_bytes(path)?));
+            let total = row_bytes(positions).and_then(|rows| rows.checked_add(total_path_bytes?));
+            admit(total)?;
             Ok(bound.map(Option::<&OccurrencePath>::cloned).collect())
         })
         .collect::<Vec<Result<Paths, ResourceLimit>>>();
@@ -233,17 +255,24 @@ fn options(positions: &DesignCapturedPositions, paths: Paths) -> (NativeOptions,
             )
         }));
         if let Some(path) = path {
-            counts.linked += usize::from(
+            let add_linked = usize::from(
                 path.0
                     .iter()
                     .any(|step| matches!(step.occurrence, StepRef::Native(_))),
             );
+            debug_assert!(counts.linked <= usize::MAX.abs_diff(add_linked));
+            if let Some(next) = counts.linked.checked_add(add_linked) {
+                counts.linked = next;
+            }
             members.push(NativeOption::Selection(SetSelection::one(
                 Anchor::Input,
                 Picked::component(path),
             )));
         } else {
-            counts.unresolved += 1;
+            debug_assert!(counts.unresolved < usize::MAX);
+            if let Some(next) = counts.unresolved.checked_add(1_usize) {
+                counts.unresolved = next;
+            }
         }
         if let Some(key) = CodecName::new(&codec, &format!("row:{ordinal}")) {
             options.insert(key, NativeOption::List(members));
@@ -357,7 +386,8 @@ mod tests {
         );
         let mut policy = cadmpeg_core::decode::DecodePolicy::service();
         let values = 3 * 8 * std::mem::size_of::<NativeOption>();
-        policy.limits.max_retained_bytes = u64_from_index(values) + path_bytes(&linked) - 1;
+        policy.limits.max_retained_bytes =
+            u64_from_index(values) + path_bytes(&linked).unwrap() - 1;
         crate::test_support::with_decode_policy(&policy, |ctx| {
             let paths = vec![Some(linked.clone())];
             let stated = admitted(ctx, &[(&positions, paths)]).remove(0).unwrap();
@@ -462,8 +492,8 @@ mod tests {
                 assert!(ctx.resource_refusal().is_none());
             });
         };
-        let rows = row_bytes(&early);
-        let (bound, native) = (path_bytes(&local), path_bytes(&linked));
+        let rows = row_bytes(&early).unwrap();
+        let (bound, native) = (path_bytes(&local).unwrap(), path_bytes(&linked).unwrap());
         assert!(native < bound && bound < rows);
         let read = [(&early, paths(&linked)), (&late, paths(&local))];
         check(&read, rows - 1, [None, None]);

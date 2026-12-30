@@ -61,39 +61,12 @@ use crate::decode::sketch_transfer::profiles::{
     resolved_profile_chains, DefinitionIncidence, SectionEntityIncidenceFamily,
 };
 use crate::decode::sketch_transfer::skamp_constraints::section_skamp_constraints_for_geometry;
-use cadmpeg_core::CodecError;
 use cadmpeg_ir::design::ids::SketchEntityId;
 use cadmpeg_ir::design::ids::SketchId;
 use cadmpeg_ir::document::CadIr;
 use cadmpeg_ir::math::Point3;
 use cadmpeg_ir::{AnnotationBuilder, Exactness};
 use std::collections::{BTreeMap, BTreeSet};
-
-pub(in crate::decode) fn expected_segment_rows(
-    definition_id: u32,
-    table: &crate::feature::definitions::FeatureSegmentTable,
-) -> Result<usize, CodecError> {
-    let declared_count = usize::try_from(table.declared_count).map_err(|_| {
-        CodecError::malformed(format!(
-            "feature {definition_id} states segment table count {}, which exceeds \
-             the addressable row range {}",
-            table.declared_count,
-            usize::MAX
-        ))
-    })?;
-    let elided_prototype_rows = usize::from(table.has_elided_prototype);
-    declared_count
-        .checked_sub(elided_prototype_rows)
-        .map_or_else(
-            || {
-                Err(cadmpeg_core::CodecError::malformed(format!(
-                    "feature {definition_id} states segment table count {declared_count} and \
-         {elided_prototype_rows} elided prototype row(s), so the ordinary row count is below zero"
-                )))
-            },
-            Ok,
-        )
-}
 
 pub(in super::super) fn transfer_sketches(
     ctx: &cadmpeg_core::decode::DecodeContext<'_>,
@@ -142,7 +115,7 @@ pub(in super::super) fn transfer_sketches(
             .is_some_and(crate::feature::definitions::FeatureSegmentTable::is_complete);
         if let Some(table) = &definition.segments {
             let decoded_rows = table.rows.len();
-            let expected_rows = expected_segment_rows(definition.identity.id(), table)?;
+            let expected_rows = cadmpeg_core::decode::index_from_u32(table.declared_count);
             coverage.record_table_rows(decoded_rows, expected_rows)?;
             for segment in table.rows.ordinary() {
                 let family = match segment.kind {
@@ -406,7 +379,8 @@ pub(in super::super) fn transfer_sketches(
         let mut profiles = resolved_profile_chains(definition, &sketch_id, &emitted);
         let mut generated_profile_geometries = Vec::new();
         for segment in &segments {
-            if !unique_segment_ids.contains(&segment.external_id)
+            if segment.construction
+                || !unique_segment_ids.contains(&segment.external_id)
                 || !emitted.contains(&segment.external_id)
             {
                 continue;
@@ -442,7 +416,7 @@ pub(in super::super) fn transfer_sketches(
             .iter()
             .flat_map(|table| table.rows.circles())
         {
-            if !unique_segment_ids.contains(&segment.external_id) {
+            if segment.construction || !unique_segment_ids.contains(&segment.external_id) {
                 continue;
             }
             let Some(geometry) = circle_geometries.get(&segment.offset) else {
@@ -500,7 +474,6 @@ pub(in super::super) fn transfer_sketches(
                 unique_saved_ids: &unique_saved_ids,
                 ambiguous_segment_ids: &ambiguous_segment_ids,
                 complete_segment_table,
-                solved: &solved,
                 retained_circle_source,
                 segment_geometries: &segment_geometries,
                 resolved_segment_geometries: &resolved_segment_geometries,
@@ -510,7 +483,6 @@ pub(in super::super) fn transfer_sketches(
                 reference_line_geometries: &reference_line_geometries,
                 materialized_saved_section_external_ids: &materialized_saved_section_external_ids,
                 profiles,
-                profile_entities: &profile_entities,
                 losses,
                 source_carriers,
             },
@@ -519,7 +491,7 @@ pub(in super::super) fn transfer_sketches(
             let id = sketch_entity_id(&sketch_id, external_id);
             let stated = entities.iter().any(|entity| {
                 Some(&entity.id) == id.as_ref()
-                    && !entity.construction
+                    && entity.construction != Some(true)
                     && matches!(entity.geometry, SectionGeometry::Circle { .. })
             });
             if stated
@@ -581,7 +553,7 @@ pub(in super::super) fn transfer_sketches(
                             cadmpeg_core::CodecError::malformed("native_kind must not be empty")
                         })?,
                     },
-                    construction: true,
+                    construction: None,
                     endpoint_refs: Vec::new(),
                     native_ref: Some(sketch_native_ref(&sketch_id)),
                 },

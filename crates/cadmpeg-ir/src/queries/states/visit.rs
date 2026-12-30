@@ -80,13 +80,15 @@ impl<'a> StateView<'_, 'a> {
     }
 }
 
-pub(crate) fn visit_resolved_branches<B: Default + Send, T: Send>(
+pub(crate) fn visit_resolved_branches<S: Sync, B: Default + Send, T: Send>(
     ctx: &DecodeContext<'_>,
     ir: &CadIr,
     workers: usize,
-    prepare: &(impl Fn(&DecodeContext<'_>, &mut B, StateView<'_, '_>) -> Result<Option<T>, ResourceLimit>
+    shared: &mut S,
+    prepare: &(impl Fn(&S, &DecodeContext<'_>, &mut B, StateView<'_, '_>) -> Result<Option<T>, ResourceLimit>
           + Sync),
-) -> Result<Option<Vec<Vec<T>>>, ()> {
+    commit: &mut impl FnMut(&mut S, Vec<Vec<T>>) -> Result<(), ()>,
+) -> Result<bool, ()> {
     let design = std::sync::Arc::new(DesignRecords::new(ir));
     let records = ProcessRecords::new(design.clone());
     visit_branches(
@@ -94,18 +96,22 @@ pub(crate) fn visit_resolved_branches<B: Default + Send, T: Send>(
         &design,
         workers,
         |state| setup_of_state(&records, state).and_then(|setup| records.scope_of_setup(setup)),
+        shared,
         prepare,
+        commit,
     )
 }
 
-fn visit_branches<'a, B: Default + Send, T: Send>(
+fn visit_branches<'a, S: Sync, B: Default + Send, T: Send>(
     ctx: &DecodeContext<'_>,
     index: &DesignRecords<'a>,
     workers: usize,
     scope: impl Fn(&ProcessState) -> Option<&'a str>,
-    prepare: &(impl Fn(&DecodeContext<'_>, &mut B, StateView<'_, '_>) -> Result<Option<T>, ResourceLimit>
+    shared: &mut S,
+    prepare: &(impl Fn(&S, &DecodeContext<'_>, &mut B, StateView<'_, '_>) -> Result<Option<T>, ResourceLimit>
           + Sync),
-) -> Result<Option<Vec<Vec<T>>>, ()> {
+    commit: &mut impl FnMut(&mut S, Vec<Vec<T>>) -> Result<(), ()>,
+) -> Result<bool, ()> {
     let ir = index.ir;
     let evaluations = &ir.design.evaluations;
     let states = &ir.process.states;
@@ -121,7 +127,7 @@ fn visit_branches<'a, B: Default + Send, T: Send>(
     let eval_branches = eval_forest.branches();
     let proc_branches = proc_forest.branches();
     if eval_branches.0.len() <= 1 && proc_branches.0.len() <= 1 {
-        return Ok(None);
+        return Ok(false);
     }
     let holders: HashMap<usize, &'a str, FastBuildHasher> = {
         let mut map = HashMap::with_capacity_and_hasher(total_records, FastBuildHasher::default());
@@ -133,7 +139,7 @@ fn visit_branches<'a, B: Default + Send, T: Send>(
         map
     };
     if holders.is_empty() {
-        return Ok(Some(Vec::new()));
+        return Ok(true);
     }
     let graph = Resolver::graph_for_deltas(ctx, index, None, records().filter_map(Stored::delta))
         .map_err(|_| ())?;
@@ -142,7 +148,6 @@ fn visit_branches<'a, B: Default + Send, T: Send>(
     let firsts: Vec<bool> = records()
         .map(|record| seen.insert((matches!(record, Stored::Process(_)), record.id())))
         .collect();
-    let mut all_branches = Vec::new();
     for (forest, (bottoms, children), process) in [
         (eval_forest, eval_branches, false),
         (proc_forest, proc_branches, true),
@@ -151,58 +156,67 @@ fn visit_branches<'a, B: Default + Send, T: Send>(
         if bottoms.is_empty() {
             continue;
         }
-        let walk_branch = |local: &DecodeContext<'_>,
-                           (below, roots): &(super::walk::Bottom<'a>, Vec<usize>)|
-         -> Option<Result<Vec<T>, CodecError>> {
-            let state = match resolver.bottom(false, *below) {
-                Ok(Some(state)) => state,
-                Ok(None) => return Some(Ok(Vec::new())),
-                Err(error) => return Some(Err(error)),
-            };
-            let mut branch_state = B::default();
-            let mut out = Vec::new();
-            let res = forest.walk_roots(state, roots, &children, true, |at, record, state| {
-                let Some(delta) = record.delta() else {
-                    return Ok(());
+        let mut forest_branches = Vec::with_capacity(bottoms.len());
+        {
+            let shared_ref: &S = shared;
+            let walk_branch = |local: &DecodeContext<'_>,
+                               (below, roots): &(super::walk::Bottom<'a>, Vec<usize>)|
+             -> Option<Result<Vec<T>, CodecError>> {
+                let state = match resolver.bottom(false, *below) {
+                    Ok(Some(state)) => state,
+                    Ok(None) => return Some(Ok(Vec::new())),
+                    Err(error) => return Some(Err(error)),
                 };
-                let applied = state.apply(false, delta, None)?;
-                let holder = record.id();
-                if process != matches!(record, Stored::Process(_)) || !firsts[at] {
-                    return Ok(());
-                }
-                if let Some(item) = prepare(
-                    local,
-                    &mut branch_state,
-                    StateView {
-                        holder,
-                        forest: &forest,
-                        at,
-                        state,
-                        applied: &applied,
-                        holders: &holders,
-                    },
-                )? {
-                    out.push(item);
-                }
-                Ok(())
-            });
-            Some(res.map(|()| out))
-        };
-        if bottoms.len() > 1 && workers > 1 && !cfg!(target_arch = "wasm32") {
-            let forks = ctx.fork_each(workers, &bottoms, walk_branch);
-            for fork in forks {
-                if !ctx.commit_fork(&fork) {
+                let mut branch_state = B::default();
+                let mut out = Vec::new();
+                let res = forest.walk_roots(state, roots, &children, true, |at, record, state| {
+                    let Some(delta) = record.delta() else {
+                        return Ok(());
+                    };
+                    let applied = state.apply(false, delta, None)?;
+                    let holder = record.id();
+                    if process != matches!(record, Stored::Process(_)) || !firsts[at] {
+                        return Ok(());
+                    }
+                    if let Some(item) = prepare(
+                        shared_ref,
+                        local,
+                        &mut branch_state,
+                        StateView {
+                            holder,
+                            forest: &forest,
+                            at,
+                            state,
+                            applied: &applied,
+                            holders: &holders,
+                        },
+                    )? {
+                        out.push(item);
+                    }
+                    Ok(())
+                });
+                Some(res.map(|()| out))
+            };
+            if bottoms.len() > 1 && workers > 1 && !cfg!(target_arch = "wasm32") {
+                let forks = ctx.fork_each(workers, &bottoms, walk_branch);
+                if forks.len() != bottoms.len() {
                     return Err(());
                 }
-                all_branches.push(fork.value.map_err(|_| ())?);
-            }
-        } else {
-            for branch in &bottoms {
-                all_branches.push(walk_branch(ctx, branch).ok_or(())?.map_err(|_| ())?);
+                for fork in forks {
+                    if !ctx.commit_fork(&fork) {
+                        return Err(());
+                    }
+                    forest_branches.push(fork.value.map_err(|_| ())?);
+                }
+            } else {
+                for branch in &bottoms {
+                    forest_branches.push(walk_branch(ctx, branch).ok_or(())?.map_err(|_| ())?);
+                }
             }
         }
+        commit(shared, forest_branches)?;
     }
-    Ok(Some(all_branches))
+    Ok(true)
 }
 
 pub(crate) fn visit_resolved_states(

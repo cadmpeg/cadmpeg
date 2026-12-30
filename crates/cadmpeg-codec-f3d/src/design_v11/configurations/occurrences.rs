@@ -4,6 +4,8 @@
 //! occurrence in a row follows from the states there of the features that
 //! place it (f3d.md §3.1, "Occurrences of a suppressed item").
 
+#![cfg_attr(not(test), deny(clippy::arithmetic_side_effects))]
+
 use std::collections::{BTreeMap, BTreeSet};
 
 use cadmpeg_ir::design::configuration::{FeatureStateOverride, OccurrenceOverride, Overrides};
@@ -306,7 +308,7 @@ pub(in crate::design_v11) fn state(
             .iter()
             .any(|creator| unplaced.contains(creator.feature))
     };
-    let mut assumed = 0_usize;
+    let mut assumed: Option<usize> = Some(0_usize);
     let mut dependent = Vec::new();
     let mut unnamed = Vec::new();
     let mut alone = BTreeSet::new();
@@ -315,10 +317,11 @@ pub(in crate::design_v11) fn state(
             continue;
         }
         let states = placements.states(&configuration.overrides.features);
-        assumed += states
+        let assumed_in_row = states
             .keys()
             .filter(|id| placements.0.get(*id).is_some_and(|held| held.assumed))
             .count();
+        assumed = assumed.and_then(|total| total.checked_add(assumed_in_row));
         let mut resumes = false;
         for feature in &design.features {
             let base = suppressed_base(feature);
@@ -366,10 +369,15 @@ pub(in crate::design_v11) fn state(
         .filter(|(_, placement)| !placement.agrees() && !is_unplaced(placement))
         .map(|(id, _)| id.as_str())
         .collect::<Vec<_>>();
-    if assumed != 0 {
-        losses.push(F3dLossCode::FeatureOccurrenceSuppressionAssumed.note(format!(
-            "{assumed} occurrence state(s) of configurations follow the suppression of a Component Insert or rectangular component pattern (open item DR-4567)"
-        )));
+    match assumed {
+        Some(0) => {}
+        Some(count) => losses.push(F3dLossCode::FeatureOccurrenceSuppressionAssumed.note(format!(
+            "{count} occurrence state(s) of configurations follow the suppression of a Component Insert or rectangular component pattern (open item DR-4567)"
+        ))),
+        None => losses.push(F3dLossCode::FeatureOccurrenceSuppressionAssumed.note(format!(
+            "more than {} occurrence state(s) of configurations follow the suppression of a Component Insert or rectangular component pattern (open item DR-4567)",
+            usize::MAX
+        ))),
     }
     for (count, what, named) in [
         (

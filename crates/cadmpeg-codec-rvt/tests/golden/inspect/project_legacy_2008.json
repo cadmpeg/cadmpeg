@@ -1,0 +1,95 @@
+{
+  "container_kind": "cfb",
+  "entries": [
+    {
+      "attributes": {
+        "directory_id": "1"
+      },
+      "kind": "storage",
+      "name": "Formats",
+      "role": "storage"
+    },
+    {
+      "attributes": {
+        "allocation": "mini",
+        "directory_id": "2",
+        "start_sector": "0"
+      },
+      "kind": "stored",
+      "name": "Formats/Latest",
+      "role": "model-data",
+      "size": {
+        "kind": "exact",
+        "size": 223
+      }
+    },
+    {
+      "attributes": {
+        "directory_id": "3"
+      },
+      "kind": "storage",
+      "name": "Partitions",
+      "role": "storage"
+    },
+    {
+      "attributes": {
+        "allocation": "mini",
+        "directory_id": "4",
+        "start_sector": "4"
+      },
+      "kind": "stored",
+      "name": "Partitions/0",
+      "role": "model-data",
+      "size": {
+        "kind": "exact",
+        "size": 94
+      }
+    },
+    {
+      "attributes": {
+        "allocation": "mini",
+        "directory_id": "5",
+        "start_sector": "6"
+      },
+      "kind": "stored",
+      "name": "BasicFileInfo",
+      "role": "metadata",
+      "size": {
+        "kind": "exact",
+        "size": 256
+      }
+    },
+    {
+      "attributes": {
+        "allocation": "mini",
+        "directory_id": "6",
+        "start_sector": "10"
+      },
+      "kind": "stored",
+      "name": "ProjectInformation",
+      "role": "metadata",
+      "size": {
+        "kind": "exact",
+        "size": 436
+      }
+    }
+  ],
+  "identity": {
+    "dialects": {
+      "extra": [],
+      "primary": {
+        "admission": {
+          "kind": "admitted"
+        },
+        "declared": {
+          "basic_file_info_version": "1",
+          "format_version": "2008"
+        },
+        "dialect": "rvt:project"
+      }
+    },
+    "kind": "classified"
+  },
+  "losses": [],
+  "notes": []
+}

@@ -2,6 +2,8 @@
 //! Small record-reference, transform, fixed-scalar and operation-code readers shared by several
 //! scope families.
 
+#![cfg_attr(not(test), deny(clippy::arithmetic_side_effects))]
+
 use super::sheet_metal_rule::typed;
 use crate::design::decode::meta::StreamTypes;
 use crate::design::decode::text::fixed_relaxed_guid_text;
@@ -114,8 +116,11 @@ pub(in crate::design) fn exact_fixed_scalar(
             )?;
             let mut companion_indices = [parameter.0, presentation.0];
             companion_indices.sort_unstable();
-            if bytes.get(start + 11..start + 19) != Some(&[0; 8])
-                || bytes.get(start + 19..start + 24) != Some(&[1, 1, 0, 0, 0])
+            let slice = |from: usize, to: usize| {
+                bytes.get(start.checked_add(from)?..start.checked_add(to)?)
+            };
+            if slice(11, 19) != Some(&[0; 8])
+                || slice(19, 24) != Some(&[1, 1, 0, 0, 0])
                 || !TYPED_SCALAR_OWNER_TYPES
                     .iter()
                     .any(|guid| guid.eq_ignore_ascii_case(owner.1))
@@ -127,9 +132,8 @@ pub(in crate::design) fn exact_fixed_scalar(
                     presentation.1,
                     "6CCF41D5-40BE-48ED-A834-18F3EAED6C57" | "8C780195-72C0-4A56-A911-E43AB14357F2"
                 )
-                || bytes.get(
-                    start + typed_extrude_scalar::ZERO_RUN..start + typed_extrude_scalar::VALUE,
-                ) != Some(&[0; 4])
+                || slice(typed_extrude_scalar::ZERO_RUN, typed_extrude_scalar::VALUE)
+                    != Some(&[0; 4])
             {
                 return None;
             }
@@ -144,40 +148,42 @@ pub(in crate::design) fn exact_fixed_scalar(
             });
         }
         matches!(frame_length, 100 | 103 | 104 | 105).then_some(())?;
+        let slice =
+            |from: usize, to: usize| bytes.get(start.checked_add(from)?..start.checked_add(to)?);
         if frame_length == 100 || frame_length == 103 {
             let (_, after_tag) = lp_ascii_filtered_view(bytes, start, 3..=3, u8::is_ascii_digit)?;
-            if after_tag != start + 7
-                || bytes.get(start + 11..start + 19) != Some(&[0; 8])
-                || bytes.get(start + 19..start + 24) != Some(&[1, 1, 0, 0, 0])
-                || bytes.get(start + 29..start + 35) != Some(&[0; 6])
-                || bytes.get(start + 36..start + 40) != Some(&[0; 4])
+            if after_tag != start.checked_add(7_usize)?
+                || slice(11, 19) != Some(&[0; 8])
+                || slice(19, 24) != Some(&[1, 1, 0, 0, 0])
+                || slice(29, 35) != Some(&[0; 6])
+                || slice(36, 40) != Some(&[0; 4])
             {
                 return None;
             }
+            let at25 = View::u32_le_at(bytes, start.checked_add(25_usize)?);
             if frame_length == 103
-                && (marked_record_reference(bytes, start + 24).is_none()
-                    || marked_record_reference(bytes, start + 48).is_none()
-                    || marked_record_reference(bytes, start + 67)
-                        != View::u32_le_at(bytes, start + 25)
-                    || !matches!(bytes.get(start + 78..start + 80), Some([0, 0] | [1, 0 | 1]))
-                    || marked_record_reference(bytes, start + 80).is_none()
-                    || bytes.get(start + 85..start + 92) != Some(&[0; 7])
-                    || marked_record_reference(bytes, start + 92)
-                        != View::u32_le_at(bytes, start + 25))
+                && (marked_record_reference(bytes, start.checked_add(24_usize)?).is_none()
+                    || marked_record_reference(bytes, start.checked_add(48_usize)?).is_none()
+                    || marked_record_reference(bytes, start.checked_add(67_usize)?) != at25
+                    || !matches!(slice(78, 80), Some([0, 0] | [1, 0 | 1]))
+                    || marked_record_reference(bytes, start.checked_add(80_usize)?).is_none()
+                    || slice(85, 92) != Some(&[0; 7])
+                    || marked_record_reference(bytes, start.checked_add(92_usize)?) != at25)
             {
                 return None;
             }
         }
-        let value = FiniteReal::new(View::f64_le_at(bytes, start + 40)?)?;
+        let value_at = start.checked_add(40_usize)?;
+        let value = FiniteReal::new(View::f64_le_at(bytes, value_at)?)?;
         Some(FixedScalarFrame {
             start: u64::try_from(start).ok()?,
             end: u64::try_from(end).ok()?,
-            owner_record_index: (bytes.get(start + 24) == Some(&1))
-                .then(|| View::u32_le_at(bytes, start + 25))
+            owner_record_index: (bytes.get(start.checked_add(24_usize)?) == Some(&1))
+                .then(|| View::u32_le_at(bytes, start.checked_add(25_usize)?))
                 .flatten(),
-            ordinal: *bytes.get(start + 35)?,
+            ordinal: *bytes.get(start.checked_add(35_usize)?)?,
             value,
-            value_offset: u64::try_from(start + 40).ok()?,
+            value_offset: u64::try_from(value_at).ok()?,
         })
     });
     let candidate = candidates.next()?;
@@ -185,14 +191,16 @@ pub(in crate::design) fn exact_fixed_scalar(
 }
 
 pub(in crate::design::decode) fn marked_reference(bytes: &[u8], at: usize) -> Option<u32> {
-    (bytes.get(at) == Some(&1)).then(|| View::u32_le_at(bytes, at + 1))?
+    (bytes.get(at) == Some(&1)).then(|| View::u32_le_at(bytes, at.checked_add(1_usize)?))?
 }
 
 pub(in crate::design::decode) fn marked_record_reference(bytes: &[u8], at: usize) -> Option<u32> {
-    if bytes.get(at) != Some(&1) || bytes.get(at + 5..at + 11)? != [0; 6] {
+    if bytes.get(at) != Some(&1)
+        || bytes.get(at.checked_add(5_usize)?..at.checked_add(11_usize)?)? != [0; 6]
+    {
         return None;
     }
-    View::u32_le_at(bytes, at + 1)
+    View::u32_le_at(bytes, at.checked_add(1_usize)?)
 }
 
 /// The target of a reference, or `None` for a null reference.
@@ -253,7 +261,7 @@ impl Members<'_> {
             _ => return None,
         }
         let target = self.0.u32_le()?;
-        self.zeros(MARKED_REFERENCE_LEN - 5)?;
+        self.zeros(const { MARKED_REFERENCE_LEN - 5 })?;
         Some(Nullable::Record(target))
     }
 

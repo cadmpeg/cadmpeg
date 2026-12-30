@@ -815,6 +815,11 @@ pub(in super::super) fn schema_operation(
             return Ok(definition);
         }
     }
+    if let Some(operation) = schema_class.and_then(|class| {
+        super::class_steps::operation(scan, ir, source_carriers, feature_id, class.code())
+    }) {
+        return Ok(operation);
+    }
     Ok(Operation::Native {
         kind: kind.to_owned(),
     })

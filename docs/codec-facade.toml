@@ -108,6 +108,7 @@ names = [
     "ManufacturingLinksExportPolicy",
     "DesignRecipeExportPolicy",
     "ConfigurationControlExportPolicy",
+    "KinematicsExportPolicy",
     "Ap242XmlSchemaVersion",
     "StepSchema",
     "RegionShells",

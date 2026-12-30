@@ -1,5 +1,6 @@
 // SPDX-License-Identifier: Apache-2.0
 //! Exact draft operation scopes.
+#![cfg_attr(not(test), deny(clippy::arithmetic_side_effects))]
 
 use super::shared_frames::exact_fixed_scalar;
 use super::shared_frames::marked_record_reference;
@@ -142,7 +143,9 @@ fn draft_flags(
     let Some(body_at) = empty_prologue_end(frame, 0) else {
         return Ok(None);
     };
-    let property_block = body_at - (prefix::PROPERTY_PRESENCE + 1);
+    let property_block = body_at
+        .checked_sub(prefix::PROPERTY_PRESENCE + 1)
+        .ok_or(())?;
     let frame = frame.get(property_block..).ok_or(())?;
     if let Some(prologue) = prologue {
         return Ok(neutral_flags(frame, scope, prologue, lanes));
@@ -205,7 +208,10 @@ fn neutral_flags(
         Some(1) => Some(true),
         _ => None,
     };
-    let zeros = |at: usize, count: usize| zeros_in(frame, at..at + count);
+    let zeros = |at: usize, count: usize| {
+        at.checked_add(count)
+            .is_some_and(|end| zeros_in(frame, at..end))
+    };
     let (flipped, tangent_at, mode_at, lanes_at, [before_anchor, after_anchor]) = match prologue {
         NeutralPrologue::Version2 => (
             flag(version_2::FLIPPED)?,
@@ -241,15 +247,18 @@ fn neutral_flags(
         MARKED_REFERENCE_LEN
     };
     let reference = |at| local_reference_target(frame, at, typed);
-    let zeros_at = lanes_at + 2 * width + 2 * size_of::<f64>();
-    let anchor_at = zeros_at + before_anchor;
-    let one_at = anchor_at + width + after_anchor;
+    let zeros_at = lanes_at
+        .checked_add(width.checked_mul(2)?)?
+        .checked_add(size_of::<f64>().checked_mul(2)?)?;
+    let anchor_at = zeros_at.checked_add(before_anchor)?;
+    let after_anchor_at = anchor_at.checked_add(width)?;
+    let one_at = after_anchor_at.checked_add(after_anchor)?;
     let anchor = reference(anchor_at)?;
-    let faces = reference(one_at + size_of::<u32>())?;
+    let faces = reference(one_at.checked_add(size_of::<u32>())?)?;
     let owned = |record: u32| scope.names_record(record);
-    (lanes.map(Some) == [reference(lanes_at), reference(lanes_at + width)]
+    (lanes.map(Some) == [reference(lanes_at), reference(lanes_at.checked_add(width)?)]
         && zeros(zeros_at, before_anchor)
-        && zeros(anchor_at + width, after_anchor)
+        && zeros(after_anchor_at, after_anchor)
         && View::u32_le_at(frame, one_at) == Some(1)
         && anchor != faces
         && owned(anchor)

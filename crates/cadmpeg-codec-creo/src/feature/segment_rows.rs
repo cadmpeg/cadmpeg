@@ -34,6 +34,19 @@ impl SegmentRow {
         }
     }
 
+    pub(crate) fn construction(&self) -> bool {
+        match self {
+            Self::Ordinary(row) => row.construction,
+            Self::Circle(row) => row.construction,
+            Self::Point(row) => row.construction,
+            Self::CenteredLine(row) => row.construction,
+            Self::ReferenceLine(row) => row.construction,
+            Self::BoundedCurve(row) => row.construction,
+            Self::Conic(row) => row.construction,
+            Self::Opaque(row) => row.construction,
+        }
+    }
+
     fn external_id(&self) -> u32 {
         self.header().0
     }
@@ -116,6 +129,14 @@ impl SegmentRows {
 
     pub(crate) fn get(&self, id: u32) -> Option<&SegmentRow> {
         self.rows.get((*self.identities.get(&id)?)?)
+    }
+
+    pub(crate) fn excludes_profile(&self, id: u32) -> bool {
+        match self.get(id) {
+            Some(SegmentRow::ReferenceLine(_) | SegmentRow::CenteredLine(_)) => true,
+            Some(row) => row.construction(),
+            None => self.contains_id(id),
+        }
     }
 
     pub(crate) fn contains_id(&self, id: u32) -> bool {

@@ -1,6 +1,8 @@
 // SPDX-License-Identifier: Apache-2.0
 //! Fixed settings of `PathPattern` scopes.
 
+#![cfg_attr(not(test), deny(clippy::arithmetic_side_effects))]
+
 use super::pattern::{suppressed_keys, PayloadForm, LAST_COMPUTE_OPTION};
 use super::point_data::{point_data_places, PointDataVersion};
 use crate::layout::{
@@ -184,18 +186,24 @@ pub(super) fn exact_path_pattern_settings(
                         offset: u64_from_index(at),
                     })
                 };
-                if bytes.get(
-                    controls_at + controls_layout::DISTANCE_TYPE_MARKER
-                        ..controls_at + controls_layout::DISTANCE_TYPE,
-                ) == Some(&[0xff; 4])
+                if controls_at
+                    .checked_add(controls_layout::DISTANCE_TYPE_MARKER)
+                    .zip(controls_at.checked_add(controls_layout::DISTANCE_TYPE))
+                    .and_then(|(from, to)| bytes.get(from..to))
+                    == Some(&[0xff; 4])
                 {
-                    result.total_extent = flag(controls_at + controls_layout::DISTANCE_TYPE);
-                    let compute_at = controls_at + controls_layout::COMPUTE_OPTION;
-                    result.compute_option = View::u32_le_at(bytes, compute_at)
-                        .filter(|option| *option <= LAST_COMPUTE_OPTION)
-                        .map(|value| Located {
-                            value,
-                            offset: u64_from_index(compute_at),
+                    result.total_extent = controls_at
+                        .checked_add(controls_layout::DISTANCE_TYPE)
+                        .and_then(flag);
+                    result.compute_option = controls_at
+                        .checked_add(controls_layout::COMPUTE_OPTION)
+                        .and_then(|compute_at| {
+                            View::u32_le_at(bytes, compute_at)
+                                .filter(|option| *option <= LAST_COMPUTE_OPTION)
+                                .map(|value| Located {
+                                    value,
+                                    offset: u64_from_index(compute_at),
+                                })
                         });
                 }
                 let real = |at: usize| {
@@ -204,11 +212,21 @@ pub(super) fn exact_path_pattern_settings(
                         offset: u64_from_index(at),
                     })
                 };
-                result.first_distance = real(settings_at + field(settings_layout::FIRST_DISTANCE));
-                result.start_fraction = real(settings_at + field(settings_layout::START_FRACTION));
-                result.flipped = flag(settings_at + field(settings_layout::FLIPPED));
-                result.path_oriented = flag(settings_at + field(settings_layout::PATH_ORIENTED));
-                result.symmetric = flag(settings_at + field(settings_layout::SYMMETRIC));
+                result.first_distance = settings_at
+                    .checked_add(field(settings_layout::FIRST_DISTANCE))
+                    .and_then(real);
+                result.start_fraction = settings_at
+                    .checked_add(field(settings_layout::START_FRACTION))
+                    .and_then(real);
+                result.flipped = settings_at
+                    .checked_add(field(settings_layout::FLIPPED))
+                    .and_then(flag);
+                result.path_oriented = settings_at
+                    .checked_add(field(settings_layout::PATH_ORIENTED))
+                    .and_then(flag);
+                result.symmetric = settings_at
+                    .checked_add(field(settings_layout::SYMMETRIC))
+                    .and_then(flag);
                 result.path_group_record_index = frame
                     .form
                     .reference(settings, field(settings_layout::PATH_GROUP_REFERENCE));
@@ -263,7 +281,8 @@ fn record_frames_of_type<'a>(
 > + 'a {
     records.offsets(record_index).iter().filter_map(move |at| {
         let row = bytes
-            .get(at + 4..at + 7)
+            .get(*at..)?
+            .get(4..7)
             .and_then(|tag| std::str::from_utf8(tag).ok())
             .and_then(|tag| tag.parse::<u32>().ok())
             .and_then(|tag| class_types.get(&tag))?;

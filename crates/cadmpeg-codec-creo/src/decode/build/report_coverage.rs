@@ -12,7 +12,6 @@ use super::super::feature_history::dimensions::feature_relation_table_expected_r
 use super::super::sketch_ids::{
     definition_id_counts, feature_definition_has_sketch_design, model_sketch_id_with_counts,
 };
-use super::super::sketch_transfer::transfer::expected_segment_rows;
 use cadmpeg_core::decode::{ArenaClass, DecodeContext};
 use cadmpeg_core::CodecError;
 use cadmpeg_ir::report::loss::LossNote;
@@ -103,7 +102,7 @@ fn unread_tables(
                 code: CreoLossCode::SectionSegmentMissing,
                 offset: table.offset,
                 rows_end: Some(table.rows.rows_end()),
-                expected: expected_segment_rows(definition.identity.id(), table)?,
+                expected: cadmpeg_core::decode::index_from_u32(table.declared_count),
                 decoded: table.rows.len(),
             });
         }

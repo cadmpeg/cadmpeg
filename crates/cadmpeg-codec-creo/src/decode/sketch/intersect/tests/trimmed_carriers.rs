@@ -34,6 +34,7 @@ fn trimmed_section_segment_geometry(
 #[test]
 fn trimmed_line_reconciles_carrier_and_solver_orientation() {
     let segment = crate::feature::definitions::FeatureSegment {
+        construction: false,
         kind: crate::feature::definitions::FeatureSegmentKind::Line([7, 9]),
         directions: [None; 3],
         center_id: None,
@@ -213,6 +214,7 @@ fn trimmed_line_reconciles_carrier_and_solver_orientation() {
 fn arc_carriers_use_trim_vertices() {
     const SMALL_RADIUS: f64 = 1.0e-10;
     let segment = crate::feature::definitions::FeatureSegment {
+        construction: false,
         kind: crate::feature::definitions::FeatureSegmentKind::Arc([7, 9]),
         directions: [None; 3],
         center_id: Some(8),

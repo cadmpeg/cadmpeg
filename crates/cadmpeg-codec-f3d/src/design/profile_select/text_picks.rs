@@ -1,6 +1,8 @@
 // SPDX-License-Identifier: Apache-2.0
 //! Detect Extrude selection groups whose picks lie in sketch text glyphs.
 
+#![cfg_attr(not(test), deny(clippy::arithmetic_side_effects))]
+
 use crate::design::sketches::{Sketch, SketchGeometry};
 use cadmpeg_ir::design::ops::sketch::PlanarCurve;
 use std::collections::HashSet;

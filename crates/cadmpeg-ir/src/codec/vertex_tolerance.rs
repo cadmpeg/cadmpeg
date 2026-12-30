@@ -425,12 +425,13 @@ impl<'w> StateWidening<'w> {
             pending: Vec<String>,
             key_buf: String,
         }
-        let multi_branches = visit_resolved_branches::<BranchLocal, _>(
+        let handled_multi = visit_resolved_branches::<Self, BranchLocal, _>(
             ctx,
             ir,
             workers,
-            &|local, branch, state| {
-                let (job, _) = self.build_pending(
+            self,
+            &|widening, local, branch, state| {
+                let (job, _) = widening.build_pending(
                     local,
                     ir,
                     computed_keys,
@@ -450,49 +451,52 @@ impl<'w> StateWidening<'w> {
                 };
                 Ok(Some((holder, job, result)))
             },
-        )?;
-        if let Some(branches) = multi_branches {
-            for items in branches {
-                let mut pending = Vec::new();
-                let mut jobs = Vec::new();
-                for (holder, job, result) in items {
-                    if job.skipped {
-                        self.measured_states.insert(holder.clone());
+            &mut |widening, branches| {
+                for items in branches {
+                    let mut pending = Vec::new();
+                    let mut jobs = Vec::new();
+                    for (holder, job, result) in items {
+                        if job.skipped {
+                            widening.measured_states.insert(holder.clone());
+                            pending.push(holder);
+                            jobs.push(job);
+                            continue;
+                        }
+                        if let Some(settled) = result {
+                            if !settled.settled {
+                                return Err(());
+                            }
+                            widening.record(
+                                &holder,
+                                &job.alone.tolerances,
+                                job.alone.geometry,
+                                &settled,
+                                |id| {
+                                    job.sources.get(id).map_or_else(
+                                        || id.to_owned(),
+                                        |source| format!("{source} {id}"),
+                                    )
+                                },
+                            );
+                            pending.push(holder);
+                            jobs.push(PendingState::skipped(Vec::new()));
+                            continue;
+                        }
                         pending.push(holder);
                         jobs.push(job);
-                        continue;
                     }
-                    if let Some(settled) = result {
-                        if !settled.settled {
-                            return Err(());
-                        }
-                        self.record(
-                            &holder,
-                            &job.alone.tolerances,
-                            job.alone.geometry,
-                            &settled,
-                            |id| {
-                                job.sources.get(id).map_or_else(
-                                    || id.to_owned(),
-                                    |source| format!("{source} {id}"),
-                                )
-                            },
-                        );
-                        pending.push(holder);
-                        jobs.push(PendingState::skipped(Vec::new()));
-                        continue;
+                    if jobs.iter().any(|job| !job.skipped)
+                        && !widening
+                            .commit_batch(ctx, workers, &pending, &mut jobs)
+                            .map_err(|_| ())?
+                    {
+                        return Err(());
                     }
-                    pending.push(holder);
-                    jobs.push(job);
                 }
-                if jobs.iter().any(|job| !job.skipped)
-                    && !self
-                        .commit_batch(ctx, workers, &pending, &mut jobs)
-                        .map_err(|_| ())?
-                {
-                    return Err(());
-                }
-            }
+                Ok(())
+            },
+        )?;
+        if handled_multi {
             return Ok(());
         }
         let mut jobs = Vec::new();
@@ -547,7 +551,11 @@ impl<'w> StateWidening<'w> {
         let active_jobs = jobs.iter().filter(|job| !job.skipped).count();
         let mut forks = if active_jobs > 1 {
             ctx.fork_each(workers, jobs, |local, job| {
-                (!job.skipped).then(|| job.run(local, 1).ok()).flatten()
+                if job.skipped {
+                    Some(None)
+                } else {
+                    job.run(local, 1).ok().map(Some)
+                }
             })
         } else {
             Vec::new()
@@ -584,7 +592,13 @@ impl<'w> StateWidening<'w> {
                 }
             }
             let settled = match forks.next() {
-                Some(fork) if !serial && !stale && ctx.commit_fork(&fork) => fork.value,
+                Some(fork) if !serial && !stale && ctx.commit_fork(&fork) => match fork.value {
+                    Some(settled) => settled,
+                    None => {
+                        serial = true;
+                        job.run(ctx, workers)?
+                    }
+                },
                 _ => {
                     serial |= !stale;
                     job.run(ctx, workers)?
