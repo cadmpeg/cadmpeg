@@ -41,6 +41,7 @@ default = [
   "ironcad",
   "jt",
   "kompas",
+  "mjcf",
   "nwd",
   "nx",
   "onshape",
@@ -100,6 +101,7 @@ inventor = ["_reader", "dep:cadmpeg-codec-inventor"]
 ironcad = ["_reader", "dep:cadmpeg-codec-ironcad"]
 jt = ["_reader", "dep:cadmpeg-codec-jt"]
 kompas = ["_reader", "dep:cadmpeg-codec-kompas"]
+mjcf = ["_writer", "dep:cadmpeg-codec-mjcf"]
 nwd = ["_reader", "dep:cadmpeg-codec-nwd"]
 nx = ["_reader", "dep:cadmpeg-codec-nx"]
 onshape = ["_reader", "dep:cadmpeg-codec-onshape", "step"]
@@ -172,6 +174,7 @@ cadmpeg-codec-inventor = { workspace = true, optional = true }
 cadmpeg-codec-ironcad = { workspace = true, optional = true }
 cadmpeg-codec-jt = { workspace = true, optional = true }
 cadmpeg-codec-kompas = { workspace = true, optional = true }
+cadmpeg-codec-mjcf = { workspace = true, optional = true }
 cadmpeg-codec-nwd = { workspace = true, optional = true }
 cadmpeg-codec-nx = { workspace = true, optional = true }
 cadmpeg-codec-onshape = { workspace = true, optional = true }

@@ -9,10 +9,12 @@ use super::super::operation::{Operation, SplitFaceTool};
 use crate::{
     feature::{
         PmDcFeature, PmDcFeatureProperty, PmDcFeaturePropertyKind, PmDcFeatureReferenceFamily,
-        ProjectionIndex, BOOLEAN_TYPE, BOUNDARY_PATCH_TYPE, FACE_COLLECTION_TYPE, FACE_ITEM_TYPE,
-        SURFACE_BODY_TYPE,
+        ProjectionIndex, BOOLEAN_TYPE, FACE_COLLECTION_TYPE, SURFACE_BODY_TYPE,
     },
-    pmdc::PmDcReference,
+    pmdc::{
+        class_offsets::{BOUNDARY_PATCH_TYPE, FACE_ITEM_TYPE},
+        PmDcReference,
+    },
 };
 
 pub(super) fn definition<'a>(
@@ -39,7 +41,10 @@ pub(super) fn definition<'a>(
     if records.enumeration(*mode, super::SPLIT_ENUM_TYPE, 3) != Some(2)
         || records.unnamed_boolean(*control, BOOLEAN_TYPE) != Some(false)
         || records
-            .unnamed_boolean(*side_control, super::SPLIT_BOOLEAN_TYPE)
+            .unnamed_boolean(
+                *side_control,
+                crate::pmdc::class_offsets::SPLIT_BOOLEAN_TYPE,
+            )
             .is_none()
     {
         return None;
