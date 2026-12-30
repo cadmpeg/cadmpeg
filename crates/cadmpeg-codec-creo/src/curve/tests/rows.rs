@@ -667,10 +667,10 @@ fn unreadable_cross_section_curve_row_reports_or_keeps_valid_rows() {
 fn expression_record_keeps_local_sys_with_e0_in_scalar_tail() {
     let mut payload =
         b"entity(crv_fr_eqn)\0\xe0\x01id\0\x07\xe0\x02local_sys\0\xf9\x04\x03".to_vec();
-    // 1.0, 0.0, 0.0, 0.0, 1.0, 0.0, 0.0, 0.0, 1.0, origin.x (0xed with 0xe0 in tail), 0.0, 0.0
-    payload.extend_from_slice(&[0x0f, 0x18, 0xe5, 0x0f, 0x18, 0xe5, 0x0f]);
-    payload.extend_from_slice(&[0xed, 0x40, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0xe0]);
-    payload.extend_from_slice(&[0x18, 0xe4]);
+    // 1.0, 0.0, 0.0, 0.0, 1.0, 0.0, 0.0, 0.0, 1.0, origin.x (0x46 with 0xe0 in tail), 0.0, 0.0
+    payload.extend_from_slice(&[0xe4, 0x0f, 0x0f, 0x0f, 0xe4, 0x0f, 0x0f, 0x0f, 0xe4]);
+    payload.extend_from_slice(&[0x46, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0xe0]);
+    payload.extend_from_slice(&[0x0f, 0x0f]);
     payload.extend_from_slice(b"\xe0\x0aexpression\0\xf8\x00");
     let records = expression_records(&payload);
     assert_eq!(records.len(), 1);
