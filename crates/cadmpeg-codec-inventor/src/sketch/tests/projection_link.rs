@@ -5,11 +5,10 @@ use cadmpeg_core::decode::{DecodeArena, DecodeContext, DecodePolicy};
 
 use super::super::{PmDcSketchEntityKind, SketchInventory};
 use super::closed_square_inventory;
+use crate::pmdc::class_offsets::EDGE_ITEM_TYPE;
 use crate::record_identity::{Located, RecordTypeId};
 use crate::sketch::project;
-use crate::sketch::projection::{
-    parse_edge_item, parse_link, parse_selector_source, EDGE_ITEM_TYPE, TYPE,
-};
+use crate::sketch::projection::{parse_edge_item, parse_link, parse_selector_source, TYPE};
 use crate::test_support::test_fixtures::{content, parse};
 
 fn add_projection_link(
