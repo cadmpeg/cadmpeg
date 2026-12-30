@@ -125,7 +125,7 @@ impl<'a> Plain<'a> {
         poles
             .get_mut(..=degree)?
             .copy_from_slice(self.poles.get(first..=pole_end)?);
-        cadmpeg_ir::eval::de_boor_blend(degree, &self.knots, first, t, &mut poles, None, 0.0)?;
+        cadmpeg_ir::eval::de_boor_blend(degree, self.knots, first, t, &mut poles, None, 0.0)?;
         Some(poles[degree].into())
     }
 }

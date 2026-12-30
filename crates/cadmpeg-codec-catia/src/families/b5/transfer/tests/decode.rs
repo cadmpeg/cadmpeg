@@ -303,6 +303,10 @@ fn transfer_groups_withheld_group_does_not_double_refuse_or_claim_kept_rest() {
     let group = B5BodyGroup {
         object_id: 700,
         faces: vec![500, 501],
+        complete: true,
+        shown: true,
+        solid: false,
+        chart_senses: std::collections::BTreeMap::new(),
     };
     let mut ir = cadmpeg_ir::document::CadIr::empty();
     let mut annotations = cadmpeg_ir::AnnotationBuilder::new();
@@ -315,7 +319,7 @@ fn transfer_groups_withheld_group_does_not_double_refuse_or_claim_kept_rest() {
             &mut ir,
             &mut annotations,
             &mut graph,
-            &[group],
+            &[&group],
             &payload,
             &mut refusal,
             &mut admission,
