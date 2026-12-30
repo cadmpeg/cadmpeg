@@ -20,6 +20,8 @@ use crate::design::sketches::{Sketch, SketchEntityUse};
 pub(super) struct RingNames {
     named: Vec<(SketchEntityId, PlanarSegment)>,
     omitted: FastSet<SketchEntityId>,
+    /// The curves that the exterior rings of the first regions name.
+    outline: FastSet<SketchEntityId>,
     /// The rings of the picked parts, with every curve that they name.
     parts: Vec<Ring>,
     /// The curves of names in `parts` that several curves share.
@@ -35,6 +37,7 @@ impl RingNames {
         Self {
             named,
             omitted,
+            outline: FastSet::default(),
             parts: Vec::new(),
             shared: FastSet::default(),
         }
@@ -60,8 +63,17 @@ impl RingNames {
         let stream = native_stream(&scope.id)?;
         let (owner, names) = operand_names(scope).or_else(|| group_names(scope, selection))?;
         let highest = names.iter().copied().max()?;
+        let stored = stored_regions(scope, selection).unwrap_or_default();
+        let around = stored
+            .iter()
+            .flat_map(|region| &region.first)
+            .filter(|stored| stored.outer)
+            .flat_map(|stored| &stored.entries)
+            .map(|entry| entry.primary_id)
+            .collect::<FastSet<_>>();
         let mut named = Vec::new();
         let mut omitted = FastSet::default();
+        let mut outline = FastSet::default();
         for &curve in index.owner_curves(stream, owner) {
             let primary = curve.primary_id.get();
             let id = index.entity_id(&sketch.id, curve);
@@ -73,16 +85,19 @@ impl RingNames {
                 continue;
             };
             if names.contains(&primary) {
+                if around.contains(&primary) {
+                    outline.insert(id.clone());
+                }
                 named.push((id, entity.geometry.whole_segment()?));
             } else if primary < highest && curve.tail_marker != Some(1) {
                 omitted.insert(id);
             }
         }
-        let stored = stored_regions(scope, selection).unwrap_or_default();
         let (parts, shared) = resolved_rings(&stored, &sketch.id, index, (stream, owner));
         (!named.is_empty()).then_some(Self {
             named,
             omitted,
+            outline,
             parts,
             shared,
         })
@@ -126,20 +141,41 @@ impl RingNames {
                 .all(|(_, named)| named.distance(point) > tolerance)
     }
 
-    /// Whether a named curve lies on a curve of `idle` and on none of `picked`.
-    /// The rings then name a side of a region that is not picked, as when a
-    /// lost curve divided that region.
+    /// What the named curves say that lie on a curve of `idle` and on none of
+    /// `picked`. The rings name a side of a region that is not picked then, as
+    /// when a lost curve divided that region.
     pub(super) fn claim(
         &self,
         idle: &FastSet<&SketchEntityId>,
         picked: &FastSet<&SketchEntityId>,
         resolution: ScopedExtrudeProfileResolution<'_>,
-    ) -> bool {
-        self.named.iter().any(|(curve, _)| {
-            lies_on(curve, idle.iter().copied(), resolution)
-                && !lies_on(curve, picked.iter().copied(), resolution)
-        })
+    ) -> Claim {
+        let mut claim = Claim::None;
+        for (curve, _) in &self.named {
+            if !lies_on(curve, idle.iter().copied(), resolution)
+                || lies_on(curve, picked.iter().copied(), resolution)
+            {
+                continue;
+            }
+            if !self.outline.contains(curve) {
+                return Claim::Inner;
+            }
+            claim = Claim::Outline;
+        }
+        claim
     }
+}
+
+/// Which rings name a side of a region that is not picked.
+#[derive(Clone, Copy, PartialEq, Eq)]
+pub(super) enum Claim {
+    None,
+    /// Exterior rings of first regions name each such side. The comparison of
+    /// these rings with the picked regions tells whether an edit took the curves
+    /// off their rings.
+    Outline,
+    /// A hole ring or a ring of a further region alone names one.
+    Inner,
 }
 
 fn stored_regions(

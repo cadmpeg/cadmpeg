@@ -923,7 +923,9 @@ impl FaceTopology {
             self.loops
                 .get(*position)
                 .and_then(|loop_| loop_.polygon.as_ref())
-                .is_none_or(|polygon| encloses(&polygon.points, point, self.periods) == (rank == 0))
+                .is_none_or(|polygon| {
+                    encloses(&polygon.points, point, self.periods) == Ok(rank == 0)
+                })
         })
     }
 }

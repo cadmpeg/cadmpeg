@@ -22,7 +22,7 @@ use crate::carchive::reader::{WalkedThread, WalkedThreadEnd};
 use crate::resolved_features::helix::{axial_sweep, pole_lines};
 use crate::resolved_features::profiles::ExactProfiles;
 use crate::sole::unanimous;
-use crate::stored::millimetres;
+use crate::stored::{millimetres, NATIVE_TO_IR};
 
 const DIAMETER: &str = "D6";
 const PITCH: &str = "D7";
@@ -43,7 +43,12 @@ pub(super) fn modeled_thread(mut reader: Reader<'_>) -> FeatureOperation {
     if standard.is_none() {
         reader.unread("the profile of a modeled thread");
     }
-    let pitch = reader.named_size(PITCH, &LENGTH, PositiveLength::new);
+    let pitch = reader
+        .named_size(PITCH, &LENGTH, PositiveLength::new)
+        .or_else(|| {
+            let value = walked?.pitch?;
+            PositiveLength::new(value * NATIVE_TO_IR).map(Dimension::Literal)
+        });
     if pitch.is_none() {
         reader.unread("the pitch of a modeled thread");
     }
