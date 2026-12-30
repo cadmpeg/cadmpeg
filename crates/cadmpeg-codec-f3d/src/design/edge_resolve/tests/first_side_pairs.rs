@@ -3,7 +3,7 @@
 
 use super::{group, group_with_members, recipe_edge_operand};
 use crate::design::edge_resolve::EdgeTreatmentInputs;
-use crate::design::scope_members::Operands;
+use crate::design::scope_members::{Operands, ScopeOperand};
 use cadmpeg_core::serde_erase::json;
 use cadmpeg_f3d_native::records::topology::edge_identity::DesignEdgeOperand;
 use cadmpeg_f3d_native::records::topology::edge_recipe::{
@@ -88,7 +88,7 @@ fn bind_state_group(
         group_record_index,
         &operands
             .iter()
-            .map(|operand| operand.record_index())
+            .map(ScopeOperand::record_index)
             .collect::<Vec<_>>(),
     );
     let selected = std::collections::HashMap::from([(selection_group.id.clone(), selection)]);

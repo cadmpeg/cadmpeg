@@ -1744,7 +1744,9 @@ fn mesh_operation_relation(
                 "mesh-operation-member",
             )?;
             let raw = &context.bytes[member_frame.start..member_frame.end];
-            if raw.len() < operation_member::LEN
+            if raw
+                .get(operation_member::INDEXED_HEADER..operation_member::LEN)
+                .is_none()
                 || !crate::design::decode::mesh_operations::member_zero_run(raw)
                 || exact_local_record_index(raw, operation_member::BODY_REFERENCE)
                     != Some(body.placement.record().record_index())
@@ -2733,8 +2735,7 @@ where
             names.push(&crate::xref::message_name(path, known()));
         }
         losses.push(crate::loss::F3dLossCode::MeshTextureUnresolved.note(format!(
-            "the archive has no single readable image for the mesh texture file(s) {}; the meshes keep the names as external images",
-            names
+            "the archive has no single readable image for the mesh texture file(s) {names}; the meshes keep the names as external images"
         )));
     }
     let collections_joined = !unread_collection && failures.is_empty();

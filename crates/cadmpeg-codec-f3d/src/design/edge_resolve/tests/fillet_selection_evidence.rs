@@ -16,7 +16,7 @@ fn historical_fillet_selection_evidence_covers_alias_partial_conflict_ambiguity_
 ) {
     let scopes = [fixed_scope()];
     let two_member_group = || {
-        let mut wire = json::to_value(&group_with_members(2, &[10, 11])).unwrap();
+        let mut wire = json::to_value(group_with_members(2, &[10, 11])).unwrap();
         wire["role"] = cadmpeg_core::json!(
             cadmpeg_f3d_native::records::topology::extrude_selection::DesignOperandRole::BODIES_B
                 .raw()

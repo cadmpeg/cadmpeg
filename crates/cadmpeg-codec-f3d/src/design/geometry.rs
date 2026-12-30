@@ -2344,7 +2344,7 @@ pub(super) fn arrangement_regions_matching_counted_named_rings(
             .map(|(use_, words)| (use_.entity.clone(), *words))
             .collect::<Vec<_>>();
         let mut valid = false;
-        for walk in named_faces.iter().flat_map(|face| face.rings()) {
+        for walk in named_faces.iter().flat_map(SketchArrangementFace::rings) {
             if walk.curves().collect::<HashSet<_>>() == ids
                 && member_loop_union::first_region_pieces_lie_on_boundary(
                     &kept,
@@ -2586,7 +2586,7 @@ fn match_member_rings(
     if fallback {
         let count = faces
             .iter()
-            .flat_map(|face| face.rings())
+            .flat_map(SketchArrangementFace::rings)
             .try_fold(0usize, |count, ring| {
                 count
                     .checked_add(ring.boundary.len())?
