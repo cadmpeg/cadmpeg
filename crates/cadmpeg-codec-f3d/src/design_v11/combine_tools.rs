@@ -84,16 +84,18 @@ fn not_contained(tool: &DesignCombineBodySelection) -> String {
 }
 
 /// The loss for a Combine `feature` of a document that inserts no design, where
-/// a tool selector names another design and the pick of the tool in `picks`
-/// states no body.
+/// a tool selector names a design other than those with the assets `held` and the
+/// pick of the tool in `picks` states no body.
 pub(super) fn absent(
     feature: &FeatureId,
     operation: &DesignCombineOperation,
     picks: &[Picked],
+    held: Option<&BTreeSet<String>>,
 ) -> Option<LossNote> {
     let (tool, _) = operation.tools.iter().zip(picks).find(|(tool, pick)| {
-        selector_asset(tool).is_some()
-            && matches!(pick.target, PickTarget::Native { .. })
+        selector_asset(tool).is_some_and(|asset| {
+            held.is_none_or(|held| !held.contains(&asset.to_ascii_lowercase()))
+        }) && matches!(pick.target, PickTarget::Native { .. })
             && pick.resolved.is_none()
             && pick.witness.is_none()
     })?;

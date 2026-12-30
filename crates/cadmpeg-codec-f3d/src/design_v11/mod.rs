@@ -157,7 +157,7 @@ pub(crate) struct Reads<'a> {
     /// The history that each scope of an archive binds, in its root document
     /// and in its members.
     pub(crate) member_scope_histories: Option<&'a HashMap<String, String>>,
-    /// The Design assets of the documents of a merged archive, in lowercase,
+    /// The Design assets of the documents in the container, in lowercase,
     /// where each one is known.
     pub(crate) held_assets: Option<&'a BTreeSet<String>>,
     pub(crate) removed_occurrences:
@@ -841,6 +841,7 @@ pub(crate) fn project(
             },
         );
         read.tolerances = ir.tolerances;
+        read.held_assets = held_assets;
         read.order = Some(read::FeatureOrder::new(&projected.containers));
         read.unordered_sketches.extend(
             scope_sketches

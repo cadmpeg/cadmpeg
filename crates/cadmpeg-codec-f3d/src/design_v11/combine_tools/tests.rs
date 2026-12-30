@@ -656,7 +656,23 @@ fn a_tool_whose_pick_states_its_body_charges_no_absent_design() {
     let operation = stored.operation.as_ref().unwrap();
     let feature = crate::record_ids::neutral_feature_id(&scope);
     let mut pick = Picked::new(PickTarget::Native { within: None });
-    assert!(super::absent(&feature, operation, std::slice::from_ref(&pick)).is_some());
+    assert!(super::absent(&feature, operation, std::slice::from_ref(&pick), None).is_some());
     pick.resolved = Some(vec![EntityRef::Body(BodyId::mint(MEMBER_BODY).unwrap())]);
-    assert!(super::absent(&feature, operation, &[pick]).is_none());
+    assert!(super::absent(&feature, operation, &[pick], None).is_none());
+}
+
+#[test]
+fn a_document_alone_charges_only_a_tool_of_a_design_that_it_is_not() {
+    let scope = scope(&[Some(TOOL)]);
+    let operation = scope.combine_operation().unwrap();
+    let feature = crate::record_ids::neutral_feature_id(&scope);
+    let picks = [Picked::new(PickTarget::Native { within: None })];
+    let own = BTreeSet::from(["11111111-1111-4111-8111-111111111111".to_owned()]);
+    let another = BTreeSet::from(["33333333-3333-4333-8333-333333333333".to_owned()]);
+    for (held, charged) in [(Some(&own), false), (Some(&another), true), (None, true)] {
+        assert_eq!(
+            super::absent(&feature, operation, &picks, held).map(|loss| loss.code),
+            charged.then(|| F3dLossCode::FeatureCombineToolExternalBodyUnbound.kind())
+        );
+    }
 }

@@ -373,6 +373,9 @@ pub(super) struct Read<'a> {
     spatial_sketches: BTreeSet<&'a SpatialSketchId>,
     spatial_entity_ids: BTreeSet<&'a SpatialSketchEntityId>,
     pub(super) tolerances: cadmpeg_ir::units::Tolerances,
+    /// The Design assets of the documents in the container, in lowercase,
+    /// where each one is known.
+    pub(super) held_assets: Option<&'a BTreeSet<String>>,
 }
 
 pub(super) struct LimitReach {
@@ -899,6 +902,7 @@ impl<'a> Read<'a> {
                 .map(|entity| &entity.id)
                 .collect(),
             tolerances: cadmpeg_ir::units::Tolerances::default(),
+            held_assets: None,
             order: None,
         }
     }
@@ -2016,7 +2020,7 @@ impl<'a> Read<'a> {
         losses.extend(combine_tools::refusal(feature, operation).or_else(|| {
             match self.scope.inserted {
                 Some(inserted) => inserted.state((feature, scope), operation, context, &mut picks),
-                None => combine_tools::absent(feature, operation, &picks),
+                None => combine_tools::absent(feature, operation, &picks, self.held_assets),
             }
         }));
         for (pick, tool) in picks.iter_mut().zip(operation.tools.iter()) {
