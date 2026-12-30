@@ -108,6 +108,7 @@ fn identity_occurrence_states_its_document() {
     assert_eq!(count(&result, "assembly.visibility-unread"), 1);
     assert_eq!(count(&result, "assembly.occurrence-unread"), 0);
     assert_eq!(count(&result, "assembly.reference-unread"), 0);
+    assert_eq!(count(&result, "assembly.components-external"), 1);
     assert_eq!(count(&result, "feature.navigator-absent"), 0);
 }
 

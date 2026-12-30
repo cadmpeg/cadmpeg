@@ -129,7 +129,6 @@ pub struct BlendSurfaceState {
 }
 
 impl BlendSurfaceState {
-    #[cfg(any(test, feature = "test-support"))]
     /// The two finite thumb weights.
     pub fn thumb_weights(&self) -> [f64; 2] {
         self.thumb_weights.map(FiniteReal::get)

@@ -17,7 +17,7 @@ use cadmpeg_ir::geometry::nurbs::{
 use cadmpeg_ir::geometry::pcurve::PcurveNurbs;
 use cadmpeg_ir::math::{Point2, Point3};
 
-use crate::records::node_type::B_CURVE;
+use crate::records::node_type::{B_CURVE, B_SURFACE};
 use crate::records::primary::Node;
 
 /// The knot vector of one parameter direction: its declared distinct-knot
@@ -145,6 +145,56 @@ pub fn b_curve_of(nodes: &BTreeMap<u32, Node<'_>>, curve: Node<'_>) -> Option<BC
             values: &knots,
         },
     })
+    .ok()
+}
+
+/// The neutral geometry of a `B_SURFACE` node whose descriptor, control
+/// values, multiplicities, and knots are in `nodes`.
+#[must_use]
+pub fn b_surface_of(
+    nodes: &BTreeMap<u32, Node<'_>>,
+    surface: Node<'_>,
+    normal_reversed: bool,
+) -> Option<NurbsSurface> {
+    let referenced = |node: Node<'_>, field: &str| nodes.get(&node.pointer(field)?).copied();
+    if surface.kind() != B_SURFACE {
+        return None;
+    }
+    let data = referenced(surface, "nurbs")?;
+    let vertices = referenced(data, "bspline_vertices")?.reals("vertices")?;
+    let u_mult = referenced(data, "u_knot_mult")?.shorts("mult")?;
+    let v_mult = referenced(data, "v_knot_mult")?.shorts("mult")?;
+    let u_knots = referenced(data, "u_knots")?.reals("knots")?;
+    let v_knots = referenced(data, "v_knots")?.reals("knots")?;
+    b_surface(
+        &SurfaceFields {
+            degrees: [
+                u32::from(data.short("u_degree")?),
+                u32::from(data.short("v_degree")?),
+            ],
+            vertex_counts: [
+                usize::try_from(data.integer("n_u_vertices")?).ok()?,
+                usize::try_from(data.integer("n_v_vertices")?).ok()?,
+            ],
+            vertex_dim: usize::from(data.short("vertex_dim")?),
+            rational: data.logical("rational")?,
+            periodic: [data.logical("u_periodic")?, data.logical("v_periodic")?],
+            vertices: &vertices,
+            knots: [
+                Knots {
+                    count: usize::try_from(data.integer("n_u_knots")?).ok()?,
+                    multiplicities: &u_mult,
+                    values: &u_knots,
+                },
+                Knots {
+                    count: usize::try_from(data.integer("n_v_knots")?).ok()?,
+                    multiplicities: &v_mult,
+                    values: &v_knots,
+                },
+            ],
+        },
+        normal_reversed,
+    )
     .ok()
 }
 

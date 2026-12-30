@@ -12,6 +12,7 @@ use cadmpeg_core::decode::{DecodeContext, WorkBudget};
 use cadmpeg_core::CodecError;
 use cadmpeg_ir::eval::admission::EvaluationAdmission;
 use cadmpeg_ir::eval::{finite_or_refusal, SurfaceIntersection};
+use cadmpeg_ir::geometry::analytic::Nappe;
 use cadmpeg_ir::geometry::legacy_cache::LegacyCache;
 use cadmpeg_ir::geometry::nurbs::{linear_knots, NurbsCurve};
 use cadmpeg_ir::geometry::{SolvedSurfaceGeometry, SurfaceGeometry};
@@ -55,9 +56,13 @@ fn project(
     surface: &SolvedSurfaceGeometry,
     point: Point3,
     seed: &mut Option<Point2>,
+    nappe: &mut Option<Nappe>,
 ) -> Result<Option<Point3>, CodecError> {
     let SolvedSurfaceGeometry::Nurbs(nurbs) = surface else {
-        return Ok(surface.nearest_point(point).map(FinitePoint3::get));
+        if nappe.is_none() {
+            *nappe = surface.nappe_at(point);
+        }
+        return Ok(surface.foot(point, *nappe).map(FinitePoint3::get));
     };
     let Some(uv) =
         cadmpeg_ir::eval::nurbs_surface_parameter_and_point_near_point(ctx, nurbs, point, *seed)
@@ -76,10 +81,11 @@ fn project(
 }
 
 type Seeds = [Option<Point2>; 2];
+type Nappes = [Option<Nappe>; 2];
 
 /// The two supports of a chart, with what one solve carries to the next.
 pub(crate) enum Supports<'s, 'ctx, 'arena> {
-    Solved([&'s SolvedSurfaceGeometry; 2], Seeds),
+    Solved([&'s SolvedSurfaceGeometry; 2], Seeds, Nappes),
     /// A pair with a support that has no solved carrier, and the fit bound of
     /// the chart in millimetres.
     Model(Box<SurfaceIntersection<'s, 'ctx, 'arena>>, f64),
@@ -97,7 +103,7 @@ impl Supports<'_, '_, '_> {
 
 impl<'s> From<[&'s SolvedSurfaceGeometry; 2]> for Supports<'s, '_, '_> {
     fn from(surfaces: [&'s SolvedSurfaceGeometry; 2]) -> Self {
-        Self::Solved(surfaces, [None, None])
+        Self::Solved(surfaces, [None, None], [None, None])
     }
 }
 
@@ -108,7 +114,9 @@ fn snap(
     reach: f64,
 ) -> Result<Option<Point3>, CodecError> {
     match supports {
-        Supports::Solved(surfaces, seeds) => alternate(ctx, *surfaces, point, reach, seeds),
+        Supports::Solved(surfaces, seeds, nappes) => {
+            alternate(ctx, *surfaces, point, reach, seeds, nappes)
+        }
         Supports::Model(pair, _) => Ok(finite_or_refusal(pair.point_near(point))?
             .flatten()
             .filter(|on_both| on_both.distance(point) <= reach)),
@@ -121,14 +129,15 @@ fn alternate(
     point: Point3,
     reach: f64,
     seeds: &mut Seeds,
+    nappes: &mut Nappes,
 ) -> Result<Option<Point3>, CodecError> {
     let mut current = point;
     let mut previous: Option<(Point3, f64)> = None;
     for _ in 0..MAX_SNAP_ITERATIONS {
-        let Some(first) = project(ctx, supports[0], current, &mut seeds[0])? else {
+        let Some(first) = project(ctx, supports[0], current, &mut seeds[0], &mut nappes[0])? else {
             return Ok(None);
         };
-        let Some(second) = project(ctx, supports[1], first, &mut seeds[1])? else {
+        let Some(second) = project(ctx, supports[1], first, &mut seeds[1], &mut nappes[1])? else {
             return Ok(None);
         };
         let gap = first.distance(second);
@@ -358,7 +367,7 @@ pub(crate) fn refine<'s, 'ctx, 'arena: 'ctx>(
     };
     let departure = halved.departure;
     let departure = match supports {
-        Supports::Solved(surfaces, _) => {
+        Supports::Solved(surfaces, _, _) => {
             self::departure(ctx, surfaces, &curve)?.unwrap_or(departure)
         }
         Supports::Model(..) if departure > departure_limit => return Ok(None),

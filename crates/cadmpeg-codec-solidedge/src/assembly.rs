@@ -852,6 +852,19 @@ pub(crate) fn project(
         .into_iter()
         .map(|(_, occurrence)| occurrence)
         .collect();
+    let external_docs: BTreeSet<&ProductDefinitionId> = occurrences
+        .iter()
+        .map(|occurrence| &occurrence.prototype)
+        .collect();
+    let occurrence_count = occurrences.len();
+    losses.push(
+        SolidEdgeLossCode::AssemblyComponentsExternal
+            .note(format!(
+                "{occurrence_count} occurrence(s) reference {} external document(s) that are not opened",
+                external_docs.len()
+            ))
+            .with_count(cadmpeg_core::decode::u64_from_index(occurrence_count)),
+    );
     if let Some(owner) = ir
         .model
         .product_definitions

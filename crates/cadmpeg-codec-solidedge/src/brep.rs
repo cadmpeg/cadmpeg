@@ -634,7 +634,28 @@ fn read_loop(
         .get(&loop_index)
         .ok_or(unresolved("unresolved loop"))?;
     let first = ptr(loop_, "halfedge").ok_or(broken("loop has no fin"))?;
+    forward_fin_ring(nodes, edges, loop_index, first)
+        .or_else(|failure| backward_fin_ring(nodes, edges, loop_index, first).ok_or(failure))
+}
+
+fn validate_fin_partner(nodes: &Nodes<'_>, fin: Node<'_>, current: u32, edge: u32) -> bool {
+    let Some(other_index) = ptr(fin, "other") else {
+        return true;
+    };
+    let Some(other) = nodes.get(&other_index).copied() else {
+        return true;
+    };
+    ptr(other, "other") == Some(current) && ptr(other, "edge") == Some(edge)
+}
+
+fn forward_fin_ring(
+    nodes: &Nodes<'_>,
+    edges: &mut EdgeReads,
+    loop_index: u32,
+    first: u32,
+) -> Result<LoopShape, Unread> {
     let mut current = first;
+    let mut previous = None;
     let mut ring = Vec::new();
     let mut seen = BTreeSet::new();
     loop {
@@ -642,11 +663,17 @@ fn read_loop(
             return Err(broken("fin ring has a secondary cycle"));
         }
         let fin = *nodes.get(&current).ok_or(unresolved("unresolved fin"))?;
+        if ptr(fin, "loop") != Some(loop_index) {
+            return Err(broken("fin names a different loop"));
+        }
         if fin.char("sense") == Some(b'?')
             && ptr(fin, "forward") == Some(current)
             && ptr(fin, "backward") == Some(current)
             && ptr(fin, "edge").is_none()
         {
+            if current != first {
+                return Err(broken("pole fin is not the only fin of its loop"));
+            }
             let vertex = ptr(fin, "vertex").ok_or(broken("pole fin has no vertex"))?;
             if vertex_position(nodes, vertex).is_none() {
                 return Err(position_defect(
@@ -657,7 +684,15 @@ fn read_loop(
             }
             return Ok(LoopShape::Pole(vertex));
         }
+        if let Some(prev) = previous {
+            if ptr(fin, "backward") != Some(prev) {
+                return Err(broken("fin backward link does not match its predecessor"));
+            }
+        }
         let edge = ptr(fin, "edge").ok_or(broken("fin has no edge"))?;
+        if !validate_fin_partner(nodes, fin, current, edge) {
+            return Err(broken("fin radial partner is not reciprocal"));
+        }
         edges
             .entry(edge)
             .or_insert_with(|| read_edge(nodes, edge))
@@ -669,10 +704,69 @@ fn read_loop(
             edge,
             vertex: ptr(fin, "vertex"),
         });
+        previous = Some(current);
         current = ptr(fin, "forward").ok_or(broken("fin has no successor"))?;
         if current == first {
+            let first_fin = nodes.get(&first).copied();
+            if first_fin.and_then(|node| ptr(node, "backward")) != previous {
+                return Err(broken(
+                    "loop start fin backward link does not match its predecessor",
+                ));
+            }
             return Ok(LoopShape::Ring(ring));
         }
+    }
+}
+
+fn backward_fin_ring(
+    nodes: &Nodes<'_>,
+    edges: &mut EdgeReads,
+    loop_index: u32,
+    first: u32,
+) -> Option<LoopShape> {
+    let mut current = first;
+    let mut seen = BTreeSet::new();
+    let mut walked = Vec::new();
+    loop {
+        if seen.contains(&current) {
+            if current != first {
+                return None;
+            }
+            let leaves_out = walked.iter().any(|item: &RingFin| {
+                nodes
+                    .get(&item.fin)
+                    .and_then(|node| ptr(*node, "forward"))
+                    .filter(|forward| !seen.contains(forward))
+                    .and_then(|forward| nodes.get(&forward))
+                    .is_some_and(|next| ptr(*next, "loop") == Some(loop_index))
+            });
+            if leaves_out {
+                return None;
+            }
+            walked[1..].reverse();
+            return Some(LoopShape::Ring(walked));
+        }
+        seen.insert(current);
+        let fin = *nodes.get(&current)?;
+        if ptr(fin, "loop") != Some(loop_index) {
+            return None;
+        }
+        let edge = ptr(fin, "edge")?;
+        if !validate_fin_partner(nodes, fin, current, edge) {
+            return None;
+        }
+        edges
+            .entry(edge)
+            .or_insert_with(|| read_edge(nodes, edge))
+            .as_ref()
+            .ok()?;
+        sense(fin)?;
+        walked.push(RingFin {
+            fin: current,
+            edge,
+            vertex: ptr(fin, "vertex"),
+        });
+        current = ptr(fin, "backward")?;
     }
 }
 
@@ -682,6 +776,7 @@ struct FaceRead {
     surface: u32,
     sense: Sense,
     loops: Vec<(u32, LoopShape)>,
+    partial: bool,
 }
 
 pub(crate) fn index_nodes<'a>(records: &'a PrimaryRecords<'a>) -> Result<Nodes<'a>, CodecError> {
@@ -902,6 +997,14 @@ pub(crate) fn project(
     let mut shell_face_node_ids: BTreeMap<u32, Vec<(u32, FaceId)>> = BTreeMap::new();
     let mut partial_shells: BTreeSet<ShellId> = BTreeSet::new();
     let mut region_face_shells: BTreeMap<u32, Vec<u32>> = BTreeMap::new();
+    let mut faces_naming_shell: BTreeMap<u32, Vec<u32>> = BTreeMap::new();
+    for (&index, &node) in nodes {
+        if node.kind() == kind::FACE {
+            if let Some(shell) = ptr(node, "shell") {
+                faces_naming_shell.entry(shell).or_default().push(index);
+            }
+        }
+    }
     let mut shell_members = Vec::new();
     for (shell_index, region) in selected_shells {
         let Some(shell) = nodes.get(&shell_index).copied() else {
@@ -933,11 +1036,20 @@ pub(crate) fn project(
             shell_id(stream, shell_index),
             region_id(stream, region),
         ));
-        let (shell_faces, defect) = chain(nodes, ptr(shell, "face"), "next");
+        let (mut shell_faces, defect) = chain(nodes, ptr(shell, "face"), "next");
         if defect.is_some() {
             partial_shells.insert(shell_id(stream, shell_index));
         }
         chain_losses(defect, "a shell's faces", losses);
+        if let Some(named) = faces_naming_shell.get(&shell_index) {
+            let chained: BTreeSet<u32> = shell_faces.iter().copied().collect();
+            for &face in named {
+                if !chained.contains(&face) {
+                    shell_faces.push(face);
+                    partial_shells.insert(shell_id(stream, shell_index));
+                }
+            }
+        }
         if !shell_faces.is_empty() {
             region_face_shells
                 .entry(region)
@@ -1034,7 +1146,10 @@ pub(crate) fn project(
             let id = face_id(stream, face_index);
             if let Some(loop_index) = unreadable {
                 chain_losses(defect, "a face's loops", losses);
-                losses.push(dropped_with(&id, loop_id(stream, loop_index)));
+                if loops.is_empty() {
+                    losses.push(dropped_with(&id, loop_id(stream, loop_index)));
+                    continue;
+                }
             } else if let Some(defect) = defect {
                 let cause = if stopped && defect == ChainDefect::Unresolved {
                     Cause::Undecoded
@@ -1046,19 +1161,20 @@ pub(crate) fn project(
                     Some(face),
                     cause,
                     format_args!(
-                        "{} of a face's loops; the face is not transferred",
-                        defect.text()
+                        "{} of a face's loops{}",
+                        defect.text(),
+                        if loops.is_empty() {
+                            "; the face is not transferred"
+                        } else {
+                            "; the face is kept partial"
+                        }
                     ),
                 ));
+                if loops.is_empty() {
+                    continue;
+                }
             }
-            drop_loops(
-                nodes,
-                stream,
-                &id,
-                loops.iter().map(|(loop_index, _)| *loop_index),
-                losses,
-            );
-            continue;
+            partial_shells.insert(shell_id(stream, shell));
         }
         let surface = if let Some(surface) = ptr(face, "surface") {
             surfaces.insert(surface);
@@ -1095,6 +1211,7 @@ pub(crate) fn project(
             surface,
             sense: face_sense,
             loops,
+            partial: !complete,
         });
     }
     for (shell, (wire_edges, free_vertices)) in ir.geometry.shells.iter_mut().zip(shell_members) {
@@ -1442,13 +1559,7 @@ pub(crate) fn project(
     for face in face_reads {
         let mut loop_ids = Vec::new();
         let mut face_loops = Vec::new();
-        let face_loop_indices = face
-            .loops
-            .iter()
-            .map(|(loop_index, _)| *loop_index)
-            .collect::<Vec<_>>();
-        let admitted_loops = ir.geometry.loops.len();
-        let mut unusable = None;
+        let mut face_partial = face.partial;
         for (loop_index, shape) in face.loops {
             let boundary = match shape {
                 LoopShape::Pole(vertex) => LoopBoundary::Vertex {
@@ -1457,15 +1568,26 @@ pub(crate) fn project(
                 },
                 LoopShape::Ring(ring) => {
                     if let Some(fin) = ring.iter().find(|fin| dropped_edges.contains(&fin.edge)) {
-                        unusable = Some((loop_index, Some(fin.edge)));
-                        break;
+                        let bad = loop_id(stream, loop_index);
+                        losses.push(dropped_with(&bad, edge_id(stream, fin.edge)));
+                        drop_fins(nodes, stream, loop_index, losses);
+                        face_partial = true;
+                        continue;
                     }
                     let Ok(ring_boundary) = LoopRing::new(
                         ring.iter().map(|fin| coedge_id(stream, fin.fin)).collect(),
                         Vec::new(),
                     ) else {
-                        unusable = Some((loop_index, None));
-                        break;
+                        let bad = loop_id(stream, loop_index);
+                        losses.push(origin.given_up(
+                            &bad,
+                            nodes.get(&loop_index).copied(),
+                            Cause::Unreadable,
+                            "the fins of a loop do not form a ring",
+                        ));
+                        drop_fins(nodes, stream, loop_index, losses);
+                        face_partial = true;
+                        continue;
                     };
                     face_loops.extend(ring.iter().map(|fin| (fin.fin, loop_index, fin.edge)));
                     LoopBoundary::Ring(ring_boundary)
@@ -1478,32 +1600,14 @@ pub(crate) fn project(
                 boundary,
             });
         }
-        if let Some((bad_loop, edge)) = unusable {
-            let bad = loop_id(stream, bad_loop);
-            match edge {
-                Some(edge) => losses.push(dropped_with(&bad, edge_id(stream, edge))),
-                None => losses.push(origin.given_up(
-                    &bad,
-                    nodes.get(&bad_loop).copied(),
-                    Cause::Unreadable,
-                    "the fins of a loop do not form a ring",
-                )),
-            }
-            drop_fins(nodes, stream, bad_loop, losses);
+        if face_partial && loop_ids.is_empty() {
             let face_id = face_id(stream, face.index);
-            losses.push(dropped_with(&face_id, &bad));
-            drop_loops(
-                nodes,
-                stream,
-                &face_id,
-                face_loop_indices
-                    .into_iter()
-                    .filter(|loop_index| *loop_index != bad_loop),
-                losses,
-            );
-            ir.geometry.loops.truncate(admitted_loops);
             dropped_faces.push((face_id, face.surface));
+            partial_shells.insert(shell_id(stream, face.shell));
             continue;
+        }
+        if face_partial {
+            partial_shells.insert(shell_id(stream, face.shell));
         }
         fins.extend(
             face_loops
@@ -1546,7 +1650,11 @@ pub(crate) fn project(
         } else {
             None
         };
-        let (loops, unbounded) = FaceLoops::unspecified_on(loop_ids, carrier_geometry);
+        let (loops, unbounded) = if face_partial {
+            (FaceLoops::PartialUnspecified { loops: loop_ids }, None)
+        } else {
+            FaceLoops::unspecified_on(loop_ids, carrier_geometry)
+        };
         let id = face_id(stream, face.index);
         if let Some(carrier_kind) = unbounded {
             losses.push(SolidEdgeLossCode::TopologyFaceBoundaryUnstated.note(format!(
@@ -1665,6 +1773,24 @@ pub(crate) fn project(
             use_sense,
         ));
     }
+    cadmpeg_ir::topology::shell_components::ShellArenas {
+        faces: &mut ir.geometry.faces,
+        loops: &ir.geometry.loops,
+        coedges: &ir.geometry.coedges,
+        edges: &ir.geometry.edges,
+        shells: &mut ir.geometry.shells,
+        regions: &mut ir.geometry.regions,
+    }
+    .split_shells(
+        cadmpeg_ir::topology::shell_components::Join::Edge,
+        |shell| !partial_shells.contains(&shell.id),
+        |shell, ordinal, _| {
+            ShellId::compose(
+                &cadmpeg_ir::identity_namespace!("solidedge", "brep", "shell"),
+                format_args!("{}.component-{ordinal}", shell.as_str()),
+            )
+        },
+    );
     if stated_kinds.contains(&None) {
         classify_body_kinds(&mut ir);
         for (body, stated) in ir.geometry.bodies.iter_mut().zip(stated_kinds) {
@@ -2438,6 +2564,13 @@ fn attach_fin_pcurves(
     let fit = Some(ir.tolerances.linear.get());
     let mut pcurves = BTreeMap::new();
     let mut uses = BTreeMap::new();
+    let mut use_curves: BTreeMap<CoedgeId, cadmpeg_ir::topology::CoedgeUseCurve> = BTreeMap::new();
+    let mut existing_curves: BTreeSet<CurveId> = ir
+        .geometry
+        .curves
+        .iter()
+        .map(|curve| curve.id.clone())
+        .collect();
     let mut unattached = 0_usize;
     let mut unchecked = 0_usize;
     for (fin, (loop_index, edge)) in fins {
@@ -2449,6 +2582,29 @@ fn attach_fin_pcurves(
         };
         let sp = geometry::trim_basis(nodes, stated);
         if sp.kind() != kind::SP_CURVE {
+            if stated.kind() == kind::TRIMMED_CURVE {
+                if let (Some(limits), Some(curve_geometry)) =
+                    (geometry::trim_limits(stated), geometry::curve(nodes, sp))
+                {
+                    let ordered = crate::sp_curve::ascending(limits);
+                    if let Ok(parameter_range) = cadmpeg_ir::scalar::ParameterInterval::new(ordered)
+                    {
+                        let id = curve_id(stream, sp.index());
+                        if existing_curves.insert(id.clone()) {
+                            ir.geometry
+                                .curves
+                                .push(Curve::new(id.clone(), curve_geometry));
+                        }
+                        use_curves.insert(
+                            coedge_id(stream, *fin),
+                            cadmpeg_ir::topology::CoedgeUseCurve {
+                                curve: id,
+                                parameter_range,
+                            },
+                        );
+                    }
+                }
+            }
             continue;
         }
         let face_surface = index
@@ -2512,6 +2668,9 @@ fn attach_fin_pcurves(
     }
     for coedge in &mut ir.geometry.coedges {
         coedge.pcurves.extend(uses.remove(&coedge.id));
+        if coedge.use_curve.is_none() {
+            coedge.use_curve = use_curves.remove(&coedge.id);
+        }
     }
     if unattached > 0 {
         losses.push(SolidEdgeLossCode::EdgePcurveUnattached.note(format!(
@@ -3204,5 +3363,102 @@ mod tests {
         assert!(losses
             .iter()
             .any(|loss| loss.code == SolidEdgeLossCode::EdgePcurveUnattached.note("").code));
+    }
+
+    #[test]
+    fn read_loop_recovers_backward_ring_and_rejects_mismatched_loop() {
+        use cadmpeg_parasolid::test_support::xt_nodes::XtNodes;
+        let make = |broken_forward: bool, bad_loop: bool| {
+            let mut b = XtNodes::new();
+            b.line(20, [0.0, 0.0, 0.0], [1.0, 0.0, 0.0])
+                .line(21, [1.0, 0.0, 0.0], [0.0, 1.0, 0.0])
+                .point(30, [0.0, 0.0, 0.0])
+                .point(31, [1.0, 0.0, 0.0])
+                .vertex(32, 10, 30)
+                .vertex(33, 11, 31)
+                .edge(14, 10, 20)
+                .edge(15, 11, 21)
+                .loop_(5, 10, 4, 1)
+                .fin(
+                    10,
+                    if bad_loop { 99 } else { 5 },
+                    if broken_forward { 1 } else { 11 },
+                    11,
+                    33,
+                    1,
+                    14,
+                    true,
+                )
+                .fin(11, 5, 10, 10, 32, 1, 15, true);
+            let bytes = crate::test_support::carrier_partition(b.stream_body());
+            let records = PrimaryRecords::read(&bytes).unwrap().unwrap();
+            let nodes: Nodes<'_> = records.nodes().map(|n| (n.index(), n)).collect();
+            let mut edges = super::EdgeReads::new();
+            super::read_loop(&nodes, &mut edges, 5)
+        };
+        let recovered = make(true, false).expect("backward ring recovers broken forward");
+        let super::LoopShape::Ring(ring) = recovered else {
+            panic!("expected ring");
+        };
+        assert_eq!(ring.iter().map(|f| f.fin).collect::<Vec<_>>(), vec![10, 11]);
+        assert!(make(false, true).is_err());
+    }
+
+    #[test]
+    fn orphan_face_and_multi_loop_recovery_and_shell_splitting() {
+        use cadmpeg_parasolid::test_support::xt_nodes::XtNodes;
+        let mut b = XtNodes::new();
+        b.body(2, 3, 3, 1)
+            .shell(3, 2, 1, 4)
+            .plane(20, [0.0, 0.0, 0.0], [0.0, 0.0, 1.0], [1.0, 0.0, 0.0])
+            .plane(21, [0.0, 0.0, 10.0], [0.0, 0.0, 1.0], [1.0, 0.0, 0.0])
+            .circle(22, [0.0, 0.0, 0.0], [0.0, 0.0, 1.0], [1.0, 0.0, 0.0], 1.0)
+            .circle(23, [0.0, 0.0, 10.0], [0.0, 0.0, 1.0], [1.0, 0.0, 0.0], 1.0)
+            .edge(14, 10, 22)
+            .edge(15, 11, 23)
+            .loop_(5, 10, 4, 6)
+            .loop_(6, 99, 4, 1)
+            .fin(10, 5, 10, 10, 1, 1, 14, true)
+            .fin(11, 7, 11, 11, 1, 1, 15, true)
+            .loop_(7, 11, 8, 1)
+            .face(4, 3, 5, 20, true, (1, 1), 1)
+            .face(8, 3, 7, 21, true, (1, 1), 1);
+        let bytes = crate::test_support::carrier_partition(b.stream_body());
+        let (ir, _) = crate::test_support::project_partition(&bytes);
+        assert_eq!(ir.geometry.faces.len(), 2);
+        let face4 = ir
+            .geometry
+            .faces
+            .iter()
+            .find(|f| f.id == super::face_id(0, 4))
+            .expect("face 4");
+        assert!(
+            matches!(face4.loops, FaceLoops::PartialUnspecified { ref loops } if loops.len() == 1)
+        );
+        assert!(ir
+            .geometry
+            .faces
+            .iter()
+            .any(|f| f.id == super::face_id(0, 8)));
+
+        let mut split = XtNodes::new();
+        split
+            .body(2, 3, 3, 1)
+            .shell(3, 2, 1, 4)
+            .plane(20, [0.0, 0.0, 0.0], [0.0, 0.0, 1.0], [1.0, 0.0, 0.0])
+            .plane(21, [0.0, 0.0, 10.0], [0.0, 0.0, 1.0], [1.0, 0.0, 0.0])
+            .circle(22, [0.0, 0.0, 0.0], [0.0, 0.0, 1.0], [1.0, 0.0, 0.0], 1.0)
+            .circle(23, [0.0, 0.0, 10.0], [0.0, 0.0, 1.0], [1.0, 0.0, 0.0], 1.0)
+            .edge(14, 10, 22)
+            .edge(15, 11, 23)
+            .loop_(5, 10, 4, 1)
+            .loop_(7, 11, 8, 1)
+            .fin(10, 5, 10, 10, 1, 1, 14, true)
+            .fin(11, 7, 11, 11, 1, 1, 15, true)
+            .face(4, 3, 5, 20, true, (8, 1), 1)
+            .face(8, 3, 7, 21, true, (1, 4), 1);
+        let bytes = crate::test_support::carrier_partition(split.stream_body());
+        let (ir, _) = crate::test_support::project_partition(&bytes);
+        assert_eq!(ir.geometry.shells.len(), 2);
     }
 }

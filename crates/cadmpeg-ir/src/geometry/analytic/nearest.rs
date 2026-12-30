@@ -20,7 +20,7 @@ const EPS_APEX: f64 = 2.0 * f64::EPSILON;
 const EPS_ON_AXIS: f64 = 8.0 * f64::EPSILON;
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub(crate) enum Nappe {
+pub enum Nappe {
     Positive,
     Negative,
 }
@@ -74,7 +74,8 @@ impl SolvedSurfaceGeometry {
         self.foot(point, None)
     }
 
-    pub(crate) fn nappe_at(&self, point: Point3) -> Option<Nappe> {
+    #[must_use]
+    pub fn nappe_at(&self, point: Point3) -> Option<Nappe> {
         match self {
             Self::Cone(cone) => {
                 let form = RevolvedForm::from(cone);
@@ -96,7 +97,8 @@ impl SolvedSurfaceGeometry {
     /// plane that the axis and the point bound. That ruling continues past the
     /// apex, and [`Self::nappe_at`] tells whether the foot does. On an elliptic
     /// cone, only the nearest nappe has a foot.
-    pub(crate) fn foot(&self, point: Point3, nappe: Option<Nappe>) -> Option<FinitePoint3> {
+    #[must_use]
+    pub fn foot(&self, point: Point3, nappe: Option<Nappe>) -> Option<FinitePoint3> {
         match self {
             Self::Plane(plane) => {
                 let normal = *plane.frame().axis().as_raw();

@@ -1056,7 +1056,9 @@ impl HoistedFoot {
                         }
                     }
                 }
-                let foot = solved.nearest_point(point)?.get();
+                let foot = solved
+                    .foot(point, Some(cadmpeg_ir::geometry::analytic::Nappe::Positive))?
+                    .get();
                 let normal = *solved.normal_at(foot)?.as_raw();
                 return validate_foot(foot, normal);
             }

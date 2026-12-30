@@ -54,6 +54,8 @@ pub(crate) struct ProductLosses {
     unread_components: bool,
     recorded_part_number: bool,
     assumed_paths: u64,
+    external_occurrences: u64,
+    external_documents: u64,
     inactive: u64,
     connections: ConnectionLosses,
 }
@@ -220,6 +222,16 @@ pub(crate) fn record_losses(
                         .with_count(found.assumed_paths),
                 );
             }
+            if found.external_occurrences > 0 {
+                losses.push(
+                    CatiaLossCode::AssemblyComponentsExternal
+                        .note(format!(
+                            "{} occurrence(s) reference {} external document(s) that are not opened",
+                            found.external_occurrences, found.external_documents
+                        ))
+                        .with_count(found.external_occurrences),
+                );
+            }
         }
         ProductAdmission::NotTransferred if kind.is_non_part() => {
             losses.push(CatiaLossCode::SourceNonPartDocumentKind.note(format!(
@@ -356,6 +368,30 @@ fn losses(structure: &Structure) -> ProductLosses {
                 && !matches!(instance.component, Component::Embedded(_))
         }),
         assumed_paths: 0,
+        external_occurrences: u64_from_index(
+            structure
+                .instances()
+                .filter(|instance| {
+                    matches!(
+                        instance.component,
+                        Component::Document(_) | Component::Unlinked { .. }
+                    )
+                })
+                .count(),
+        ),
+        external_documents: u64_from_index(
+            structure
+                .instances()
+                .filter(|instance| {
+                    matches!(
+                        instance.component,
+                        Component::Document(_) | Component::Unlinked { .. }
+                    )
+                })
+                .map(|instance| &instance.component)
+                .collect::<HashSet<_>>()
+                .len(),
+        ),
         inactive: u64_from_index(
             structure
                 .instances()

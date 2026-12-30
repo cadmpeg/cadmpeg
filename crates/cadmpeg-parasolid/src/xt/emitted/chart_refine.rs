@@ -53,6 +53,8 @@ pub(crate) const REFINED_CHORD_LIMIT_MM: f64 = 1.0e-3;
 const NEWTON_STEP_TOLERANCE_MM: f64 = 1.0e-11;
 // resource-cap: MAX_NEWTON_STEPS = 4
 const MAX_NEWTON_STEPS: usize = 32;
+// resource-cap: MAX_ALTERNATING_STEPS = 4
+const MAX_ALTERNATING_STEPS: usize = 64;
 const MIN_TRANSVERSALITY: f64 = 1.0e-8;
 // resource-cap: MAX_SUBDIVISION_DEPTH = 4
 const MAX_SUBDIVISION_DEPTH: usize = 10;
@@ -282,7 +284,7 @@ fn refine_with(
         }
         let stored_point = point.get();
         let (point, tangent) = match projected {
-            Some((point, tangent)) => (point, Some(tangent)),
+            Some((point, tangent)) => (point, tangent),
             None if point_within_supports(refiner, point.get(), REFINED_CHORD_TOLERANCE_MM)? => {
                 (point.get(), None)
             }
@@ -656,11 +658,19 @@ fn split(
         return None;
     }
     let (point, tangent, mid_seed) = match midpoint {
-        Some((point, tangent)) => (point, tangent, midpoint_seed.unwrap_or(start_seed)),
+        Some((point, Some(tangent))) => (point, tangent, midpoint_seed.unwrap_or(start_seed)),
+        Some((point, None)) => (
+            point,
+            arc_tangent(point, start.point, Some(start.tangent))?,
+            midpoint_seed.unwrap_or(start_seed),
+        ),
         None => {
             *refiner.seeds.borrow_mut() = start_seed;
             let (point, tangent) = match project(refiner, bezier_point(&control, 0.5)) {
-                Some(exact) => exact,
+                Some((point, Some(tangent))) => (point, tangent),
+                Some((point, None)) => {
+                    (point, arc_tangent(point, start.point, Some(start.tangent))?)
+                }
                 None => {
                     let middle = bezier_point(&control, 0.5);
                     (
@@ -737,18 +747,51 @@ const fn supported(surface: &SurfaceGeometry) -> bool {
     )
 }
 
-fn project(refiner: &Refiner<'_, '_>, point: Point3) -> Option<(Point3, Vector3)> {
+fn project(refiner: &Refiner<'_, '_>, point: Point3) -> Option<(Point3, Option<Vector3>)> {
     project_with_initial_feet(refiner, point, InitialSupportFeet::default())
+}
+
+fn alternate_tangent_project(
+    refiner: &Refiner<'_, '_>,
+    start: Point3,
+) -> Option<(Point3, Option<Vector3>)> {
+    let mut current = start;
+    let mut previous: Option<(Point3, f64)> = None;
+    for _ in 0..MAX_ALTERNATING_STEPS {
+        let (first, n0) = support_foot(refiner, 0, refiner.supports[0], current)?;
+        let (second, n1) = support_foot(refiner, 1, refiner.supports[1], first)?;
+        let gap = first.distance(second);
+        if gap <= NEWTON_STEP_TOLERANCE_MM.max(evaluate::rounding_scale(second)) {
+            if [first, second]
+                .iter()
+                .any(|foot| foot.distance(second) > REFINED_CHORD_TOLERANCE_MM)
+            {
+                return None;
+            }
+            return Some((second, NormalPair::new([n0, n1]).tangent()));
+        }
+        current = previous
+            .filter(|(_, wider)| gap < *wider)
+            .map(|(before, wider)| {
+                second.translated(second.vector_from(before), gap / (wider - gap))
+            })
+            .filter(|next| next.x.is_finite() && next.y.is_finite() && next.z.is_finite())
+            .unwrap_or(second);
+        previous = Some((second, gap));
+    }
+    None
 }
 
 fn project_with_initial_feet(
     refiner: &Refiner<'_, '_>,
     point: Point3,
     first_feet: InitialSupportFeet,
-) -> Option<(Point3, Vector3)> {
+) -> Option<(Point3, Option<Vector3>)> {
     for support in refiner.supports {
         if let Support::Track(blend, side) = support {
-            return blend.track_point(side, point);
+            return blend
+                .track_point(side, point)
+                .map(|(found, tangent)| (found, Some(tangent)));
         }
     }
     let mut current = point;
@@ -770,7 +813,10 @@ fn project_with_initial_feet(
             na.dot(a.vector_from(current)),
             nb.dot(b.vector_from(current)),
         ];
-        let next = current.translated(pair.least_step(gaps, MIN_TRANSVERSALITY)?, 1.0);
+        let Some(delta) = pair.least_step(gaps, MIN_TRANSVERSALITY) else {
+            return alternate_tangent_project(refiner, current);
+        };
+        let next = current.translated(delta, 1.0);
         if !(next.x.is_finite() && next.y.is_finite() && next.z.is_finite()) {
             return None;
         }
@@ -783,7 +829,7 @@ fn project_with_initial_feet(
             {
                 return None;
             }
-            return Some((current, pair.tangent()?));
+            return Some((current, pair.tangent()));
         }
     }
     None

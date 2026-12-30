@@ -1626,10 +1626,42 @@ impl StreamEmitter<'_, '_, '_> {
             .filter(|blend| blend.state.is_edge_canal())
             .map(|blend| blend.xmt)
             .collect();
+        let blend_support_xmts: BTreeSet<u32> = view
+            .blend_surfaces
+            .iter()
+            .flat_map(|blend| blend.state.support_xmts())
+            .collect();
+        let support_reversed: BTreeMap<u32, bool> = if blend_support_xmts.is_empty() {
+            BTreeMap::new()
+        } else {
+            view.graph
+                .nodes()
+                .filter(|node| blend_support_xmts.contains(&node.xmt()))
+                .filter_map(|node| {
+                    let (sense, _) = node.common_header()?;
+                    Some((node.xmt(), sense == cadmpeg_ir::topology::Sense::Reversed))
+                })
+                .collect()
+        };
         for (bi, blend) in view.blend_surfaces.iter().copied().enumerate() {
-            let rolls_on_edge = blend
-                .state
-                .support_xmts()
+            let support_xmts = blend.state.support_xmts();
+            let raw_offsets = blend.state.offsets();
+            let thumb_weights = blend.state.thumb_weights();
+            let stated_offsets = std::array::from_fn::<_, 2, _>(|side| {
+                let reversed = support_reversed
+                    .get(&support_xmts[side])
+                    .copied()
+                    .unwrap_or(false);
+                crate::xt::carrier::blend::stated_support_offset(
+                    raw_offsets[side],
+                    thumb_weights[side],
+                    reversed,
+                )
+                .unwrap_or(raw_offsets[side])
+            });
+            let signed_radius = cadmpeg_ir::scalar::Length::new(stated_offsets[0])
+                .unwrap_or_else(|| blend.state.first_offset());
+            let rolls_on_edge = support_xmts
                 .iter()
                 .any(|support| edge_canals.contains(support));
             if blend.subtype == b'E' && !rolls_on_edge {
@@ -1672,9 +1704,7 @@ impl StreamEmitter<'_, '_, '_> {
                         cadmpeg_ir::geometry::surface_payloads::BlendSurfacePayload::try_new(
                             [None, None],
                             None,
-                            BlendRadiusLaw::Constant {
-                                signed_radius: blend.state.first_offset(),
-                            },
+                            BlendRadiusLaw::Constant { signed_radius },
                             BlendCrossSection::Circular,
                             None,
                         )
@@ -1684,11 +1714,7 @@ impl StreamEmitter<'_, '_, '_> {
                 ),
             )?;
             if attached.is_ok() {
-                pending_blend_supports.push((
-                    procedural_index,
-                    blend.state.support_xmts(),
-                    blend.state.offsets(),
-                ));
+                pending_blend_supports.push((procedural_index, support_xmts, stated_offsets));
                 if blend.state.spine_xmt() > 1 {
                     pending_blend_spines.push((procedural_index, blend.state.spine_xmt()));
                 }

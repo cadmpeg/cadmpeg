@@ -384,6 +384,9 @@ fn a_component_without_a_kind_takes_a_model_file_and_charges_a_tie() {
         let (ir, admission) = transfer_admitted(&records, None, targets);
         let mut losses = Vec::new();
         record_losses(&mut losses, admission, V5DocumentKind::CatProduct);
+        assert!(losses
+            .iter()
+            .any(|loss| loss.code == CatiaLossCode::AssemblyComponentsExternal.kind()));
         let assumed = CatiaLossCode::AssemblyComponentPathAssumed.kind();
         let component = &ir.model.product_definitions[1];
         let Storage::External(document) = &component.storage else {
