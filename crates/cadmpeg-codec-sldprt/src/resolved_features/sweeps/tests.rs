@@ -378,6 +378,7 @@ fn configurations_that_disagree_on_the_twist_keep_the_path() {
         (Some(0.25), Some(-0.25), SweepTwist::Conflicting),
         (Some(0.25), Some(2.5), SweepTwist::Conflicting),
         (Some(0.25), None, SweepTwist::Conflicting),
+        (Some(0.0), None, SweepTwist::Unstated),
         (None, None, SweepTwist::Unstated),
     ] {
         let lanes = [

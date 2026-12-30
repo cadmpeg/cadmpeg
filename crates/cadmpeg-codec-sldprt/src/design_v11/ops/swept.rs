@@ -31,6 +31,7 @@ use super::super::profile_check::{Difference, Unchecked};
 use super::super::swept::{profile, Contours};
 use super::picks::{named, text};
 use super::sizes::{ANGLE, LENGTH};
+use super::sweep_witness::EPS_PAIR_ANGLE_RAD;
 use super::{sketch_chain, Out, Reader};
 use crate::axis_tail::AxisTail;
 use crate::carchive::reader::{MemberPart, SweepTwist, WalkedEntity, WalkedSweepCurve};
@@ -402,6 +403,25 @@ fn edge_path(reader: &mut Reader<'_>) -> Option<OrderedSelection> {
     Some(reader.selection(edges))
 }
 
+/// Whether the section of a sweep follows its path, and the angle by which it turns on the way.
+/// `helix` is what the solid shows of a sweep along a helix, and `assumed` whether the section is
+/// taken to follow the path where the options state no twist. An angle that the solid does not
+/// show stays unread.
+fn law(stated: SweepTwist, helix: Option<bool>, assumed: bool) -> (bool, Option<Angle>) {
+    match stated {
+        SweepTwist::Angle(angle) => {
+            let turns = angle.get().abs() > EPS_PAIR_ANGLE_RAD;
+            if helix == Some(turns) {
+                (turns, None)
+            } else {
+                (true, Some(angle))
+            }
+        }
+        SweepTwist::Conflicting => (true, None),
+        SweepTwist::Unstated => (assumed, assumed.then_some(Angle::ZERO)),
+    }
+}
+
 pub(super) fn sweep(mut reader: Reader<'_>) -> FeatureOperation {
     let context = reader.context;
     let objects = &context.read.objects;
@@ -556,12 +576,11 @@ pub(super) fn sweep(mut reader: Reader<'_>) -> FeatureOperation {
             .or_else(|| context.read.record_of_id(path_record?))
             .filter(|record| classify(record) == Some(FeatureClass::Helix))
     };
-    let follows = if matches!(section, SweepSection::Generated { .. }) {
-        Some(true)
-    } else {
-        helix.and_then(|record| super::sweep_witness::follows_helix(&reader, record))
-    };
-    let shown = follows == Some(true);
+    let generated = matches!(section, SweepSection::Generated { .. });
+    let follows = helix
+        .filter(|_| !generated)
+        .and_then(|record| super::sweep_witness::follows_helix(&reader, record));
+    let shown = generated || follows == Some(true);
     let plain = !path_mismatch
         && walked.is_some_and(|sweep| {
             sweep.options.is_some()
@@ -574,18 +593,16 @@ pub(super) fn sweep(mut reader: Reader<'_>) -> FeatureOperation {
                 }
         });
     let stated = objects.sweep_twists.get(&reader.record.id);
-    let (along, twist) = match stated.copied().unwrap_or_default() {
-        // The solid shows that the section does not keep its place on the helix.
-        SweepTwist::Angle(angle) if angle.get() == 0.0 && follows == Some(false) => (false, None),
-        SweepTwist::Angle(angle) => (true, Some(reader.twist(angle))),
-        SweepTwist::Conflicting => (true, None),
-        SweepTwist::Unstated => {
-            let along = shown || plain && follows.is_none();
-            if along && !shown {
-                reader.out.sweep_laws.push(reader.feature.id.clone());
-            }
-            (along, along.then_some(Dimension::Literal(Angle::ZERO)))
+    let stated = stated.copied().unwrap_or_default();
+    let assumed = shown || plain && follows.is_none();
+    let (along, twist) = law(stated, follows, assumed);
+    let twist = if stated == SweepTwist::Unstated {
+        if along && !shown {
+            reader.out.sweep_laws.push(reader.feature.id.clone());
         }
+        twist.map(Dimension::Literal)
+    } else {
+        twist.map(|twist| reader.twist(twist))
     };
     let orientation = along.then_some(SweepOrientation::FollowPath);
     if along {
@@ -605,7 +622,6 @@ pub(super) fn sweep(mut reader: Reader<'_>) -> FeatureOperation {
         }
     }
     let joined = objects.joined_sweeps.contains(&reader.record.id);
-    let generated = matches!(section, SweepSection::Generated { .. });
     let class = reader.record.input_class.as_deref().unwrap_or_default();
     if generated
         && !joined
@@ -1029,4 +1045,38 @@ pub(super) fn rib(mut reader: Reader<'_>) -> FeatureOperation {
         boolean,
         ..Rib::new(profile.unwrap_or_else(|| reader.unread_picks("the sketch of a rib")))
     }))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::{law, SweepTwist};
+    use cadmpeg_ir::scalar::Angle;
+
+    #[test]
+    fn an_angle_that_the_solid_does_not_show_stays_unread() {
+        let quarter = Angle::QUARTER_TURN;
+        for (angle, helix, read) in [
+            (quarter, None, (true, Some(quarter))),
+            (quarter, Some(false), (true, Some(quarter))),
+            (quarter, Some(true), (true, None)),
+            (Angle::ZERO, None, (true, Some(Angle::ZERO))),
+            (Angle::ZERO, Some(true), (true, Some(Angle::ZERO))),
+            (Angle::ZERO, Some(false), (false, None)),
+        ] {
+            for assumed in [true, false] {
+                assert_eq!(law(SweepTwist::Angle(angle), helix, assumed), read);
+            }
+        }
+    }
+
+    #[test]
+    fn options_that_state_no_twist_take_the_assumed_law() {
+        let zero = (true, Some(Angle::ZERO));
+        assert_eq!(law(SweepTwist::Unstated, None, true), zero);
+        assert_eq!(law(SweepTwist::Unstated, Some(true), true), zero);
+        assert_eq!(law(SweepTwist::Unstated, Some(false), false), (false, None));
+        for assumed in [true, false] {
+            assert_eq!(law(SweepTwist::Conflicting, None, assumed), (true, None));
+        }
+    }
 }

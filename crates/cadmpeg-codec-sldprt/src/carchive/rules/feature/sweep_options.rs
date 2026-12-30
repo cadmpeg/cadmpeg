@@ -35,10 +35,16 @@ fn same_twist(one: f64, other: f64) -> bool {
 }
 
 impl SweepTwist {
-    /// What the options `self` and `other` of two configurations state together.
+    /// What the options `self` and `other` of two configurations state together. Options that
+    /// state no twist are read as a twist of zero, so they agree with one.
     pub(crate) fn with(self, other: Self) -> Self {
+        let turns = |twist: Self| match twist {
+            Self::Unstated => false,
+            Self::Angle(angle) => !same_twist(0.0, angle.get()),
+            Self::Conflicting => true,
+        };
         match (self, other) {
-            (Self::Unstated, Self::Unstated) => Self::Unstated,
+            (Self::Unstated, twist) | (twist, Self::Unstated) if !turns(twist) => Self::Unstated,
             (Self::Angle(one), Self::Angle(two)) if same_twist(one.get(), two.get()) => self,
             _ => Self::Conflicting,
         }
@@ -279,6 +285,26 @@ mod tests {
             (f64::INFINITY, f64::INFINITY),
         ] {
             assert_eq!(twist_of(twist, turns, |_| {}), SweepTwist::Conflicting);
+        }
+    }
+
+    #[test]
+    fn options_agree_on_a_twist_in_any_order() {
+        use SweepTwist::{Conflicting, Unstated};
+        let zero = SweepTwist::Angle(Angle::ZERO);
+        let quarter = SweepTwist::Angle(Angle::QUARTER_TURN);
+        for (one, other, both) in [
+            (Unstated, Unstated, Unstated),
+            (Unstated, zero, Unstated),
+            (zero, zero, zero),
+            (quarter, quarter, quarter),
+            (zero, quarter, Conflicting),
+            (Unstated, quarter, Conflicting),
+            (Unstated, Conflicting, Conflicting),
+            (quarter, Conflicting, Conflicting),
+        ] {
+            assert_eq!(one.with(other), both);
+            assert_eq!(other.with(one), both);
         }
     }
 
