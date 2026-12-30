@@ -2701,10 +2701,9 @@ impl StateDecoder<'_> {
         });
         let mut scratch = CadIr::empty();
         scratch.tolerances = *self.tolerances;
-        let mut notes: Vec<Note> = brep
-            .framing_losses
+        let mut notes: Vec<Note> = crate::brep::subentity_tag_framing_losses(&brep.asm.attributes)?
             .into_iter()
-            .map(Note::FramingLoss)
+            .map(|loss| Note::FramingLoss(Box::new(loss)))
             .collect();
         let admitted = cadmpeg_asm::brep::transfer::transfer_geometry(
             ctx,
@@ -2756,10 +2755,9 @@ impl StateDecoder<'_> {
         let mut scratch = CadIr::empty();
         scratch.tolerances = *self.tolerances;
         let attributes = brep.asm.attributes.len();
-        let mut notes: Vec<Note> = brep
-            .framing_losses
+        let mut notes: Vec<Note> = crate::brep::subentity_tag_framing_losses(&brep.asm.attributes)?
             .into_iter()
-            .map(Note::FramingLoss)
+            .map(|loss| Note::FramingLoss(Box::new(loss)))
             .collect();
         let admitted = cadmpeg_asm::brep::transfer::transfer_geometry(
             ctx,
@@ -2810,10 +2808,9 @@ impl StateDecoder<'_> {
         let mut scratch = CadIr::empty();
         scratch.tolerances = *self.tolerances;
         let attributes = brep.asm.attributes.len();
-        let mut notes: Vec<Note> = brep
-            .framing_losses
+        let mut notes: Vec<Note> = crate::brep::subentity_tag_framing_losses(&brep.asm.attributes)?
             .into_iter()
-            .map(Note::FramingLoss)
+            .map(|loss| Note::FramingLoss(Box::new(loss)))
             .collect();
         let admitted = cadmpeg_asm::brep::transfer::transfer_geometry(
             ctx,

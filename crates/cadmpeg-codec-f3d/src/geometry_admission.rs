@@ -29,7 +29,7 @@ pub(crate) enum Note {
         end: usize,
         retained: bool,
     },
-    FramingLoss(LossNote),
+    FramingLoss(Box<LossNote>),
 }
 
 impl Note {
@@ -59,7 +59,7 @@ impl Note {
             Self::SpringPcurve { .. } => F3dLossCode::SpringSupportPcurveUnresolved.note(format!(
                 "Curve {key} retains native support pcurves whose endpoint relation is unresolved"
             )),
-            Self::FramingLoss(loss) => loss.clone(),
+            Self::FramingLoss(loss) => loss.as_ref().clone(),
         }
     }
 }

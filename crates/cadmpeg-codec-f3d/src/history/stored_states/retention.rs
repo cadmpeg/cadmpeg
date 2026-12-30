@@ -1582,7 +1582,7 @@ impl F3dRetentionState {
             .framing_losses
             .values()
             .cloned()
-            .map(Note::FramingLoss)
+            .map(|loss| Note::FramingLoss(Box::new(loss)))
             .chain(outcome.notes)
             .collect();
         self.synced = true;
@@ -1606,7 +1606,7 @@ impl F3dRetentionState {
         if full_seed {
             self.framing_losses.clear();
             for (key, attribute) in attributes.iter() {
-                if let Some(loss) = crate::brep::generic_tag_framing_loss(attribute)? {
+                if let Some(loss) = crate::brep::subentity_tag_framing_loss(attribute)? {
                     self.framing_losses.insert(key, loss);
                 }
             }
@@ -1620,7 +1620,7 @@ impl F3dRetentionState {
         }
         for &key in dirty.upserted() {
             match attributes.get(key) {
-                Some(attribute) => match crate::brep::generic_tag_framing_loss(attribute)? {
+                Some(attribute) => match crate::brep::subentity_tag_framing_loss(attribute)? {
                     Some(loss) => {
                         self.framing_losses.insert(key, loss);
                     }
@@ -2348,7 +2348,7 @@ mod tests {
             0,
             "body",
             vec![
-                Token::Ref(2),
+                Token::Ref(-1),
                 Token::Ref(-1),
                 Token::Ref(-1),
                 Token::Ref(1),
@@ -2364,19 +2364,63 @@ mod tests {
                 Token::Long(-1),
                 Token::Ref(-1),
                 Token::Ref(-1),
-                Token::Ref(-1),
+                Token::Ref(2),
                 Token::Ref(0),
             ],
         );
-        let a2 = mk_rec(
+        let s2 = mk_rec(
             2,
+            "shell",
+            vec![
+                Token::Ref(-1),
+                Token::Long(-1),
+                Token::Ref(-1),
+                Token::Ref(-1),
+                Token::Ref(-1),
+                Token::Ref(3),
+                Token::Ref(-1),
+                Token::Ref(1),
+            ],
+        );
+        let f3 = mk_rec(
+            3,
+            "face",
+            vec![
+                Token::Ref(5),
+                Token::Long(-1),
+                Token::Ref(-1),
+                Token::Ref(-1),
+                Token::Ref(-1),
+                Token::Ref(2),
+                Token::Ref(-1),
+                Token::Ref(4),
+                Token::False,
+                Token::False,
+                Token::False,
+            ],
+        );
+        let p4 = mk_rec(
+            4,
+            "plane",
+            vec![
+                Token::Ref(-1),
+                Token::Long(-1),
+                Token::Ref(-1),
+                Token::Position([0.0, 0.0, 0.0]),
+                Token::Vector3([0.0, 0.0, 1.0]),
+                Token::Vector3([1.0, 0.0, 0.0]),
+                Token::False,
+            ],
+        );
+        let a5 = mk_rec(
+            5,
             "attrib",
             vec![
                 Token::Ref(-1),
                 Token::Long(0),
                 Token::Ref(-1),
                 Token::Ref(-1),
-                Token::Ref(0),
+                Token::Ref(3),
                 Token::Str("generic_tag_attrib_def".into()),
                 Token::Long(3),
                 Token::Long(3),
@@ -2385,7 +2429,7 @@ mod tests {
                 Token::Long(-1),
             ],
         );
-        let recs = vec![b0, r1, a2];
+        let recs = vec![b0, r1, s2, f3, p4, a5];
         let table = SubtypeTable::from_records(&recs);
         let changes: Vec<AsmSlotChange> = recs
             .iter()
@@ -2421,7 +2465,7 @@ mod tests {
         let stage2_notes: Vec<Note> = brep
             .framing_losses
             .into_iter()
-            .map(Note::FramingLoss)
+            .map(|loss| Note::FramingLoss(Box::new(loss)))
             .collect();
         assert_eq!(
             stage2_notes.len(),

@@ -482,16 +482,26 @@ fn generic_tag_framing_loss_note(
 }
 
 /// Returns the non-fatal framing loss for a malformed or negative-count
-/// `generic_tag_attrib_def` attribute (body link groups or face/edge tags).
-pub(crate) fn generic_tag_framing_loss(
+/// `generic_tag_attrib_def` attribute on a face or edge (the attribute targets
+/// emitted uniformly by `Purpose::Model`, `Purpose::State`, and `Purpose::Unit`).
+pub(crate) fn subentity_tag_framing_loss(
     attribute: &SourceAttribute,
 ) -> Result<Option<cadmpeg_ir::report::loss::LossNote>, CodecError> {
-    let (_, body_loss) = body_link_groups(attribute)?;
-    if body_loss.is_some() {
-        return Ok(body_loss);
-    }
     let (_, malformed) = parse_persistent_subentity_tags(attribute)?;
     Ok(malformed.then(|| generic_tag_framing_loss_note(attribute)))
+}
+
+/// Collects [`subentity_tag_framing_loss`] over `attributes` in order.
+pub(crate) fn subentity_tag_framing_losses(
+    attributes: &[SourceAttribute],
+) -> Result<Vec<cadmpeg_ir::report::loss::LossNote>, CodecError> {
+    let mut losses = Vec::new();
+    for attribute in attributes {
+        if let Some(loss) = subentity_tag_framing_loss(attribute)? {
+            losses.push(loss);
+        }
+    }
+    Ok(losses)
 }
 
 pub(crate) fn body_link_groups(
