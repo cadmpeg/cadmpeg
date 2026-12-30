@@ -369,7 +369,6 @@ impl CadIr {
                     .design
                     .selected_of(prototype, &levels.arrangements, &statements, record, own)
                     .cloned(),
-                prototype: prototype.clone(),
                 grounded: entries
                     .iter()
                     .find_map(|entry| entry.grounded)
@@ -379,6 +378,7 @@ impl CadIr {
                     .find_map(|entry| entry.flexible)
                     .or_else(|| own.and_then(|own| own.flexible)),
                 nested: self.nested_of(prototype, &levels, &statements, record),
+                ..ConfiguredOccurrence::new(prototype.clone())
             };
             states.insert(id.clone(), state);
         }

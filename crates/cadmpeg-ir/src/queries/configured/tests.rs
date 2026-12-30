@@ -613,10 +613,9 @@ fn shown(name: &str) -> RepresentationRef {
 fn replaced() -> CadIr {
     let mut document = assembly();
     let part = |key: u32, representation: &str| ProductDefinition {
-        representations: Some(vec![Representation {
-            name: NonBlankString::new(representation.to_owned()).unwrap(),
-            content: None,
-        }]),
+        representations: Some(vec![Representation::new(
+            NonBlankString::new(representation.to_owned()).unwrap(),
+        )]),
         ..ProductDefinition::new(id("product-definition", key), Storage::Embedded)
     };
     let definitions = &mut document.model.product_definitions;

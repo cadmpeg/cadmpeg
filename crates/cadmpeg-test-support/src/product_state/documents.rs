@@ -666,12 +666,11 @@ pub(super) fn a_stored_evaluation() -> StatedProduct {
 
 fn listing(name: &str, key: &str) -> Representation {
     Representation {
-        name: NonBlankString::new(name.to_owned()).expect("a name"),
         content: Some(RepresentationContent::Listed(ListedContent {
             bodies: vec![body(key)],
-            features: Vec::new(),
-            occurrences: Vec::new(),
+            ..ListedContent::new()
         })),
+        ..Representation::new(NonBlankString::new(name.to_owned()).expect("a name"))
     }
 }
 
