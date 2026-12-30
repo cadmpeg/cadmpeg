@@ -83,8 +83,8 @@ mod vectors;
 
 pub use arithmetic::{
     interpolate, multiply_divide, parameter_fraction, parameter_in_domain, power_of_two_bound,
-    product_quotient, reflect_parameter, reflected_knots, scale_power_of_two, scaled_sinh_cosh,
-    wrap_parameter,
+    product_quotient, reflect_parameter, reflected_knots, reverse_negated_knots,
+    scale_power_of_two, scaled_sinh_cosh, wrap_parameter,
 };
 pub use intervals::{
     DirectedParameterRange, IncreasingParameterInterval, ParameterInterval, ParameterRangeError,
